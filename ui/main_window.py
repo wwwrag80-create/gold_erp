@@ -1582,34 +1582,67 @@ class MainWindow(QtWidgets.QMainWindow):
         prog.setWindowTitle("تحديث عبر الإنترنت")
         prog.setMinimumWidth(400)
         prog.setAutoClose(False)
+        prog.setWindowModality(QtCore.Qt.WindowModal)
         prog.show()
         QtWidgets.QApplication.processEvents()
-        cancelled = {"v": False}
 
-        def on_prog(got, total):
-            if prog.wasCanceled():
-                cancelled["v"] = True
-                raise ValueError("أُلغي التحميل")
-            if total:
-                prog.setValue(int(got * 100 / total))
-                prog.setLabelText(
-                    f"جارٍ التحميل… {got / 1048576:.1f} من "
-                    f"{total / 1048576:.1f} ميجابايت")
-            else:
-                prog.setLabelText(
-                    f"جارٍ التحميل… {got / 1048576:.1f} ميجابايت")
-            QtWidgets.QApplication.processEvents()
+        def work(box):
+            def on_prog(got, total):
+                if box["cancel"]:
+                    raise ValueError("أُلغي التحميل")
+                if total:
+                    box["val"] = int(got * 100 / total)
+                    box["msg"] = (f"جارٍ التحميل… {got / 1048576:.1f} من "
+                                  f"{total / 1048576:.1f} ميجابايت")
+                else:
+                    box["msg"] = f"جارٍ التحميل… {got / 1048576:.1f} ميجابايت"
 
-        def on_step(msg):
-            prog.setLabelText(msg)
-            QtWidgets.QApplication.processEvents()
-
-        try:
-            res = update_channel.download_and_apply(
+            def on_step(msg):
+                box["msg"] = str(msg)
+            return update_channel.download_and_apply(
                 info, on_progress=on_prog, on_step=on_step)
+
+        res = self._run_update_bg(prog, work, allow_cancel=True)
+        self._update_done(res)
+
+    def _run_update_bg(self, prog, fn, allow_cancel=False):
+        """التحميل والتثبيت في خيطٍ جانبي والواجهة حيّة (5.11.2).
+
+        فحصُ التحديث يشغّل البرنامج نفسه في عمليةٍ ثانية ويستغرق 25–30
+        ثانية على أجهزة المصانع، وكان يجري على خيط الواجهة فيُعلن ويندوز
+        «لا يستجيب» طوالها. هنا يعمل `fn(box)` في خيطٍ جانبي ويكتب في
+        `box` نصّ المرحلة ونسبتها فقط، والواجهة وحدها تعرضهما."""
+        import threading
+        box = {"msg": None, "val": None, "cancel": False, "done": False,
+               "res": None, "err": None}
+
+        def _work():
+            try:
+                box["res"] = fn(box)
+            except Exception as e:          # noqa: BLE001 — يُنقل لا يُبتلع
+                box["err"] = e
+            finally:
+                box["done"] = True
+
+        th = threading.Thread(target=_work, daemon=True, name="apply_update")
+        th.start()
+        flags = (QtCore.QEventLoop.AllEvents if allow_cancel
+                 else QtCore.QEventLoop.ExcludeUserInputEvents)
+        try:
+            while not box["done"]:
+                if box["msg"] is not None and prog.labelText() != box["msg"]:
+                    prog.setLabelText(box["msg"])
+                if box["val"] is not None and prog.value() != box["val"]:
+                    prog.setValue(box["val"])
+                if allow_cancel and prog.wasCanceled():
+                    box["cancel"] = True
+                QtWidgets.QApplication.processEvents(flags, 50)
+                th.join(0.03)
         finally:
             prog.close()
-        self._update_done(res)
+        if box["err"] is not None:
+            raise box["err"]
+        return box["res"]
 
     def _update_done(self, res):
         """اكتمل التثبيت: إعادة التشغيل الآن تفعّل الإصدار الجديد."""
@@ -1730,16 +1763,13 @@ class MainWindow(QtWidgets.QMainWindow):
             prog.show()
             QtWidgets.QApplication.processEvents()
 
-            def _step(m):
-                prog.setLabelText(m)
-                QtWidgets.QApplication.processEvents()
+            # 5.11.2: في خيطٍ جانبي — كان فحص التحديث يجمّد الواجهة 30 ثانية
+            def work(box):
+                return updater.apply_update(
+                    path, allow_older=info["is_older"],
+                    on_step=lambda m: box.__setitem__("msg", str(m)))
 
-            try:
-                res = updater.apply_update(
-                    path, allow_older=info["is_older"], on_step=_step)
-            finally:
-                prog.close()
-
+            res = self._run_update_bg(prog, work)
             self._update_done(res)
         except Exception as e:
             err(self, e)

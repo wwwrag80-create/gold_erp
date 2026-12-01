@@ -97,14 +97,19 @@ def _bring_up():
         return
     try:
         # 5.8.5: نافذةٌ مخفيّة بجوار الساعة (الرابط يعمل في الخلفية) تظهر
-        if w.isMinimized() or not w.isVisible():
+        hidden = not w.isVisible()
+        if w.isMinimized() or hidden:
             w.showMaximized()
         w.raise_()
         w.activateWindow()
         toast = getattr(w, "toast", None)
         if callable(toast):
-            toast("البرنامج مفتوحٌ هنا بالفعل — لا تُفتح منه نسخةٌ ثانية.",
-                  4000)
+            # 5.11.2: يُشرح لماذا لم تظهر شاشة الدخول — كان يُظنّ خللاً
+            toast(("البرنامج كان يعمل في الخلفية لأجل رابط المدير، فعاد كما "
+                   "تركته دون شاشة الدخول. للخروج النهائي: أيقونته بجوار "
+                   "الساعة ← «خروج نهائي»." if hidden else
+                   "البرنامج مفتوحٌ هنا بالفعل — لا تُفتح منه نسخةٌ ثانية."),
+                  9000 if hidden else 4000)
     except Exception:
         pass
 

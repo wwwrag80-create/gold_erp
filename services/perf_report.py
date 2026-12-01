@@ -95,9 +95,15 @@ def _proc_mb():
                             ("PeakPagefileUsage", ctypes.c_size_t)]
             c = PMC()
             c.cb = ctypes.sizeof(PMC)
-            h = ctypes.windll.kernel32.GetCurrentProcess()
-            ctypes.windll.psapi.GetProcessMemoryInfo(h, ctypes.byref(c),
-                                                     c.cb)
+            # 5.11.2: أنواع المعاملات صريحة — مقبض العملية مؤشرٌ بعرض 64 بتاً،
+            # ومن دونها يُمرَّر مقطوعاً فيفشل النداء ويظهر «0.0 MB»
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.GetCurrentProcess.restype = wintypes.HANDLE
+            fn = k32.K32GetProcessMemoryInfo
+            fn.argtypes = [wintypes.HANDLE, ctypes.POINTER(PMC), wintypes.DWORD]
+            fn.restype = wintypes.BOOL
+            if not fn(k32.GetCurrentProcess(), ctypes.byref(c), c.cb):
+                return "?"
             return _mb(c.WorkingSetSize)
         for line in open("/proc/self/status"):
             if line.startswith("VmRSS"):

@@ -26,9 +26,16 @@ MAX_LOG_KB = 512
 # 1) سجل الأخطاء
 # ══════════════════════════════════════════════════════════════════
 
+_MADE = set()
+
+
 def _log_path():
+    # 5.11.2: المجلد يُنشأ مرةً في الجلسة — كان يُطلب إنشاؤه مع كل سطر
+    # بطء، وعلى قرصٍ مشغولٍ بالحماية جمّد ذلك الواجهة 3.6 ثانية
     d = Path(config.BASE_DIR) / "data"
-    d.mkdir(parents=True, exist_ok=True)
+    if str(d) not in _MADE:
+        d.mkdir(parents=True, exist_ok=True)
+        _MADE.add(str(d))
     return d / ERROR_LOG
 
 
