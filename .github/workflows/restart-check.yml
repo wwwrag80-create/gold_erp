@@ -1,0 +1,27 @@
+name: إعادة التشغيل بعد التحديث (ويندوز)
+
+# 5.11.7: البرنامج الجديد لا يبدأ إلا بعد خروج القديم تماماً — فحصٌ حقيقي
+# لمنتظِر PowerShell على ويندوز (`tools/ci_restart_check.py`).
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+    paths:
+      - ".github/workflows/restart-check.yml"
+      - "tools/ci_restart_check.py"
+
+jobs:
+  restart:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install PyQt5 "PyQt-Fluent-Widgets==1.11.3"
+      - name: المنتظِر الحقيقي
+        run: python tools/ci_restart_check.py

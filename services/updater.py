@@ -296,19 +296,50 @@ def _apply_frozen(package_path, allow_older, step):
         step("تثبيت الملفات الجديدة…")
         import code_overlay
         (new / code_overlay.READY).write_text(stamp, encoding="utf-8")
-        snap = None
-        try:
-            snap = code_overlay.swap_in(root, stamp)
-        except Exception:
-            # ويندوز قد يمنع إعادة تسمية مجلدٍ قيد الاستعمال: يبقى الجديد
-            # جاهزاً بعلامته ويُبدَّل أول التشغيل التالي قبل أي استيراد
-            snap = None
+        # 5.11.7: تبديلٌ آمن بمحاولات — ولا يبقى البرنامج بلا مجلد كوده إن
+        # نجح نصف التبديل. وإن تعذّر (مجلدٌ قيد الاستعمال أو يفحصه برنامج
+        # الحماية) يبقى الجديد جاهزاً بعلامته ويُبدَّل أول التشغيل التالي
+        snap = _safe_swap(root, stamp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     _prune_rollbacks(root)
     return {"version": info["version"], "files": copied,
             "rollback": str(snap or ""), "notes": info["notes"],
             "restart": True}
+
+
+def _safe_swap(root, stamp, tries=6, wait=0.5):
+    """يبدّل `app_code.new` بـ`app_code` — مع إعادة المحاولة، ويُرجع القائم
+    إلى مكانه إن فشل نصف التبديل الثاني. يعيد مسار النسخة المحفوظة أو None."""
+    import time
+    import code_overlay
+    base = Path(root)
+    live = base / code_overlay.DIRNAME
+    new = base / (code_overlay.DIRNAME + ".new")
+    if not (new / code_overlay.READY).exists():
+        return None
+    snap = base / "_update_rollback" / stamp / code_overlay.DIRNAME
+    for i in range(tries):
+        moved = False
+        try:
+            if live.exists():
+                snap.parent.mkdir(parents=True, exist_ok=True)
+                live.rename(snap)
+                moved = True
+            new.rename(live)
+            try:
+                (live / code_overlay.READY).unlink()
+            except Exception:
+                pass
+            return snap if moved else None
+        except Exception:
+            if moved and not live.exists():
+                try:
+                    snap.rename(live)          # لا يبقى البرنامج بلا كود
+                except Exception:
+                    pass
+            time.sleep(wait * (i + 1))
+    return None
 
 
 def _verify_frozen(code_dir):

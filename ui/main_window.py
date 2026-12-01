@@ -101,6 +101,47 @@ NAV_RENAMES = {
 }
 
 
+def relaunch_script(cmd, pid, timeout=120):
+    """سطر PowerShell: انتظر خروج `pid` ثم شغّل `cmd` من مجلده."""
+    import ntpath
+    import os
+
+    def folder(path):
+        path = str(path)
+        return ntpath.dirname(path) if "\\" in path else os.path.dirname(path)
+
+    def q(x):
+        return "'" + str(x).replace("'", "''") + "'"
+    exe, args = cmd[0], cmd[1:]
+    return (f"try{{Wait-Process -Id {int(pid)} -Timeout {int(timeout)} "
+            f"-ErrorAction SilentlyContinue}}catch{{}};"
+            f"Start-Sleep -Milliseconds 700;"
+            f"Start-Process -FilePath {q(exe)} -WorkingDirectory "
+            f"{q(folder(cmd[-1]))}"
+            + (f" -ArgumentList {','.join(q(a) for a in args)}"
+               if args else ""))
+
+
+def _launch_after_exit(cmd, env, pid):
+    """يشغّل `cmd` بعد خروج العملية `pid` — بمنتظِرٍ مخفيّ مستقل (5.11.7).
+
+    ويندوز: PowerShell المدمج في النظام ينتظر خروج البرنامج ثم يفتحه — فلا
+    يبدأ الجديد والقديم ما زال يمسك ملفّاته. يعيد False خارج ويندوز."""
+    import subprocess
+    import sys
+    if not sys.platform.startswith("win"):
+        return False
+    ps = relaunch_script(cmd, pid)
+    flags = 0x00000008 | 0x00000200          # DETACHED · NEW_PROCESS_GROUP
+    try:
+        subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive",
+                          "-WindowStyle", "Hidden", "-Command", ps],
+                         env=env, close_fds=True, creationflags=flags)
+        return True
+    except Exception:                            # noqa: BLE001
+        return False
+
+
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, user):
         super().__init__()
@@ -341,6 +382,14 @@ class MainWindow(QtWidgets.QMainWindow):
         # 5.11: نسخ صور الموديلات المصغّرة (للرابط والطباعة) تُجهَّز في الخلفية
         # بعد الإقلاع — فلا تُصغَّر 250 صورةً لحظة طباعة ورقة الصور
         QtCore.QTimer.singleShot(20000, self._warm_photos)
+        # 5.11.7: البرنامج يعمل ⇒ إقلاعه ناجح — يُصفَّر عدّاد محاولات التحديث
+        # دورياً، فلا تتراكم محاولاتٌ لم تكن إقلاعاً (فتحٌ ثانٍ وهو يعمل)
+        self._boot_ok_timer = QtCore.QTimer(self)
+        self._boot_ok_timer.timeout.connect(self._boot_ok)
+        self._boot_ok_timer.start(60000)
+        QtCore.QTimer.singleShot(1500, self._boot_ok)
+        # وبعد تحديثٍ: تأكيدٌ صغير بالإصدار الجديد
+        QtCore.QTimer.singleShot(2500, self._announce_version)
         # 5.7.1: إن كانت حماية المخزون موقوفةً مؤقتاً — تنبيهٌ واضح عند الدخول
         QtCore.QTimer.singleShot(2200, self._warn_guard_off)
 
@@ -1644,23 +1693,54 @@ class MainWindow(QtWidgets.QMainWindow):
             raise box["err"]
         return box["res"]
 
+    def _boot_ok(self):
+        try:
+            import code_overlay
+            code_overlay.boot_ok()
+        except Exception:
+            pass
+
+    def _announce_version(self):
+        """أول تشغيلٍ بإصدارٍ جديد: «✔ تم التحديث إلى …» — مرةً واحدة."""
+        try:
+            import config
+            from models import fiscal
+            v = str(config.APP_VERSION)
+            with db(readonly=True) as c:
+                seen = str(fiscal.get_setting(c, "app_last_version", "") or "")
+            if seen == v:
+                return
+            with db() as c:
+                fiscal.set_setting(c, "app_last_version", v,
+                                   self.user.get("username"))
+            if seen:
+                self.toast(f"✔ تم التحديث إلى الإصدار {v}", 4500)
+        except Exception:
+            pass
+
     def _update_done(self, res):
-        """اكتمل التثبيت: إعادة التشغيل الآن تفعّل الإصدار الجديد."""
-        if ask(self, f"اكتمل التحديث إلى الإصدار {res['version']}.\n\n"
-                     "يعمل الإصدار الجديد بعد إعادة تشغيل البرنامج.\n"
-                     "إعادة التشغيل الآن؟"):
-            self._restart_app()
+        """اكتمل التثبيت ⇒ يُعاد تشغيل البرنامج وحده (5.11.7).
+
+        كان يسأل «إعادة التشغيل الآن؟» فمن أجّلها بقي على الإصدار القديم في
+        الذاكرة والجديد على القرص — ويبدو التحديث كأنه لم يُثبَّت."""
+        info(self, f"اكتمل التحديث إلى الإصدار {res['version']} — يُعاد "
+                   "تشغيل البرنامج الآن ليعمل به.")
+        self._restart_app()
 
     def _restart_app(self):
-        """يُغلق البرنامج ويفتحه من جديد (exe أو من المصدر)."""
+        """يُغلق البرنامج ويفتحه من جديد (exe أو من المصدر).
+
+        5.11.7: الجديد لا يبدأ إلا **بعد خروج القديم تماماً**: كان يبدأ فوراً
+        والقديم ما زال يُغلق (نسخةٌ احتياطية · الرابط)، فيحاول تبديل ملفّات
+        التحديث وهي قيد الاستعمال فيفشل ويعمل بالقديم. والقديم يُغلق بإغلاقه
+        العادي (المسوّدات · نسخة الخروج · خادم الرابط) ثم يُنهى إن تأخّر."""
         import os
         import subprocess
         import sys
+        import threading
         try:
             env = dict(os.environ)
             env.pop("JADEITE_CODE_DIR", None)
-            # 5.0.5: الجديدة تنتظر خروج هذه بدل أن تظنّها نسخةً مفتوحة
-            env["GOLD_ERP_RELAUNCH"] = "1"
             if getattr(sys, "frozen", False):
                 env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
                 env.pop("_MEIPASS2", None)
@@ -1668,11 +1748,25 @@ class MainWindow(QtWidgets.QMainWindow):
             else:
                 import main as _m
                 cmd = [sys.executable, os.path.abspath(_m.__file__)]
-            subprocess.Popen(cmd, env=env, close_fds=True,
-                             cwd=os.path.dirname(cmd[-1]))
+            if not _launch_after_exit(cmd, env, os.getpid()):
+                # بلا منتظِر (ليس ويندوز): الطريقة السابقة — الجديدة تنتظر
+                env["GOLD_ERP_RELAUNCH"] = "1"
+                subprocess.Popen(cmd, env=env, close_fds=True,
+                                 cwd=os.path.dirname(cmd[-1]))
         except Exception as e:                      # noqa: BLE001
             err(self, f"أعد تشغيل البرنامج يدوياً لتفعيل التحديث.\n{e}")
             return
+        # إغلاقٌ حقيقي لا إخفاءٌ بجوار الساعة
+        self._quitting = True
+        try:
+            self.close()
+        except Exception:
+            pass
+        tray = self.__dict__.get("_tray")
+        if tray is not None:
+            tray.hide()
+        # خيطٌ يبقى يعمل (خادم الرابط مثلاً) لا يمنع الخروج
+        threading.Timer(25.0, lambda: os._exit(0)).start()
         QtWidgets.QApplication.quit()
 
     def do_update(self):
