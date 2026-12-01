@@ -112,13 +112,17 @@ def relaunch_script(cmd, pid, timeout=120):
 
     def q(x):
         return "'" + str(x).replace("'", "''") + "'"
+    import subprocess
     exe, args = cmd[0], cmd[1:]
+    # وسائط Start-Process تُضمّ بمسافاتٍ بلا اقتباس (PowerShell 5.1): مسارٌ فيه
+    # مسافة ينقسم فلا يُفتح البرنامج — فنمرّرها سطراً واحداً مقتبساً كما يقرؤه
+    # ويندوز (list2cmdline).
     return (f"try{{Wait-Process -Id {int(pid)} -Timeout {int(timeout)} "
             f"-ErrorAction SilentlyContinue}}catch{{}};"
             f"Start-Sleep -Milliseconds 700;"
             f"Start-Process -FilePath {q(exe)} -WorkingDirectory "
             f"{q(folder(cmd[-1]))}"
-            + (f" -ArgumentList {','.join(q(a) for a in args)}"
+            + (f" -ArgumentList {q(subprocess.list2cmdline([str(a) for a in args]))}"
                if args else ""))
 
 
@@ -127,19 +131,33 @@ def _launch_after_exit(cmd, env, pid):
 
     ويندوز: PowerShell المدمج في النظام ينتظر خروج البرنامج ثم يفتحه — فلا
     يبدأ الجديد والقديم ما زال يمسك ملفّاته. يعيد False خارج ويندوز."""
+    import os
     import subprocess
     import sys
     if not sys.platform.startswith("win"):
         return False
     ps = relaunch_script(cmd, pid)
-    flags = 0x00000008 | 0x00000200          # DETACHED · NEW_PROCESS_GROUP
-    try:
-        subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive",
-                          "-WindowStyle", "Hidden", "-Command", ps],
-                         env=env, close_fds=True, creationflags=flags)
-        return True
-    except Exception:                            # noqa: BLE001
-        return False
+    # بلا نافذة · مجموعة مستقلة · ويخرج من «مهمّة» البرنامج إن سُمح (فلا يُنهى
+    # معه)؛ وإن رُفض الخروج من المهمّة نعيد بدونه.
+    base = 0x08000000 | 0x00000200           # NO_WINDOW · NEW_PROCESS_GROUP
+    root = os.environ.get("SystemRoot") or r"C:\Windows"
+    ps_exe = os.path.join(root, "System32", "WindowsPowerShell", "v1.0",
+                          "powershell.exe")
+    if not os.path.exists(ps_exe):
+        ps_exe = "powershell.exe"
+    for flags in (base | 0x01000000, base):  # BREAKAWAY_FROM_JOB أولاً
+        try:
+            subprocess.Popen([ps_exe, "-NoProfile", "-NonInteractive",
+                              "-ExecutionPolicy", "Bypass",
+                              "-WindowStyle", "Hidden", "-Command", ps],
+                             env=env, close_fds=True, creationflags=flags,
+                             stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+            return True
+        except Exception:                        # noqa: BLE001
+            continue
+    return False
 
 
 class MainWindow(QtWidgets.QMainWindow):

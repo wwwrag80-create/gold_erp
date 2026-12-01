@@ -9,6 +9,7 @@ on:
     paths:
       - ".github/workflows/restart-check.yml"
       - "tools/ci_restart_check.py"
+      - "ui/main_window.py"
 
 jobs:
   restart:

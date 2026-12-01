@@ -128,6 +128,9 @@ check("ومسارٌ فيه فاصلة عليا أو عربي أو مسافات �
       r"'C:\Users\Ali''s PC\برنامج\gold_erp.exe'" in ps)
 ps = mwm.relaunch_script(["python", "/x/main.py"], 9)
 check("ومن المصدر: البرنامج ووسيطه", "-ArgumentList '/x/main.py'" in ps)
+ps = mwm.relaunch_script(["python", r"C:\it's a dir\برنامج\main.py"], 9)
+check("ووسيطٌ فيه مسافة يُقتبس (لا ينقسم عند PowerShell)",
+      """-ArgumentList '"C:\\it''s a dir\\برنامج\\main.py"'""" in ps, ps)
 check("خارج ويندوز: يرجع للطريقة السابقة (لا منتظِر)",
       mwm._launch_after_exit(["x"], {}, 1) is False)
 
