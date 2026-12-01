@@ -1992,14 +1992,15 @@ def _scrap_section(conn, base, sel, query):
            f'<p class="note" style="margin:10px 0 0">الوزن الفعلي بعيار كل '
            f'صندوق، والمكافئ هو الرصيد المحاسبي — انقر «كشف» أمام العيار '
            f'يظهر كشفه تحته.</p></section>')
-    # كشف العيار المختار — الأحدث أولاً، وكل الحركة افتراضاً (5.7.3)
+    # كشف العيار المختار — كل الحركة افتراضاً (5.7.3)؛ والأقدم أعلى والأحدث
+    # أسفل، ويُفتح على آخرها (5.11.3)
     d1, d2, key = _period(query, "all")
     try:
         st = scrap_karat_statement(conn, k, d1, d2)
     except ValueError as e:
         return box + f'<div class="msg bad">{_e(str(e))}</div>'
     srows = []
-    shown, hidden = _latest_first(st["rows"])
+    shown, hidden = _chrono(st["rows"])
     for r in shown:
         s = " ".join(str(x) for x in (r.get("doc_no"), r.get("op"),
                                       r.get("name"), r.get("desc")) if x)
@@ -2017,19 +2018,20 @@ def _scrap_section(conn, base, sel, query):
             f'</td><td class="n bal">{_m(r["bal"])}</td><td class="n bal">'
             f'{_w(r["bal18"])}</td><td class="acts">{acts}</td></tr>')
     stmt = (f'<div class="panel"><h3>{icon("stmt", 20)}كشف صندوق الكسر — '
-            f'عيار {k}<span class="pill">الأحدث أولاً</span>'
+            f'عيار {k}<span class="pill">الأحدث في الأسفل</span>'
             f'<span class="pill">الرصيد {_m(st["closing"])} جم</span>'
             f'<span class="pill">وارد {_m(st["total_in"])}</span><span '
             f'class="pill">صادر {_m(st["total_out"])}</span><span class="sp">'
             f'</span>{_op_filter()}<input id="mq" placeholder="ابحث في الكشف…"'
             f' style="min-width:200px"></h3>{_OPSUM}'
-            + (f'<div class="scroll"><table class="tbl"><tr><th>التاريخ</th>'
+            + (f'{_older_note(hidden)}<div class="scroll stmtbox" '
+               f'id="stmtbox"><table class="tbl"><tr><th>التاريخ</th>'
                f'<th>العملية</th><th>المستند</th><th>الجهة / البيان</th>'
                f'<th class="n">وارد (جم)</th><th class="n">صادر (جم)</th>'
                f'<th class="n bal">الرصيد (عيار {k})</th><th class="n bal">بمكافئ '
                f'{u}</th><th></th></tr>{"".join(srows)}</table></div>'
                '<div id="mnone" class="empty" style="display:none">لا نتائج'
-               '</div>' + _more_note(hidden) if srows else
+               '</div>' if srows else
                f'<div class="empty">لا حركة لعيار {k} في {_e(_span(d1, d2))}'
                '</div>') + '</div>')
     return (box + _period_bar(base, "/boxes", key, d1, d2,
@@ -2066,7 +2068,8 @@ def boxes_page(conn, base, csrf, query=None):
     if sel.get("kind") == "scrap":
         return frame(base, "boxes", f"الصناديق — {sel['name']}",
                      head + _scrap_section(conn, base, sel, query), csrf,
-                     css=_BOX_CSS, js=_BOX_JS + _SEARCH_JS)
+                     css=_BOX_CSS + _STMT_BOX_CSS,
+                     js=_BOX_JS + _SEARCH_JS + _STMT_BOX_JS)
     rows = dp.account_rows(conn, sel["codes"]) if sel["codes"] else []
     tg = round(sum(r["gold_balance"] for r in rows), 3)
     tc = round(sum(r["cash_balance"] for r in rows), 2)
@@ -2181,10 +2184,61 @@ def _latest_first(rows, limit=LATEST_ROWS):
     return out[:limit], max(0, len(out) - limit)
 
 
+def _chrono(rows, limit=LATEST_ROWS):
+    """(آخر `limit` سطراً **بترتيبها الزمني** — الأقدم أعلى والأحدث أسفل،
+    كم سطراً أقدم حُجب) — 5.11.3، ككشوف البرنامج."""
+    rows = list(rows)
+    hidden = max(0, len(rows) - limit)
+    return rows[hidden:], hidden
+
+
 def _more_note(hidden):
     return (f'<div class="note" style="margin-top:8px">تظهر آخر {LATEST_ROWS}'
             f' حركة — وقبلها {hidden} حركة: اختر فترةً من الأعلى لعرضها.'
             '</div>' if hidden else "")
+
+
+def _older_note(hidden):
+    """فوق الكشف الزمني: ما حُجب أقدم من أول سطرٍ ظاهر."""
+    return (f'<div class="note" style="margin:0 0 8px">↑ قبل أول سطرٍ هنا '
+            f'{hidden} حركة أقدم — اختر فترةً من الأعلى لعرضها (تظهر آخر '
+            f'{LATEST_ROWS} حركة).</div>' if hidden else "")
+
+
+# 5.11.3: الكشف في صندوقٍ له شريط سحبٍ ظاهر، يُفتح على آخر العمليات ويحدّد
+# آخر سطر — والصفحة كلها تُمرَّر إن قصرت الشاشة
+_STMT_BOX_CSS = """
+.stmtbox{max-height:calc(100vh - 190px);min-height:320px;overflow:auto;
+border:1px solid var(--line);border-radius:12px;scrollbar-width:auto;
+scrollbar-color:#B8891F #F3EBDA;-webkit-overflow-scrolling:touch}
+.stmtbox::-webkit-scrollbar{width:13px;height:13px}
+.stmtbox::-webkit-scrollbar-track{background:#F3EBDA;border-radius:8px}
+.stmtbox::-webkit-scrollbar-thumb{background:#B8891F;border-radius:8px;
+border:3px solid #F3EBDA}
+.stmtbox::-webkit-scrollbar-thumb:hover{background:#946b12}
+.stmtbox .tbl{margin:0}
+.stmtbox .tbl th{position:sticky;top:0;z-index:2}
+.tbl tr.last td,.tbl tr.last:nth-child(even) td{background:#FFE9A8!important;
+font-weight:700}
+.tbl tr.last td:first-child{box-shadow:inset -4px 0 0 #B8891F}
+"""
+
+_STMT_BOX_JS = r"""
+(function(){var b=document.getElementById('stmtbox');if(!b)return;
+ function mark(){var rs=b.querySelectorAll('tr[data-s]'),l=null,i;
+  for(i=rs.length-1;i>=0;i--){if(rs[i].style.display!=='none'){l=rs[i];break;}}
+  [].forEach.call(b.querySelectorAll('tr.last'),function(x){x.classList.remove('last');});
+  if(l)l.classList.add('last');return l;}
+ function go(page){b.scrollTop=b.scrollHeight;mark();
+  if(page){var r=b.getBoundingClientRect();
+   if(r.bottom>window.innerHeight||r.top<0){b.scrollIntoView({block:'end'});}}}
+ go(false);
+ window.addEventListener('load',function(){go(true);setTimeout(function(){go(false);},150);});
+ var q=document.getElementById('mq'),op=document.getElementById('mop');
+ function re(){setTimeout(function(){go(false);},0);}
+ if(q)q.addEventListener('input',re);if(op)op.addEventListener('change',re);
+})();
+"""
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -2520,7 +2574,7 @@ def stmt_page(conn, base, csrf, query):
     rows = journal.statement(conn, ids if len(ids) > 1 else acc["id"],
                              d1, d2)
     u = _e(_unit())
-    shown, hidden = _latest_first(rows)
+    shown, hidden = _chrono(rows)          # 5.11.3: الأقدم أعلى · الأحدث أسفل
     actx = _acts_ctx(conn, [r for r in shown if r.get("op") != "رصيد سابق"])
     n_mg = 0
     trs = []
@@ -2577,23 +2631,25 @@ def stmt_page(conn, base, csrf, query):
               '⧉ دمج المحدد</button>' if n_mg >= 2 else "")
     table = (f'<div class="panel"><h3>{icon("stmt", 20)}{_e(acc["name"])}'
              f'<span class="pill">{_e(acc["code"])}</span><span class="pill">'
-             f'الأحدث أولاً</span><span class="sp">'
+             f'الأحدث في الأسفل</span><span class="sp">'
              f'</span>{mg_btn}{_op_filter()}<input id="mq" placeholder="ابحث'
-             f' في الكشف…" style="min-width:220px"></h3>{_OPSUM}<div '
-             f'class="scroll"><table '
+             f' في الكشف…" style="min-width:220px"></h3>{_OPSUM}'
+             f'{_older_note(hidden)}<div class="scroll stmtbox" id="stmtbox">'
+             f'<table '
              f'class="tbl"><tr><th>التاريخ</th><th>العملية</th><th>المستند'
              f'</th><th>الطرف / البيان</th><th class="n">مدين ذهب</th>'
              f'<th class="n">دائن ذهب</th><th class="n bal">رصيد ذهب ({u})</th>'
              f'<th class="n">مدين نقد</th><th class="n">دائن نقد</th>'
              f'<th class="n bal">رصيد نقد</th><th></th></tr>' + "".join(trs)
              + '</table></div><div id="mnone" class="empty" style="display:'
-               'none">لا نتائج</div>' + _more_note(hidden) + '</div>'
+               'none">لا نتائج</div></div>'
              if trs else
              '<div class="empty">لا حركة في الفترة</div>')
     inner = (head + _period_bar(base, "/stmt", key, d1, d2, keep) + kp
              + table)
     return frame(base, "stmt", f"كشف حساب — {acc['name']}", inner, csrf,
-                 css=_ACTS_CSS, js=_STMT_JS + _SEARCH_JS + _ACTS_JS)
+                 css=_ACTS_CSS + _STMT_BOX_CSS,
+                 js=_STMT_JS + _SEARCH_JS + _ACTS_JS + _STMT_BOX_JS)
 
 
 # ══════════════════════════════════════════════════════════════════

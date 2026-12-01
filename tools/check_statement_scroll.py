@@ -126,5 +126,35 @@ check("تُفتح على آخر العمليات بشريط سحبٍ ظاهر",
       (sb.value(), sb.maximum()))
 dlg.close()
 
+print("── 4) رابط المدير: كشف الحساب وكشف صندوق الكسر")
+import re  # noqa: E402
+from services import manager_web as mweb  # noqa: E402
+with db(readonly=True) as c:
+    h = mweb.stmt_page(c, "/m/x", "csrf", {"acc": str(ACC["id"])})
+h = h if isinstance(h, str) else h["body"]
+h = h.decode("utf-8") if isinstance(h, bytes) else h
+dates = re.findall(r'<tr data-s="[^"]*"[^>]*><td class="n">(?:<input[^>]*>)?'
+                   r'(\d{4}-\d\d-\d\d)', h)
+check("الأقدم أعلى والأحدث أسفل", len(dates) >= N and dates == sorted(dates)
+      and dates[-1] == (today - datetime.timedelta(days=1)).isoformat(),
+      (len(dates), dates[:1], dates[-1:]))
+check("الكشف في صندوقٍ بشريط سحبٍ ظاهر وعناوين ثابتة",
+      'id="stmtbox"' in h and "::-webkit-scrollbar" in h
+      and "scrollbar-width:auto" in h and "position:sticky" in h)
+check("يُفتح على آخر العمليات ويحدّد آخر سطر (حتى بعد البحث والفرز)",
+      "b.scrollTop=b.scrollHeight" in h and "classList.add('last')" in h
+      and "scrollIntoView" in h)
+check("الصفحة كلها تُمرَّر إن قصرت الشاشة (للكشف أدنى ارتفاع)",
+      "min-height:320px" in h and "max-height:calc(100vh" in h)
+check("وعلامته «الأحدث في الأسفل»", "الأحدث في الأسفل" in h and "الأحدث أولاً" not in h)
+rows = [{"x": i} for i in range(mweb.LATEST_ROWS + 25)]
+shown, hidden = mweb._chrono(rows)
+check("الطويل: آخر الحركات بترتيبها، والأقدم المحجوبة تُذكر فوقه",
+      hidden == 25 and shown[0]["x"] == 25 and shown[-1]["x"] == len(rows) - 1
+      and "أقدم" in mweb._older_note(hidden))
+src = (ROOT / "services" / "manager_web.py").read_text(encoding="utf-8")
+check("وكشف صندوق الكسر كذلك", "shown, hidden = _chrono(st[\"rows\"])" in src
+      and src.count('id="stmtbox"') >= 2)
+
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

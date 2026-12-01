@@ -527,10 +527,11 @@ with db() as c:
 code, h = call("GET", "stmt", {"code": b_code})
 dates = _re.findall(r'<tr data-s="[^"]*"[^>]*><td class="n">(?:<input[^>]*>)?'
                     r'(\d{4}-\d{2}-\d{2})', h)
-check("كشف الحساب يُفتح على كل الحركة والأحدث أعلاه",
-      "الأحدث أولاً" in h and 'class="chip on"' in h
+# 5.11.3 (بطلب صاحب النظام): الأقدم أعلى والأحدث أسفل، ويُفتح على آخرها
+check("كشف الحساب يُفتح على كل الحركة — الأقدم أعلى والأحدث أسفل",
+      "الأحدث في الأسفل" in h and 'class="chip on"' in h
       and h.index('class="chip on"') > h.index("هذه السنة")
-      and dates and dates == sorted(dates, reverse=True), dates[:6])
+      and dates and dates == sorted(dates) and 'id="stmtbox"' in h, dates[:6])
 with db(readonly=True) as c:
     bid2 = next(b["id"] for b in mweb.load_boxes(c) if b["codes"])
 code, h = call("GET", "boxes", {"b": bid2})
@@ -545,8 +546,9 @@ i_sup, i_sale = h.find(">توريد<"), h.find(">مبيعات<")
 check("سجل حركة الطقم: الأحدث أولاً (التوريد في آخره)",
       i_sup > 0 and i_sale > 0 and i_sale < i_sup, (i_sup, i_sale))
 code, h = call("GET", "boxes", {"b": "scrap"})
-check("كشف صندوق الكسر على كل الحركة والأحدث أولاً",
-      "كشف صندوق الكسر — عيار 18" in h and "الأحدث أولاً" in h)
+check("كشف صندوق الكسر على كل الحركة — الأحدث في الأسفل",
+      "كشف صندوق الكسر — عيار 18" in h and "الأحدث في الأسفل" in h
+      and ('id="stmtbox"' in h or "لا حركة لعيار" in h))
 
 print("── 9) تحليل مبيعات العملاء · الأجر في السطر · تظليل الرصيد (5.7.5)")
 from models import sales_analytics as _sa  # noqa: E402
