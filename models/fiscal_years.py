@@ -166,6 +166,14 @@ def next_to_close(conn):
 
 # ── السنة التي يعمل فيها المستخدم ──
 def work_year(conn, username):
+    # 5.11: سجلّ السنوات (خارج أي قاعدة) هو المرجع — به تُفتح قاعدة السنة
+    try:
+        from services import year_db
+        y = year_db.user_year(username)
+        if y:
+            return y
+    except Exception:
+        pass
     v = fiscal.get_setting(conn, f"{WORK_KEY}:{username or ''}", "")
     try:
         y = int(str(v).strip())
@@ -179,6 +187,11 @@ def work_year(conn, username):
 def set_work_year(conn, username, year):
     y = int(year)
     fiscal.set_setting(conn, f"{WORK_KEY}:{username or ''}", str(y), username)
+    try:
+        from services import year_db
+        year_db.set_user_year(username, y)
+    except Exception:
+        pass
     return y
 
 

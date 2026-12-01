@@ -453,9 +453,24 @@ def _footer(notes=""):
 AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫٬", "0123456789.,")
 
 
+_B64_RUN = None
+
+
 def en(v):
-    """يفرض الأرقام الإنجليزية (0-9) ويلغي الأرقام الهندية تماماً."""
-    return str(v).translate(AR_DIGITS)
+    """يفرض الأرقام الإنجليزية (0-9) ويلغي الأرقام الهندية تماماً.
+
+    5.11: المستند الطويل بصورٍ مضمّنة (base64) تُترك صوره كما هي — لا
+    أرقام هندية فيها، والمرور عليها حرفاً حرفاً كان يجمّد الطباعة ثوانٍ."""
+    s = str(v)
+    if len(s) < 200000 or ";base64," not in s:
+        return s.translate(AR_DIGITS)
+    global _B64_RUN
+    if _B64_RUN is None:
+        import re
+        _B64_RUN = re.compile(r"(;base64,[A-Za-z0-9+/=]+)")
+    parts = _B64_RUN.split(s)
+    return "".join(x if i % 2 else x.translate(AR_DIGITS)
+                   for i, x in enumerate(parts))
 
 
 def _rows(rows, date_col=None):
@@ -2462,6 +2477,12 @@ def build_body(doc_type, doc_id, **kw):
                 kw.get("mode", "all"), kw.get("sort", "az"),
                 kw.get("per_page", 4), kw.get("with_bg", False),
                 kw.get("only")))
+        if doc_type == "panel_photos":
+            return en(_tpl_panel_photos(
+                conn, doc_id, kw.get("panel", "sales"), kw.get("date_from"),
+                kw.get("date_to"), kw.get("merged", False),
+                kw.get("karat", 18), kw.get("title", ""),
+                kw.get("total", ""), kw.get("per_page", 4)))
         if doc_type == "model_photos":
             return en(_tpl_model_photos(conn, doc_id,
                                         kw.get("min_count", 3),
@@ -3672,9 +3693,28 @@ def _tpl_models_received(conn, _id=0, date_from=None, date_to=None,
             + meta + table)
 
 
-def _img_uri(path):
-    """صورة الموديل كما هي — بلا تصغير، فتُطبع بدقّتها الأصلية."""
+def _img_uri(path, cell_mm=None):
+    """صورة الموديل للطباعة — نسخةٌ بحجم خانتها (5.11).
+
+    كانت تُضمَّن الصورة الأصلية كاملة: 250 صورة = 54 م.ب داخل صفحةٍ واحدة،
+    فيتجمّد البرنامج 10 ثوانٍ عند كل طباعة. الآن نسخةٌ مضغوطة بدقّة الطباعة
+    (640 بكسل لخانةٍ حتى 6 سم · 1000 حتى 12 سم ≈ 270 نقطة/بوصة · 1600 لما
+    فوقها) من ذاكرة
+    الصور المصغّرة نفسها التي يجهّزها رابط المدير — فلا تُصغَّر ثانيةً.
+    والصورة الأصغر من ذلك تُرسل كما هي."""
     import base64
+    if not path:
+        return ""
+    try:
+        from services import models_web as _mw
+        c = cell_mm or 90
+        w = _mw.THUMB_W if c <= 60 else _mw.PRINT_W if c <= 120 else _mw.FULL_W
+        data, ctype = _mw.thumb(str(path), w)
+        if data:
+            return ("data:" + (ctype or "image/jpeg") + ";base64,"
+                    + base64.b64encode(data).decode("ascii"))
+    except Exception:
+        pass
     try:
         ext = str(path).rsplit(".", 1)[-1].lower()
         mime = {"jpg": "jpeg", "jpeg": "jpeg", "png": "png",
@@ -3842,6 +3882,125 @@ def _tpl_models_received_photos(conn, _id=0, date_from=None, date_to=None,
     return (_slim_title("صور الوارد من التصنيع", today)
             + RECV_PHOTO_CSS + meta + pages)
 
+
+
+# ══════════════════════════════════════════════════════════════════
+#  5.11: صور لوحة «تحليل مبيعات العملاء» — أرقام تشغيل جدول اللوحة وحده
+# ══════════════════════════════════════════════════════════════════
+
+PANEL_PHOTO_CSS = """
+<style>
+ table.pgrid{table-layout:fixed;width:100%;border-collapse:separate;border-spacing:3mm}
+ table.pgrid td.cell{width:50%;vertical-align:top;height:118mm}
+ .pcard{border:1px solid #d8cdb8;border-radius:3mm;padding:2.5mm;height:113mm;
+  overflow:hidden;page-break-inside:avoid}
+ .pcard .imgbox{height:62mm;display:flex;align-items:center;justify-content:center;
+  background:#fff}
+ .pcard .imgbox img{max-width:100%;max-height:62mm;object-fit:contain}
+ .pcard .noimg{color:#999;font-size:10pt}
+ .pcard .cap{font-weight:700;font-size:11.5pt;margin:2mm 0 1.5mm;text-align:center}
+ .pcard .wos{font-size:10pt;line-height:1.75;text-align:center}
+ .pcard .wos span{display:inline-block;white-space:nowrap;border:1px solid #e3d9c6;
+  border-radius:2mm;padding:0 1.6mm;margin:0.6mm 0.5mm;background:#fbf8f1}
+ .pcard .wos small{color:#6b5d48}
+ .pcard .more{font-size:9.5pt;color:#7a6c57;text-align:center;margin-top:1mm}
+ .phead{border:1.5px solid #b8891f;border-radius:3mm;padding:3mm 4mm;margin:0 0 3mm;
+  display:flex;flex-wrap:wrap;gap:2mm 8mm;font-size:11.5pt}
+ .phead b{font-size:13pt}
+</style>
+"""
+PANEL_WOS_MAX = 36           # أرقام التشغيل الظاهرة تحت الصورة الواحدة
+
+
+def _esc(v):
+    import html as _html
+    return _html.escape(str(v if v is not None else ""), quote=True)
+
+
+def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
+                      merged=False, karat=18, title="", total="",
+                      per_page=4):
+    """صور موديلات لوحةٍ من «تحليل مبيعات العملاء» (5.11).
+
+    في رأس الورقة: اسم العميل واسم اللوحة وإجماليها كما على الشاشة والفترة؛
+    وتحته صورة كل موديل وتحتها أرقام تشغيل **جدول هذه اللوحة وحده** بأوزانها
+    (بالعيار المعروض)، مفروزةً كما على الشاشة إن فُرزت. وما ليس رقم تشغيلٍ
+    لطقمٍ بموديل (رصيدٌ افتتاحي · الرقمان التجميعيان) يُجمع في «بلا موديل».
+    """
+    from models import models_catalog as mc
+    from models import sales_analytics as sa
+    from services import gold_math
+    today = _qd(QtCore.QDate.currentDate())
+    rows = sa.panel_details(conn, panel, customer_id, date_from, date_to,
+                            merged=bool(merged))
+    name = conn.execute("SELECT name FROM entities WHERE id=?",
+                        (customer_id,)).fetchone()
+    name = name["name"] if name else "—"
+    wos = [str(r.get("wo") or "") for r in rows]
+    model_of = {}
+    for i in range(0, len(wos), 400):
+        chunk = [w for w in wos[i:i + 400] if w]
+        if not chunk:
+            continue
+        ph = ",".join("?" * len(chunk))
+        for r in conn.execute(
+                "SELECT work_order_no wo, NULLIF(TRIM(model_no),'') m"
+                f" FROM work_orders WHERE is_deleted=0 AND work_order_no IN ({ph})",
+                chunk):
+            model_of[str(r["wo"])] = r["m"]
+    groups = {}
+    for r in rows:
+        wo = str(r.get("wo") or "")
+        m = model_of.get(wo) or "— بلا موديل —"
+        g = groups.setdefault(m, {"model": m, "items": [], "weight": 0.0})
+        wt = gold_math.from_base_karat(float(r.get("weight") or 0), int(karat))
+        g["items"].append((wo, wt))
+        g["weight"] += wt
+    models = sorted(groups.values(), key=lambda g: mc.model_key(g["model"]))
+    k = int(karat)
+    span = ("" if not (date_from or date_to) else
+            (en(date_from or "") if date_from == date_to
+             else f"{en(date_from or '…')} ← {en(date_to or '…')}"))
+    head = (f'<div class="phead"><div>العميل: <b>{_esc(name)}</b></div>'
+            f'<div>اللوحة: <b>{_esc(title or panel)}</b></div>'
+            f'<div>الإجمالي: <b>{en(_esc(total))}</b></div>'
+            + (f'<div>الفترة: <b>{span}</b></div>' if span else "")
+            + f'<div>{en(len(rows))} قطعة · {en(len(models))} موديل</div></div>')
+    if not models:
+        return (_slim_title(f"صور {title or panel}", today) + PANEL_PHOTO_CSS
+                + head + '<div style="text-align:center;padding:30px">'
+                'لا أرقام تشغيل في جدول هذه اللوحة</div>')
+    cards = []
+    for g in models:
+        path = None if g["model"].startswith("—") else mc.image_path(g["model"])
+        uri = _img_uri(path, 90) if path else ""
+        img = (f'<img src="{uri}" />' if uri
+               else '<span class="noimg">لا صورة لهذا الموديل</span>')
+        shown = g["items"][:PANEL_WOS_MAX]
+        chips = "".join(f'<span>{en(_esc(wo))} <small>({_nf.f2(w)})</small></span>'
+                        for wo, w in shown)
+        extra = len(g["items"]) - len(shown)
+        cards.append(
+            '<td class="cell"><div class="pcard">'
+            f'<div class="imgbox">{img}</div>'
+            f'<div class="cap">الموديل {_esc(g["model"])} · {en(len(g["items"]))} قطعة'
+            f' · {_nf.f2(g["weight"])} جم {en(k)}</div>'
+            f'<div class="wos">{chips}</div>'
+            + (f'<div class="more">+ {en(extra)} رقمٍ آخر</div>' if extra > 0 else "")
+            + '</div></td>')
+    per_page = max(2, int(per_page or 4))
+    pages = ""
+    for pg in range(0, len(cards), per_page):
+        chunk = cards[pg:pg + per_page]
+        if len(chunk) % 2:
+            chunk.append('<td class="cell"></td>')
+        trs = "".join("<tr>" + "".join(chunk[i:i + 2]) + "</tr>"
+                      for i in range(0, len(chunk), 2))
+        brk = ' style="page-break-before:always"' if pg else ""
+        pages += ('<table class="pgrid" cellspacing="0" cellpadding="0"'
+                  + brk + ">" + trs + "</table>")
+    return (_slim_title(f"صور {title or panel}", today) + PANEL_PHOTO_CSS
+            + head + pages)
 
 def _model_photo_pages(models, per_page=4):
     """شبكة صور الموديلات: خليةٌ لكل رقم موديل — صورته، وتحتها أرقام
@@ -4490,7 +4649,6 @@ def _tpl_model_photos(conn, _id=0, min_count=3, mode="all", sort="az",
 
     وتحت كل صورة: اسم الموديل، وكم منه **بالخزنة**، وكم **عند المناديب**.
     """
-    import base64
     from models import models_catalog as mc
 
     models = mc.list_models(conn)
@@ -4529,17 +4687,6 @@ def _tpl_model_photos(conn, _id=0, min_count=3, mode="all", sort="az",
                 f'({en(min_count)} قطع فأكثر)</div>')
         return _slim_title("صور الموديلات", today) + body
 
-    def _data_uri(path):
-        try:
-            ext = str(path).rsplit(".", 1)[-1].lower()
-            mime = {"jpg": "jpeg", "jpeg": "jpeg", "png": "png",
-                    "webp": "webp", "bmp": "bmp"}.get(ext, "png")
-            raw = open(str(path), "rb").read()
-            return ("data:image/" + mime + ";base64,"
-                    + base64.b64encode(raw).decode("ascii"))
-        except Exception:
-            return ""
-
     per_page = max(1, min(int(per_page or 4), 60))
     cols, rows, cw, ch = photo_grid(per_page)
     # الخط يصغر مع الخلية فلا يزاحم الصورة — ولا ينزل عن المقروء
@@ -4565,7 +4712,7 @@ def _tpl_model_photos(conn, _id=0, min_count=3, mode="all", sort="az",
 
     cells_html = []
     for m, p_img, n in picked:
-        uri = _data_uri(p_img)
+        uri = _img_uri(p_img, cw)
         if not uri:
             continue
         cells_html.append(
@@ -5959,6 +6106,7 @@ BUILDERS = {
     "dash_panel": _tpl_dash_panel,
     "italian_statement": _tpl_italian,
     "model_photos": _tpl_model_photos,
+    "panel_photos": _tpl_panel_photos,
     "aging": _tpl_aging,
     "day_close": _tpl_day_close,
     "stock_aging": _tpl_stock_aging,

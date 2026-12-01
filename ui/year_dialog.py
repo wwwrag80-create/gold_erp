@@ -93,63 +93,63 @@ class YearCloseDialog(QtWidgets.QDialog):
 
 
 class YearStartDialog(QtWidgets.QDialog):
-    """«بدء سنة جديدة دون إقفال السابقة» (5.10.2): تعرض الأرصدة الافتتاحية
-    التي تنتقل إليها، ثم تبدأها وتنقل المستخدم إليها."""
+    """«بدء سنة جديدة مستقلة» (5.11): السنة تبدأ ببياناتٍ جديدة — لا قيود ولا
+    فواتير ولا أرصدة — وينتقل إليها التعريف وحده (`services.year_db`). ثم
+    يُدخل صاحبها أرصدته الافتتاحية بنفسه."""
+
+    CARRIED = ("شجرة الحسابات", "العملاء والمصانع والجهات وأنواعها",
+               "الموظفون واتفاقات الأجور", "المستخدمون وصلاحياتهم",
+               "الإعدادات وهوية المصنع ورابط المدير ورموزه",
+               "صور الموديلات والبحث بالصورة (مشتركة بين السنوات)")
+    NOT_CARRIED = ("القيود والسندات", "الفواتير والمشتريات والتوريدات",
+                   "أرقام التشغيل والأطقم", "أرصدة النقد والذهب والمخزون")
 
     def __init__(self, parent, user, year):
         super().__init__(parent)
         self.user = user or {}
         self.year = int(year)
         self.started = None
-        self.setWindowTitle(f"بدء سنة {self.year}")
+        self.setWindowTitle(f"بدء سنة {self.year} جديدة مستقلة")
         self.setLayoutDirection(QtCore.Qt.RightToLeft)
-        self.setMinimumSize(620, 520)
+        self.setMinimumWidth(600)
         lay = QtWidgets.QVBoxLayout(self)
+        lay.setSpacing(10)
         lay.addWidget(QtWidgets.QLabel(
-            f"<h2 style='margin:0'>▶ بدء سنة {self.year} — والأرصدة الافتتاحية "
-            f"من {self.year - 1}</h2>"))
-        with db(readonly=True) as conn:
-            ob = fiscal_years.opening_balances(conn, self.year)
-        note = QtWidgets.QLabel(
-            f"<b>الأرصدة الافتتاحية لسنة {self.year}</b> = الأرصدة كما هي في "
-            f"{ob['as_of']}، تنتقل وحدها إلى كل حسابٍ وكشف («رصيدٌ سابق»):"
-            + ("" if ob["prev_closed"] else
-               f"<br>• سنة {self.year - 1} <b>تبقى مفتوحة</b>: تقبل التصحيح، "
-               "وتُقفلها متى شئت بعد انتهائها من زرّ «السنة» — فيُرحَّل صافيها "
-               "إلى الأرباح المحتجزة وتتعدّل الأرصدة الافتتاحية معها تلقائياً."))
-        note.setWordWrap(True)
-        note.setTextFormat(QtCore.Qt.RichText)
-        lay.addWidget(note)
-        tbl = QtWidgets.QTableWidget(0, 3)
-        tbl.setHorizontalHeaderLabels(["الحساب", "نقد (ريال)", f"ذهب ({kv.unit()})"])
-        tbl.verticalHeader().setVisible(False)
-        tbl.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
-        tbl.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
-        words = {"asset": "أصول", "liability": "خصوم", "equity": "حقوق ملكية"}
-        rows = list(ob["rows"])
-        if abs(ob["unclosed_cash"]) > 0.005 or abs(ob["unclosed_gold"]) > 0.0005:
-            rows.append({"code": "", "name": "نتيجة سنواتٍ لم تُقفل بعد (ربح +)",
-                         "type": "equity", "cash": ob["unclosed_cash"],
-                         "gold": ob["unclosed_gold"]})
-        for r in rows:
-            i = tbl.rowCount()
-            tbl.insertRow(i)
-            sign = 1 if r["type"] == "asset" else -1
-            name = (f"{r['code']} · " if r["code"] else "") + r["name"] \
-                + f"  ({words.get(r['type'], '')})"
-            vals = [name, _nf.f2(sign * r["cash"]) if r["code"] else _nf.f2(r["cash"]),
-                    _nf.f2(kv.g(sign * r["gold"])) if r["code"] else _nf.f2(kv.g(r["gold"]))]
-            for j, v in enumerate(vals):
-                it = QtWidgets.QTableWidgetItem(v)
-                if j:
-                    it.setTextAlignment(QtCore.Qt.AlignCenter)
-                tbl.setItem(i, j, it)
-        if not rows:
-            tbl.insertRow(0)
-            tbl.setItem(0, 0, QtWidgets.QTableWidgetItem("لا أرصدة قبل هذه السنة"))
-        lay.addWidget(tbl, 1)
+            f"<h2 style='margin:0'>✦ بدء سنة {self.year} — سنةٌ مستقلة "
+            "ببياناتٍ جديدة</h2>"))
+        intro = QtWidgets.QLabel(
+            f"تبدأ سنة {self.year} <b>فارغةً من كل حركةٍ ورصيد</b>، ثم تُدخل "
+            "أرصدتها الافتتاحية بنفسك. والسنوات السابقة تبقى كما هي، تعود "
+            "إليها من زرّ «📅» متى شئت — كل سنةٍ بأرقامها وحدها.")
+        intro.setWordWrap(True)
+        intro.setTextFormat(QtCore.Qt.RichText)
+        lay.addWidget(intro)
+        two = QtWidgets.QHBoxLayout()
+        two.setSpacing(12)
+        for title, items, color in (
+                ("✔ ينتقل إلى السنة الجديدة", self.CARRIED, "#1E7B45"),
+                ("✖ لا ينتقل (تبدأ من صفر)", self.NOT_CARRIED, "#A33131")):
+            box = QtWidgets.QLabel(
+                f"<b style='color:{color}'>{title}</b><ul style='margin:4px 0'>"
+                + "".join(f"<li>{x}</li>" for x in items) + "</ul>")
+            box.setWordWrap(True)
+            box.setTextFormat(QtCore.Qt.RichText)
+            box.setAlignment(QtCore.Qt.AlignTop)
+            box.setStyleSheet("QLabel{border:1px solid palette(mid);"
+                              "border-radius:8px;padding:8px;}")
+            two.addWidget(box, 1)
+        lay.addLayout(two)
+        nxt = QtWidgets.QLabel(
+            "<b>بعد البدء:</b><ol style='margin-top:4px'>"
+            "<li>النقدية والحسابات: من شاشة «الأرصدة الافتتاحية».</li>"
+            "<li>الذهب والمخزون: من «أرصدة المخزون الافتتاحية» — اختر الجهة ثم "
+            "الطريقة: وزن وأجور · أرقام تشغيل · عيارات.</li></ol>"
+            "ونسخةٌ احتياطية كاملة تُؤخذ قبل البدء.")
+        nxt.setWordWrap(True)
+        nxt.setTextFormat(QtCore.Qt.RichText)
+        lay.addWidget(nxt)
         row = QtWidgets.QHBoxLayout()
-        self.btn = kit.PushButton(f"▶ بدء سنة {self.year}")
+        self.btn = kit.PushButton(f"✦ بدء سنة {self.year}")
         self.btn.setObjectName("primary")
         self.btn.clicked.connect(self.run)
         cancel = kit.PushButton("إلغاء")
@@ -160,16 +160,31 @@ class YearStartDialog(QtWidgets.QDialog):
         lay.addLayout(row)
 
     def run(self):
+        from services import storage, year_db
+        from ui.widgets.common import run_bg
+        y, user = self.year, self.user.get("username")
+
+        def work():
+            try:
+                storage.make_backup(f"before_year_{y}", force=True)
+            except Exception:
+                pass
+            year_db.start_fresh_year(y, user)
+            return y
+        self.btn.setEnabled(False)
         try:
-            with db() as conn:
-                self.started = fiscal_years.start_next_year(
-                    conn, self.user.get("username"))
-        except Exception as e:
-            err(self, e)
+            ok, res, e = run_bg(work, self, f"جارٍ تجهيز سنة {y}…", timeout=300)
+            if e is not None:
+                raise e
+            if not ok:
+                raise TimeoutError("تجهيز السنة يستغرق وقتاً — حاول بعد قليل")
+        except Exception as ex:
+            self.btn.setEnabled(True)
+            err(self, ex)
             return
-        info(self, f"بدأت سنة {self.started}.\n\n"
-                   "• الأرصدة الافتتاحية انتقلت كما هي، والإيرادات والمصروفات تبدأ "
-                   "من صفر في تقاريرها.\n"
-                   f"• سنة {self.started - 1} باقيةٌ مفتوحة — تنتقل إليها من زرّ "
-                   "«السنة» للتصحيح، وتُقفلها متى شئت.")
+        self.started = res
+        info(self, f"بدأت سنة {y} مستقلةً ببياناتٍ جديدة.\n\n"
+                   "• أدخل الأرصدة الافتتاحية: النقدية من «الأرصدة الافتتاحية»، "
+                   "والذهب والمخزون من «أرصدة المخزون الافتتاحية».\n"
+                   f"• السنوات السابقة باقيةٌ كما هي — تعود إليها من زرّ «📅».")
         self.accept()

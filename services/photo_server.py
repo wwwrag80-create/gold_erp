@@ -161,6 +161,16 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, *_a):
         pass                    # لا نلوّث سجل النظام بكل طلب صورة
 
+    def handle_one_request(self):
+        # 5.11: الرابط على سنة اليوم الحقيقي — لا على السنة المفتوحة بالجهاز
+        try:
+            from services import tenant_db, year_db
+            tenant_db.unpin_thread_year()
+            tenant_db.pin_thread_year(year_db.link_year())
+        except Exception:
+            pass
+        return super().handle_one_request()
+
     def _send(self, code, body, ctype="text/html; charset=utf-8",
               headers=None):
         data = body if isinstance(body, bytes) else str(body).encode("utf-8")

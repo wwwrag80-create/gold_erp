@@ -15,7 +15,7 @@ from ui import kit
 
 from services import account_profile, plan
 from ui.widgets import nav_tools
-from ui.widgets.common import ask, err, info
+from ui.widgets.common import ask, cloud_call, err, info
 
 KEY_ROLE = QtCore.Qt.UserRole + 1
 GROUP = "::group::"
@@ -69,9 +69,9 @@ class EditAccountDialog(QtWidgets.QDialog):
             name = self.full_name.text().strip()
             if name == (self.u.get("full_name") or ""):
                 name = ""
-            cloud_auth.update_account(self.u.get("username"), name,
-                                      self.pw1.text(),
-                                      self.factory.text().strip())
+            pw, fac = self.pw1.text(), self.factory.text().strip()
+            cloud_call(lambda: cloud_auth.update_account(
+                self.u.get("username"), name, pw, fac), self)
             self.accept()
         except Exception as e:                       # noqa: BLE001
             err(self, e)
@@ -313,7 +313,8 @@ class AccountProfileDialog(QtWidgets.QDialog):
         """يقرأ ملف الحساب من الخادم ثم يبني النافذة — أو None برسالة."""
         from services import cloud_auth
         try:
-            profile, ver = cloud_auth.get_profile(tenant_id)
+            profile, ver = cloud_call(
+                lambda: cloud_auth.get_profile(tenant_id), parent)
         except Exception as e:                       # noqa: BLE001
             err(parent, e)
             return None
@@ -426,8 +427,9 @@ class AccountProfileDialog(QtWidgets.QDialog):
             nodes = self.nav.nodes()
             if not nodes:
                 raise ValueError("القائمة فارغة")
-            v = cloud_auth.set_profile(self.tenant_id, nodes,
-                                       self.identity or None)
+            ident = self.identity or None
+            v = cloud_call(lambda: cloud_auth.set_profile(
+                self.tenant_id, nodes, ident), self)
             self.ver = v
             info(self, f"حُفظ ملف الحساب (الإصدار {v}).\n\nيُطبَّق على جهازه "
                        "عند دخوله التالي — وما يعدّله بعدها يبقى له حتى "

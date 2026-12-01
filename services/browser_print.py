@@ -224,7 +224,8 @@ if(window.matchMedia){var m=window.matchMedia('print');
 })();</script>"""
 
 
-_TITLES = {"invoice": "فاتورة", "invoices": "فاتورة", "voucher": "سند",
+_TITLES = {"panel_photos": "صور اللوحة",
+           "invoice": "فاتورة", "invoices": "فاتورة", "voucher": "سند",
            "vouchers": "سند", "statement": "كشف حساب",
            "income_statement": "قائمة الدخل", "customer_board":
            "العملاء — المبيعات والسداد", "aging": "أعمار الديون",

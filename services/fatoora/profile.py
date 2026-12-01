@@ -187,7 +187,8 @@ def buyer_problems(b):
 # ══════════════════════════ مفاتيح الجهاز (EGS) ══════════════════════════
 def keys_dir():
     try:
-        d = Path(str(config.DB_PATH)).parent / "fatoora"
+        from services.tenant_db import shared_dir
+        d = shared_dir() / "fatoora"
     except Exception:
         d = Path(config.BASE_DIR) / "data" / "fatoora"
     d.mkdir(parents=True, exist_ok=True)

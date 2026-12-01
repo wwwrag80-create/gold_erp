@@ -144,6 +144,45 @@ def why_not():
             return "تقليل الحركة"
     except Exception:
         pass
+    low = _low_memory()
+    if low and not forced():
+        return low
+    return ""
+
+
+# 5.11: جهازٌ ذاكرته المتاحة قليلة عند البدء — محرّك المشهد (Chromium) يحتاج
+# مئات الميجابايت ويبدأ على خيط الواجهة، فتسودّ الشاشة ويُعلن ويندوز «لا
+# يستجيب» ثوانيَ. المقطع المصوَّر الخفيف يكفي هنا.
+LOW_MEM_MB = 1500
+SLOW_READY_S = 7.0
+
+
+def _low_memory():
+    try:
+        import ctypes
+        import sys as _sys
+        if not _sys.platform.startswith("win"):
+            return ""
+
+        class _MS(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong),
+                        ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong),
+                        ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong),
+                        ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong),
+                        ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        st = _MS()
+        st.dwLength = ctypes.sizeof(_MS)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+            return ""
+        avail = st.ullAvailPhys / (1 << 20)
+        if avail < LOW_MEM_MB:
+            return f"الذاكرة المتاحة قليلة ({avail:,.0f} م.ب)"
+    except Exception:
+        pass
     return ""
 
 
@@ -206,6 +245,7 @@ class Gate3DStage(QtWidgets.QWidget):
         self.side = "right"
         self.mode = "movie"
         self.is_ready = False
+        self._t0 = __import__("time").monotonic()
         self._built = False
         self._dead = False
         self._want_start = False
@@ -271,7 +311,13 @@ class Gate3DStage(QtWidgets.QWidget):
             self._ready_timer.stop()
             if not self.is_ready:
                 self.is_ready = True
-                _trace("جاهز " + msg[6:80])
+                took = __import__("time").monotonic() - self._t0
+                _trace(f"جاهز بعد {took:.1f} ث " + msg[6:80])
+                # 5.11: مشهدٌ أبطأ من 7 ثوانٍ على هذا الجهاز ← يُكمل هذه
+                # المرة، ومن التشغيل التالي المقطعُ المصوَّر الخفيف (لا سواد
+                # ولا «لا يستجيب»). وإصدارٌ جديد يجرّبه مرةً أخرى
+                if took > SLOW_READY_S and not forced():
+                    remember_failure(f"بطيءٌ على هذا الجهاز ({took:.0f} ث)")
                 self.ready.emit()
                 self._arm_watch()
         elif kind == "nogl":            # كرتٌ لا يرسم WebGL2 أو يرسم بالمعالج

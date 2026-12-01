@@ -83,8 +83,8 @@ _dl = {"state": "", "done": 0, "total": 0, "error": "", "thread": None,
 # ══════════════════════════════════════════════════════════════════
 
 def _root():
-    import config
-    d = Path(str(config.DB_PATH)).parent / "vision"
+    from services.tenant_db import shared_dir
+    d = shared_dir() / "vision"
     d.mkdir(parents=True, exist_ok=True)
     return d
 

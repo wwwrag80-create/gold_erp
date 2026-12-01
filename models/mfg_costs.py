@@ -391,10 +391,9 @@ def compute_salary_row(r):
 
 
 def _extra_cfg_path():
-    from pathlib import Path
 
-    import config
-    d = Path(str(config.DB_PATH)).parent
+    from services.tenant_db import shared_dir
+    d = shared_dir()
     d.mkdir(parents=True, exist_ok=True)
     return d / "mfg_extra_staff.json"
 
@@ -425,10 +424,9 @@ def save_extra_staff(ids):
 
 
 def _order_cfg_path():
-    from pathlib import Path
 
-    import config
-    d = Path(str(config.DB_PATH)).parent
+    from services.tenant_db import shared_dir
+    d = shared_dir()
     d.mkdir(parents=True, exist_ok=True)
     return d / "mfg_staff_order.json"
 
@@ -1223,10 +1221,9 @@ SUMMARY_KEYS = [("salaries", "رواتب العمال"),
 
 
 def _summary_cfg_path():
-    from pathlib import Path
 
-    import config
-    d = Path(str(config.DB_PATH)).parent
+    from services.tenant_db import shared_dir
+    d = shared_dir()
     d.mkdir(parents=True, exist_ok=True)
     return d / "mfg_summary.json"
 

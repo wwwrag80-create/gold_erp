@@ -9,7 +9,6 @@
 ولا قيداً، بل تعرض أرصدة حسابات قائمة. فتغييرها لا يمسّ أي ميزان.
 """
 import json
-from pathlib import Path
 
 # اللوحات الافتراضية عند أول تشغيل
 ITALIAN = "@italian"        # صفّ «ايطالي / نواعم» (5.1.9) — صار حساباً (5.2.0)
@@ -41,8 +40,8 @@ SEEDED_PANEL_ROWS = {"tax_sales_row": ("sales", "4130")}
 
 
 def _cfg_path():
-    import config
-    d = Path(str(config.DB_PATH)).parent
+    from services.tenant_db import shared_dir
+    d = shared_dir()
     d.mkdir(parents=True, exist_ok=True)
     return d / "dashboard_panels.json"
 

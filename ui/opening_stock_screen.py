@@ -1,227 +1,532 @@
 # -*- coding: utf-8 -*-
-"""الأرصدة الافتتاحية المخزنية: إدخال أرقام تشغيل قديمة موجودة فعلياً
-بالمخزن مباشرة إلى الذهب المشغول — متاحة للبيع فوراً دون المرور بدورة
-تصنيع كاملة. القيد: مدين الذهب المشغول (1200) / دائن الأرصدة الافتتاحية
-للتسوية (3900) بإجمالي الوزن المقيد، بقيد واحد مجمّع."""
-from PyQt5 import QtWidgets
+"""الأرصدة الافتتاحية — الذهب والمخزون (5.11): ① الجهة ② الطريقة ③ الإدخال.
+
+① **الجهة**: أي حسابٍ في دليل الحسابات (عميل · مصنع · صندوق · الذهب المشغول …).
+② **الطريقة**:
+   * ⚖ وزن وأجور — الذهب والأجور مباشرة، وحالها: مدين (عليه لنا) أو دائن (له علينا).
+   * 🏷 أرقام التشغيل — يُكتب الرقم فتظهر بياناته المحفوظة تلقائياً (من السنة
+     السابقة)، والطقم يدخل الذهب المشغول؛ و0010 · 00010 تتكرّر وتدخل النواعم.
+   * ◈ عيارات — أوزانٌ بعياراتها (24 · 22 · 21 · 18) تُحوَّل إلى المكافئ.
+③ ثم الدفعة كلها أمامك، وتُرحَّل مرةً واحدة (`models.opening_stock.post`).
+"""
+from PyQt5 import QtCore, QtWidgets
 
 from ui import kit
 
 import config
 from database.database import db
-from models import inventory
+from models import inventory, opening_stock as ops
+from models.accounts import list_postable
 from services import gold_math, karat_view as kv
+from services import numfmt as _nf
 from ui.widgets.common import (ask, big_label, date_edit, dstr, enter_chain,
                                err, fill, info, make_table, mspin,
-                               title_label, wspin)
-from services import numfmt as _nf
+                               reload_combo, search_combo, title_label, wspin)
 
-COLS = ["رقم التشغيل", "الذهب", "الفصوص", "الأحجار", "الأحجار بعد الخصم",
-        "نسبة الخصم", "الوزن المقيد", "الذهب القائم", "الأجر/جم"]
+M_WEIGHT, M_WO, M_KARAT = 0, 1, 2
+METHODS = ((M_WEIGHT, "⚖  وزن وأجور"), (M_WO, "🏷  أرقام التشغيل"),
+           (M_KARAT, "◈  عيارات"))
+KARATS = (24, 22, 21, 18)
+COLS = ["الجهة", "الطريقة", "التفاصيل", "ذهب مدين", "ذهب دائن",
+        "أجور مدين", "أجور دائن"]
+
+
+def _sub(text):
+    lb = QtWidgets.QLabel(text)
+    lb.setObjectName("cardSub")
+    lb.setWordWrap(True)
+    return lb
+
+
+def _field(label, widget, width=None):
+    box = QtWidgets.QVBoxLayout()
+    box.setSpacing(2)
+    box.addWidget(_sub(label))
+    if width:
+        widget.setMinimumWidth(width)
+    box.addWidget(widget)
+    return box
+
+
+class _Side(QtWidgets.QWidget):
+    """حال الرصيد: مدين (عليه لنا) · دائن (له علينا)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.deb = kit.RadioButton("مدين — عليه لنا")
+        self.cre = kit.RadioButton("دائن — له علينا")
+        self.deb.setToolTip("الجهة مدينةٌ لنا بالذهب والأجور (أصل)")
+        self.cre.setToolTip("الجهة دائنةٌ لنا — لها علينا ذهبٌ وأجور (خصم)")
+        g = QtWidgets.QButtonGroup(self)
+        g.addButton(self.deb)
+        g.addButton(self.cre)
+        self._g = g
+        self.deb.setChecked(True)
+        lay = QtWidgets.QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.deb)
+        lay.addSpacing(12)
+        lay.addWidget(self.cre)
+        lay.addStretch(1)
+
+    def sign(self):
+        return 1 if self.deb.isChecked() else -1
 
 
 class OpeningStockScreen(QtWidgets.QWidget):
     def __init__(self, user):
         super().__init__()
         self.user = user
-        self.batch = []
+        self.lines = []          # أسطر الجهات: ذهب (مكافئ 18 بإشارة) · أجور
+        self.wos = []            # أرقام التشغيل (بعيار العرض — تُحوَّل عند الترحيل)
+        self.rate = config.STONE_DISCOUNT_RATE
+        self._acc = {}
+
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setSpacing(10)
+        lay.addWidget(title_label("الأرصدة الافتتاحية — الذهب والمخزون"))
+        self.head = _sub("")
+        lay.addWidget(self.head)
+
+        # ── ① الجهة ──
+        b1 = QtWidgets.QGroupBox("①  الجهة — أي حسابٍ في دليل الحسابات")
+        l1 = QtWidgets.QHBoxLayout(b1)
+        self.party = search_combo("اكتب اسم الحساب أو رقمه…")
+        self.party.currentIndexChanged.connect(self.on_party)
+        self.party_hint = _sub("")
+        l1.addWidget(self.party, 2)
+        l1.addWidget(self.party_hint, 3)
+        lay.addWidget(b1)
+
+        # ── ② الطريقة ──
+        b2 = QtWidgets.QGroupBox("②  طريقة الرصيد الافتتاحي")
+        l2 = QtWidgets.QHBoxLayout(b2)
+        self.method_grp = QtWidgets.QButtonGroup(self)
+        self.method_btns = {}
+        for mid, text in METHODS:
+            b = kit.PushButton(text)
+            b.setCheckable(True)
+            b.setMinimumHeight(38)
+            self.method_grp.addButton(b, mid)
+            self.method_btns[mid] = b
+            l2.addWidget(b, 1)
+        self.method_grp.buttonClicked.connect(
+            lambda b: self.set_method(self.method_grp.id(b)))
+        lay.addWidget(b2)
+
+        # ── ③ الإدخال ──
+        self.b3 = QtWidgets.QGroupBox("③  الإدخال")
+        l3 = QtWidgets.QVBoxLayout(self.b3)
+        self.pages = QtWidgets.QStackedWidget()
+        self.pages.addWidget(self._page_weight())
+        self.pages.addWidget(self._page_wo())
+        self.pages.addWidget(self._page_karat())
+        l3.addWidget(self.pages)
+        lay.addWidget(self.b3)
+
+        # ── الدفعة ──
+        b4 = QtWidgets.QGroupBox("الدفعة قبل الترحيل")
+        l4 = QtWidgets.QVBoxLayout(b4)
+        self.grid = make_table()
+        l4.addWidget(self.grid, 1)
+        self.totals = big_label("")
+        l4.addWidget(self.totals)
+        r = QtWidgets.QHBoxLayout()
+        rm = kit.PushButton("حذف السطر المحدد")
+        rm.setObjectName("ghost")
+        rm.clicked.connect(self.remove_row)
+        r.addWidget(rm)
+        r.addStretch(1)
+        r.addWidget(QtWidgets.QLabel("تاريخ الرصيد الافتتاحي:"))
+        self.date = date_edit()
+        r.addWidget(self.date)
+        self.btn_post = kit.PushButton("💾 ترحيل الأرصدة الافتتاحية")
+        self.btn_post.setObjectName("homeBtn")
+        self.btn_post.clicked.connect(self.post)
+        r.addWidget(self.btn_post)
+        l4.addLayout(r)
+        lay.addWidget(b4, 1)
+        lay.addWidget(_sub(
+            "الطرف الموازن لكل رصيدٍ افتتاحي: حساب «الأرصدة الافتتاحية للتسوية» "
+            "(3900). والدفعة تُرحَّل كلها معاً أو لا شيء."))
+        self.set_method(M_WEIGHT)
+        self.render()
+
+    # ══════════════════ الصفحات ══════════════════
+    def _page_weight(self):
+        w = QtWidgets.QWidget()
+        v = QtWidgets.QVBoxLayout(w)
+        row = QtWidgets.QHBoxLayout()
+        self.w_gold = wspin()
+        self.w_wage = mspin()
+        self.w_side = _Side()
+        self.w_desc = kit.LineEdit()
+        self.w_desc.setPlaceholderText("بيان اختياري")
+        add = kit.PushButton("+ إضافة")
+        add.clicked.connect(self.add_weight)
+        row.addLayout(_field(f"الذهب ({kv.unit()})", self.w_gold, 110))
+        row.addLayout(_field("الأجور (ريال)", self.w_wage, 110))
+        row.addLayout(_field("الحالة", self.w_side, 260))
+        row.addLayout(_field("البيان", self.w_desc, 160), 1)
+        row.addLayout(_field("", add, 100))
+        v.addLayout(row)
+        enter_chain(self, [self.w_gold, self.w_wage, self.w_desc], self.add_weight)
+        return w
+
+    def _page_wo(self):
+        w = QtWidgets.QWidget()
+        v = QtWidgets.QVBoxLayout(w)
+        row = QtWidgets.QHBoxLayout()
+        self.o_no = kit.LineEdit()
+        self.o_no.setPlaceholderText("مثلاً 12345 · 0010 · 00010")
+        self.o_no.editingFinished.connect(self.lookup_wo)
+        self.o_model = kit.LineEdit()
+        self.o_gold, self.o_small, self.o_big = wspin(), wspin(), wspin()
+        self.o_wage = mspin()
+        self.o_wage.setValue(kv.rate(config.DEFAULT_WAGE_PER_GRAM))
+        for s in (self.o_gold, self.o_small, self.o_big):
+            s.valueChanged.connect(self.recalc_wo)
+        self.o_reg = big_label("0.00")
+        add = kit.PushButton("+ إضافة")
+        add.clicked.connect(self.add_wo)
+        row.addLayout(_field("رقم التشغيل", self.o_no, 130))
+        row.addLayout(_field("الموديل", self.o_model, 90))
+        row.addLayout(_field("الذهب", self.o_gold, 85))
+        row.addLayout(_field("الفصوص", self.o_small, 80))
+        row.addLayout(_field("الأحجار", self.o_big, 80))
+        row.addLayout(_field("الأجر/جم", self.o_wage, 80))
+        row.addLayout(_field(f"الوزن المقيد ({kv.unit()})", self.o_reg, 110))
+        row.addLayout(_field("", add, 100))
+        v.addLayout(row)
+        self.o_state = _sub("اكتب رقم التشغيل ثم Enter — تظهر بياناته المحفوظة "
+                            "تلقائياً.")
+        v.addWidget(self.o_state)
+        v.addWidget(_sub("أرقام التشغيل تدخل «الذهب المشغول» متاحةً للبيع، "
+                         "و0010 · 00010 تدخل «النواعم» ويتكرّران كما تشاء."))
+        enter_chain(self, [self.o_no, self.o_model, self.o_gold, self.o_small,
+                           self.o_big, self.o_wage], self.add_wo)
+        return w
+
+    def _page_karat(self):
+        w = QtWidgets.QWidget()
+        v = QtWidgets.QVBoxLayout(w)
+        row = QtWidgets.QHBoxLayout()
+        self.k_spins = {}
+        for k in KARATS:
+            s = wspin()
+            s.valueChanged.connect(self.recalc_karat)
+            self.k_spins[k] = s
+            row.addLayout(_field(f"عيار {k} (جم)", s, 90))
+        self.k_side = _Side()
+        self.k_eq = big_label("")
+        add = kit.PushButton("+ إضافة")
+        add.clicked.connect(self.add_karat)
+        row.addLayout(_field("الحالة", self.k_side, 250))
+        row.addLayout(_field("", add, 100))
+        v.addLayout(row)
+        v.addWidget(self.k_eq)
+        enter_chain(self, [self.k_spins[k] for k in KARATS], self.add_karat)
+        return w
+
+    # ══════════════════ الجهة والطريقة ══════════════════
+    def party_row(self):
+        return self._acc.get(self.party.currentData())
+
+    def on_party(self, *_):
+        """اختيرت جهة: الذهب المشغول ← أرقام التشغيل مباشرة."""
+        self._apply_party()
+        a = self.party_row()
+        if a and a["code"] == ops.STOCK_CODE and self.pages.currentIndex() != M_WO:
+            self.set_method(M_WO)
+
+    def _apply_party(self):
+        a = self.party_row()
+        if not a:
+            self.party_hint.setText("اختر الجهة أولاً.")
+            return
+        bt = a.get("balance_type") or "both"
+        kinds = {"cash": "حساب نقدي فقط — الأجور وحدها",
+                 "gold": "حساب ذهب فقط — الوزن وحده",
+                 "both": "حساب ذهب ونقد"}
+        self.party_hint.setText(kinds.get(bt, ""))
+        self.w_gold.setEnabled(bt != "cash")
+        self.w_wage.setEnabled(bt != "gold")
+        if bt == "cash":
+            self.w_gold.setValue(0)
+        if bt == "gold":
+            self.w_wage.setValue(0)
+        self.method_btns[M_KARAT].setEnabled(bt != "cash")
+        if bt == "cash" and self.pages.currentIndex() == M_KARAT:
+            self.set_method(M_WEIGHT)
+
+    def set_method(self, mid):
+        self.method_btns[mid].setChecked(True)
+        # المختارة ممتلئةٌ بلون النظام، والبقية بإطارٍ فقط — بنمط النظام نفسه
+        for k, b in self.method_btns.items():
+            b.setObjectName("" if k == mid else "ghost")
+            b.style().unpolish(b)
+            b.style().polish(b)
+            b.update()
+        self.pages.setCurrentIndex(mid)
+        titles = {M_WEIGHT: "③  الإدخال — الذهب والأجور مباشرة",
+                  M_WO: "③  الإدخال — أرقام التشغيل (تدخل المخزون)",
+                  M_KARAT: "③  الإدخال — الأوزان بعياراتها"}
+        self.b3.setTitle(titles[mid])
+        if mid == M_WO:
+            # الجهة هنا المخزن نفسه: الذهب المشغول (والتجميعي النواعم)
+            cur = self.party.currentData()
+            if cur != ops.STOCK_CODE:
+                self._party_before = cur
+                self._select_party(ops.STOCK_CODE)
+            self._apply_party()
+            self.party.setEnabled(False)
+            self.party_hint.setText("أرقام التشغيل تدخل «الذهب المشغول» "
+                                    "و0010 · 00010 تدخل «النواعم».")
+            QtCore.QTimer.singleShot(0, self.o_no.setFocus)
+        else:
+            self.party.setEnabled(True)
+            prev = getattr(self, "_party_before", None)
+            if prev:
+                self._party_before = None
+                self._select_party(prev)
+            self._apply_party()
+
+    def _select_party(self, code):
+        for i in range(self.party.count()):
+            if self.party.itemData(i) == code:
+                self.party.blockSignals(True)
+                self.party.setCurrentIndex(i)
+                self.party.blockSignals(False)
+                return True
+        return False
+
+    # ══════════════════ وزن وأجور ══════════════════
+    def add_weight(self):
+        try:
+            a = self._need_party()
+            g, c = self.w_gold.value(), self.w_wage.value()
+            if g <= 0 and c <= 0:
+                raise ValueError("أدخل الذهب أو الأجور")
+            sg = self.w_side.sign()
+            self.lines.append({
+                "code": a["code"], "name": a["name"], "method": "وزن وأجور",
+                "detail": self.w_desc.text().strip() or "—",
+                "gold": round(sg * kv.store(g), 3), "cash": round(sg * c, 2),
+                "desc": self.w_desc.text().strip() or "رصيد افتتاحي"})
+            self.w_gold.setValue(0)
+            self.w_wage.setValue(0)
+            self.w_desc.clear()
+            self.w_gold.setFocus()
+            self.render()
+        except Exception as e:
+            err(self, e)
+
+    # ══════════════════ عيارات ══════════════════
+    def _karat_weights(self):
+        return {k: s.value() for k, s in self.k_spins.items() if s.value() > 0}
+
+    def recalc_karat(self):
+        eq = ops.karat_eq18(self._karat_weights())
+        self.k_eq.setText(f"المكافئ: {_nf.f2(kv.g(eq), sep=False)} {kv.unit()}")
+
+    def add_karat(self):
+        try:
+            a = self._need_party()
+            ws = self._karat_weights()
+            if not ws:
+                raise ValueError("أدخل وزناً لعيارٍ واحدٍ على الأقل")
+            eq = ops.karat_eq18(ws)
+            detail = " · ".join(f"عيار {k}: {_nf.f2(w, sep=False)}"
+                                for k, w in sorted(ws.items(), reverse=True))
+            self.lines.append({
+                "code": a["code"], "name": a["name"], "method": "عيارات",
+                "detail": detail, "gold": round(self.k_side.sign() * eq, 3),
+                "cash": 0.0, "desc": f"رصيد افتتاحي بالعيارات — {detail}"})
+            for s in self.k_spins.values():
+                s.setValue(0)
+            self.k_spins[KARATS[0]].setFocus()
+            self.render()
+        except Exception as e:
+            err(self, e)
+
+    # ══════════════════ أرقام التشغيل ══════════════════
+    def _clear_wo_fields(self):
+        self.o_model.clear()
+        for s in (self.o_gold, self.o_small, self.o_big):
+            s.setValue(0)
+        self.o_wage.setValue(kv.rate(config.DEFAULT_WAGE_PER_GRAM))
         self.rate = config.STONE_DISCOUNT_RATE
 
-        self.wo_no = kit.LineEdit()
-        self.gold = wspin()
-        self.small = wspin()
-        self.big = wspin()
-        self.after = QtWidgets.QLabel("0.000")
-        self.after.setObjectName("big")
-        self.btn_rate = kit.PushButton(f"خصم {self.rate*100:.0f}%")
-        self.btn_rate.setObjectName("ghost")
-        self.btn_rate.setMaximumWidth(110)
-        self.btn_rate.clicked.connect(self.edit_rate)
-        self.wage = mspin()
-        self.wage.setValue(config.DEFAULT_WAGE_PER_GRAM)
-        for w in (self.gold, self.small, self.big):
-            w.valueChanged.connect(self.recalc)
-        self.reg_label = big_label("الوزن المقيد: 0.000 جم")
+    def lookup_wo(self):
+        no = self.o_no.text().strip()
+        if not no or no == getattr(self, "_last_no", None):
+            return                 # الرقم نفسه: لا تُمسّ بياناتٌ عدّلها المستخدم
+        self._last_no = no
+        self._clear_wo_fields()    # رقمٌ آخر: لا تبقى أوزان الرقم السابق
+        with db(readonly=True) as c:
+            r = ops.wo_info(c, no)
+        st, row = r["state"], r["row"]
+        if st == "bulk":
+            self.o_model.setText(inventory.ITALIAN_MODEL)
+            self.o_state.setText(f"✦ {no} رقمٌ تجميعي — يدخل «النواعم» "
+                                 "ويتكرّر. اكتب وزنه.")
+            return
+        if st == "used":
+            self.o_state.setText(f"⚠ رقم التشغيل {no} مسجّلٌ في هذه السنة من قبل.")
+            return
+        if st == "prev" and row:
+            self.o_model.setText(str(row.get("model_no") or ""))
+            self.o_gold.setValue(kv.g(float(row.get("gold_weight") or 0)))
+            self.o_small.setValue(kv.g(float(row.get("small_stones") or 0)))
+            self.o_big.setValue(kv.g(float(row.get("big_stones") or 0)))
+            self.o_wage.setValue(kv.rate(float(row.get("wage_per_gram") or 0)))
+            try:
+                self.rate = float(row.get("discount_rate"))
+            except (TypeError, ValueError):
+                self.rate = config.STONE_DISCOUNT_RATE
+            sold = " (كان مباعاً)" if row.get("status") == "sold" else ""
+            yr = f" من سنة {r['year']}" if r.get("year") else ""
+            self.o_state.setText(f"✔ بياناته المحفوظة{yr}{sold}: الموديل "
+                                 f"{row.get('model_no') or '—'} — راجعها ثم أضِف.")
+            self.recalc_wo()
+            return
+        self.o_state.setText(f"رقمٌ جديد ({no}) — اكتب بياناته.")
 
-        btn_add = kit.PushButton("+ إضافة")
-        btn_add.clicked.connect(self.add_row)
+    def recalc_wo(self):
+        reg = gold_math.registered_weight(self.o_gold.value(), self.o_small.value(),
+                                          self.o_big.value(), self.rate)
+        self.o_reg.setText(_nf.f2(reg, sep=False))
 
-        def _lbl(t):
-            l = QtWidgets.QLabel(t)
-            l.setObjectName("cardSub")
-            return l
-
-        def col(label, widget, w=None):
-            c = QtWidgets.QVBoxLayout()
-            c.setSpacing(2)
-            c.addWidget(_lbl(label))
-            if w:
-                widget.setMaximumWidth(w)
-            c.addWidget(widget)
-            return c
-
-        after_box = QtWidgets.QHBoxLayout()
-        after_box.setSpacing(2)
-        after_box.addWidget(self.after)
-        after_box.addWidget(self.btn_rate)
-        after_w = QtWidgets.QWidget()
-        after_w.setLayout(after_box)
-
-        entry_row = QtWidgets.QHBoxLayout()
-        entry_row.addLayout(col("رقم التشغيل", self.wo_no, 130))
-        entry_row.addLayout(col("الذهب", self.gold, 95))
-        entry_row.addLayout(col("الفصوص", self.small, 85))
-        entry_row.addLayout(col("الأحجار", self.big, 85))
-        entry_row.addLayout(col("بعد الخصم", after_w, 170))
-        entry_row.addLayout(col("الأجر/جم", self.wage, 90))
-        entry_row.addLayout(col("", btn_add, 110))
-
-        entry_box = QtWidgets.QGroupBox(
-            "إدخال رقم تشغيل موجود فعلياً بالمخزن قبل بدء استخدام النظام")
-        ebl = QtWidgets.QVBoxLayout(entry_box)
-        ebl.addLayout(entry_row)
-        ebl.addWidget(self.reg_label)
-
-        self.grid = make_table()
-        btn_remove = kit.PushButton("حذف السطر المحدد")
-        btn_remove.setObjectName("ghost")
-        btn_remove.clicked.connect(self.remove_row)
-        self.date = date_edit()
-        self.totals = big_label()
-        btn_post = kit.PushButton(
-            "ترحيل الرصيد الافتتاحي المخزني (قيد مجمّع واحد)")
-        btn_post.clicked.connect(self.post_batch)
-
-        batch_box = QtWidgets.QGroupBox("الدفعة الافتتاحية — قبل الترحيل")
-        bl = QtWidgets.QVBoxLayout(batch_box)
-        bl.addWidget(self.grid)
-        r2 = QtWidgets.QHBoxLayout()
-        r2.addWidget(btn_remove)
-        r2.addStretch(1)
-        r2.addWidget(QtWidgets.QLabel("تاريخ الرصيد الافتتاحي:"))
-        r2.addWidget(self.date)
-        bl.addLayout(r2)
-        bl.addWidget(self.totals)
-        bl.addWidget(btn_post)
-
-        self.stock_label = big_label()
-        lay = QtWidgets.QVBoxLayout(self)
-        lay.addWidget(title_label("الأرصدة الافتتاحية المخزنية — الذهب المشغول"))
-        lay.addWidget(self.stock_label)
-        enter_chain(self, [self.wo_no, self.gold, self.small, self.big,
-                           self.wage], self.add_row)
-        lay.addWidget(entry_box)
-        lay.addWidget(batch_box, 1)
-        note = QtWidgets.QLabel(
-            "تُستخدم مرة واحدة عند بدء التشغيل لإدخال البضاعة القائمة فعلاً. "
-            "الأطقم المُدخلة هنا تدخل الذهب المشغول مباشرة وتصبح متاحة للبيع "
-            "فوراً، والطرف المقابل هو حساب الأرصدة الافتتاحية للتسوية (3900) "
-            "— لا تمر على خزينة التصنيع ولا تُحتسب ضمن إنتاج الفترة.")
-        note.setObjectName("cardSub")
-        note.setWordWrap(True)
-        lay.addWidget(note)
-
-    def edit_rate(self):
-        val, ok = QtWidgets.QInputDialog.getDouble(
-            self, "نسبة الخصم على الأحجار", "نسبة الخصم (%):",
-            self.rate * 100, 0.0, 100.0, 1)
-        if ok:
-            self.rate = val / 100.0
-            self.btn_rate.setText(f"خصم {self.rate*100:.0f}%")
-            self.recalc()
-
-    def recalc(self):
-        after = gold_math.stones_after_discount(self.big.value(), self.rate)
-        reg = gold_math.registered_weight(self.gold.value(), self.small.value(),
-                                          self.big.value(), self.rate)
-        self.after.setText(_nf.f2(after, sep=False))
-        self.reg_label.setText(f"الوزن المقيد: {_nf.f2(reg, sep=False)} {kv.unit()}")
-
-    def add_row(self):
+    def add_wo(self):
         try:
-            wo_no = self.wo_no.text().strip()
-            if not wo_no:
+            no = self.o_no.text().strip()
+            if not no:
                 raise ValueError("أدخل رقم التشغيل")
-            if any(b["wo_no"] == wo_no for b in self.batch):
-                raise ValueError(f"رقم التشغيل {wo_no} مضاف مسبقاً في الدفعة")
-            if self.gold.value() + self.small.value() + self.big.value() <= 0:
+            bulk = inventory.is_bulk_no(no)
+            if not bulk:
+                if any(w["wo_no"] == no for w in self.wos):
+                    raise ValueError(f"رقم التشغيل {no} مضافٌ في الدفعة")
+                with db(readonly=True) as c:
+                    if ops.wo_info(c, no)["state"] == "used":
+                        raise ValueError(f"رقم التشغيل {no} مسجّلٌ في هذه السنة")
+            if self.o_gold.value() + self.o_small.value() + self.o_big.value() <= 0:
                 raise ValueError("أدخل وزناً واحداً على الأقل")
-            self.batch.append({
-                "wo_no": wo_no, "gold": self.gold.value(),
-                "small_stones": self.small.value(),
-                "big_stones": self.big.value(), "discount_rate": self.rate,
-                "wage_per_gram": self.wage.value()})
-            self.wo_no.clear()
-            for w in (self.gold, self.small, self.big):
-                w.setValue(0)
-            self.wage.setValue(config.DEFAULT_WAGE_PER_GRAM)
-            self.wo_no.setFocus()
-            self.render_batch()
+            self.wos.append({
+                "wo_no": no, "model_no": self.o_model.text().strip(),
+                "gold": self.o_gold.value(), "small_stones": self.o_small.value(),
+                "big_stones": self.o_big.value(), "discount_rate": self.rate,
+                "wage_per_gram": self.o_wage.value(), "bulk": bulk})
+            self.o_no.clear()
+            self._clear_wo_fields()
+            self._last_no = None
+            self.o_state.setText("أُضيف ✔ — اكتب الرقم التالي.")
+            self.o_no.setFocus()
+            self.render()
         except Exception as e:
             err(self, e)
+
+    # ══════════════════ الدفعة ══════════════════
+    def _need_party(self):
+        a = self.party_row()
+        if not a:
+            raise ValueError("اختر الجهة أولاً (①)")
+        return a
+
+    def _wo_reg(self, w):
+        return gold_math.registered_weight(w["gold"], w["small_stones"],
+                                           w["big_stones"], w["discount_rate"])
+
+    def render(self):
+        rows = []
+        for ln in self.lines:
+            g, c = kv.g(ln["gold"]), ln["cash"]
+            rows.append((ln["name"], ln["method"], ln["detail"],
+                         _nf.f2(g) if g > 0 else "", _nf.f2(-g) if g < 0 else "",
+                         _nf.f2(c) if c > 0 else "", _nf.f2(-c) if c < 0 else ""))
+        for w in self.wos:
+            reg = self._wo_reg(w)
+            where = "النواعم" if w["bulk"] else "الذهب المشغول"
+            rows.append((where, "رقم تشغيل",
+                         f"{w['wo_no']}" + (f" · {w['model_no']}" if w["model_no"]
+                                             else ""),
+                         _nf.f2(reg), "", "", ""))
+        fill(self.grid, COLS, rows)
+        hh = self.grid.horizontalHeader()
+        for i in (0, 2):
+            hh.setSectionResizeMode(i, QtWidgets.QHeaderView.Stretch)
+        hh.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeToContents)
+        gd = sum(kv.g(x["gold"]) for x in self.lines if x["gold"] > 0) \
+            + sum(self._wo_reg(w) for w in self.wos)
+        gc = sum(-kv.g(x["gold"]) for x in self.lines if x["gold"] < 0)
+        cd = sum(x["cash"] for x in self.lines if x["cash"] > 0)
+        cc = sum(-x["cash"] for x in self.lines if x["cash"] < 0)
+        self.totals.setText(
+            f"{len(self.lines)} رصيد جهة · {len(self.wos)} رقم تشغيل   |   "
+            f"ذهب: مدين {_nf.f2(gd)} · دائن {_nf.f2(gc)} {kv.unit()}   |   "
+            f"أجور: مدين {_nf.f2(cd)} · دائن {_nf.f2(cc)} ريال")
+        self.btn_post.setEnabled(bool(self.lines or self.wos))
 
     def remove_row(self):
-        r = self.grid.currentRow()
-        if 0 <= r < len(self.batch):
-            self.batch.pop(r)
-            self.render_batch()
-
-    def render_batch(self):
-        rows = []
-        for b in self.batch:
-            after = gold_math.stones_after_discount(b["big_stones"],
-                                                    b["discount_rate"])
-            reg = gold_math.registered_weight(b["gold"], b["small_stones"],
-                                              b["big_stones"], b["discount_rate"])
-            standing = gold_math.standing_gold(b["gold"], b["small_stones"],
-                                               b["big_stones"])
-            rows.append((b["wo_no"], b["gold"], b["small_stones"],
-                        b["big_stones"], after,
-                        f"{b['discount_rate']*100:.0f}%", reg, standing,
-                        b["wage_per_gram"]))
-        fill(self.grid, COLS, rows)
-        # الإجمالي من مصدر البيانات لا من فهرس عمود (الفهارس تُزاح)
-        total = round(sum(
-            gold_math.registered_weight(b["gold"], b["small_stones"],
-                                        b["big_stones"], b["discount_rate"])
-            for b in self.batch), 3)
-        self.totals.setText(
-            f"عدد الأطقم: {len(self.batch)}   |   إجمالي الوزن المقيد: "
-            f"{_nf.f2(total, sep=False)} {kv.unit()}")
-        self.recalc()
-
-    def post_batch(self):
-        if not self.batch:
-            err(self, "أضف رقم تشغيل واحداً على الأقل قبل الترحيل")
+        i = self.grid.currentRow()
+        if 0 <= i < len(self.lines):
+            self.lines.pop(i)
+        elif 0 <= i - len(self.lines) < len(self.wos):
+            self.wos.pop(i - len(self.lines))
+        else:
             return
-        if not ask(self, f"ترحيل {len(self.batch)} طقم كرصيد افتتاحي مخزني "
-                         "مباشرة إلى الذهب المشغول؟"):
+        self.render()
+
+    def post(self):
+        if not (self.lines or self.wos):
+            err(self, "أضف رصيداً واحداً على الأقل")
             return
+        if not ask(self, f"ترحيل {len(self.lines)} رصيد جهة و{len(self.wos)} "
+                         f"رقم تشغيل بتاريخ {dstr(self.date)}؟"):
+            return
+        party = [{"code": x["code"], "gold": x["gold"], "cash": x["cash"],
+                  "desc": x["desc"]} for x in self.lines]
+        wos = [{"wo_no": w["wo_no"], "model_no": w["model_no"] or None,
+                "gold": kv.store(w["gold"]),
+                "small_stones": kv.store(w["small_stones"]),
+                "big_stones": kv.store(w["big_stones"]),
+                "discount_rate": w["discount_rate"],
+                "wage_per_gram": kv.rate_store(w["wage_per_gram"]),
+                "notes": "رصيد افتتاحي"} for w in self.wos]
         try:
-            # الحد الفاصل: الإدخال بعيار المصنع والتخزين بمكافئ 18
-            batch = [{**b,
-                      "gold": kv.store(b["gold"]),
-                      "small_stones": kv.store(b["small_stones"]),
-                      "big_stones": kv.store(b["big_stones"]),
-                      "wage_per_gram": kv.rate_store(b["wage_per_gram"])}
-                     for b in self.batch]
             with db() as conn:
-                res = inventory.opening_stock_batch(
-                    conn, batch, dstr(self.date), self.user["username"])
-            info(self, f"تم ترحيل الرصيد الافتتاحي بقيد رقم {res['entry_id']}\n"
-                       f"إجمالي الوزن المقيد: "
-                       f"{_nf.f2(kv.g(res['total_registered']), sep=False)} {kv.unit()}")
-            self.batch = []
-            self.render_batch()
-            self.refresh()
+                res = ops.post(conn, party, wos, dstr(self.date),
+                               self.user["username"])
         except Exception as e:
             err(self, e)
+            return
+        msg = ["تم ترحيل الأرصدة الافتتاحية ✔"]
+        if res["entry_id"]:
+            msg.append(f"• أرصدة الجهات: القيد رقم {res['entry_id']}")
+        if res["wo_entry_id"]:
+            msg.append(f"• أرقام التشغيل: {res['wo_count']} بوزنٍ مقيد "
+                       f"{_nf.f2(kv.g(res['wo_registered']), sep=False)} "
+                       f"{kv.unit()} — متاحةٌ للبيع الآن")
+        info(self, "\n".join(msg))
+        self.lines, self.wos = [], []
+        self.refresh()
 
     def refresh(self):
-        with db() as conn:
+        with db(readonly=True) as conn:
+            accs = [dict(a) for a in list_postable(conn)]
             snap = inventory.stock_snapshot(conn)
-        self.stock_label.setText(
-            f"الذهب المشغول حالياً: "
-            f"{_nf.f2(kv.g(snap['mashghool_gold']), sep=False)} جم {kv.label()} "
+        self._acc = {a["code"]: a for a in accs}
+        reload_combo(self.party, accs, lambda a: f"{a['code']} — {a['name']}",
+                     id_key="code")
+        yr = ""
+        try:
+            from services import tenant_db, work_year
+            y = work_year.year()
+            yr = f"سنة {y}" + (" (مستقلة)" if tenant_db.active_year() else "") + " · "
+        except Exception:
+            pass
+        self.head.setText(
+            f"{yr}الذهب المشغول حالياً: "
+            f"{_nf.f2(kv.g(snap['mashghool_gold']), sep=False)} {kv.unit()} "
             f"({snap['wo_count']} طقم)")
-        self.render_batch()
+        self._apply_party()
+        self.render()

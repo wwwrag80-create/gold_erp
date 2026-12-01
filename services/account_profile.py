@@ -33,7 +33,8 @@ MAX_BYTES = 3_500_000
 def nav_path():
     """ملف القائمة بجوار قاعدة المنشأة — كما تحفظه القائمة الجانبية."""
     try:
-        return Path(str(config.DB_PATH)).parent / "nav_layout.json"
+        from services.tenant_db import shared_dir
+        return shared_dir() / "nav_layout.json"
     except Exception:
         return Path(str(config.BASE_DIR)) / "data" / "nav_layout.json"
 

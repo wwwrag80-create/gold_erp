@@ -89,6 +89,35 @@ def _proc_mb():
     return "—"
 
 
+def boot_lines(n=40):
+    """5.11: مراحل آخر إقلاع بزمنها من بدء التشغيل — من سجلّ الإقلاع
+    (`crash_guard.trace`) — فيُعرف أين يطول السواد أو «لا يستجيب»."""
+    import datetime as _dt
+    try:
+        from services import crash_guard
+        p = crash_guard.log_dir() / "startup.log"
+        rows = p.read_text(encoding="utf-8").splitlines()
+    except Exception:
+        return []
+    out, t0, prev = [], None, None
+    for r in rows:
+        if not r.startswith("[") or "] " not in r:
+            continue
+        ts, msg = r[1:].split("] ", 1)
+        try:
+            t = _dt.datetime.strptime(ts, "%Y-%m-%d %H:%M:%S.%f")
+        except ValueError:
+            continue
+        if t0 is None:
+            t0 = prev = t
+        gap = (t - prev).total_seconds()
+        out.append(f"  {(t - t0).total_seconds():6.1f}"
+                   + (f"  (+{gap:.1f})" if gap >= 1.5 else "        ")
+                   + f"  {msg[:90]}")
+        prev = t
+    return out[-n:]
+
+
 def slow_lines(n=40):
     """آخر أسطر البطء والتجمّد من سجل النظام."""
     try:
@@ -185,6 +214,11 @@ def build():
                if st.get("count") else ""))
     except Exception:
         pass
+    boot = boot_lines()
+    if boot:
+        add("")
+        add("آخر إقلاع (الثواني من بدء التشغيل):")
+        L.extend(boot)
     lines = slow_lines()
     add("")
     add("آخر ما رُصد من بطءٍ وتجمّد (بموضعه في البرنامج):")

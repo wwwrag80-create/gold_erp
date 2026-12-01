@@ -1720,6 +1720,18 @@ def busy(parent=None, text="جارٍ التنفيذ…", stage="", slow=SLOW_SEC
                 pass
 
 
+def cloud_call(fn, parent=None, text="جارٍ الاتصال بالسحابة…", timeout=45):
+    """نداء السحابة في خيطٍ جانبي والواجهة حيّة (5.11) — يعيد نتيجته أو يرفع
+    خطأه كما لو نُفّذ مباشرة. كان يُنفَّذ على خيط الواجهة فيتجمّد البرنامج
+    («لا يستجيب») طوال انتظار الإنترنت."""
+    ok, res, e = run_bg(fn, parent, text, timeout=timeout)
+    if e is not None:
+        raise e
+    if not ok:
+        raise TimeoutError("السحابة لا تردّ الآن — تحقّق من الإنترنت وحاول بعد قليل")
+    return res
+
+
 def run_bg(fn, parent=None, text="جارٍ التنفيذ…", stage="", timeout=None,
            slow=SLOW_SECONDS):
     """ينفّذ عملاً بطيئاً في خيطٍ جانبي **والواجهة حيّة**.

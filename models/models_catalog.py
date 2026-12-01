@@ -456,10 +456,9 @@ _MADE_DIRS = set()
 
 def images_dir():
     """مجلد صور الموديلات — داخل مساحة المصنع فلا تختلط بين المصانع."""
-    from pathlib import Path
 
-    import config
-    d = Path(str(config.DB_PATH)).parent / "model_images"
+    from services.tenant_db import shared_dir
+    d = shared_dir() / "model_images"
     key = str(d)
     if key not in _MADE_DIRS:          # 5.3.6: مرةً لا مع كل صورة
         d.mkdir(parents=True, exist_ok=True)

@@ -33,6 +33,8 @@ from pathlib import Path
 # يضمن أن كل خيط يرى القيمة فور ضبطها.
 _lock = threading.Lock()
 _active_tenant_id = None
+# 5.11: سنةٌ مستقلة (لها قاعدتها) — None = قاعدة المصنع الرئيسية
+_active_year = None
 
 LEGACY_NAME = "gold_erp.db"
 
@@ -59,9 +61,65 @@ def active_tenant():
 
 
 def clear_active_tenant():
-    global _active_tenant_id
+    global _active_tenant_id, _active_year
     with _lock:
         _active_tenant_id = None
+        _active_year = None
+
+
+def set_active_year(year):
+    """5.11: يوجّه البرنامج إلى قاعدة سنةٍ مستقلة (`services.year_db`) —
+    أو إلى قاعدة المصنع الرئيسية بـNone."""
+    global _active_year
+    with _lock:
+        _active_year = int(year) if year else None
+    try:
+        from services import karat_view
+        karat_view.reset_cache()
+    except Exception:
+        pass
+    return _active_year
+
+
+def active_year():
+    with _lock:
+        return _active_year
+
+
+# سنةٌ مثبّتة لخيطٍ بعينه (خيوط خادم الرابط): الرابط يعرض سنة اليوم الحقيقي
+# أياً كانت السنة المفتوحة على الجهاز
+_tl = threading.local()
+
+
+def pin_thread_year(year):
+    """يثبّت لهذا الخيط قاعدة سنةٍ (None = الرئيسية) بدل السنة المفتوحة."""
+    _tl.pinned = True
+    _tl.year = int(year) if year else None
+
+
+def unpin_thread_year():
+    _tl.pinned = False
+    _tl.year = None
+
+
+def effective_year():
+    """سنة قاعدة هذا الخيط: المثبّتة له إن وُجدت، وإلا المفتوحة."""
+    if getattr(_tl, "pinned", False):
+        return getattr(_tl, "year", None)
+    return active_year()
+
+
+def shared_dir():
+    """مجلّد ما يخصّ المصنع لا السنة (صور الموديلات · فهرس البحث بالصورة ·
+    الصور المصغّرة · ملفّات الفوترة · ترتيب القوائم) — مشتركٌ بين سنواته.
+
+    يُشتقّ من مسار القاعدة المفتوحة نفسها: في سنةٍ مستقلة (years/<السنة>)
+    مجلّدُ المصنع فوقها، وإلا مجلّدها هي."""
+    import config
+    p = Path(str(config.DB_PATH)).parent
+    if effective_year() and p.parent.name == "years":
+        return p.parent.parent
+    return p
 
 
 def _safe_id(tid):
@@ -73,7 +131,7 @@ def _safe_id(tid):
 _MADE = set()
 
 
-def tenant_db_path(base_dir, tenant_id=None):
+def tenant_db_path(base_dir, tenant_id=None, year=None):
     """مسار قاعدة بيانات المصنع.
 
     بلا هوية (أول تشغيل قبل الدخول) يُستخدم الملف الافتراضي، فيعمل
@@ -81,9 +139,16 @@ def tenant_db_path(base_dir, tenant_id=None):
     """
     base = Path(base_dir)
     tid = tenant_id if tenant_id is not None else active_tenant()
+    # 5.11: سنةٌ مستقلة ← قاعدتها في years/<السنة> (و year=False: الرئيسية)
+    y = effective_year() if year is None else (year or None)
     if not tid:
-        return base / "data" / LEGACY_NAME
-    d = base / "data" / "tenants" / _safe_id(tid)
+        if not y:
+            return base / "data" / LEGACY_NAME
+        d = base / "data"
+    else:
+        d = base / "data" / "tenants" / _safe_id(tid)
+    if y:
+        d = d / "years" / str(int(y))
     # 5.3.6: يُنشأ المجلد مرةً واحدة — كان يُطلب إنشاؤه مع كل قراءةٍ
     # للمسار (أكثر من ألف مرة في جولةٍ على الشاشات) وكلٌّ عمليةٌ على القرص
     key = str(d)

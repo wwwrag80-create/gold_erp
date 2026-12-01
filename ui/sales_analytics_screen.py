@@ -68,7 +68,18 @@ class PanelColumn(QtWidgets.QFrame):
         self.toggle = kit.PushButton("إخفاء الجدول")
         self.toggle.setObjectName("ghost")
         self.toggle.clicked.connect(self._toggle)
-        lay.addWidget(self.toggle)
+        # 5.11: «صور» — ورقة صور موديلات أرقام تشغيل هذه اللوحة وحدها
+        self.photos = None
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(4)
+        row.addWidget(self.toggle, 1)
+        if key != "collection":
+            self.photos = kit.PushButton("🖼 صور")
+            self.photos.setObjectName("ghost")
+            self.photos.setToolTip("ورقة صور الموديلات وأرقام تشغيلها — لأرقام"
+                                   " جدول هذه اللوحة وحدها")
+            row.addWidget(self.photos)
+        lay.addLayout(row)
 
         self.table = make_table()
         _enhance(self.table, key="sales_analytics")
@@ -208,6 +219,9 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
         for key, title in PANELS:
             c = PanelColumn(key, title)
             self.columns[key] = c
+            if c.photos is not None:
+                c.photos.clicked.connect(
+                    lambda _=False, k=key: self.print_panel_photos(k))
             cols.addWidget(c)
 
         lay = QtWidgets.QVBoxLayout(self)
@@ -392,6 +406,23 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
                 expanded=self._expanded_panels(),
                 merged=self._merged_panels(),
                 karat=self._k(), mode=self.mode)
+        except Exception as e:
+            err(self, e)
+
+    def print_panel_photos(self, key):
+        """ورقة صور لوحةٍ واحدة: العميل واللوحة وإجماليها، ثم صور موديلات
+        أرقام تشغيل جدولها وحده بأوزانها (كما تظهر: مفروزةً أو لا)."""
+        if self.customer_id is None:
+            err(self, ValueError("اختر العميل أولاً"))
+            return
+        try:
+            from services import print_manager
+            col = self.columns[key]
+            print_manager.preview_document(
+                self, "panel_photos", self.customer_id, panel=key,
+                date_from=dstr(self.d_from), date_to=dstr(self.d_to),
+                merged=key in self.merged, karat=self._k(),
+                title=col.title.text(), total=col.value.text())
         except Exception as e:
             err(self, e)
 

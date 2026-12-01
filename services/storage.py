@@ -106,10 +106,14 @@ def backup_dir():
     """
     sub = ""
     try:
-        from services.tenant_db import active_tenant
+        from services.tenant_db import active_tenant, active_year
         t = active_tenant()
         if t:
             sub = "".join(c for c in str(t) if c.isalnum() or c in "-_")[:64]
+        # 5.11: لكل سنةٍ مستقلة نسخها في مجلّدها — لا تختلط بنسخ غيرها
+        y = active_year()
+        if y:
+            sub = (sub or "main") + f"_Y{int(y)}"
     except Exception:
         pass
     if _drive_exists("D"):

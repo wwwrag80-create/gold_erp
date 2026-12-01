@@ -93,6 +93,13 @@ def sign_in(username, password, on_progress=None, on_restored=None):
             tenant_db.set_active_tenant(tid)
             if session.get("is_super"):
                 tenant_db.migrate_legacy_into(config.BASE_DIR, tid)
+        # 5.11: سنة عمل المستخدم — إن كانت سنةً مستقلة فقاعدتها هي
+        try:
+            from services import year_db
+            moved = year_db.activate_for_user(user)
+        except Exception:
+            moved = False
+        if tid or moved:
             bootstrap_tenant_db()
     except Exception as e:                       # noqa: BLE001
         raise LoginError(f"تعذّر تجهيز مساحة عمل المصنع: {e}")
@@ -121,8 +128,8 @@ def sign_in(username, password, on_progress=None, on_restored=None):
 def _last_user_path():
     from pathlib import Path
 
-    import config
-    d = Path(str(config.DB_PATH)).parent
+    from services import tenant_db
+    d = Path(tenant_db.shared_dir())          # 5.11: لا يتبع السنة
     d.mkdir(parents=True, exist_ok=True)
     return d / "last_user.txt"
 

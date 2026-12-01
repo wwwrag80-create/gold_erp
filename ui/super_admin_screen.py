@@ -272,8 +272,8 @@ class SuperAdminScreen(QtWidgets.QWidget):
                 raise ValueError("أدخل اسم المصنع")
             if self.nu_is_admin.isChecked():
                 # اسم المصنع اختياري لحساب المدير — نضمن قيمة دائماً
-                r = cloud_auth.create_admin(
-                    usr, pwd, full_name=(fac or "الإدارة العامة"))
+                r = self._admin(lambda: cloud_auth.create_admin(
+                    usr, pwd, full_name=(fac or "الإدارة العامة")))
                 info(self, f"أُنشئ حساب مدير عام: {r['username']}\n\n"
                            f"تستطيع الدخول به من أي نسخة، بما فيها "
                            f"الملف التنفيذي الموزَّع على العملاء.")
@@ -293,13 +293,14 @@ class SuperAdminScreen(QtWidgets.QWidget):
             if dlg.exec_() != QtWidgets.QDialog.Accepted:
                 return
             pv = dlg.values()
-            r = cloud_auth.create_user(usr, pwd,
-                                       role=cloud_auth.ROLE_FACTORY,
-                                       full_name=fac, factory_name=fac)
+            r = self._admin(lambda: cloud_auth.create_user(
+                usr, pwd, role=cloud_auth.ROLE_FACTORY,
+                full_name=fac, factory_name=fac))
             plan_msg = ""
             try:
-                cloud_auth.set_plan(r["tenant_id"], pv["type"], pv["screens"],
-                                    pv["expires_at"], pv["max_devices"])
+                self._admin(lambda: cloud_auth.set_plan(
+                    r["tenant_id"], pv["type"], pv["screens"],
+                    pv["expires_at"], pv["max_devices"]))
                 plan_msg = "\n" + _plan_text(pv)
             except Exception as pe:
                 plan_msg = (f"\n\n⚠ لم تُحفظ الخطة: {pe}\n"
@@ -321,8 +322,9 @@ class SuperAdminScreen(QtWidgets.QWidget):
         المرور هنا وجُدِّد ثم أُعيدت العملية (5.6.0)، بدل «سجّل الخروج ثم
         ادخل» الذي كان يوقف الشاشة كلها."""
         from services import cloud_auth
+        from ui.widgets.common import cloud_call
         try:
-            return fn()
+            return cloud_call(fn, self)
         except Exception as e:                   # noqa: BLE001
             if not cloud_auth.is_token_error(e):
                 raise
@@ -334,15 +336,16 @@ class SuperAdminScreen(QtWidgets.QWidget):
             "العمل بلا خروج:", QtWidgets.QLineEdit.Password)
         if not ok or not pwd:
             raise ValueError("لم تُجدَّد صلاحية الإدارة — أُلغيت العملية")
-        cloud_auth.refresh_admin_token(username, pwd)
-        return fn()
+        cloud_call(lambda: cloud_auth.refresh_admin_token(username, pwd), self)
+        return cloud_call(fn, self)
 
     def load_users(self):
         try:
             from services import cloud_auth
             self.users = self._admin(cloud_auth.list_users)
             try:
-                self.plans = cloud_auth.list_plans()
+                from ui.widgets.common import cloud_call
+                self.plans = cloud_call(cloud_auth.list_plans, self)
             except Exception:
                 self.plans = {}       # خادمٌ لم يُرقَّ بعد — بلا خطط
             self._fill_users()
@@ -366,7 +369,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
                                  "يُسجَّل كل جهازٍ من جديد عند دخوله التالي "
                                  "(حتى العدد المسموح)."):
                     return False
-                cloud_auth.reset_devices(tid)
+                self._admin(lambda: cloud_auth.reset_devices(tid))
                 return True
             dlg = PlanDialog(self, f"«{name}» — الشاشات والاشتراك والأجهزة",
                              current=cur,
@@ -375,8 +378,9 @@ class SuperAdminScreen(QtWidgets.QWidget):
             if dlg.exec_() != QtWidgets.QDialog.Accepted:
                 return
             pv = dlg.values()
-            cloud_auth.set_plan(tid, pv["type"], pv["screens"],
-                                pv["expires_at"], pv["max_devices"])
+            self._admin(lambda: cloud_auth.set_plan(
+                tid, pv["type"], pv["screens"], pv["expires_at"],
+                pv["max_devices"]))
             info(self, f"حُفظت خطة «{name}».\n\n{_plan_text(pv)}\n\n"
                        "تنطبق عند دخوله التالي.")
             self.load_users()
@@ -456,7 +460,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
                              f"(بيانات مصنعه المحلية والسحابية تبقى كما هي)\n\n"
                              f"هذا الإجراء لا يمكن التراجع عنه."):
                 return
-            cloud_auth.delete_user(u.get("username"))
+            self._admin(lambda: cloud_auth.delete_user(u.get("username")))
             info(self, f"حُذف حساب «{u.get('username')}» نهائياً.")
             self.load_users()
         except Exception as e:
@@ -475,7 +479,8 @@ class SuperAdminScreen(QtWidgets.QWidget):
                              + ("\n\nسيُمنع من الدخول عند أول اتصال."
                                 if not new_state else "")):
                 return
-            cloud_auth.set_user_active(u.get("username"), new_state)
+            self._admin(lambda: cloud_auth.set_user_active(
+                u.get("username"), new_state))
             info(self, f"تم {word} الحساب.")
             self.load_users()
         except Exception as e:
@@ -529,10 +534,10 @@ class SuperAdminScreen(QtWidgets.QWidget):
                 QtWidgets.QLineEdit.Password)
             if not ok or not pwd:
                 return
-            r = cloud_auth.create_user(
+            r = self._admin(lambda: cloud_auth.create_user(
                 usr.strip(), pwd, role=cloud_auth.ROLE_FACTORY,
                 tenant_id=u.get("tenant_id"), full_name=fac,
-                factory_name=fac)
+                factory_name=fac))
             info(self, f"أُنشئ المستخدم «{r['username']}» لمصنع «{fac}».")
             self.load_users()
         except Exception as e:

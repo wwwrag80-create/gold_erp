@@ -71,6 +71,9 @@ COOKIE_DAYS = 30
 # المصغّرة أكبر قليلاً (4.57): الجوال يكبّر الشبكة بالأصابع فتُرى الصورة
 # بأضعاف حجمها في الصف، وكاملُها يُفتح بالنقر عليها
 THUMB_W, FULL_W = 640, 1600
+# 5.11: نسخة الطباعة — 1000 بكسل ≈ 270 نقطة/بوصة في خانة 9 سم (أربع صور
+# في الصفحة): حادّةٌ على الورق، وخُمس حجم الأصل. تُجهَّز في الخلفية كذلك
+PRINT_W = 1000
 CACHE_CAP = 96 * 1024 * 1024         # ذاكرة الصور المصغّرة (في الذاكرة)
 IMG_CHECK_S = 20                     # الصفحة المفتوحة تتحقّق من تغيّر الصور
 LOCK_AFTER, LOCK_WINDOW = 10, 15 * 60
@@ -1088,13 +1091,18 @@ def warm_async():
             files = sorted((f for f in mc.images_dir().iterdir()
                             if f.suffix.lower() in mc.IMAGE_EXTS),
                            key=lambda f: mc.model_key(f.stem))
-            for f in files:
-                with _lock:
-                    full = _thumb_bytes[0] > CACHE_CAP * 0.85
-                if full:
-                    break
-                thumb(f, THUMB_W)
-                time.sleep(WARM_PAUSE)
+            for w in (THUMB_W, PRINT_W):
+                for f in files:
+                    with _lock:
+                        full = _thumb_bytes[0] > CACHE_CAP * 0.85
+                    if full and w == THUMB_W:
+                        break
+                    if full:
+                        # الذاكرة امتلأت: نسخة الطباعة تُحفظ على القرص وحده
+                        _disk_only(f, w)
+                    else:
+                        thumb(f, w)
+                    time.sleep(WARM_PAUSE)
         except Exception:
             pass
         finally:
@@ -1102,6 +1110,25 @@ def warm_async():
                 _warming[0] = False
     threading.Thread(target=run, daemon=True,
                      name="models-web-warm").start()
+
+
+def _disk_only(path, width):
+    """يجهّز المصغّرة على القرص دون إبقائها في الذاكرة."""
+    try:
+        st = os.stat(path)
+        from models.models_catalog import file_stamp
+        key = (str(path), file_stamp(st), st.st_size, int(width))
+        disk = _disk_path(key)
+        if disk is None or disk.exists():
+            return
+        with _gen:
+            _make_thumb(path, width, key)
+        with _lock:
+            hit = _thumbs.pop(key, None)
+            if hit is not None:
+                _thumb_bytes[0] -= len(hit[0])
+    except Exception:
+        pass
 
 
 def thumb(path, width):
@@ -1129,9 +1156,8 @@ def _disk_path(key):
     """ملف المصغّرة على القرص (4.79): تُصغَّر الصورة مرةً واحدة لا في كل
     تشغيل — فلا يعود التجهيز الخلفي يزاحم الواجهة بعد أول مرة."""
     try:
-        import config
-        from pathlib import Path
-        d = Path(str(config.DB_PATH)).parent / "cache" / "thumbs"
+        from services.tenant_db import shared_dir
+        d = shared_dir() / "cache" / "thumbs"
         d.mkdir(parents=True, exist_ok=True)
         h = hashlib.sha1("|".join(map(str, key)).encode("utf-8")).hexdigest()
         return d / f"{h}.jpg"

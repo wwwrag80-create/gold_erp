@@ -191,7 +191,7 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
             with db() as conn:
                 res = inventory.opening_stock_batch(
                     conn, rows, dstr(self.date), self.user["username"])
-            info(self, f"تم ترحيل {len(res)} طقماً بإجمالي "
+            info(self, f"تم ترحيل {len(res['items'])} طقماً بإجمالي "
                        f"{_nf.f2(tot)} {kv.unit()}.\n"
                        f"الأطقم متاحة الآن للبيع في مخزون الذهب المشغول.")
             self.wo_rows = []

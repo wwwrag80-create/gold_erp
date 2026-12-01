@@ -8,7 +8,6 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ui import kit
 
-from pathlib import Path
 
 import config
 from ui.widgets.lazy_screen import LazyScreen as Lazy
@@ -339,6 +338,9 @@ class MainWindow(QtWidgets.QMainWindow):
         # 4.52: رابط دليل الموديلات للمدير — إن كان مفعّلاً يعود مع البرنامج
         # (في خيطٍ خلفي: أوامر Tailscale قد تستغرق ثواني)
         QtCore.QTimer.singleShot(3000, self._start_models_link)
+        # 5.11: نسخ صور الموديلات المصغّرة (للرابط والطباعة) تُجهَّز في الخلفية
+        # بعد الإقلاع — فلا تُصغَّر 250 صورةً لحظة طباعة ورقة الصور
+        QtCore.QTimer.singleShot(20000, self._warm_photos)
         # 5.7.1: إن كانت حماية المخزون موقوفةً مؤقتاً — تنبيهٌ واضح عند الدخول
         QtCore.QTimer.singleShot(2200, self._warn_guard_off)
 
@@ -691,7 +693,8 @@ class MainWindow(QtWidgets.QMainWindow):
         يختلط بين المصانع. الآن بجوار قاعدة بيانات المصنع نفسه.
         """
         try:
-            return Path(str(config.DB_PATH)).parent / "nav_layout.json"
+            from services.tenant_db import shared_dir
+            return shared_dir() / "nav_layout.json"
         except Exception:
             return config.BASE_DIR / "data" / "nav_layout.json"
 
@@ -2238,8 +2241,8 @@ class MainWindow(QtWidgets.QMainWindow):
         b.setToolTip(
             f"السنة المالية التي تعمل فيها: {y}"
             + (" — مُقفلة (للعرض والكشوف)" if closed else "")
-            + "\nاضغط لتبديل السنة، أو لإقفالها وبدء الجديدة."
-            "\nكل سنةٍ محفوظةٌ بحساباتها، والأرصدة تنتقل للسنة الجديدة.")
+            + "\nاضغط لتبديل السنة، أو لبدء سنةٍ جديدة مستقلة."
+            "\nكل سنةٍ جديدة تبدأ ببياناتٍ جديدة وأرصدةٍ افتتاحية تُدخلها أنت.")
         past = not work_year.is_current()
         b.setStyleSheet(
             "QToolButton#yearBtn{font-weight:bold;padding:3px 6px;"
@@ -2247,41 +2250,42 @@ class MainWindow(QtWidgets.QMainWindow):
                                     if past else "") + "}")
 
     def _fill_year_menu(self, m):
-        from services import work_year
+        from services import work_year, year_db, tenant_db
         from models import fiscal_years
         m.clear()
         try:
+            ys = year_db.all_years()
             with db(readonly=True) as c:
-                ys = fiscal_years.years(c)
                 nxt = fiscal_years.next_to_close(c)
                 last = fiscal_years.closed_through(c)
         except Exception as e:
             err(self, e)
             return
+        fresh_now = tenant_db.active_year()
+        fresh = {y["year"] for y in ys if y["fresh"]}
         cur = work_year.year()
         t = m.addAction("السنة المالية التي تعمل فيها:")
         t.setEnabled(False)
         for y in reversed(ys):
             a = m.addAction(
-                f"{y['year']}" + ("   🔒 مُقفلة" if y["closed"] else "   مفتوحة")
+                f"{y['year']}"
+                + ("   ✦ مستقلة" if y["fresh"] else
+                   ("   🔒 مُقفلة" if y["closed"] else "   مفتوحة"))
                 + ("   (الجارية)" if y["current"] else ""))
             a.setCheckable(True)
             a.setChecked(y["year"] == cur)
             a.triggered.connect(
                 lambda _=False, yy=y["year"]: self._switch_year(yy))
         m.addSeparator()
-        # 5.10.2: سنةٌ جديدة دون إقفال السابقة — والأرصدة الافتتاحية تنتقل
-        new_y = ys[-1]["year"] + 1 if ys else None
-        if new_y:
-            m.addAction(f"▶ بدء سنة {new_y} — الأرصدة الافتتاحية من {new_y - 1}"
-                        f" (دون إقفالها)…").triggered.connect(
-                lambda _=False, yy=new_y: self._start_year(yy))
-        if nxt is not None:
-            m.addAction(f"🔒 إقفال سنة {nxt} وبدء سنة {nxt + 1}…").triggered.connect(
+        # 5.11: سنةٌ جديدة مستقلة — بياناتٌ جديدة وأرصدةٌ افتتاحية يدوية
+        new_y = (ys[-1]["year"] + 1) if ys else work_year.today().year + 1
+        m.addAction(f"✦ بدء سنة {new_y} جديدة مستقلة — بأرصدةٍ افتتاحية "
+                    f"تُدخلها أنت…").triggered.connect(
+            lambda _=False, yy=new_y: self._start_year(yy))
+        # الإقفال داخل قاعدة السنة المفتوحة — ولا تُقفل من الرئيسية سنةٌ مستقلة
+        if nxt is not None and (fresh_now or nxt not in fresh):
+            m.addAction(f"🔒 إقفال سنة {nxt}…").triggered.connect(
                 lambda _=False, yy=nxt: self._close_year(yy))
-        else:
-            a = m.addAction("🔒 إقفال السنة — يتاح بعد انتهائها (31-12)")
-            a.setEnabled(False)
         if last is not None and self.is_super:
             m.addAction(f"🔓 إعادة فتح سنة {last} للتصحيح…").triggered.connect(
                 lambda _=False, yy=last: self._reopen_year(yy))
@@ -2308,10 +2312,20 @@ class MainWindow(QtWidgets.QMainWindow):
             self.switch(row)
 
     def _switch_year(self, y):
-        from services import work_year
-        if int(y) == work_year.year():
+        """تبديل السنة — وللسنة المستقلة قاعدتها: يُنقل البرنامج إليها."""
+        from services import work_year, year_db
+        y = int(y)
+        if y == work_year.year():
             return
         try:
+            moved = year_db.activate(y)
+            if moved:
+                from services import login_flow
+                from ui.widgets.common import run_bg
+                ok, _r, e = run_bg(login_flow.bootstrap_tenant_db, self,
+                                   f"جارٍ فتح سنة {y}…", timeout=120)
+                if e is not None:
+                    raise e
             with db() as c:
                 work_year.set_year(c, self.user.get("username"), y)
         except Exception as e:
@@ -2339,11 +2353,7 @@ class MainWindow(QtWidgets.QMainWindow):
         from ui.year_dialog import YearStartDialog
         dlg = YearStartDialog(self, self.user, y)
         if dlg.exec_() == QtWidgets.QDialog.Accepted and dlg.started:
-            from services import work_year
-            with db(readonly=True) as c:
-                work_year.load(c, self.user.get("username"))
-            self._refresh_year_button()
-            self._rebuild_screens()
+            self._switch_year(dlg.started)
 
     def _reopen_year(self, y):
         from models import fiscal_years
@@ -2365,14 +2375,17 @@ class MainWindow(QtWidgets.QMainWindow):
     def _years_help(self):
         info(self,
              "السنوات المالية\n\n"
-             "• اختر السنة من زرّ «📅 السنة» فتعرض كل الشاشات حسابات تلك السنة: "
-             "الكشوف والتقارير والسجلّات تبدأ من أولها وتنتهي بآخرها.\n"
-             "• بعد انتهاء السنة: «إقفال سنة … وبدء سنة …» — تُصفَّر الإيرادات "
-             "والمصروفات ويُرحَّل صافي الربح إلى الأرباح المحتجزة، وتُقفل السنة "
-             "فلا يُضاف فيها شيءٌ ولا يُعدَّل.\n"
-             "• أرصدة العملاء والمصانع والصناديق والذهب والمخزون تنتقل للسنة "
-             "الجديدة كما هي («رصيدٌ سابق»)، فلا يُعاد إدخال شيء.\n"
-             "• كل سنةٍ تبقى محفوظةً كاملة: ارجع إليها من الزرّ نفسه متى شئت.\n"
+             "• اختر السنة من زرّ «📅 السنة» فتعرض كل الشاشات حسابات تلك السنة.\n"
+             "• «✦ بدء سنة جديدة مستقلة»: تبدأ السنة ببياناتٍ جديدة — لا قيود ولا "
+             "فواتير ولا أرصدة. ينتقل إليها التعريف وحده: شجرة الحسابات والعملاء "
+             "والمصانع والجهات والموظفون والمستخدمون والإعدادات ورابط المدير.\n"
+             "• ثم تُدخل الأرصدة الافتتاحية بنفسك: النقدية من «الأرصدة الافتتاحية»، "
+             "والذهب والمخزون من «أرصدة المخزون الافتتاحية» (وزن وأجور · أرقام "
+             "تشغيل · عيارات).\n"
+             "• كل سنةٍ مستقلةٌ عن الأخرى ومحفوظةٌ كاملة: ارجع إليها من الزرّ نفسه "
+             "متى شئت، وصور الموديلات مشتركةٌ بين السنوات.\n"
+             "• «إقفال سنة …» بعد انتهائها: تُصفَّر الإيرادات والمصروفات وتُقفل "
+             "السنة فلا يُضاف فيها شيءٌ ولا يُعدَّل.\n"
              "• الزرّ أحمر حين تعمل في سنةٍ غير الجارية — تنبيهٌ ألّا تُسجَّل "
              "عملياتٌ في سنةٍ لم تقصدها.")
 
@@ -3243,6 +3256,13 @@ class MainWindow(QtWidgets.QMainWindow):
                        "المشغول وتصحيحها — وكل تغيّرٍ يُسجَّل في سجل التتبع."
                        "\n\nبعد أن تنتهي من التصحيح ثبّت التحديث التالي فوراً"
                        " لتعود الحماية كاملة.")
+        except Exception:
+            pass
+
+    def _warm_photos(self):
+        try:
+            from services import models_web
+            models_web.warm_async()
         except Exception:
             pass
 

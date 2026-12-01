@@ -260,8 +260,11 @@ with db() as c:
 check(f"و«بدء سنةٍ» ثانيةً يبدأ التي بعدها ({Y2 + 2})", ny2 == Y2 + 2)
 from ui.year_dialog import YearStartDialog  # noqa: E402
 dlg = YearStartDialog(None, {"username": "u9", "role": "super_admin"}, Y2 + 3)
-check("نافذة البدء تعرض الأرصدة الافتتاحية وزرّ البدء",
-      dlg.findChild(QtWidgets.QTableWidget).rowCount() >= 2 and dlg.btn.isEnabled())
+# 5.11: «بدء سنة» صار سنةً مستقلة ببياناتٍ جديدة (tools/check_year_db.py) —
+# والنافذة تشرح ما ينتقل وما لا ينتقل
+_txt = " ".join(w.text() for w in dlg.findChildren(QtWidgets.QLabel))
+check("نافذة البدء: سنةٌ مستقلة — ما ينتقل وما لا ينتقل، وزرّ البدء",
+      "مستقلة" in _txt and "لا ينتقل" in _txt and dlg.btn.isEnabled())
 
 print(f"\n{len(OK)} ✔ · {len(BAD)} ✘")
 os._exit(1 if BAD else 0)
