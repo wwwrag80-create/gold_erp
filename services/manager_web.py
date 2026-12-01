@@ -401,17 +401,6 @@ def panel_locked(conn, key):
 
 NO_OFFLINE = ("ops", "sec", "taxs", "taxp", "tax", "api", "doc", "vis",
               "login", "logout")
-OFFLINE_PANEL = (
-    '<section class="panel offp" id="mwoffp"><h3>📲 النسخة على جوالي'
-    '</h3><p class="note" style="margin:0">هذا الجوال يحفظ صفحات الرابط '
-    'بنفسه — بلا أي سحابة: مباشرةً من جهاز المصنع إلى جوالك. وكل دقيقةٍ '
-    'يسأل الجهاز عن الجديد فيتحدّث وحده. وإن انطفأ جهاز المصنع يبقى الرابط '
-    'يعمل هنا بآخر ما حُفظ (للعرض فقط — التسجيل يعود مع الجهاز).</p>'
-    '<div id="mwsaved" class="note" style="margin-top:8px"></div>'
-    '<div class="bar"><i></i></div><div id="mwprog" class="note"></div>'
-    '<div class="row"><button type="button" class="btn gold" id="mwsave">'
-    '⬇ حفظ كل شيء على جوالي</button><button type="button" class="btn gh" '
-    'id="mwwipe">🗑 مسح النسخة من هذا الجوال</button></div></section>')
 OFFLINE_MAX = 700                    # أقصى صفحاتٍ في «حفظ كل شيء»
 
 
@@ -431,47 +420,64 @@ def offline_ok(conn, rest, query=None):
 
 
 def offline_list(conn, base):
-    """كل صفحات الرابط التي تُحفظ على الجوال بـ«⬇ حفظ كل شيء» — الرئيسية
-    والصناديق وكشف كل حسابٍ له حركة وتحليل كل عميلٍ له مبيعات وحركة المصنع
-    بأنواعها والدليل والعملاء والوارد والأرباح. المقفل برمزٍ لا يُدرج."""
+    """صفحات الرابط التي يحفظها جوال المدير وحده في الخلفية (5.11.6) —
+    [{"u": الرابط، "f": بصمتها، "r": أقلّ مدّةٍ بين تحديثين بالثواني}].
+
+    * كشف الحساب بصمته من حركة حسابه وحده: يُعاد تنزيله **فقط** إذا تحرّك
+      ذلك الحساب — فلا يُنزَّل كل شيءٍ مع كل قيدٍ في المصنع.
+    * تحليل العميل: بصمة حسابه، ومرةً كل نصف ساعةٍ إن تغيّر غيرُه (مكان
+      أرقام المرتجع الآن يتبع بيع جهاتٍ أخرى).
+    * اللوحات المجمّعة (الرئيسية · الصناديق · الحركة · الدليل …): كلما
+      تغيّرت البيانات، وبحدٍّ أدنى بين تحديثين — يرفق بباقة الجوال.
+    المقفل برمزٍ لا يُدرج."""
     def ok(key):
         return not (key in dict(lockable()) and panel_locked(conn, key))
-    out = [base]
+    out = [{"u": base, "f": "", "r": 60}]
+
+    def agg(url, every):
+        out.append({"u": url, "f": "", "r": every})
     if ok("guide"):
-        out.append(_link(base, tab="guide"))
-    for key, url in (("boxes", _link(base, "/boxes")),
-                     ("moves", _link(base, "/moves")),
-                     ("received", _link(base, tab="received")),
-                     ("customers", _link(base, tab="customers")),
-                     ("pnl", _link(base, tab="pnl")),
-                     ("sets", _link(base, "/sets")),
-                     ("analytics", _link(base, "/analytics"))):
+        agg(_link(base, tab="guide"), 600)
+    for key, url, every in (("boxes", _link(base, "/boxes"), 120),
+                            ("moves", _link(base, "/moves"), 300),
+                            ("received", _link(base, tab="received"), 600),
+                            ("customers", _link(base, tab="customers"), 600),
+                            ("pnl", _link(base, tab="pnl"), 600),
+                            ("sets", _link(base, "/sets"), 3600),
+                            ("analytics", _link(base, "/analytics"), 3600),
+                            ("stmt", _link(base, "/stmt"), 3600)):
         if ok(key):
-            out.append(url)
+            agg(url, every)
     if ok("boxes"):
         for b in load_boxes(conn):
-            out.append(_link(base, "/boxes", b=b.get("id")))
+            agg(_link(base, "/boxes", b=b.get("id")), 120)
     if ok("moves"):
         for k, _t in MOVE_KINDS:
-            out.append(_link(base, "/moves", g=k))
+            agg(_link(base, "/moves", g=k), 300)
+    fp = {}
+    for r in conn.execute(
+            "SELECT l.account_id a, COUNT(*) n, MAX(l.id) m,"
+            " ROUND(SUM(COALESCE(l.cash_debit,0)-COALESCE(l.cash_credit,0)),2) c,"
+            " ROUND(SUM(COALESCE(l.gold_debit,0)-COALESCE(l.gold_credit,0)),3) g,"
+            " MAX(e.id) x FROM journal_lines l JOIN journal_entries e"
+            " ON e.id=l.entry_id AND e.is_deleted=0 GROUP BY l.account_id"):
+        fp[r["a"]] = f'{r["n"]}.{r["m"]}.{r["c"]}.{r["g"]}.{r["x"]}'
     if ok("stmt"):
-        for r in conn.execute(
-                "SELECT DISTINCT l.account_id a FROM journal_lines l"
-                " JOIN journal_entries e ON e.id=l.entry_id AND"
-                " e.is_deleted=0 ORDER BY a"):
-            out.append(_link(base, "/stmt", acc=r["a"]))
+        for a in sorted(fp):
+            out.append({"u": _link(base, "/stmt", acc=a), "f": fp[a], "r": 0})
     if ok("analytics"):
         for r in conn.execute(
-                "SELECT DISTINCT i.customer_id c FROM invoices i JOIN entities"
-                " n ON n.id=i.customer_id AND n.entity_type='customer' AND"
-                " COALESCE(n.is_internal,0)=0 WHERE i.is_deleted=0"
-                " ORDER BY c"):
-            out.append(_link(base, "/analytics", c=r["c"]))
+                "SELECT DISTINCT i.customer_id c, n.account_id a FROM invoices"
+                " i JOIN entities n ON n.id=i.customer_id AND"
+                " n.entity_type='customer' AND COALESCE(n.is_internal,0)=0"
+                " WHERE i.is_deleted=0 ORDER BY c"):
+            out.append({"u": _link(base, "/analytics", c=r["c"]),
+                        "f": fp.get(r["a"], "0"), "r": 1800})
     seen, uniq = set(), []
-    for u in out:
-        if u not in seen:
-            seen.add(u)
-            uniq.append(u)
+    for it in out:
+        if it["u"] not in seen:
+            seen.add(it["u"])
+            uniq.append(it)
     return uniq[:OFFLINE_MAX]
 
 
@@ -936,33 +942,22 @@ def frame(base, active, title, inner, csrf="", css="", js="", sub=""):
 # صفحاتٌ فيها نماذج إدخال — لا تُعاد وحدها أبداً (يظهر شريط «بيانات جديدة»)
 NO_LIVE = ("ops", "sec", "taxs", "taxp", "tax", "sale", "purchase")
 
-LIVE_CSS = """
-.mwnew{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);
-z-index:120;background:#2f2519;color:#fff;border:1px solid #c9a24a;
-border-radius:999px;padding:10px 18px;font-weight:700;font-size:14px;
-box-shadow:0 6px 20px rgba(0,0,0,.25);cursor:pointer;white-space:nowrap}
-.offp .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
-.offp .bar{height:8px;border-radius:8px;background:#efe6d2;overflow:hidden;
-margin-top:8px;display:none}
-.offp .bar i{display:block;height:100%;width:0;background:#b8891f}
-"""
+LIVE_CSS = ""
 
 # الصفحة نفسها: تسجّل عامل الخدمة، وتسأل جهاز المصنع كل دقيقة «هل تغيّر
 # شيء؟» فتتحدّث وحدها حين يسكن المستخدم (لا تقطع قراءته ولا كتابته)،
 # وتحدّث في الخلفية ما حُفظ على الجوال ليبقى آخرَ ما يكون إن انطفأ الجهاز
 LIVE_JS = r"""
 (function(){var de=document.documentElement,base=de.getAttribute('data-base');
- if(!base)return;var P='mw-pages-v1',I='mw-img-v1';
- if('serviceWorker' in navigator&&window.isSecureContext){
-  try{navigator.serviceWorker.register(base+'/sw.js',{scope:base}).catch(function(){});}catch(_){}}
+ if(!base)return;var P='mw-pages-v1',SK='mw_sync_map';
+ var ok=('serviceWorker' in navigator)&&window.isSecureContext&&!!window.caches;
+ if(ok){try{navigator.serviceWorker.register(base+'/sw.js',{scope:base}).catch(function(){});}catch(_){}}
  var ver=de.getAttribute('data-ver')||'',live=document.body.getAttribute('data-live')!=='0';
- var off=!!document.getElementById('mwoff'),last=Date.now(),bar=null,key='mw_y:'+location.pathname+location.search;
+ var off=!!document.getElementById('mwoff'),last=Date.now(),busy=false,key='mw_y:'+location.pathname+location.search;
  ['scroll','touchstart','keydown','mousedown','wheel','input'].forEach(function(ev){
   window.addEventListener(ev,function(){last=Date.now();},{passive:true,capture:true});});
  try{var y=sessionStorage.getItem(key);if(y!==null){sessionStorage.removeItem(key);
   if(!document.getElementById('stmtbox'))window.scrollTo(0,+y);}}catch(_){}
- // ما غيّره المستخدم بيده في الصفحة (بحثٌ كتبه · اختيارٌ أشّره) — لا يُمحى
- // بتحديثٍ تلقائي؛ وما ملأه البرنامج نفسه (اسم الحساب في خانة البحث) لا يُعدّ
  function typing(){return [].some.call(document.querySelectorAll('input,textarea,select'),function(el){
   if(el.type==='hidden'||el.disabled)return false;
   if(el.type==='checkbox'||el.type==='radio')return el.checked!==el.defaultChecked;
@@ -970,55 +965,43 @@ LIVE_JS = r"""
   return el.value!==el.defaultValue;});}
  function dlg(){return !!document.querySelector('.dlg.show,.dlg.on,.dlg.open,dialog[open]');}
  function reload(){try{sessionStorage.setItem(key,String(window.scrollY));}catch(_){}location.reload();}
- function nudge(){if(bar)return;bar=document.createElement('div');bar.className='mwnew';
-  bar.textContent='🔄 بيانات جديدة من المصنع — اضغط للتحديث';bar.onclick=reload;document.body.appendChild(bar);}
- function run(q,n,prog){var i=0,done=0;return new Promise(function(res){
-  if(!q.length){res(0);return;}
-  function next(){if(i>=q.length)return;var u=q[i++];
-   fetch(u,{credentials:'same-origin',headers:{'X-MW-Save':'1','Accept':'text/html'}})
-   .catch(function(){}).then(function(){done++;if(prog)prog(done,q.length);
-    if(done>=q.length)res(done);else next();});}
-  for(var k=0;k<n;k++)next();});}
- function saved(){if(!window.caches)return Promise.resolve([]);
-  return caches.open(P).then(function(c){return c.keys().then(function(ks){
-   return Promise.all(ks.map(function(k){return c.match(k).then(function(r){
-    return {u:k.url,s:+((r&&r.headers.get('X-MW-Saved'))||0)};});}));});});}
- function refreshSaved(){var t=0;try{t=+(localStorage.getItem('mw_refresh')||0);}catch(_){}
-  if(Date.now()-t<600000)return;try{localStorage.setItem('mw_refresh',String(Date.now()));}catch(_){}
-  saved().then(function(a){a.sort(function(x,y){return y.s-x.s;});
-   run(a.slice(0,40).map(function(x){return x.u;}).filter(function(u){return u!==location.href;}),2);});}
+ function abs(u){return new URL(u,location.href).href;}
+ function getMap(){try{return JSON.parse(localStorage.getItem(SK)||'{}')||{};}catch(_){return {};}}
+ function putMap(m){try{localStorage.setItem(SK,JSON.stringify(m));}catch(_){}}
+ function one(u){return fetch(u,{credentials:'same-origin',headers:{'X-MW-Save':'1','Accept':'text/html'}})
+  .then(function(r){return r.ok&&r.headers.get('X-MW')==='1'&&r.headers.get('X-MW-Offline')!=='no';})
+  .catch(function(){return false;});}
+ // يحفظ في الخلفية ما تغيّر من صفحات الرابط وحده — بلا نقرٍ ولا إشعار
+ function sync(){if(!ok||busy||off)return;busy=true;
+  Promise.all([fetch(base+'/offline/list',{cache:'no-store',credentials:'same-origin'}).then(function(r){
+    if(!r.ok||r.headers.get('X-MW')!=='1')throw 0;return r.json();}),
+   caches.open(P).then(function(c){return c.keys();}).then(function(ks){var h={};
+    ks.forEach(function(k){h[k.url]=1;});return h;})]).then(function(x){
+   var j=x[0],have=x[1],m=getMap(),now=Date.now(),q=[],seen={};
+   (j.pages||[]).forEach(function(it){var u=abs(it.u),s=have[u]?m[u]:null;seen[u]=1;
+    if(!s||(it.f&&it.f!==s.f)||(it.r&&s.v!==j.v&&now-s.t>=it.r*1000))q.push({u:u,f:it.f});});
+   Object.keys(m).forEach(function(u){if(!seen[u]||!have[u])delete m[u];});
+   return new Promise(function(done){var i=0,n=0,bad=0;
+    if(!q.length){done();return;}
+    function next(){if(i>=q.length||bad>=3){if(n>=i)done();return;}var it=q[i++];
+     one(it.u).then(function(g){n++;if(g){bad=0;m[it.u]={f:it.f,v:j.v,t:Date.now()};
+      if(n%10===0)putMap(m);}else bad++;
+      if(n>=q.length||(bad>=3&&n>=i))done();else next();});}
+    next();next();}).then(function(){putMap(m);});
+  }).catch(function(){}).then(function(){busy=false;
+   try{localStorage.setItem('mw_synced',String(Date.now()));}catch(_){}});}
+ // كل دقيقة: هل تغيّر شيء على جهاز المصنع؟ فتتحدّث الصفحة وحدها حين يسكن
+ // المستخدم — ولا تُعاد صفحةٌ فيها ما كتبه بيده
  function poll(){if(document.hidden)return;
   fetch(base+'/ver',{cache:'no-store',credentials:'same-origin'}).then(function(r){
    if(!r.ok||r.headers.get('X-MW')!=='1')throw 0;return r.json();}).then(function(j){
-   try{localStorage.setItem('mw_sync',String(Date.now()));}catch(_){}
-   if(off){location.reload();return;}            // عاد الجهاز: البيانات الحيّة
-   if(!j.v||j.v===ver)return;
-   refreshSaved();
-   if(live&&Date.now()-last>=30000&&!typing()&&!dlg())reload();else nudge();
+   if(off){location.reload();return;}
+   if(j.v&&j.v!==ver&&live&&Date.now()-last>=20000&&!typing()&&!dlg()){reload();return;}
+   sync();
   }).catch(function(){});}
  setInterval(poll,60000);
  document.addEventListener('visibilitychange',function(){if(!document.hidden)poll();});
- setTimeout(poll,off?4000:60000);
- // «📲 النسخة على جوالي» في الرئيسية
- var box=document.getElementById('mwoffp');if(!box)return;
- var info=document.getElementById('mwsaved'),pb=box.querySelector('.bar'),pi=pb&&pb.querySelector('i'),
-  msg=document.getElementById('mwprog'),sb=document.getElementById('mwsave'),wb=document.getElementById('mwwipe');
- function z(n){return (n<10?'0':'')+n;}
- function t(ms){var d=new Date(ms);return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+' '+z(d.getHours())+':'+z(d.getMinutes());}
- function show(){saved().then(function(a){var m=0;a.forEach(function(x){if(x.s>m)m=x.s;});
-  info.textContent=a.length?('محفوظ على هذا الجوال: '+a.length+' صفحة · آخر حفظ '+t(m)):
-   'لا شيء محفوظ على هذا الجوال بعد — اضغط «حفظ كل شيء».';});}
- if(!window.caches||!('serviceWorker' in navigator)||!window.isSecureContext){
-  info.textContent='هذا المتصفح لا يحفظ نسخةً بلا اتصال (يلزم رابط https).';sb.disabled=true;return;}
- show();
- sb.addEventListener('click',function(){sb.disabled=true;msg.textContent='جارٍ تجهيز القائمة…';
-  fetch(base+'/offline/list',{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.json();})
-  .then(function(j){var q=j.urls||[];pb.style.display='block';
-   return run(q,3,function(d,n){pi.style.width=Math.round(d*100/n)+'%';msg.textContent='حُفظت '+d+' من '+n+' صفحة…';});})
-  .then(function(n){msg.textContent='✔ حُفظ كل شيء ('+n+' صفحة) — يعمل الرابط على هذا الجوال ولو أُطفئ جهاز المصنع، ويتحدّث وحده كلما عاد.';
-   sb.disabled=false;show();}).catch(function(){msg.textContent='تعذّر الحفظ الآن — جهاز المصنع غير متصل؟';sb.disabled=false;});});
- wb.addEventListener('click',function(){Promise.all([caches.delete(P),caches.delete(I)]).then(function(){
-  msg.textContent='🗑 مُسحت النسخة من هذا الجوال.';show();});});
+ setTimeout(function(){if(off)poll();else sync();},off?4000:2500);
 })();
 """
 
@@ -1690,8 +1673,7 @@ def home(conn, base, csrf):
              f'<div class="tiles">{main}</div>'
              f'<details class="more" id="more" open><summary class="sect">'
              f'المزيد <span class="mhint">— اضغط لإظهار اللوحات</span>'
-             f'</summary><div class="tiles">{more}</div></details>'
-             + OFFLINE_PANEL)
+             f'</summary><div class="tiles">{more}</div></details>')
     css = (".more>summary{cursor:pointer;list-style:none;user-select:none;"
            "display:flex;align-items:center;gap:8px}"
            ".more>summary::-webkit-details-marker{display:none}"

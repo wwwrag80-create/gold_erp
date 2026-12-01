@@ -105,7 +105,8 @@ r, h = get("boxes")
 check("لوحةٌ قفلها المدير برمز لا تُحفظ على الجوال",
       locked and r["headers"].get("X-MW-Offline") == "no", (locked, r["headers"].get("X-MW-Offline")))
 with db(readonly=True) as c:
-    urls = mweb.offline_list(c, BASE)
+    pages = mweb.offline_list(c, BASE)
+urls = [p["u"] for p in pages]
 check("ولا تُدرج في «حفظ كل شيء»", not any("/boxes" in u for u in urls), urls[:6])
 check("و«حفظ كل شيء» فيه الرئيسية والدليل وكشف الحساب وتحليل العميل",
       BASE in urls and any("tab=guide" in u for u in urls)
@@ -118,6 +119,38 @@ r, h = get("")
 check("صفحة رمز الدخول لا تُحفظ (فلا تغطّي نسخةً محفوظة)",
       r["headers"].get("X-MW-Offline") == "no" and ("رمز" in h), r["headers"])
 
+print("── 2ب) بصمة كل صفحة — لا يُنزَّل إلا ما تغيّر")
+with db() as c:
+    mweb._set(c, mweb.K_LOCKED, json.dumps([]))
+    mw._set(c, mw.K_PIN, "")                 # بلا رمز دخولٍ للرابط هنا
+    B2 = add_entity(c, "عميل آخر", "customer", username="t")
+    ACC2 = c.execute("SELECT account_id FROM entities WHERE id=?", (B2,)).fetchone()[0]
+    post_entry(c, D, "قيد", [{"account_id": ACC2, "cash_debit": 3},
+                             {"account_id": acc_id(c, "1400"), "cash_credit": 3}],
+               username="t")
+with db(readonly=True) as c:
+    p1 = {p["u"]: p for p in mweb.offline_list(c, BASE)}
+with db() as c:
+    post_entry(c, D, "قيد", [{"account_id": ACC, "cash_debit": 9},
+                             {"account_id": acc_id(c, "1400"), "cash_credit": 9}],
+               username="t")
+with db(readonly=True) as c:
+    p2 = {p["u"]: p for p in mweb.offline_list(c, BASE)}
+s1, s2 = f"{BASE}/stmt?acc={ACC}", f"{BASE}/stmt?acc={ACC2}"
+check("كشف الحساب الذي تحرّك تتغيّر بصمته", p1[s1]["f"] != p2[s1]["f"] and p2[s1]["r"] == 0)
+check("وكشف حسابٍ لم يتحرّك تبقى بصمته (فلا يُعاد تنزيله)", p1[s2]["f"] == p2[s2]["f"])
+check("واللوحات المجمّعة بحدٍّ أدنى بين تحديثين (رفقاً بباقة الجوال)",
+      p2[BASE]["r"] >= 60 and all(p["r"] >= 60 for u, p in p2.items()
+                                   if "/stmt?acc=" not in u and "/analytics?c=" not in u))
+r, b = get("offline/list")
+j = json.loads(b)
+check("/offline/list: البصمة العامة وكل صفحةٍ ببصمتها", j.get("v") and j.get("pages")
+      and all({"u", "f", "r"} <= set(p) for p in j["pages"]))
+r, h = get("")
+check("الرابط نظيف: لا لوحة نسخةٍ ولا أزرار ولا شرح",
+      "mwoffp" not in h and "mwsave" not in h and "حفظ كل شيء" not in h
+      and "النسخة على جوالي" not in h)
+
 print("── 3) الرابط الموقوف")
 r = mw.handle("GET", ["wrong-token"], {}, {}, None)
 check("رمزٌ خاطئ أو رابطٌ موقوف: X-MW-Gone فيمسح الجوال نسخته",
@@ -126,10 +159,12 @@ check("رمزٌ خاطئ أو رابطٌ موقوف: X-MW-Gone فيمسح الج
 print("── 4) عامل الخدمة")
 r = mw.handle("GET", [TOK, "sw.js"], {}, {}, None)
 sw = r["body"] if isinstance(r["body"], str) else r["body"].decode()
-check("يحفظ الصفحات ويعرض المحفوظ بشريطٍ حين لا يردّ الجهاز",
-      "caches.open(P)" in sw and "mwoff" in sw and "آخر نسخةٍ محفوظة" in sw
+check("يحفظ الصفحات ويعرض المحفوظ بلا شريطٍ ولا شرح («● آخر تحديث»)",
+      "caches.open(P)" in sw and "mwoff" in sw and "● آخر تحديث" in sw
+      and "آخر نسخةٍ محفوظة" not in sw
       and "X-MW-Offline" in sw and "X-MW-Gone" in sw)
-check("التسجيل والجهاز مطفأ: رسالةٌ واضحة (503)", "503" in sw and "جهاز المصنع مغلق" in sw)
+check("وصفحةٌ لم تُحفظ: أقرب محفوظ (الصفحة نفسها ثم الرئيسية)", "near(u)" in sw)
+check("التسجيل والجهاز مطفأ: رسالةٌ قصيرة (503)", "503" in sw and "جهاز المصنع مغلق" in sw)
 check("«خروج» يمسح النسخة", "logout" in sw and "wipe()" in sw)
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")

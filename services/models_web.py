@@ -808,8 +808,9 @@ def _icon(size=512):
 # يخزّن شيئاً: كل طلبٍ يمضي إلى جهاز المصنع كما هو (أرقامٌ حيّة دائماً)
 # 5.11.5: عامل الخدمة — النسخة على جوال المدير بلا سحابة.
 # الصفحة تُطلب من جهاز المصنع أولاً وتُحفظ على الجوال؛ فإن لم يردّ الجهاز
-# (مطفأ · البرنامج مغلق · لا إنترنت) عُرضت آخر نسخةٍ محفوظة بشريطٍ أحمر
-# يقول ذلك. التسجيل والتعديل يحتاجان الجهاز فيُرفضان برسالةٍ واضحة.
+# (مطفأ · البرنامج مغلق · لا إنترنت) عُرضت آخر نسخةٍ محفوظة — و5.11.6: بلا
+# شريطٍ ولا شرح، «● مباشر» يصير «● آخر تحديث» بوقتها. والتسجيل والتعديل
+# يحتاجان الجهاز فيُرفضان برسالةٍ قصيرة.
 _SW_JS = r"""var P='mw-pages-v1',I='mw-img-v1';
 self.addEventListener('install',function(){self.skipWaiting();});
 self.addEventListener('activate',function(e){e.waitUntil(self.clients.claim());});
@@ -824,29 +825,27 @@ function timed(p,ms){return new Promise(function(ok,no){var t=setTimeout(functio
 function keep(url,res){return res.blob().then(function(b){var h=new Headers(res.headers);
  h.set('X-MW-Saved',String(Date.now()));
  return caches.open(P).then(function(c){return c.put(url,new Response(b,{status:200,headers:h}));});});}
-function stale(c){return c.text().then(function(t){var s=c.headers.get('X-MW-Saved');
- var bar='<div id="mwoff" style="position:sticky;top:0;z-index:200;background:#7a1f1f;color:#fff;'+
-  'padding:9px 12px;font:700 14px system-ui,Tahoma,sans-serif;text-align:center;line-height:1.6">'+
-  '📴 جهاز المصنع مغلق أو غير متصل — هذه آخر نسخةٍ محفوظة على جوالك'+(s?' ('+fmt(s)+')':'')+
-  ' · للعرض فقط، وتتحدّث وحدها حين يعود الجهاز</div>';
- t=t.replace(/<body([^>]*)>/,function(m){return m+bar;});
+function stale(c){return c.text().then(function(t){
+ // بلا شريطٍ ولا شرح: «● مباشر» يصير «● آخر تحديث» بوقت النسخة نفسها
+ t=t.replace(/<body([^>]*)>/,function(m){return m+'<i id="mwoff" hidden></i>';})
+  .replace(/● مباشر/g,'● آخر تحديث').replace(/مباشرةً من جهاز المصنع/g,'آخر تحديث');
  var h=new Headers(c.headers);h.set('X-MW-From','phone');
  return new Response(t,{status:200,headers:h});});}
-function index(){return caches.open(P).then(function(c){return c.keys().then(function(ks){
- return Promise.all(ks.slice(0,800).map(function(k){return c.match(k).then(function(r){
-  return r.text().then(function(t){var m=t.match(/<title>([^<]*)<\/title>/);
-   return {u:k.url,t:m?m[1]:k.url,s:+(r.headers.get('X-MW-Saved')||0)};});});}));});})
- .then(function(a){a.sort(function(x,y){return y.s-x.s;});
-  var b='<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
-  '<meta name="viewport" content="width=device-width,initial-scale=1"><title>النسخة على جوالي</title></head>'+
-  '<body style="font-family:system-ui,Tahoma,sans-serif;margin:0;background:#f7f3ea;color:#2b2723">'+
-  '<div style="background:#7a1f1f;color:#fff;padding:12px;font-weight:700;line-height:1.6">📴 جهاز المصنع مغلق أو غير متصل'+
-  ' — وهذه الصفحة لم تُحفظ على جوالك بعد. هذه الصفحات المحفوظة:</div><div style="padding:12px 16px">'+
-  (a.length?'<ul style="line-height:2.1;padding-inline-start:18px">'+a.map(function(x){
-   return '<li><a style="color:#7a5a12;font-weight:600" href="'+esc(x.u)+'">'+x.t+'</a> <small style="color:#887">'+fmt(x.s)+'</small></li>';}).join('')+'</ul>'
-   :'<p>لا صفحات محفوظة بعد — افتح الرابط وجهاز المصنع يعمل، واضغط «⬇ حفظ كل شيء على جوالي» في الرئيسية.</p>')+
-  '</div></body></html>';
-  return new Response(b,{status:200,headers:{'Content-Type':'text/html; charset=utf-8'}});});}
+function near(u){return caches.open(P).then(function(c){
+ // صفحةٌ لم تُحفظ بعينها (فترةٌ أخرى مثلاً): أقربُ محفوظٍ من الصفحة نفسها —
+ // أكثرُها اشتراكاً في خياراتها (الحساب نفسه)، وإلا الرئيسية
+ return c.match(u.href).then(function(x){if(x)return x;
+  return c.keys().then(function(ks){var best=null,bs=-1,want=u.searchParams;
+   ks.forEach(function(k){var v=new URL(k.url);if(v.pathname!==u.pathname)return;var sc=0;
+    v.searchParams.forEach(function(val,key){if(want.get(key)===val)sc+=2;else sc-=1;});
+    if(sc>bs||(sc===bs&&best&&k.url.length<best.length)){bs=sc;best=k.url;}});
+   return best?c.match(best):null;});})
+  .then(function(x){return x||c.match(self.registration.scope.replace(/\/$/,''));})
+  .then(function(x){return x||c.match(self.registration.scope);});});}
+function none(){return new Response('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
+ '<meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:'+
+ 'system-ui,Tahoma,sans-serif;text-align:center;padding:40px;color:#555">جهاز المصنع غير متصل الآن</body></html>',
+ {status:200,headers:{'Content-Type':'text/html; charset=utf-8'}});}
 self.addEventListener('fetch',function(e){
  var r=e.request,u=new URL(r.url);
  if(u.origin!==self.location.origin)return;
@@ -870,8 +869,7 @@ self.addEventListener('fetch',function(e){
   if(res.status===200&&html(res)&&res.headers.get('X-MW-Offline')!=='no')
    e.waitUntil(keep(r.url,res.clone()));
   return res;
- }).catch(function(){return caches.open(P).then(function(c){return c.match(r.url);})
-  .then(function(c){return c?stale(c):index();});}));
+ }).catch(function(){return near(u).then(function(c){return c?stale(c):none();});}));
 });
 """
 
@@ -1061,8 +1059,9 @@ def handle(method, parts, query, headers, body):
     if rest == ["offline", "list"] and method == "GET":
         from services import manager_web as _mwl
         with db(readonly=True) as conn:
-            urls = _mwl.offline_list(conn, base)
-        return _resp(200, json.dumps({"urls": urls}, ensure_ascii=False),
+            pages = _mwl.offline_list(conn, base)
+        return _resp(200, json.dumps({"v": data_version(), "pages": pages},
+                                     ensure_ascii=False),
                      "application/json", {"Cache-Control": "no-store"})
     # 5.6.0: الهيكل الجديد — الرئيسية والصناديق وحركة المصنع وكشف الحساب
     # وتسجيل العمليات (`services.manager_web`)
