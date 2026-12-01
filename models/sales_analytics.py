@@ -274,6 +274,35 @@ def _panel_rows(conn, panel, customer_id, date_from=None, date_to=None):
     return []
 
 
+def wo_places(conn, wo_nos):
+    """{رقم التشغيل: «في الخزنة» · «عند فلان» · «بعضه في الخزنة وبعضه عند
+    فلان»} — أين الطقم **الآن** (5.11.3، للمرتجعات خاصة: هل عاد إلى
+    الخزنة أم خرج إلى جهةٍ أخرى بعد رجوعه).
+
+    من `set_lookup.where_now` نفسها التي تعرضها «حركة الطقم» — فيطابق
+    الجوابان. الرقمان التجميعيان وسطر الرصيد الافتتاحي بلا مكان."""
+    from models import set_lookup
+    out = {}
+    for no in dict.fromkeys(str(x or "").strip() for x in wo_nos or ()):
+        if not no or no in (ITALIAN_LABEL, OPENING_LABEL):
+            continue
+        r = conn.execute("SELECT * FROM work_orders WHERE work_order_no=?"
+                         " AND is_deleted=0 ORDER BY id DESC LIMIT 1",
+                         (no,)).fetchone()
+        if r is None:
+            continue
+        try:
+            if r["is_bulk"]:
+                continue
+        except (KeyError, IndexError):
+            pass
+        try:
+            out[no] = set_lookup.where_now(conn, r)["label"]
+        except Exception:                        # noqa: BLE001
+            continue
+    return out
+
+
 def report_net(panels):
     """الصافي بالمعادلة وحدها (عرض «تقرير»): المصروف − المرتجع.
 

@@ -193,6 +193,9 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                    self.c_debit, self.c_credit, self.c_bal):
             totals.addWidget(_c)
 
+        # 5.11.3: شريط سحبٍ ظاهر داخل الكشف، وللصفحة إن قصرت الشاشة
+        from ui.widgets.common import statement_table
+        statement_table(self.table)
         lay.addWidget(self.table, 1)
         lay.addLayout(actions)
 
@@ -633,11 +636,8 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         وهما في آخر الصفوف. فيُنزل الجدول إليها ويُحدَّد آخر صف.
         """
         try:
-            n = self.table.rowCount()
-            if n <= 0:
-                return
-            self.table.setCurrentCell(n - 1, 0)
-            self.table.scrollToBottom()
+            from ui.widgets.common import scroll_to_latest
+            scroll_to_latest(self.table)      # 5.11.3: بعد الرسم لا قبله
         except Exception:
             pass          # التمرير رفاهية عرض لا تُفشل الكشف
 

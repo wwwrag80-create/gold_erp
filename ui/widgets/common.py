@@ -287,6 +287,67 @@ def dstr(date_widget) -> str:
     return qdstr(date_widget.date())
 
 
+# ══════════════════════════════════════════════════════════════════
+#  كشوف الحساب (5.11.3): شريط سحبٍ ظاهر، وتُفتح على آخر العمليات
+# ══════════════════════════════════════════════════════════════════
+
+STATEMENT_MIN_H = 320        # أدنى ارتفاعٍ للكشف — الأصغر منه تُمرَّر الصفحة
+
+
+def statement_table(t, min_height=STATEMENT_MIN_H):
+    """يجهّز جدول كشف حساب:
+
+    * **شريط سحبٍ ظاهرٌ دائماً داخل الكشف**: شريط Fluent الرفيع يختفي ما لم
+      يمرّ عليه المؤشّر فلا يُرى أن في الكشف أسطراً أكثر؛ هنا يُخفى ويظهر
+      شريط النظام العادي بعرضه — والعجلة تعمل كما كانت.
+    * **أدنى ارتفاعٍ للكشف**: على شاشةٍ قصيرة لا ينضغط الجدول إلى سطرين،
+      بل تظهر للصفحة كلها شريط سحبٍ (الشاشات مغلّفة بمنطقة تمرير).
+    """
+    def _native(real=None):
+        try:
+            if real is not None:
+                real.vScrollBar.setForceHidden(True)
+        except Exception:
+            pass
+        try:
+            QtWidgets.QAbstractScrollArea.setVerticalScrollBarPolicy(
+                t, QtCore.Qt.ScrollBarAlwaysOn)
+        except Exception:
+            pass
+    d = getattr(t, "scrollDelagate", None)
+    if d is not None and hasattr(d, "on_ready"):
+        d.on_ready(_native)
+    elif d is not None and hasattr(d, "vScrollBar"):
+        _native(d)
+    else:
+        _native()
+    if min_height:
+        t.setMinimumHeight(int(min_height))
+    return t
+
+
+def scroll_to_latest(t):
+    """ينزل بالكشف إلى آخر العمليات ويحدّد آخر صف — **بعد** أن يُرسم.
+
+    الكشف مرتّب زمنياً (الأقدم أعلى · الأحدث أسفل). النزول فور التعبئة
+    كان يسبق رسم الجدول وتحديد ارتفاعه فيقف قبل الآخر؛ فيُعاد بعد دورة
+    الرسم وبعد قليل (ومنها أول فتحٍ للشاشة قبل ظهورها)."""
+    def go():
+        try:
+            n = t.rowCount()
+            if n <= 0:
+                return
+            t.setCurrentCell(n - 1, 0)
+            t.scrollToBottom()
+            sb = t.verticalScrollBar()
+            sb.setValue(sb.maximum())
+        except Exception:
+            pass
+    go()
+    for ms in (0, 120, 400):
+        QtCore.QTimer.singleShot(ms, go)
+
+
 def make_table(stretch_last=True):
     """جدول بمواصفات أنظمة ERP: أعمدة تتمدد لملء الإطار، صفوف متناوبة
     الألوان، رأس داكن غامق، إخفاء أرقام الصفوف، وارتفاع صف مريح."""

@@ -63,6 +63,8 @@ class ItalianStatementDialog(QtWidgets.QDialog):
         lay = QtWidgets.QVBoxLayout(self)
         lay.addLayout(top)
         lay.addWidget(self.head)
+        from ui.widgets.common import statement_table
+        statement_table(self.table, 0)      # 5.11.3
         lay.addWidget(self.table, 1)
         lay.addWidget(self.note)
         self.load()
@@ -95,6 +97,8 @@ class ItalianStatementDialog(QtWidgets.QDialog):
                          g(st["credit"]), g(st["closing"])))
             u = kv.unit()
             fill(self.table, COLS, data)
+            from ui.widgets.common import scroll_to_latest
+            scroll_to_latest(self.table)    # 5.11.3: آخر العمليات
             # كل عمودٍ بقدر نصّه، و«من / إلى» يأخذ الباقي — فلا يُقصّ شيء
             hh = self.table.horizontalHeader()
             for c in range(self.table.columnCount()):

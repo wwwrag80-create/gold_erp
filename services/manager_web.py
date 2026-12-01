@@ -978,6 +978,13 @@ def route(method, rest, query, headers, body, base, csrf, pin_set=False):
         with db(readonly=True) as conn:
             return _json(api(conn, rest[1:], query))
     if head == "doc":
+        # 5.11.3: تقرير العميل وصور لوحاته خلف قفل لوحة التحليل إن قُفلت
+        if rest[1:2] and rest[1] in ("customer_analytics", "panel_photos"):
+            with db(readonly=True) as conn:
+                if "analytics" in dict(lockable()) and not panel_open(
+                        conn, "analytics", headers, csrf):
+                    return _resp(200, unlock_page(base, csrf, _safe_next(
+                        base, _link(base, "/analytics"))))
         return doc_page(rest[1:], base, query)
     if head == "tax":
         from services import tax_web
@@ -1500,14 +1507,14 @@ def home(conn, base, csrf):
              "مرتجع · المشتريات النقدية · السجل", _link(base, "/taxp")),
         tile("lock", "الرموز والأقفال", "رموز اللوحات والتعديل والدخول — "
              "يضبطها المدير من هنا", _link(base, "/sec"))))
-    # 5.8.5: لوحات «المزيد» مطويّة — تظهر بالنقر على «المزيد» (ويُحفظ اختيارك)
+    # 5.11.3: لوحات «المزيد» مفتوحةٌ دائماً عند الفتح — وتُطوى بالنقر عليها
     inner = (f'<div class="ptitle"><h2>{icon("home", 22)}الرئيسية</h2>'
              f'<span class="hint">اختر لوحةً — كل الأرقام من جهاز المصنع '
              f'لحظة الفتح</span></div>'
              f'<div class="tiles">{main}</div>'
-             f'<details class="more" id="more"><summary class="sect">المزيد'
-             f' <span class="mhint">— اضغط لإظهار اللوحات</span></summary>'
-             f'<div class="tiles">{more}</div></details>')
+             f'<details class="more" id="more" open><summary class="sect">'
+             f'المزيد <span class="mhint">— اضغط لإظهار اللوحات</span>'
+             f'</summary><div class="tiles">{more}</div></details>')
     css = (".more>summary{cursor:pointer;list-style:none;user-select:none;"
            "display:flex;align-items:center;gap:8px}"
            ".more>summary::-webkit-details-marker{display:none}"
@@ -1515,11 +1522,7 @@ def home(conn, base, csrf):
            "transform .15s}.more[open]>summary::before{transform:"
            "rotate(-90deg)}.more .mhint{font-weight:500;font-size:13px;"
            "opacity:.7}.more[open] .mhint{display:none}")
-    js = ("(function(){var d=document.getElementById('more');if(!d)return;"
-          "try{if(localStorage.getItem('mw_more')==='1')d.open=true;}"
-          "catch(_){}d.addEventListener('toggle',function(){try{"
-          "localStorage.setItem('mw_more',d.open?'1':'0');}catch(_){}});})();")
-    return frame(base, "home", "الرئيسية", inner, csrf, css=css, js=js)
+    return frame(base, "home", "الرئيسية", inner, csrf, css=css)
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -2633,6 +2636,10 @@ min-height:84px;display:flex;flex-direction:column;justify-content:center;gap:6p
 font-variant-numeric:tabular-nums}
 .anbox .s{font-size:12px;color:var(--muted)}
 .antog{width:100%;justify-content:center;margin:8px 0}
+.anph{width:100%;justify-content:center;margin:8px 0 0}
+.ancol td.at{font-weight:700;font-size:12.5px}
+.ancol td.at.in{color:#1e7b45}
+.ancol td.at.out{color:#a33131}
 .ancol .tbl{font-size:13.5px}
 .ancol .tbl td,.ancol .tbl th{padding:7px 6px}
 .ancol tr.it td{font-weight:700}
@@ -2757,6 +2764,9 @@ def analytics_page(conn, base, csrf, query):
     details = {key: sa.panel_details(conn, key, cust["id"], d1, d2,
                                      merged=key in merged)
                for key, _t in AN_PANELS}
+    # 5.11.3: المرتجعات — أين كل رقمٍ الآن: في الخزنة أم عند جهة
+    places = ({} if report else
+              sa.wo_places(conn, [d["wo"] for d in details["returns"]]))
     if report:
         p["net_sold"] = sa.report_net(p)
     coll = p["collection"]
@@ -2793,22 +2803,37 @@ def analytics_page(conn, base, csrf, query):
             else:
                 heads = ["رقم التشغيل", f"الوزن المقيد (جم {k})"]
             rows = [(d["wo"], _m(g(d["weight"]))) for d in details[key]]
+            if key == "returns":
+                heads = heads + ["الآن"]
+                rows = [r + (places.get(str(r[0]), "—"),) for r in rows]
         trs = "".join(
             f'<tr class="{"it" if r[0] == sa.ITALIAN_LABEL else "op" if r[0] == sa.OPENING_LABEL else ""}"'
             + (' title="الرقمان التجميعيان 00010 و0010 معاً: ما صُرف منهما'
                ' ناقص ما رجع منهما"' if r[0] == sa.ITALIAN_LABEL else "")
-            + '>' + "".join(f'<td{_NC if j else ""}>{_e(v)}</td>'
-                            for j, v in enumerate(r)) + '</tr>'
+            + '>' + "".join(
+                f'<td class="{"at in" if v == "في الخزنة" else "at out"}">'
+                f'{_e(v)}</td>' if (key == "returns" and j == 2 and v != "—")
+                else f'<td{_NC if j else ""}>{_e(v)}</td>'
+                for j, v in enumerate(r)) + '</tr>'
             for r in rows)
         table = (f'<div class="scroll"><table class="tbl"><tr>'
-                 + "".join(f'<th{_NC if j else ""}>{_e(h)}</th>'
-                           for j, h in enumerate(heads)) + f'</tr>{trs}'
+                 + "".join(f'<th{_NC if j and h != "الآن" else ""}>{_e(h)}'
+                           '</th>' for j, h in enumerate(heads))
+                 + f'</tr>{trs}'
                  '</table></div>' if trs else
                  '<div class="empty" style="padding:14px">لا شيء في الفترة'
                  '</div>')
+        photos = ""
+        if not report and key != "collection":
+            # 5.11.3: «عرض الصور» — صور موديلات أرقام جدول هذه اللوحة وحده
+            purl = _link(base, f"/doc/panel_photos/{cust['id']}", **{
+                "p": key, "from": d1, "to": d2, "k": k,
+                "m": "1" if key in merged else "", "t": vals[key]})
+            photos = (f'<a class="btn sm gold anph" href="{_e(purl)}">'
+                      f'🖼 عرض الصور</a>')
         body = ("" if report else
-                f'<button type="button" class="btn sm gh antog">إخفاء الجدول'
-                f'</button><div class="anbody">{table}</div>')
+                f'{photos}<button type="button" class="btn sm gh antog">'
+                f'إخفاء الجدول</button><div class="anbody">{table}</div>')
         cols.append(
             f'<section class="ancol" data-k="{key}" data-exp="'
             f'{"0" if report else "1"}"><div class="anbox"><div class="t">'
@@ -2856,7 +2881,8 @@ def analytics_page(conn, base, csrf, query):
 
 DOC_TYPES = ("invoices", "vouchers", "manual", "work_orders", "set_purchases",
              "purchases", "fixing_ops", "melting_ops", "invoice_models",
-             "set_purchase_models", "supply_models", "customer_analytics")
+             "set_purchase_models", "supply_models", "customer_analytics",
+             "panel_photos")
 _DOC_CSP = ("default-src 'none'; img-src 'self' data:; style-src "
             "'unsafe-inline'; font-src data:; script-src 'unsafe-inline';"
             " base-uri 'none'; form-action 'none'")
@@ -2883,12 +2909,30 @@ def _an_print_kw(query):
             "mode": "report" if query.get("mode") == "report" else "detail"}
 
 
+def _an_photo_kw(query):
+    """«عرض الصور» للوحةٍ من التحليل (5.11.3) — كزرّ البرنامج تماماً."""
+    q = query or {}
+    panel = str(q.get("p") or "")
+    if panel not in ("sales", "returns", "net_sold"):
+        panel = "sales"
+    try:
+        k = int(q.get("k") or 0)
+    except (TypeError, ValueError):
+        k = 0
+    return {"panel": panel, "date_from": _date(q.get("from")) or None,
+            "date_to": _date(q.get("to")) or None,
+            "merged": str(q.get("m") or "") == "1",
+            "karat": k if k in KARATS else 18,
+            "title": dict(AN_PANELS).get(panel, ""),
+            "total": str(q.get("t") or "")[:60]}
+
+
 def doc_page(rest, base, query=None):
     if len(rest) != 2 or rest[0] not in DOC_TYPES or not rest[1].isdigit():
         return _resp(404, _mw()._GONE)
     from services import browser_print
     kw = (_an_print_kw(query or {}) if rest[0] == "customer_analytics"
-          else {})
+          else _an_photo_kw(query) if rest[0] == "panel_photos" else {})
     try:
         html = browser_print.build_page(rest[0], int(rest[1]),
                                         auto_print=False, viewer=False, **kw)

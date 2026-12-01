@@ -21,6 +21,7 @@ from services import karat_view as kv
 from ui.widgets.common import err, make_table, title_label
 from services import numfmt as _nf
 from ui.widgets.common import guard_click
+from ui.widgets.common import scroll_to_latest, statement_table
 
 # ما تستبعده كل قائمة من القيود — فيطابق آخرُ رصيدٍ رقمَها
 # · قائمة الدخل: قيد الإقفال السنوي (يصفّر الإيراد والمصروف)
@@ -98,6 +99,7 @@ class AccountMovementDialog(QtWidgets.QDialog):
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(head)
         lay.addWidget(sub)
+        statement_table(self.table, 0)      # 5.11.3: شريط سحبٍ ظاهر
         lay.addWidget(self.table, 1)
         lay.addWidget(self.summary)
         lay.addLayout(btns)
@@ -195,6 +197,7 @@ class AccountMovementDialog(QtWidgets.QDialog):
                          f" {_bal(dr, True)} · دائن {_bal(cr, True)}"
                          f" · الرصيد {_bal(end, True)}")
         self.summary.setText("\n".join(parts))
+        scroll_to_latest(self.table)        # 5.11.3: يُفتح على آخر العمليات
 
     # ──────────────────────────────────────────────────────────────
     def open_selected(self):

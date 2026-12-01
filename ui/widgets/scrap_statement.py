@@ -84,6 +84,8 @@ class ScrapKaratDialog(QtWidgets.QDialog):
         lay.addWidget(title_label(f"صندوق الكسر — عيار {self.karat}"))
         lay.addWidget(sub)
         lay.addLayout(srow)
+        from ui.widgets.common import statement_table
+        statement_table(self.table, 0)      # 5.11.3
         lay.addWidget(self.table, 1)
         lay.addWidget(self.summary)
         lay.addLayout(btns)
@@ -126,6 +128,8 @@ class ScrapKaratDialog(QtWidgets.QDialog):
                     t.setItem(i, c, it)
         finally:
             t.setUpdatesEnabled(True)
+        from ui.widgets.common import scroll_to_latest
+        scroll_to_latest(t)                 # 5.11.3: آخر العمليات
         try:
             from ui.widgets.table_fit import fit_columns
             fit_columns(t, [w for _c, w in cols])

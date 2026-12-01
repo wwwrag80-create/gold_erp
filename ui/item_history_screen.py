@@ -29,6 +29,11 @@ MODES = [("no", "رقم التشغيل"), ("reg", "الوزن المقيد"),
 CARD = [("reg", "الوزن المقيد"), ("standing", "الوزن القائم"),
         ("gold", "الذهب"), ("small", "الفصوص"), ("big", "الأحجار"),
         ("model_no", "الموديل"), ("where", "مكانه الآن")]
+# 5.11.3: سطرٌ ثانٍ في البطاقة — دفعة التوريد ومرجعها (كانا مدفونين في عمود
+# «الجهة المقابلة» الضيّق فيُقصّان)
+CARD2 = [("batch", "دفعة التوريد"), ("bdate", "تاريخ التوريد"),
+         ("ref", "اسم المرجع")]
+PHOTO_PX = 150
 
 
 class TurnoverPanel(QtWidgets.QFrame):
@@ -132,7 +137,31 @@ class ItemHistoryScreen(QtWidgets.QWidget):
             cg.addWidget(t, 0, c)
             cg.addWidget(v, 1, c)
             self.card_vals[key] = v
+        for c, (key, title) in enumerate(CARD2):
+            t = QtWidgets.QLabel(title)
+            t.setObjectName("cardSub")
+            v = QtWidgets.QLabel("—")
+            v.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+            v.setWordWrap(True)
+            span = 3 if key == "ref" else 2
+            col = {"batch": 0, "bdate": 2, "ref": 4}[key]
+            cg.addWidget(t, 2, col, 1, span)
+            cg.addWidget(v, 3, col, 1, span)
+            self.card_vals[key] = v
+        f = self.card_vals["ref"].font()
+        f.setBold(True)
+        self.card_vals["ref"].setFont(f)
         cg.setColumnStretch(len(CARD) - 1, 1)
+        # 5.11.3: صورة الموديل بجوار البطاقة — النقر يكبّرها
+        self.photo = QtWidgets.QLabel()
+        self.photo.setFixedSize(PHOTO_PX, PHOTO_PX)
+        self.photo.setAlignment(QtCore.Qt.AlignCenter)
+        self.photo.setObjectName("card")
+        self.photo.setCursor(QtCore.Qt.PointingHandCursor)
+        self.photo.setToolTip("انقر لتكبير صورة الموديل")
+        self.photo.mousePressEvent = lambda _e: self._open_photo()
+        self._photo_model = ""
+        cg.addWidget(self.photo, 0, len(CARD), 4, 1)
         self.card.hide()
         self.table = make_table()
         self.table.setProperty(
@@ -236,9 +265,73 @@ class ItemHistoryScreen(QtWidgets.QWidget):
             " الأقرب إليه…")
         self.search.setFocus()
 
+    def _set_photo(self, model_no):
+        """صورة الموديل مصغّرةً في البطاقة — أو «لا صورة»."""
+        self._photo_model = str(model_no or "").strip()
+        pm = None
+        if self._photo_model:
+            try:
+                from models import models_catalog as mc
+                path = mc.image_path(self._photo_model)
+                if path:
+                    from PyQt5 import QtGui
+                    pm = QtGui.QPixmap()
+                    data = b""
+                    try:
+                        from services import models_web
+                        data, _ct = models_web.thumb(str(path), 320)
+                    except Exception:
+                        data = b""
+                    if not (data and pm.loadFromData(data)):
+                        pm = QtGui.QPixmap(str(path))
+                    if pm.isNull():
+                        pm = None
+            except Exception:
+                pm = None
+        if pm is None:
+            self.photo.clear()
+            self.photo.setText("لا صورة\nلهذا الموديل" if self._photo_model
+                               else "بلا موديل")
+            self.photo.setCursor(QtCore.Qt.ArrowCursor)
+            return
+        self.photo.setText("")
+        self.photo.setPixmap(pm.scaled(
+            PHOTO_PX - 8, PHOTO_PX - 8, QtCore.Qt.KeepAspectRatio,
+            QtCore.Qt.SmoothTransformation))
+        self.photo.setCursor(QtCore.Qt.PointingHandCursor)
+
+    def _open_photo(self):
+        if not self._photo_model:
+            return
+        try:
+            from ui.widgets.common import show_model_image
+            show_model_image(self, self._photo_model)
+        except Exception as e:
+            err(self, e)
+
+    def _fill_batch(self, rows):
+        """دفعة التوريد ومرجعها من سطر «توريد» في السجل (5.11.3)."""
+        b = next((r.get("batch") for r in rows
+                  if r.get("kind") == "توريد" and r.get("batch")), None)
+        supply = next((r for r in rows if r.get("kind") == "توريد"), None)
+        if b:
+            from models import supply_docs as _sd
+            name = f"{_sd.NAME} {b['no']}" if b.get("no") else "دفعة توريد"
+            self.card_vals["batch"].setText(f"{name} · {b.get('count', 0)} طقم")
+            self.card_vals["bdate"].setText(b.get("date") or "—")
+            self.card_vals["ref"].setText(b.get("ref") or "— بلا مرجع —")
+        else:
+            self.card_vals["batch"].setText(
+                (supply or {}).get("party") or "—")
+            self.card_vals["bdate"].setText((supply or {}).get("date") or "—")
+            self.card_vals["ref"].setText("—")
+
     def _fill_card(self, d):
         """بطاقة التفاصيل من `models.set_lookup.details`."""
+        self._set_photo(d.get("model_no"))
         for key, v in self.card_vals.items():
+            if key in ("batch", "bdate", "ref"):
+                continue
             if key == "where":
                 w = d["where"]
                 txt = w["label"]
@@ -268,6 +361,7 @@ class ItemHistoryScreen(QtWidgets.QWidget):
                 det = set_lookup.details(conn, wo)
             self._near = []
             self._fill_card(det)
+            self._fill_batch(rows)
             where = ""
             if st is not None:
                 # 4.82: كم منه في الخزنة وكم عند الجهات — بيعُ جزءٍ يُرى
@@ -288,6 +382,13 @@ class ItemHistoryScreen(QtWidgets.QWidget):
                      self._w(r["small"]), self._w(r["big"]), self._w(r["reg"]),
                      self._w(r.get("left", "")), r["type"]) for r in rows]
             fill(self.table, COLS, data)
+            # 5.11.3: التاريخ والأرقام بقدر نصّها، و«الجهة المقابلة» (وفيها
+            # فاتورة الوارد ومرجعها) تأخذ الباقي — فلا يُقصّ شيء
+            hh = self.table.horizontalHeader()
+            for c in range(self.table.columnCount()):
+                hh.setSectionResizeMode(
+                    c, QtWidgets.QHeaderView.Stretch if c == 2
+                    else QtWidgets.QHeaderView.ResizeToContents)
         except Exception as e:
             self.info.setText("")
             self.card.hide()

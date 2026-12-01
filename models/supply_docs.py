@@ -8,6 +8,8 @@
 """
 PREFIX = "IN"
 NAME = "فاتورة وارد"
+# رقم القيد الآلي لدفعة توريدٍ بلا مرجع (5.11.3) — ليس مرجعاً كتبه المستخدم
+_AUTO_DOC = __import__("re").compile(r"PRD-\d+")
 
 
 def ensure_schema(conn):
@@ -76,7 +78,9 @@ def batch_info(conn, entry_id):
                          (int(entry_id),)).fetchone()[0]
     no = number_of(conn, entry_id)
     ref = (e["doc_no"] or "").strip()
-    if ref and ref == no:
+    # 5.11.3: رقم القيد الآلي (PRD-00001) ليس مرجعاً كتبه المستخدم — كان
+    # يظهر «مرجع PRD-00001» لدفعةٍ لم يُكتب لها مرجع
+    if ref and (ref == no or _AUTO_DOC.fullmatch(ref)):
         ref = ""
     parts = [f"{NAME} {no}" if no else f"دفعة القيد #{e['id']}"]
     parts.append(f"دفعة {e['entry_date']} ({n} طقم)")

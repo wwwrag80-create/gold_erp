@@ -329,6 +329,9 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
                                                dstr(self.d_from), dstr(self.d_to),
                                                merged=k in self.merged)
                            for k, _ in PANELS}
+                # 5.11.3: المرتجعات — أين كل رقمٍ الآن (الخزنة أم عند جهة)
+                places = ({} if self.mode == "report" else sa.wo_places(
+                    conn, [d["wo"] for d in details["returns"]]))
             k = self._k()
             if self.mode == "report":
                 p["net_sold"] = sa.report_net(p)
@@ -364,7 +367,22 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
                 f"عيار {k}   |   نقد: {_nf.f2(c)} ريال      "
                 f"({'مدين/عليه' if (g > 0 or c > 0) else 'دائن/له'})")
             for key, _ in PANELS:
-                if key == "collection":
+                if key == "returns":
+                    rows = [(d["wo"], f"{_nf.f2(self._g(d['weight']))}",
+                             places.get(str(d["wo"]), "—"))
+                            for d in details[key]]
+                    col = self.columns[key]
+                    col.set_rows(
+                        rows, [WO_UNIQUE if key in self.merged
+                               else "رقم التشغيل",
+                               f"الوزن المقيد (جم {k})", "الآن"])
+                    for i, r_ in enumerate(rows):
+                        it = col.table.item(i, 2)
+                        if it is not None and r_[2] != "—":
+                            it.setForeground(QtGui.QColor(
+                                "#1E7B45" if r_[2] == "في الخزنة"
+                                else "#A33131"))
+                elif key == "collection":
                     # التحصيل: عمود المبلغ النقدي بجانب الذهب
                     rows = [(d["wo"], f"{_nf.f2(self._g(d['weight']))}",
                              f"{_nf.f2(d.get('cash', 0))}")

@@ -753,6 +753,8 @@ class MovementDetailDialog(QtWidgets.QDialog):
         lay = QtWidgets.QVBoxLayout(self)
         lay.addLayout(head)
         lay.addWidget(note)
+        from ui.widgets.common import statement_table
+        statement_table(self.table, 0)      # 5.11.3
         lay.addWidget(self.table, 1)
         lay.addWidget(self.totals)
         self._render()
@@ -778,6 +780,8 @@ class MovementDetailDialog(QtWidgets.QDialog):
                 self.table.item(i, 4).setForeground(
                     QtGui.QBrush(QtGui.QColor(col)))
         fit_columns(self.table, [8, 11, 8, 11, 7, 7, 7, 27, 14])
+        from ui.widgets.common import scroll_to_latest
+        scroll_to_latest(self.table)        # 5.11.3: آخر العمليات
         t = self.res["totals"]
         u = kv.unit()
         self.totals.setText("   ·   ".join(

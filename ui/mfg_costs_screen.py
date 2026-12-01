@@ -900,6 +900,8 @@ class MfgCostsScreen(QtWidgets.QWidget):
                    "له (دائن)" if bal < -0.004 else "صفر"))
             lay = QtWidgets.QVBoxLayout(dlg)
             lay.addWidget(lbl)
+            from ui.widgets.common import scroll_to_latest, statement_table
+            statement_table(t, 0)            # 5.11.3
             lay.addWidget(t, 1)
             box = QtWidgets.QDialogButtonBox(
                 QtWidgets.QDialogButtonBox.Close)
@@ -910,6 +912,7 @@ class MfgCostsScreen(QtWidgets.QWidget):
                 fit_columns(t, [13, 15, 33, 13, 13, 13])
             except Exception:
                 pass
+            scroll_to_latest(t)              # 5.11.3: آخر العمليات
             dlg.exec_()
         except Exception as e:
             err(self, e)

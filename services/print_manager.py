@@ -3907,9 +3907,13 @@ PANEL_PHOTO_CSS = """
  .phead{border:1.5px solid #b8891f;border-radius:3mm;padding:3mm 4mm;margin:0 0 3mm;
   display:flex;flex-wrap:wrap;gap:2mm 8mm;font-size:11.5pt}
  .phead b{font-size:13pt}
+ .pcard .wos i{font-style:normal;font-size:9pt;font-weight:700}
+ .pcard .wos i.in{color:#1e7b45}
+ .pcard .wos i.out{color:#a33131}
 </style>
 """
 PANEL_WOS_MAX = 36           # أرقام التشغيل الظاهرة تحت الصورة الواحدة
+PANEL_WOS_MAX_PLACE = 18     # ومع «مكانه الآن» (المرتجعات): سطرٌ أطول لكل رقم
 
 
 def _esc(v):
@@ -3958,14 +3962,22 @@ def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
         g["weight"] += wt
     models = sorted(groups.values(), key=lambda g: mc.model_key(g["model"]))
     k = int(karat)
+    # 5.11.3: المرتجعات — أين كل رقم الآن: عاد إلى الخزنة أم خرج إلى جهة؟
+    places = sa.wo_places(conn, wos) if panel == "returns" else {}
     span = ("" if not (date_from or date_to) else
             (en(date_from or "") if date_from == date_to
              else f"{en(date_from or '…')} ← {en(date_to or '…')}"))
+    where = ""
+    if places:
+        n_in = sum(1 for v in places.values() if v == "في الخزنة")
+        where = (f'<div>الآن: <b>{en(n_in)}</b> في الخزنة · <b>'
+                 f'{en(len(places) - n_in)}</b> عند جهات</div>')
     head = (f'<div class="phead"><div>العميل: <b>{_esc(name)}</b></div>'
             f'<div>اللوحة: <b>{_esc(title or panel)}</b></div>'
             f'<div>الإجمالي: <b>{en(_esc(total))}</b></div>'
             + (f'<div>الفترة: <b>{span}</b></div>' if span else "")
-            + f'<div>{en(len(rows))} قطعة · {en(len(models))} موديل</div></div>')
+            + f'<div>{en(len(rows))} قطعة · {en(len(models))} موديل</div>'
+            + where + '</div>')
     if not models:
         return (_slim_title(f"صور {title or panel}", today) + PANEL_PHOTO_CSS
                 + head + '<div style="text-align:center;padding:30px">'
@@ -3976,9 +3988,16 @@ def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
         uri = _img_uri(path, 90) if path else ""
         img = (f'<img src="{uri}" />' if uri
                else '<span class="noimg">لا صورة لهذا الموديل</span>')
-        shown = g["items"][:PANEL_WOS_MAX]
-        chips = "".join(f'<span>{en(_esc(wo))} <small>({_nf.f2(w)})</small></span>'
-                        for wo, w in shown)
+        shown = g["items"][:PANEL_WOS_MAX_PLACE if places else PANEL_WOS_MAX]
+
+        def _at(wo):
+            p_ = places.get(wo)
+            if not p_:
+                return ""
+            cls = "in" if p_ == "في الخزنة" else "out"
+            return f' · <i class="{cls}">{_esc(p_)}</i>'
+        chips = "".join(f'<span>{en(_esc(wo))} <small>({_nf.f2(w)})</small>'
+                        f'{_at(wo)}</span>' for wo, w in shown)
         extra = len(g["items"]) - len(shown)
         cards.append(
             '<td class="cell"><div class="pcard">'
