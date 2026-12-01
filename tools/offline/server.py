@@ -60,9 +60,22 @@ if fresh:
         invoices.create_sale(c, B, [{"work_order_id": W["8102"]}],
                              (D - datetime.timedelta(days=3)).isoformat(), "t",
                              apply_vat=False)
+        # 5.11.7: حركةٌ قديمة وحركةُ اليوم — لاختبار الفترات والجهاز مطفأ
+        aa = c.execute("SELECT account_id FROM entities WHERE id=?", (A,)).fetchone()[0]
+        for days, amt in ((40, 100), (0, 50)):
+            post_entry(c, (D - datetime.timedelta(days=days)).isoformat(),
+                       f"قيد {amt}", [{"account_id": aa, "cash_debit": amt},
+                                      {"account_id": acc_id(c, "1400"),
+                                       "cash_credit": amt}], username="t")
         tok = mw.ensure_token(c)
         mw.set_enabled(c, True)
         mw.set_mode(c, "lan")
+        # صورةٌ لموديل الدليل — تُحفظ على الجوال كذلك
+        from models import models_catalog as mc
+        from PyQt5 import QtGui
+        im = QtGui.QImage(64, 64, QtGui.QImage.Format_RGB32)
+        im.fill(QtGui.QColor(200, 160, 60))
+        im.save(str(mc.images_dir() / "OF1.png"), "PNG")
 else:
     with db(readonly=True) as c:
         tok = mw._get(c, mw.K_TOKEN)

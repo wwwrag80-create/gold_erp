@@ -822,14 +822,15 @@ function fmt(t){if(!t)return '';var d=new Date(+t);return d.getFullYear()+'-'+z(
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
 function timed(p,ms){return new Promise(function(ok,no){var t=setTimeout(function(){no(new Error('timeout'));},ms);
  p.then(function(x){clearTimeout(t);ok(x);},function(e){clearTimeout(t);no(e);});});}
-function keep(url,res){return res.blob().then(function(b){var h=new Headers(res.headers);
+function bare(hs){var h=new Headers(hs);h.delete('Content-Encoding');h.delete('Content-Length');return h;}
+function keep(url,res){return res.blob().then(function(b){var h=bare(res.headers);
  h.set('X-MW-Saved',String(Date.now()));
  return caches.open(P).then(function(c){return c.put(url,new Response(b,{status:200,headers:h}));});});}
 function stale(c){return c.text().then(function(t){
  // بلا شريطٍ ولا شرح: «● مباشر» يصير «● آخر تحديث» بوقت النسخة نفسها
  t=t.replace(/<body([^>]*)>/,function(m){return m+'<i id="mwoff" hidden></i>';})
   .replace(/● مباشر/g,'● آخر تحديث').replace(/مباشرةً من جهاز المصنع/g,'آخر تحديث');
- var h=new Headers(c.headers);h.set('X-MW-From','phone');
+ var h=bare(c.headers);h.set('X-MW-From','phone');
  return new Response(t,{status:200,headers:h});});}
 function near(u){return caches.open(P).then(function(c){
  // صفحةٌ لم تُحفظ بعينها (فترةٌ أخرى مثلاً): أقربُ محفوظٍ من الصفحة نفسها —
@@ -842,6 +843,26 @@ function near(u){return caches.open(P).then(function(c){
    return best?c.match(best):null;});})
   .then(function(x){return x||c.match(self.registration.scope.replace(/\/$/,''));})
   .then(function(x){return x||c.match(self.registration.scope);});});}
+// البحث والجهاز مطفأ: من فهرس الأسماء المحفوظ — بقواعد بحث الجهاز نفسها
+function nz(t){return String(t||'').trim().toLowerCase().replace(/[أإآ]/g,'ا').replace(/ة/g,'ه')
+ .replace(/ى/g,'ي').replace(/ـ/g,'').split(/\s+/).filter(Boolean).join(' ');}
+function idx(){return caches.open(P).then(function(c){return c.match(self.registration.scope.replace(/\/$/,'')+'/offline/index');})
+ .then(function(x){return x?x.json():null;});}
+function look(w,u,ix){var n=nz((u.searchParams.get('q')||'').slice(0,60)),st=[],hs=[];if(!n)return [];
+ if(w==='models')return (ix.models||[]).filter(function(m){return nz(m).indexOf(n)>=0;}).slice(0,14)
+  .map(function(m){return {label:m};});
+ if(w==='acc'){var pp=u.searchParams.get('p')==='1';
+  (ix.acc||[]).forEach(function(r){if(pp&&!r.p)return;var nm=nz(r.name),cd=String(r.code),s0=String(r.name),
+   i=s0.indexOf(':'),core=nz(i>=0?s0.slice(i+1):s0);
+   if(cd.indexOf(n)===0||nm.indexOf(n)===0||core.indexOf(n)===0)st.push(r);
+   else if(nm.indexOf(n)>=0||cd.indexOf(n)>=0)hs.push(r);});
+  return st.concat(hs).slice(0,30).map(function(r){return {id:r.id,code:r.code,name:r.name,label:r.label,sub:r.sub,group:r.group};});}
+ (ix.party||[]).forEach(function(r){if(w==='cust'&&r.type!=='customer')return;var nm=nz(r.label);
+  if(nm.indexOf(n)===0||String(r.code).indexOf(n)===0)st.push(r);else if(nm.indexOf(n)>=0)hs.push(r);});
+ var L=st.concat(hs);L=w==='cust'?L.slice(0,60).filter(function(r){return r.c;}).slice(0,14):L.slice(0,14);
+ return L.map(function(r){return {id:r.id,label:r.label,acc:r.acc,type:r.type,sub:r.sub};});}
+function json(x){return new Response(JSON.stringify(x),{status:200,headers:{'Content-Type':'application/json; charset=utf-8','X-MW-From':'phone'}});}
+var down=0;
 function none(){return new Response('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
  '<meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:'+
  'system-ui,Tahoma,sans-serif;text-align:center;padding:40px;color:#555">جهاز المصنع غير متصل الآن</body></html>',
@@ -855,6 +876,11 @@ self.addEventListener('fetch',function(e){
     {status:503,headers:{'Content-Type':'application/json; charset=utf-8'}});}));return;}
  var p=u.pathname;
  if(/\/logout$/.test(p)){e.respondWith(wipe().then(function(){return fetch(r);}));return;}
+ var am=p.match(/\/api\/(acc|party|cust|models)$/);
+ if(am){var offl=function(){return idx().then(function(ix){return json(ix?look(am[1],u,ix):[]);})
+   .catch(function(){return json([]);});};
+  e.respondWith(Date.now()-down<60000?offl():timed(fetch(r),6000).then(function(res){
+   if(!ours(res))throw 0;down=0;return res;}).catch(function(){down=Date.now();return offl();}));return;}
  if(/\/(sw\.js|ver|imgver)$/.test(p)||/\/offline\/list$/.test(p)||/\/(api|vis)\//.test(p))return;
  if(/\/img\//.test(p)){
   e.respondWith(fetch(r).then(function(res){if(res.ok&&ours(res)){var c=res.clone();
@@ -866,10 +892,11 @@ self.addEventListener('fetch',function(e){
  e.respondWith(timed(fetch(r),9000).then(function(res){
   if(!ours(res))throw new Error('relay');      // صفحة خطأٍ من الوسيط: الجهاز مطفأ
   if(res.headers.get('X-MW-Gone')==='1'){e.waitUntil(wipe());return res;}
-  if(res.status===200&&html(res)&&res.headers.get('X-MW-Offline')!=='no')
+  down=0;
+  if(res.status===200&&(html(res)||/\/offline\/index$/.test(p))&&res.headers.get('X-MW-Offline')!=='no')
    e.waitUntil(keep(r.url,res.clone()));
   return res;
- }).catch(function(){return near(u).then(function(c){return c?stale(c):none();});}));
+ }).catch(function(){down=Date.now();return near(u).then(function(c){return c?stale(c):none();});}));
 });
 """
 
@@ -1055,6 +1082,12 @@ def handle(method, parts, query, headers, body):
     if rest == ["ver"] and method == "GET":
         return _resp(200, json.dumps({"v": data_version(),
                                       "t": time.strftime("%Y-%m-%d %H:%M")}),
+                     "application/json", {"Cache-Control": "no-store"})
+    if rest == ["offline", "index"] and method == "GET":
+        from services import manager_web as _mwi
+        with db(readonly=True) as conn:
+            idx = _mwi.offline_index(conn)
+        return _resp(200, json.dumps(idx, ensure_ascii=False),
                      "application/json", {"Cache-Control": "no-store"})
     if rest == ["offline", "list"] and method == "GET":
         from services import manager_web as _mwl

@@ -311,7 +311,7 @@ def _apply_frozen(package_path, allow_older, step):
 def _safe_swap(root, stamp, tries=6, wait=0.5):
     """يبدّل `app_code.new` بـ`app_code` — مع إعادة المحاولة، ويُرجع القائم
     إلى مكانه إن فشل نصف التبديل الثاني. يعيد مسار النسخة المحفوظة أو None."""
-    import time
+    import threading
     import code_overlay
     base = Path(root)
     live = base / code_overlay.DIRNAME
@@ -338,7 +338,8 @@ def _safe_swap(root, stamp, tries=6, wait=0.5):
                     snap.rename(live)          # لا يبقى البرنامج بلا كود
                 except Exception:
                     pass
-            time.sleep(wait * (i + 1))
+            # يجري في خيط التحديث الجانبي (لا الواجهة) — انتظارٌ قصير ثم إعادة
+            threading.Event().wait(wait * (i + 1))
     return None
 
 

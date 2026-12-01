@@ -401,7 +401,7 @@ def panel_locked(conn, key):
 
 NO_OFFLINE = ("ops", "sec", "taxs", "taxp", "tax", "api", "doc", "vis",
               "login", "logout")
-OFFLINE_MAX = 700                    # أقصى صفحاتٍ في «حفظ كل شيء»
+OFFLINE_MAX = 12000                  # أقصى ما يُحفظ على الجوال
 
 
 def offline_ok(conn, rest, query=None):
@@ -438,6 +438,12 @@ def offline_list(conn, base):
         out.append({"u": url, "f": "", "r": every})
     if ok("guide"):
         agg(_link(base, tab="guide"), 600)
+        # 5.11.7: كل عرضٍ للدليل (الكل · المتاح للبيع · المباع) بكل فرز — كما
+        # تطلبه أزراره تماماً؛ والفرز الأقلّ استعمالاً أقلّ تحديثاً رفقاً بالباقة
+        for v in ("all", "in_stock", "sold"):
+            for so in ("az", "za", "most", "least"):
+                agg(_link(base, tab="guide", view=v, sort=so),
+                    1800 if so == "az" else 21600)
     for key, url, every in (("boxes", _link(base, "/boxes"), 120),
                             ("moves", _link(base, "/moves"), 300),
                             ("received", _link(base, tab="received"), 600),
@@ -451,6 +457,14 @@ def offline_list(conn, base):
     if ok("boxes"):
         for b in load_boxes(conn):
             agg(_link(base, "/boxes", b=b.get("id")), 120)
+            if b.get("kind") == "scrap":        # كشف كل عيارٍ في صندوق الكسر
+                try:
+                    from models import dash_panels as _dp
+                    for r in _dp.scrap_rows(conn):
+                        agg(_link(base, "/boxes", b=b.get("id"),
+                                  k=r["karat"]), 120)
+                except Exception:                # noqa: BLE001
+                    pass
     if ok("moves"):
         for k, _t in MOVE_KINDS:
             agg(_link(base, "/moves", g=k), 300)
@@ -464,7 +478,8 @@ def offline_list(conn, base):
         fp[r["a"]] = f'{r["n"]}.{r["m"]}.{r["c"]}.{r["g"]}.{r["x"]}'
     if ok("stmt"):
         for a in sorted(fp):
-            out.append({"u": _link(base, "/stmt", acc=a), "f": fp[a], "r": 0})
+            out.append({"u": _link(base, "/stmt", acc=a), "f": fp[a],
+                        "r": 86400})
     if ok("analytics"):
         for r in conn.execute(
                 "SELECT DISTINCT i.customer_id c, n.account_id a FROM invoices"
@@ -473,12 +488,83 @@ def offline_list(conn, base):
                 " WHERE i.is_deleted=0 ORDER BY c"):
             out.append({"u": _link(base, "/analytics", c=r["c"]),
                         "f": fp.get(r["a"], "0"), "r": 1800})
+    # 5.11.7: فهرس البحث (أسماء الحسابات والجهات) — يعمل البحث بلا جهاز
+    out.append({"u": base + "/offline/index", "f": "", "r": 300})
+    # وصفحة كل طقمٍ (حركة الطقم برقمه) — بصمته من حالته وحركاته
+    if ok("sets"):
+        mv = {}
+        for sql in (
+                "SELECT it.work_order_id w, COUNT(*) n, MAX(it.id) m,"
+                " SUM(i.is_deleted) d FROM invoice_items it JOIN invoices i"
+                " ON i.id=it.invoice_id GROUP BY it.work_order_id",
+                "SELECT work_order_id w, COUNT(*) n, MAX(id) m, 0 d"
+                " FROM wo_batch_lines GROUP BY work_order_id",
+                "SELECT work_order_id w, COUNT(*) n, MAX(id) m, 0 d"
+                " FROM wo_weight_edits GROUP BY work_order_id",
+                "SELECT work_order_id w, COUNT(*) n, MAX(id) m, 0 d"
+                " FROM set_purchase_lines GROUP BY work_order_id",
+                "SELECT work_order_id w, COUNT(*) n, MAX(id) m, 0 d"
+                " FROM tax_sale_lines GROUP BY work_order_id"):
+            try:
+                for r in conn.execute(sql):
+                    mv[r["w"]] = (mv.get(r["w"], "")
+                                  + f'{r["n"]}:{r["m"]}:{r["d"]},')
+            except Exception:                    # noqa: BLE001
+                mv.setdefault("_", "")
+        try:
+            for r in conn.execute(
+                    "SELECT w.id, w.work_order_no no, w.status st,"
+                    " w.remaining_weight rw, w.registered_weight rg,"
+                    " w.model_no m FROM work_orders w WHERE w.is_deleted=0"
+                    " AND COALESCE(w.is_service,0)=0 ORDER BY w.id DESC"):
+                out.append({"u": _link(base, "/sets", by="no", q=r["no"]),
+                            "f": f'{r["st"]}.{r["rw"]}.{r["rg"]}.{r["m"]}.'
+                                 f'{mv.get(r["id"], "")}', "r": 86400})
+        except Exception:                        # noqa: BLE001
+            pass
+    # وصور الدليل (المصغّرة) — بصمتها إصدار الصورة نفسه
+    if ok("guide"):
+        try:
+            from models import models_catalog as _mc
+            m = _mw()
+            vers = m._img_versions()
+            for name in _mc.model_names(conn):
+                ver = vers.get(m._vkey(name))
+                if ver:            # الرابط نفسه الذي تطلبه صفحة الدليل
+                    out.append({"u": m._img_url(base, name, ver),
+                                "f": ver, "r": 0, "img": 1})
+        except Exception:                        # noqa: BLE001
+            pass
     seen, uniq = set(), []
     for it in out:
         if it["u"] not in seen:
             seen.add(it["u"])
             uniq.append(it)
     return uniq[:OFFLINE_MAX]
+
+
+def offline_index(conn):
+    """كل أسماء الحسابات والجهات — يبحث فيها الجوال بلا جهاز المصنع (5.11.7)
+    بالصيغة نفسها التي تردّ بها `/api/acc` و`/api/party` و`/api/cust`."""
+    accs = [{"id": r["id"], "code": r["code"], "name": r["name"],
+             "label": r["name"], "sub": r["code"],
+             "group": not r["is_postable"], "p": 1 if r["is_postable"] else 0}
+            for r in conn.execute(
+                "SELECT id, code, name, is_postable FROM accounts"
+                " WHERE is_active=1 ORDER BY code")]
+    internal = {r[0] for r in conn.execute(
+        "SELECT id FROM entities WHERE COALESCE(is_internal,0)=1")}
+    parties = [{"id": r["id"], "label": r["name"], "acc": r["account_id"],
+                "type": r["entity_type"], "code": r["code"],
+                "sub": f"{_type_label(r['entity_type'])} · {r['code']}",
+                "c": 1 if (r["entity_type"] == "customer"
+                           and r["id"] not in internal) else 0}
+               for r in conn.execute(
+                   "SELECT e.id, e.name, e.entity_type, e.account_id, a.code"
+                   " FROM entities e JOIN accounts a ON a.id=e.account_id"
+                   " WHERE e.is_deleted=0 ORDER BY e.name")]
+    from models.models_catalog import model_names
+    return {"acc": accs, "party": parties, "models": model_names(conn)}
 
 
 def panel_open(conn, key, headers, csrf):
@@ -975,8 +1061,8 @@ LIVE_JS = r"""
  function sync(){if(!ok||busy||off)return;busy=true;
   Promise.all([fetch(base+'/offline/list',{cache:'no-store',credentials:'same-origin'}).then(function(r){
     if(!r.ok||r.headers.get('X-MW')!=='1')throw 0;return r.json();}),
-   caches.open(P).then(function(c){return c.keys();}).then(function(ks){var h={};
-    ks.forEach(function(k){h[k.url]=1;});return h;})]).then(function(x){
+   Promise.all([P,'mw-img-v1'].map(function(n){return caches.open(n).then(function(c){return c.keys();});}))
+    .then(function(ls){var h={};ls.forEach(function(ks){ks.forEach(function(k){h[k.url]=1;});});return h;})]).then(function(x){
    var j=x[0],have=x[1],m=getMap(),now=Date.now(),q=[],seen={};
    (j.pages||[]).forEach(function(it){var u=abs(it.u),s=have[u]?m[u]:null;seen[u]=1;
     if(!s||(it.f&&it.f!==s.f)||(it.r&&s.v!==j.v&&now-s.t>=it.r*1000))q.push({u:u,f:it.f});});
@@ -2160,13 +2246,20 @@ def _scrap_section(conn, base, sel, query):
         return box + f'<div class="msg bad">{_e(str(e))}</div>'
     srows = []
     shown, hidden = _chrono(st["rows"])
-    for r in shown:
+    full = list(st["rows"])
+    for i, r in enumerate(shown):
+        pv = full[hidden + i - 1] if hidden + i > 0 else None
+        pa, pe = (pv["bal"], pv["bal18"]) if pv else (0.0, 0.0)
+        bd = ("" if r.get("op") == "رصيد سابق" else
+              _bal_attr(r["date"], r["bal"], _gv(r["bal18"]), pa, _gv(pe),
+                        _m(pa), _w(pe)))
         s = " ".join(str(x) for x in (r.get("doc_no"), r.get("op"),
                                       r.get("name"), r.get("desc")) if x)
         acts = ("" if r.get("op") in ("رصيد سابق", "تسوية") else
                 _doc_links(base, r.get("src"), r.get("sid"), r.get("eid")))
         srows.append(
             f'<tr data-s="{_e(s.lower())}" data-op="{_e(r.get("op") or "")}"'
+            + bd
             + _sum_attr({"وارد (جم)": r["inw"], "صادر (جم)": r["outw"]})
             + f'><td class="n">{_e(r["date"])}'
             f'</td><td>{_e(r.get("op") or "")}</td><td class="n">'
@@ -2178,13 +2271,15 @@ def _scrap_section(conn, base, sel, query):
             f'{_w(r["bal18"])}</td><td class="acts">{acts}</td></tr>')
     stmt = (f'<div class="panel"><h3>{icon("stmt", 20)}كشف صندوق الكسر — '
             f'عيار {k}<span class="pill">الأحدث في الأسفل</span>'
-            f'<span class="pill">الرصيد {_m(st["closing"])} جم</span>'
-            f'<span class="pill">وارد {_m(st["total_in"])}</span><span '
-            f'class="pill">صادر {_m(st["total_out"])}</span><span class="sp">'
+            f'<span class="pill" data-pk="bal">الرصيد {_m(st["closing"])} جم'
+            f'</span><span class="pill" data-pk="in">وارد '
+            f'{_m(st["total_in"])}</span><span class="pill" data-pk="out">'
+            f'صادر {_m(st["total_out"])}</span><span class="sp">'
             f'</span>{_op_filter()}<input id="mq" placeholder="ابحث في الكشف…"'
             f' style="min-width:200px"></h3>{_OPSUM}'
             + (f'{_older_note(hidden)}<div class="scroll stmtbox" '
-               f'id="stmtbox"><table class="tbl"><tr><th>التاريخ</th>'
+               f'id="stmtbox" data-per="{_e(key)}" data-z="{_e(_m(0))}|'
+               f'{_e(_w(0))}"><table class="tbl"><tr><th>التاريخ</th>'
                f'<th>العملية</th><th>المستند</th><th>الجهة / البيان</th>'
                f'<th class="n">وارد (جم)</th><th class="n">صادر (جم)</th>'
                f'<th class="n bal">الرصيد (عيار {k})</th><th class="n bal">بمكافئ '
@@ -2228,7 +2323,7 @@ def boxes_page(conn, base, csrf, query=None):
         return frame(base, "boxes", f"الصناديق — {sel['name']}",
                      head + _scrap_section(conn, base, sel, query), csrf,
                      css=_BOX_CSS + _STMT_BOX_CSS,
-                     js=_BOX_JS + _SEARCH_JS + _STMT_BOX_JS)
+                     js=_STMT_OFF_JS + _BOX_JS + _SEARCH_JS + _STMT_BOX_JS)
     rows = dp.account_rows(conn, sel["codes"]) if sel["codes"] else []
     tg = round(sum(r["gold_balance"] for r in rows), 3)
     tc = round(sum(r["cash_balance"] for r in rows), 2)
@@ -2334,7 +2429,7 @@ def _doc_links(base, src, sid, eid):
 # 5.7.3: الكشوف كلها تُفتح على **آخر الحركات** — الأحدث أعلاها — وعلى «كل
 # الحركة» افتراضاً (فيظهر آخر ما للحساب ولو قبل سنة)؛ والعرض يقف عند آخر
 # LATEST_ROWS سطراً، وما قبلها باختيار فترة.
-LATEST_ROWS = 400
+LATEST_ROWS = 1000
 
 
 def _latest_first(rows, limit=LATEST_ROWS):
@@ -2381,6 +2476,74 @@ border:3px solid #F3EBDA}
 font-weight:700}
 .tbl tr.last td:first-child{box-shadow:inset -4px 0 0 #B8891F}
 """
+
+def _bal_attr(date, n1, n2, b1, b2, t1, t2):
+    """تاريخ السطر ورصيداه بعده وقبله (5.11.7) — بها يُعرض الكشف لأي فترةٍ
+    على الجوال والجهاز مطفأ، برصيدٍ سابقٍ صحيح (`_STMT_OFF_JS`)."""
+    return (f' data-d="{_e(date)}" data-b="'
+            + _e(json.dumps([round(float(n1 or 0), 3), round(float(n2 or 0), 3),
+                             round(float(b1 or 0), 3), round(float(b2 or 0), 3),
+                             t1, t2], ensure_ascii=False)) + '"')
+
+
+# 5.11.7: الجوال والجهاز مطفأ — اختيار فترةٍ (اليوم · الأسبوع · الشهر … أو من/
+# إلى) يعرض الكشف المحفوظ لتلك الفترة بعينها: بالرصيد السابق وأرصدة آخرها
+# وعدد حركاتها — كما يعرضه الجهاز تماماً، لا «أقرب صفحة».
+_STMT_OFF_JS = r"""
+(function(){if(!document.getElementById('mwoff'))return;var box=document.getElementById('stmtbox');if(!box)return;
+ var sp=new URLSearchParams(location.search),f=sp.get('from')||'',t=sp.get('to')||'';
+ var k=(f||t)?'custom':(sp.get('per')||'all');if(k!=='custom'&&k===(box.getAttribute('data-per')||'all'))return;
+ function z(n){return (n<10?'0':'')+n;}function ds(d){return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate());}
+ var n=new Date(),T=new Date(n.getFullYear(),n.getMonth(),n.getDate()),a=null,b=null,y=T.getFullYear(),m=T.getMonth();
+ if(k==='custom'){a=f||null;b=t||null;if(a&&b&&b<a){var x=a;a=b;b=x;}}
+ else if(k==='today'){a=b=ds(T);}
+ else if(k==='yesterday'){a=b=ds(new Date(y,m,T.getDate()-1));}
+ else if(k==='week'){a=ds(new Date(y,m,T.getDate()-((((T.getDay()+6)%7)-5)%7+7)%7));b=ds(T);}
+ else if(k==='month'){a=ds(new Date(y,m,1));b=ds(T);}
+ else if(k==='prev_month'){a=ds(new Date(y,m-1,1));b=ds(new Date(y,m,0));}
+ else if(k==='year'){a=ds(new Date(y,0,1));b=ds(T);}
+ var tb=box.querySelector('table');if(!tb)return;
+ [].forEach.call(tb.querySelectorAll('tr[data-s]:not([data-d])'),function(r){r.remove();});
+ var shown=[],before=null;
+ [].slice.call(tb.querySelectorAll('tr[data-d]')).forEach(function(r){var d=r.getAttribute('data-d');
+  if(a&&d<a){before=r;r.remove();}else if(b&&d>b){r.remove();}else shown.push(r);});
+ function B(r){try{return JSON.parse(r.getAttribute('data-b'))||[];}catch(_){return [];}}
+ function bt(r){var c=r.querySelectorAll('td.bal');return [c[0]?c[0].textContent:'',c[1]?c[1].textContent:''];}
+ var zz=(box.getAttribute('data-z')||'0|0').split('|'),op,fin;
+ if(shown.length){var q=B(shown[0]);op=[q[2],q[3],q[4],q[5]];}
+ else if(before){var q2=B(before),c2=bt(before);op=[q2[0],q2[1],c2[0],c2[1]];}
+ else op=[0,0,zz[0],zz[1]];
+ if(shown.length){var l=shown[shown.length-1],q3=B(l),c3=bt(l);fin=[q3[0],q3[1],c3[0],c3[1]];}else fin=op;
+ var hd=tb.querySelector('tr'),ths=hd?hd.children:[];
+ if(a&&hd){var pr=document.createElement('tr'),j=0;
+  pr.setAttribute('data-s','رصيد سابق');pr.setAttribute('data-op','');
+  for(var i=0;i<ths.length;i++){var td=document.createElement('td'),cl=ths[i].className||'';td.className=cl;
+   if(i===0){td.className='n';td.textContent=a;}else if(i===1)td.textContent='رصيد سابق';else if(i===3)td.textContent='—';
+   else if(/\bbal\b/.test(cl)){td.textContent=op[2+j];j++;}
+   pr.appendChild(td);}
+  hd.parentNode.insertBefore(pr,hd.nextSibling);}
+ function side(v){return v>0?'مدين':v<0?'دائن':'—';}
+ function nf(v){return (+v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});}
+ var span=(!a&&!b)?'كل الحركة':(a===b?a:(a||'البداية')+' ← '+(b||'اليوم'));
+ var kp=document.querySelectorAll('.kpis .kpi');
+ if(kp.length>=3){var v0=kp[0].querySelector('.v');if(v0&&v0.firstChild)v0.firstChild.nodeValue=fin[2]+' ';
+  kp[0].querySelector('.s').textContent=side(fin[0]);
+  kp[1].querySelector('.v').textContent=fin[3];kp[1].querySelector('.s').textContent='ريال · '+side(fin[1]);
+  kp[2].querySelector('.v').textContent=String(shown.length);kp[2].querySelector('.s').textContent=span;}
+ var pb=document.querySelector('[data-pk="bal"]');
+ if(pb){var si=0,so=0;shown.forEach(function(r){try{var s=JSON.parse(r.getAttribute('data-sum')||'{}');
+   si+=+s['وارد (جم)']||0;so+=+s['صادر (جم)']||0;}catch(_){}});
+  pb.textContent='الرصيد '+fin[2]+' جم';
+  var pi=document.querySelector('[data-pk="in"]'),po=document.querySelector('[data-pk="out"]');
+  if(pi)pi.textContent='وارد '+nf(si);if(po)po.textContent='صادر '+nf(so);}
+ [].forEach.call(document.querySelectorAll('.chips a.chip'),function(c){
+  var h=new URL(c.href,location.href).searchParams.get('per');c.classList.toggle('on',k!=='custom'&&h===k);});
+ [['from',a],['to',b]].forEach(function(p){var el=document.querySelector('input[name="'+p[0]+'"]');
+  if(el){el.defaultValue=p[1]||'';el.value=p[1]||'';}});
+ if(!shown.length){var e=document.getElementById('mnone');if(e){e.textContent='لا حركة في الفترة';e.style.display='';}}
+})();
+"""
+
 
 _STMT_BOX_JS = r"""
 (function(){var b=document.getElementById('stmtbox');if(!b)return;
@@ -2737,7 +2900,11 @@ def stmt_page(conn, base, csrf, query):
     actx = _acts_ctx(conn, [r for r in shown if r.get("op") != "رصيد سابق"])
     n_mg = 0
     trs = []
-    for r in shown:
+    for i, r in enumerate(shown):
+        pv = rows[hidden + i - 1] if hidden + i > 0 else None
+        pg, pc = (pv["gbal"], pv["cbal"]) if pv else (0.0, 0.0)
+        bd = _bal_attr(r["date"], _gv(r["gbal"]), r["cbal"], _gv(pg), pc,
+                       _w(pg), _m(pc))
         s = " ".join(str(x) for x in (r.get("doc_no"), r.get("op"),
                                       r.get("name"), r.get("desc")) if x)
         acts = ("" if r.get("op") == "رصيد سابق" else
@@ -2757,6 +2924,7 @@ def stmt_page(conn, base, csrf, query):
         trs.append(
             f'<tr data-s="{_e(s.lower())}" data-op="'
             f'{"" if prev else _e(r.get("op") or "")}"'
+            + ("" if prev else bd)
             + ("" if prev else _sum_attr({
                 "مدين ذهب": _gv(r["gd"]), "دائن ذهب": _gv(r["gc"]),
                 "مدين نقد": r["cd"], "دائن نقد": r["cc"]}))
@@ -2793,7 +2961,8 @@ def stmt_page(conn, base, csrf, query):
              f'الأحدث في الأسفل</span><span class="sp">'
              f'</span>{mg_btn}{_op_filter()}<input id="mq" placeholder="ابحث'
              f' في الكشف…" style="min-width:220px"></h3>{_OPSUM}'
-             f'{_older_note(hidden)}<div class="scroll stmtbox" id="stmtbox">'
+             f'{_older_note(hidden)}<div class="scroll stmtbox" id="stmtbox"'
+             f' data-per="{_e(key)}" data-z="{_e(_w(0))}|{_e(_m(0))}">'
              f'<table '
              f'class="tbl"><tr><th>التاريخ</th><th>العملية</th><th>المستند'
              f'</th><th>الطرف / البيان</th><th class="n">مدين ذهب</th>'
@@ -2808,7 +2977,8 @@ def stmt_page(conn, base, csrf, query):
              + table)
     return frame(base, "stmt", f"كشف حساب — {acc['name']}", inner, csrf,
                  css=_ACTS_CSS + _STMT_BOX_CSS,
-                 js=_STMT_JS + _SEARCH_JS + _ACTS_JS + _STMT_BOX_JS)
+                 js=_STMT_OFF_JS + _STMT_JS + _SEARCH_JS + _ACTS_JS
+                 + _STMT_BOX_JS)
 
 
 # ══════════════════════════════════════════════════════════════════

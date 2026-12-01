@@ -1,4 +1,4 @@
-"""النسخة على جوال المدير بلا سحابة (5.11.5) — جانب جهاز المصنع.
+"""النسخة على جوال المدير بلا سحابة (5.11.5 · 5.11.7) — جانب جهاز المصنع.
 
     python3 tools/check_link_offline.py
     (والتجربة الكاملة في متصفح حقيقي: node tools/offline/e2e.cjs <مجلد>)
@@ -137,11 +137,13 @@ with db() as c:
 with db(readonly=True) as c:
     p2 = {p["u"]: p for p in mweb.offline_list(c, BASE)}
 s1, s2 = f"{BASE}/stmt?acc={ACC}", f"{BASE}/stmt?acc={ACC2}"
-check("كشف الحساب الذي تحرّك تتغيّر بصمته", p1[s1]["f"] != p2[s1]["f"] and p2[s1]["r"] == 0)
+check("كشف الحساب الذي تحرّك تتغيّر بصمته (وإلا فتحديثُ أمانٍ يومي فقط)",
+      p1[s1]["f"] != p2[s1]["f"] and p2[s1]["r"] == 86400)
 check("وكشف حسابٍ لم يتحرّك تبقى بصمته (فلا يُعاد تنزيله)", p1[s2]["f"] == p2[s2]["f"])
 check("واللوحات المجمّعة بحدٍّ أدنى بين تحديثين (رفقاً بباقة الجوال)",
       p2[BASE]["r"] >= 60 and all(p["r"] >= 60 for u, p in p2.items()
-                                   if "/stmt?acc=" not in u and "/analytics?c=" not in u))
+                                   if "/stmt?acc=" not in u and "/analytics?c=" not in u
+                                   and not p.get("img")))
 r, b = get("offline/list")
 j = json.loads(b)
 check("/offline/list: البصمة العامة وكل صفحةٍ ببصمتها", j.get("v") and j.get("pages")
@@ -150,6 +152,33 @@ r, h = get("")
 check("الرابط نظيف: لا لوحة نسخةٍ ولا أزرار ولا شرح",
       "mwoffp" not in h and "mwsave" not in h and "حفظ كل شيء" not in h
       and "النسخة على جوالي" not in h)
+
+print("── 2ج) كل شيءٍ يُحفظ (5.11.7)")
+with db(readonly=True) as c:
+    allp = mweb.offline_list(c, BASE)
+urls = [p["u"] for p in allp]
+check("حركة كل طقمٍ برقمه ببصمته", any(u.endswith("/sets?by=no&q=9101") for u in urls)
+      and all(p["f"] for p in allp if "/sets?by=no" in p["u"]), urls)
+check("وكل عرضٍ للدليل بكل فرز", sum("tab=guide&view=" in u for u in urls) == 12)
+check("وفهرس البحث", any(u.endswith("/offline/index") for u in urls))
+r, b = get("offline/index")
+ix = json.loads(b)
+check("فهرس البحث: الحسابات والجهات والموديلات بصيغة البحث نفسها",
+      ix["acc"] and ix["party"] and "Q1" in ix["models"]
+      and {"id", "code", "name", "label", "sub", "group"} <= set(ix["acc"][0])
+      and {"id", "label", "acc", "type", "sub"} <= set(ix["party"][0]))
+r, h = get("stmt", {"acc": str(ACC)})
+check("سطر الكشف يحمل تاريخه ورصيده قبله وبعده (لعرض أي فترةٍ والجهاز مطفأ)",
+      'data-d="' in h and 'data-b="' in h and 'data-per="all"' in h
+      and "getElementById('mwoff')" in h)
+with db() as c:
+    post_entry(c, D, "قيد", [{"account_id": ACC, "cash_debit": 1},
+                             {"account_id": acc_id(c, "1400"), "cash_credit": 1}],
+               username="t")
+with db(readonly=True) as c:
+    p3 = {p["u"]: p for p in mweb.offline_list(c, BASE)}
+check("وقيدٌ لا يمسّ الطقم لا يغيّر بصمته", p3[f"{BASE}/sets?by=no&q=9101"]["f"]
+      == {p["u"]: p for p in allp}[f"{BASE}/sets?by=no&q=9101"]["f"])
 
 print("── 3) الرابط الموقوف")
 r = mw.handle("GET", ["wrong-token"], {}, {}, None)
@@ -166,6 +195,9 @@ check("يحفظ الصفحات ويعرض المحفوظ بلا شريطٍ ول�
 check("وصفحةٌ لم تُحفظ: أقرب محفوظ (الصفحة نفسها ثم الرئيسية)", "near(u)" in sw)
 check("التسجيل والجهاز مطفأ: رسالةٌ قصيرة (503)", "503" in sw and "جهاز المصنع مغلق" in sw)
 check("«خروج» يمسح النسخة", "logout" in sw and "wipe()" in sw)
+check("البحث والجهاز مطفأ: من الفهرس المحفوظ بقواعد البحث نفسها",
+      "offline/index" in sw and "function look(" in sw and "nz(" in sw)
+check("الصفحة المضغوطة تُحفظ صحيحة (بلا رأس الضغط)", "delete('Content-Encoding')" in sw)
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

@@ -155,6 +155,11 @@ _PAGE = """<!DOCTYPE html>
 </body></html>"""
 
 
+_ZIP_TYPES = {"text/html", "text/plain", "text/css", "text/javascript",
+              "application/javascript", "application/json",
+              "application/manifest+json", "image/svg+xml"}
+
+
 class _Handler(BaseHTTPRequestHandler):
     server_version = "JadeitePhotos/1.0"
 
@@ -174,10 +179,24 @@ class _Handler(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype="text/html; charset=utf-8",
               headers=None):
         data = body if isinstance(body, bytes) else str(body).encode("utf-8")
+        extra = dict(headers or {})
+        # 5.11.7: الصفحات والبيانات مضغوطة (gzip) لمن يقبلها — صفحة الرابط
+        # نصفها تنسيقٌ متكرّر يُضغط عشرة أضعاف، فيقلّ ما يُنزَّل على الجوال
+        # (والنسخة المحفوظة عليه) كثيراً. الصور مضغوطةٌ أصلاً فلا تُمسّ.
+        try:
+            ae = str(self.headers.get("Accept-Encoding") or "")
+        except Exception:
+            ae = ""
+        if (len(data) > 1400 and "gzip" in ae.lower()
+                and "Content-Encoding" not in extra
+                and str(ctype).split(";")[0].strip() in _ZIP_TYPES):
+            import gzip
+            data = gzip.compress(data, compresslevel=6)
+            extra["Content-Encoding"] = "gzip"
+            extra["Vary"] = "Accept-Encoding"
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        extra = dict(headers or {})
         if "Cache-Control" not in extra:
             self.send_header("Cache-Control", "no-store")
         for k, v in extra.items():

@@ -60,6 +60,7 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         self.setWindowTitle("رابط دليل الموديلات للمدير")
         self.setMinimumWidth(640)
         self._job = None
+        self._qr = {}
 
         note = QtWidgets.QLabel(
             "رابطٌ ثابت يفتح شاشة دليل الموديلات كاملةً على جوال المدير: "
@@ -275,7 +276,13 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         except Exception:
             pass
         if st["enabled"]:
-            self._run(mw.peek, self._show_peek, "جارٍ قراءة حال الرابط…")
+            # 5.11.7: النافذة تظهر أولاً، ثم يُقرأ حال الرابط في الخلفية (كان
+            # فتحها يتوقف ثوانيَ على ويندوز)
+            self.status.setText("<span style='color:#776b5e'>جارٍ قراءة حال"
+                                " الرابط…</span>")
+            QtCore.QTimer.singleShot(
+                120, lambda: self._run(mw.peek, self._show_peek,
+                                       "جارٍ قراءة حال الرابط…"))
         else:
             self._show(None, "<span style='color:#776b5e'>الرابط موقوف —"
                              " اضغط «تفعيل الرابط»</span>")
@@ -415,9 +422,12 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         self.qr.clear()
         if url:
             try:
-                from services.photo_qr import qr_png_bytes
+                png = self._qr.get(url)
+                if png is None:
+                    from services.photo_qr import qr_png_bytes
+                    png = qr_png_bytes(url, box_size=5)
                 pm = QtGui.QPixmap()
-                if pm.loadFromData(qr_png_bytes(url, box_size=5)):
+                if pm.loadFromData(png):
                     self.qr.setPixmap(pm.scaled(
                         170, 170, QtCore.Qt.KeepAspectRatio,
                         QtCore.Qt.FastTransformation))
@@ -485,6 +495,16 @@ class ModelsLinkDialog(QtWidgets.QDialog):
                 box["res"] = fn()
             except Exception as e:                  # noqa: BLE001
                 box["err"] = e
+                return
+            # رمز QR يُرسم هنا لا على خيط الواجهة
+            try:
+                from services.photo_qr import qr_png_bytes
+                res = box["res"] if isinstance(box["res"], dict) else {}
+                for u in (res.get("url"), res.get("lan")):
+                    if u and u not in self._qr:
+                        self._qr[u] = qr_png_bytes(u, box_size=5)
+            except Exception:                       # noqa: BLE001
+                pass
         self._job = (threading.Thread(target=work, daemon=True), box, done)
         for b in (self.btn_on, self.btn_off, self.btn_new,
                   self.btn_check):
