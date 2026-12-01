@@ -1,0 +1,94 @@
+# -*- coding: utf-8 -*-
+"""خادم تجربة «النسخة على جوال المدير» (5.11.5) — البرنامج الحقيقي ورابطه.
+
+    python3 tools/offline/server.py <ملف-الإعداد.json> [منفذ]
+
+قاعدةٌ مؤقتة فيها عملاء وفواتير وقيود، والرابط مفعّل؛ يكتب العنوان في ملف
+الإعداد ويبقى يعمل حتى يُقتل (= «جهاز المصنع أُطفئ»). وبمنفذٍ ثابتٍ ومجلّد
+بياناتٍ في ملف الإعداد يُعاد تشغيله على البيانات نفسها (= «عاد الجهاز»).
+وأمر «post» في ملف `<الإعداد>.cmd` يضيف قيداً (= «تغيّرت البيانات»).
+"""
+import datetime
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+os.chdir(ROOT)
+OUT = pathlib.Path(sys.argv[1])
+PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+prev = json.loads(OUT.read_text(encoding="utf-8")) if OUT.exists() else {}
+T = prev.get("data") or tempfile.mkdtemp(prefix="offline_e2e_")
+os.environ["GOLD_ERP_DATA_DIR"] = T
+os.environ["JADEITE_DATA_DIR"] = T
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import config  # noqa: E402
+
+config.DB_PATH = pathlib.Path(T) / "t.db"
+fresh = not config.DB_PATH.exists()
+import main  # noqa: E402
+
+for _l, f in main.prepare_steps():
+    f()
+from database.database import db  # noqa: E402
+from models import inventory, invoices  # noqa: E402
+from models.accounts import acc_id  # noqa: E402
+from models.entities import add_entity  # noqa: E402
+from services import models_web as mw, photo_server  # noqa: E402
+from services.accounting_engine import post_entry  # noqa: E402
+
+D = datetime.date.today()
+if fresh:
+    with db() as c:
+        A = add_entity(c, "عميل النسخة", "customer", username="t")
+        B = add_entity(c, "عميل ثانٍ", "customer", username="t")
+        inventory.create_work_orders_batch(c, [
+            {"wo_no": f"{8100 + i}", "model_no": "OF1", "gold": 10 + i,
+             "small_stones": 0, "big_stones": 0, "wage_per_gram": 5}
+            for i in range(4)], (D - datetime.timedelta(days=9)).isoformat(), "t")
+        W = {r[1]: r[0] for r in c.execute(
+            "SELECT id, work_order_no FROM work_orders")}
+        invoices.create_sale(c, A, [{"work_order_id": W["8100"]},
+                                    {"work_order_id": W["8101"]}],
+                             (D - datetime.timedelta(days=5)).isoformat(), "t",
+                             apply_vat=False)
+        invoices.create_sale(c, B, [{"work_order_id": W["8102"]}],
+                             (D - datetime.timedelta(days=3)).isoformat(), "t",
+                             apply_vat=False)
+        tok = mw.ensure_token(c)
+        mw.set_enabled(c, True)
+        mw.set_mode(c, "lan")
+else:
+    with db(readonly=True) as c:
+        tok = mw._get(c, mw.K_TOKEN)
+mw.register()
+srv = photo_server._bind(PORT)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+port = srv.server_address[1]
+url = f"http://localhost:{port}/{mw.PREFIX}/{tok}"
+with db(readonly=True) as c:
+    acc = c.execute("SELECT account_id FROM entities WHERE name=?",
+                    ("عميل النسخة",)).fetchone()[0]
+OUT.write_text(json.dumps({"url": url, "data": T, "port": port, "acc": acc}),
+               encoding="utf-8")
+print("ready", url, flush=True)
+cmd = pathlib.Path(str(OUT) + ".cmd")
+while True:
+    time.sleep(0.3)
+    if cmd.exists():
+        what = cmd.read_text(encoding="utf-8").strip()
+        cmd.unlink()
+        if what == "post":
+            with db() as c:
+                a = c.execute("SELECT account_id FROM entities WHERE name=?",
+                              ("عميل النسخة",)).fetchone()[0]
+                post_entry(c, D.isoformat(), "قيدٌ جديد للتجربة",
+                           [{"account_id": a, "cash_debit": 777},
+                            {"account_id": acc_id(c, "1400"),
+                             "cash_credit": 777}], username="t")
+            print("posted", flush=True)

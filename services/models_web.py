@@ -695,6 +695,9 @@ _SEC = {
         " script-src 'unsafe-inline'; connect-src 'self';"
         " manifest-src 'self'; worker-src 'self';"
         " form-action 'self'; base-uri 'none'"),
+    # 5.11.5: علامة «هذا الرد من جهاز المصنع نفسه» — صفحة خطأٍ من الوسيط
+    # (والجهاز مطفأ) بلا هذه العلامة، فيعرض الجوال نسخته المحفوظة
+    "X-MW": "1",
 }
 
 
@@ -803,11 +806,73 @@ def _icon(size=512):
 
 # عاملٌ خفيف يجعل الرابط قابلاً للتثبيت في المتصفحات التي تشترطه — لا
 # يخزّن شيئاً: كل طلبٍ يمضي إلى جهاز المصنع كما هو (أرقامٌ حيّة دائماً)
-_SW_JS = """self.addEventListener('install',function(){self.skipWaiting();});
+# 5.11.5: عامل الخدمة — النسخة على جوال المدير بلا سحابة.
+# الصفحة تُطلب من جهاز المصنع أولاً وتُحفظ على الجوال؛ فإن لم يردّ الجهاز
+# (مطفأ · البرنامج مغلق · لا إنترنت) عُرضت آخر نسخةٍ محفوظة بشريطٍ أحمر
+# يقول ذلك. التسجيل والتعديل يحتاجان الجهاز فيُرفضان برسالةٍ واضحة.
+_SW_JS = r"""var P='mw-pages-v1',I='mw-img-v1';
+self.addEventListener('install',function(){self.skipWaiting();});
 self.addEventListener('activate',function(e){e.waitUntil(self.clients.claim());});
+function ours(r){return !!(r&&r.headers&&r.headers.get('X-MW')==='1');}
+function html(r){return (r.headers.get('Content-Type')||'').indexOf('text/html')===0;}
+function wipe(){return Promise.all([caches.delete(P),caches.delete(I)]);}
+function z(n){return (n<10?'0':'')+n;}
+function fmt(t){if(!t)return '';var d=new Date(+t);return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+' '+z(d.getHours())+':'+z(d.getMinutes());}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function timed(p,ms){return new Promise(function(ok,no){var t=setTimeout(function(){no(new Error('timeout'));},ms);
+ p.then(function(x){clearTimeout(t);ok(x);},function(e){clearTimeout(t);no(e);});});}
+function keep(url,res){return res.blob().then(function(b){var h=new Headers(res.headers);
+ h.set('X-MW-Saved',String(Date.now()));
+ return caches.open(P).then(function(c){return c.put(url,new Response(b,{status:200,headers:h}));});});}
+function stale(c){return c.text().then(function(t){var s=c.headers.get('X-MW-Saved');
+ var bar='<div id="mwoff" style="position:sticky;top:0;z-index:200;background:#7a1f1f;color:#fff;'+
+  'padding:9px 12px;font:700 14px system-ui,Tahoma,sans-serif;text-align:center;line-height:1.6">'+
+  '📴 جهاز المصنع مغلق أو غير متصل — هذه آخر نسخةٍ محفوظة على جوالك'+(s?' ('+fmt(s)+')':'')+
+  ' · للعرض فقط، وتتحدّث وحدها حين يعود الجهاز</div>';
+ t=t.replace(/<body([^>]*)>/,function(m){return m+bar;});
+ var h=new Headers(c.headers);h.set('X-MW-From','phone');
+ return new Response(t,{status:200,headers:h});});}
+function index(){return caches.open(P).then(function(c){return c.keys().then(function(ks){
+ return Promise.all(ks.slice(0,800).map(function(k){return c.match(k).then(function(r){
+  return r.text().then(function(t){var m=t.match(/<title>([^<]*)<\/title>/);
+   return {u:k.url,t:m?m[1]:k.url,s:+(r.headers.get('X-MW-Saved')||0)};});});}));});})
+ .then(function(a){a.sort(function(x,y){return y.s-x.s;});
+  var b='<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
+  '<meta name="viewport" content="width=device-width,initial-scale=1"><title>النسخة على جوالي</title></head>'+
+  '<body style="font-family:system-ui,Tahoma,sans-serif;margin:0;background:#f7f3ea;color:#2b2723">'+
+  '<div style="background:#7a1f1f;color:#fff;padding:12px;font-weight:700;line-height:1.6">📴 جهاز المصنع مغلق أو غير متصل'+
+  ' — وهذه الصفحة لم تُحفظ على جوالك بعد. هذه الصفحات المحفوظة:</div><div style="padding:12px 16px">'+
+  (a.length?'<ul style="line-height:2.1;padding-inline-start:18px">'+a.map(function(x){
+   return '<li><a style="color:#7a5a12;font-weight:600" href="'+esc(x.u)+'">'+x.t+'</a> <small style="color:#887">'+fmt(x.s)+'</small></li>';}).join('')+'</ul>'
+   :'<p>لا صفحات محفوظة بعد — افتح الرابط وجهاز المصنع يعمل، واضغط «⬇ حفظ كل شيء على جوالي» في الرئيسية.</p>')+
+  '</div></body></html>';
+  return new Response(b,{status:200,headers:{'Content-Type':'text/html; charset=utf-8'}});});}
 self.addEventListener('fetch',function(e){
- if(e.request.method!=='GET')return;
- e.respondWith(fetch(e.request));});
+ var r=e.request,u=new URL(r.url);
+ if(u.origin!==self.location.origin)return;
+ if(r.method!=='GET'){
+  e.respondWith(fetch(r).then(function(res){if(!ours(res))throw 0;return res;}).catch(function(){
+   return new Response(JSON.stringify({ok:false,error:'جهاز المصنع مغلق أو غير متصل — التسجيل والتعديل يعملان حين يعود'}),
+    {status:503,headers:{'Content-Type':'application/json; charset=utf-8'}});}));return;}
+ var p=u.pathname;
+ if(/\/logout$/.test(p)){e.respondWith(wipe().then(function(){return fetch(r);}));return;}
+ if(/\/(sw\.js|ver|imgver)$/.test(p)||/\/offline\/list$/.test(p)||/\/(api|vis)\//.test(p))return;
+ if(/\/img\//.test(p)){
+  e.respondWith(fetch(r).then(function(res){if(res.ok&&ours(res)){var c=res.clone();
+    caches.open(I).then(function(x){x.put(r.url,c);});}else if(!ours(res))throw 0;return res;})
+   .catch(function(){return caches.open(I).then(function(x){return x.match(r.url);})
+    .then(function(c){return c||new Response('',{status:504});});}));return;}
+ var nav=r.mode==='navigate'||r.headers.get('X-MW-Save')==='1';
+ if(!nav)return;
+ e.respondWith(timed(fetch(r),9000).then(function(res){
+  if(!ours(res))throw new Error('relay');      // صفحة خطأٍ من الوسيط: الجهاز مطفأ
+  if(res.headers.get('X-MW-Gone')==='1'){e.waitUntil(wipe());return res;}
+  if(res.status===200&&html(res)&&res.headers.get('X-MW-Offline')!=='no')
+   e.waitUntil(keep(r.url,res.clone()));
+  return res;
+ }).catch(function(){return caches.open(P).then(function(c){return c.match(r.url);})
+  .then(function(c){return c?stale(c):index();});}));
+});
 """
 
 
@@ -889,6 +954,43 @@ def _install_head(base):
             '<meta name="theme-color" content="#2b2723">')
 
 
+_NO_SAVE = {"X-MW-Offline": "no"}
+
+
+def data_version():
+    """بصمة بيانات المصنع الآن (5.11.5) — تتغيّر مع كل حفظٍ في القاعدة.
+
+    من تاريخ ملفّ القاعدة وملف سجلّها (WAL) وحجميهما: قراءةٌ للقرص بلا
+    استعلام، فسؤال الجوال كل دقيقة لا يكلّف الجهاز شيئاً."""
+    import config
+    from pathlib import Path
+    p = Path(str(config.DB_PATH))
+    parts = []
+    for f in (p, Path(str(p) + "-wal")):
+        try:
+            st = os.stat(f)
+            parts.append(f"{st.st_mtime_ns}:{st.st_size}")
+        except OSError:
+            parts.append("-")
+    return hashlib.sha1("|".join(parts).encode()).hexdigest()[:16]
+
+
+def _mark_offline(r, rest, query):
+    """يعلّم ما لا يُحفظ على جوال المدير: المقفل برمز · التسجيل · الرموز."""
+    try:
+        if r.get("code") == 200 and not r.get("headers", {}).get(
+                "X-MW-Offline"):
+            from database.database import db
+            from services import manager_web
+            with db(readonly=True) as conn:
+                ok = manager_web.offline_ok(conn, rest, query)
+            if not ok:
+                r.setdefault("headers", {})["X-MW-Offline"] = "no"
+    except Exception:                            # noqa: BLE001
+        r.setdefault("headers", {})["X-MW-Offline"] = "no"
+    return r
+
+
 def handle(method, parts, query, headers, body):
     """معالج `/m/<رمز>/…` — يستدعيه `photo_server` في خيط الطلب."""
     from database.database import db
@@ -901,7 +1003,8 @@ def handle(method, parts, query, headers, body):
         pin_hash = _get(conn, K_PIN).strip()
     if not (enabled and token and secret
             and hmac.compare_digest(str(parts[0]), token)):
-        return _resp(404, _GONE)
+        # 5.11.5: الرابط موقوفٌ أو تغيّر — تُمسح نسخته من جوال المدير
+        return _resp(404, _GONE, headers={"X-MW-Gone": "1"})
     base = f"/{PREFIX}/{token}"
     # «/m/<رمز>/» بشرطةٍ في آخره (اختصارٌ أو مفضّلةٌ تُضيفها) هو الصفحة
     # نفسها — كانت تُرفض «غير موجودة» (4.82)
@@ -931,12 +1034,14 @@ def handle(method, parts, query, headers, body):
             return _resp(303, "", headers={"Location": base})
         if _locked():
             return _resp(429, login_page(base, "محاولات كثيرة — انتظر ربع"
-                                               " ساعة ثم حاول ثانيةً"))
+                                               " ساعة ثم حاول ثانيةً"),
+                         headers=_NO_SAVE)
         form = parse_qs((body or b"").decode("utf-8", "replace"))
         pin = (form.get("pin") or [""])[-1].strip()
         if not _pin_ok(pin_hash, pin):
             _fail()
-            return _resp(401, login_page(base, "الرمز غير صحيح"))
+            return _resp(401, login_page(base, "الرمز غير صحيح"),
+                         headers=_NO_SAVE)
         ck = (f"{COOKIE}={_cookie_value(token, secret, pin_hash)}; "
               f"Path={base}; Max-Age={COOKIE_DAYS * 86400}; HttpOnly;"
               " SameSite=Lax")
@@ -947,15 +1052,26 @@ def handle(method, parts, query, headers, body):
     if not authed:
         if rest[:1] == ["img"]:
             return _resp(401, b"", "text/plain")
-        return _resp(200, login_page(base))
+        return _resp(200, login_page(base), headers=_NO_SAVE)
+    # 5.11.5: «هل تغيّر شيء؟» — يسأل جوال المدير كل دقيقة (بصمةٌ صغيرة)
+    if rest == ["ver"] and method == "GET":
+        return _resp(200, json.dumps({"v": data_version(),
+                                      "t": time.strftime("%Y-%m-%d %H:%M")}),
+                     "application/json", {"Cache-Control": "no-store"})
+    if rest == ["offline", "list"] and method == "GET":
+        from services import manager_web as _mwl
+        with db(readonly=True) as conn:
+            urls = _mwl.offline_list(conn, base)
+        return _resp(200, json.dumps({"urls": urls}, ensure_ascii=False),
+                     "application/json", {"Cache-Control": "no-store"})
     # 5.6.0: الهيكل الجديد — الرئيسية والصناديق وحركة المصنع وكشف الحساب
     # وتسجيل العمليات (`services.manager_web`)
     from services import manager_web
     if manager_web.handles(rest, query):
-        return manager_web.sec_exit(
+        return _mark_offline(manager_web.sec_exit(
             manager_web.route(method, rest, query, headers, body, base,
                               _csrf(token, secret), bool(pin_hash)),
-            method, rest, headers, base)
+            method, rest, headers, base), rest, query)
     # 5.10: البحث بالصورة في الدليل (`services.vision_search`)
     if rest[:1] == ["vis"]:
         from services import vision_search
@@ -977,8 +1093,9 @@ def handle(method, parts, query, headers, body):
                                     headers, _csrf(token, secret), base)
         if gate is not None:
             return gate
-        return manager_web.sec_exit(_resp(200, page_html(conn, query, base)),
-                                    method, ["guide"], headers, base)
+        return _mark_offline(manager_web.sec_exit(
+            _resp(200, page_html(conn, query, base)),
+            method, ["guide"], headers, base), rest, query)
 
 
 def _ver_of(path):
@@ -1664,12 +1781,12 @@ def page_html(conn, query, base):
              _link(base, tab=tab, view=view, sort=sort,
                    day=query.get('day')))
     return f"""<!DOCTYPE html>
-<html dir="rtl" lang="ar" data-cols="{DEFAULT_COLS}" data-base="{_e(base)}"><head>
+<html dir="rtl" lang="ar" data-cols="{DEFAULT_COLS}" data-base="{_e(base)}" data-ver="{_e(data_version())}"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width={DESKTOP_W}">
 <meta name="robots" content="noindex,nofollow">{_install_head(base)}{refresh}
 <title>{title}</title>
-<style>{_CSS}{_BOARD_CSS}{_PNL_CSS}{_mweb.NAV_CSS}</style></head><body>
+<style>{_CSS}{_BOARD_CSS}{_PNL_CSS}{_mweb.NAV_CSS}{_mweb.LIVE_CSS}</style></head><body data-live="{"1" if board else "0"}">
 <header><div class="hi"><div class="t"><h1>{title}</h1>
 <div class="sub">مباشرةً من جهاز المصنع · {now} · الأوزان {unit}</div></div>
 <div class="bar">{lock_chip}{cam}<button type="button" id="inst" class="inst"
@@ -1688,7 +1805,7 @@ def page_html(conn, query, base):
 <footer><a href="{_e(again)}">↻ تحديث</a>
  · إصدار {_e(_version())}
  · <a href="{_e(base)}/logout">خروج</a></footer>
-<script>{_JS}{_IMG_JS}{_INSTALL_JS}</script></body></html>"""
+<script>{_JS}{_IMG_JS}{_INSTALL_JS}{_mweb.LIVE_JS}</script></body></html>"""
 
 
 # ══════════════════════════════════════════════════════════════════
