@@ -1,10 +1,11 @@
 @echo off
-title Build EXE
+title Build Jadeite (folder)
 color 0B
 cd /d "%~dp0"
 echo.
 echo  ==========================================
-echo     BUILD ONE EXE FILE
+echo     BUILD JADEITE - FOLDER VERSION
+echo     (fast start: nothing is unpacked on each run)
 echo  ==========================================
 echo.
 
@@ -16,7 +17,7 @@ if errorlevel 1 (
 )
 
 echo  [1/4] Removing old build...
-if exist "dist\gold_erp.exe" del /f /q "dist\gold_erp.exe"
+if exist "dist\gold_erp" rmdir /s /q "dist\gold_erp"
 if exist "build" rmdir /s /q "build"
 for %%f in (*.spec) do del /f /q "%%f"
 echo         OK
@@ -40,7 +41,7 @@ echo.
 
 echo  [4/4] Building... wait 3-10 minutes
 echo.
-python core\build.py --clean --onefile
+python core\build.py --clean
 if errorlevel 1 (
     echo.
     echo  [ERROR] Build failed. Read the message above.
@@ -48,19 +49,25 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo.
-if exist "dist\gold_erp.exe" (
-    echo  ==========================================
-    echo   SUCCESS
-    echo   File:  dist\gold_erp.exe
-    echo.
-    echo   IMPORTANT: delete any OLD copy of the exe
-    echo   before testing, and check the build stamp
-    echo   on the login screen.
-    echo  ==========================================
-    explorer dist
-) else (
-    echo  [ERROR] dist\gold_erp.exe was not created.
+if not exist "dist\gold_erp\gold_erp.exe" (
+    echo  [ERROR] dist\gold_erp\gold_erp.exe was not created.
+    pause
+    exit /b 1
 )
+copy /y "tools\folder_pack\INSTALL.bat" "dist\INSTALL.bat" >nul
+
+echo.
+echo  ==========================================
+echo   SUCCESS
+echo   Folder:  dist\gold_erp\   (program = gold_erp.exe inside it)
+echo.
+echo   To install on this PC: run  dist\INSTALL.bat
+echo   It copies the folder to D:\TreeSoft_System\Program
+echo   and puts a "Jadeite Gold ERP" shortcut on the desktop.
+echo   Your data stays where it is (D:\TreeSoft_System\Data).
+echo.
+echo   Copy the WHOLE folder, never gold_erp.exe alone.
+echo  ==========================================
+explorer dist
 echo.
 pause

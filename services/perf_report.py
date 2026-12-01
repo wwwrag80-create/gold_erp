@@ -13,6 +13,24 @@ import sys
 from pathlib import Path
 
 
+
+def package_kind():
+    """كيف يعمل البرنامج: ملفٌّ واحد (يُفكّ مع كل تشغيل) · مجلد · من المصدر.
+
+    PyInstaller 6 يضبط `_MEIPASS` في الحالتين: في نسخة المجلد يكون داخل
+    مجلد البرنامج نفسه (`_internal`)، وفي الملف الواحد مجلداً مؤقّتاً."""
+    if not getattr(sys, "frozen", False):
+        return "من المصدر"
+    mei = getattr(sys, "_MEIPASS", None)
+    try:
+        exe_dir = Path(sys.executable).resolve().parent
+        if not mei or exe_dir in Path(mei).resolve().parents \
+                or Path(mei).resolve() == exe_dir:
+            return "مجلد البرنامج (لا يُفكّ مع كل تشغيل)"
+    except Exception:
+        pass
+    return "ملف exe واحد (يُفكّ مع كل تشغيل)"
+
 def _mb(n):
     return f"{n / (1024 * 1024):,.1f} MB"
 
@@ -142,10 +160,7 @@ def build():
     add(f"تقرير الأداء — {config.APP_NAME} {config.APP_VERSION}")
     add(f"النظام: {platform.platform()} · معالجات: {os.cpu_count()}")
     add(f"الذاكرة: {_ram_text()} · البرنامج يستعمل {_proc_mb()}")
-    frozen = getattr(sys, "frozen", False)
-    add("التشغيل: " + ("ملف exe واحد (يُفكّ مع كل تشغيل)"
-                       if frozen and getattr(sys, "_MEIPASS", None)
-                       else "ملف exe" if frozen else "من المصدر"))
+    add("التشغيل: " + package_kind())
     dbp = Path(str(config.DB_PATH))
     add(f"مجلد البيانات: {dbp.parent}")
     low = str(dbp).lower()

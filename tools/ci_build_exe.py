@@ -6,7 +6,8 @@
 الناتج لا يصلح لتسجيل دخول المصانع ولا يُوزَّع. غرضه أن يثبت على ويندوز
 نفسه أن محرّك الويب يُضمّ في الملف الواحد وأن مشهد الدخول يُحمَّل منه.
 
-    python tools/ci_build_exe.py
+    python tools/ci_build_exe.py            # ملفٌّ واحد
+    python tools/ci_build_exe.py --onedir   # نسخة المجلد
 """
 import sys
 from pathlib import Path
@@ -27,4 +28,5 @@ if "--no-webengine" in sys.argv:
         ex += ["--exclude-module", m]
     b._webengine_args = lambda: ex
     b.APP_NAME = "gold_erp_noweb"
-b.build_app(onefile=True)
+# 5.11.1: «--onedir» نسخة المجلد (dist/gold_erp/) — تُقاس مع الملف الواحد
+b.build_app(onefile="--onedir" not in sys.argv)

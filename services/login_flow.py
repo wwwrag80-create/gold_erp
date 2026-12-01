@@ -11,6 +11,7 @@
 فالمنطق هنا بلا أي عنصر واجهة: يُبلِّغ عن حاله برسائلَ عبر
 `on_progress`، ويرفع `LoginError` برسالةٍ مفهومة عند الفشل.
 """
+import sys
 
 
 class LoginError(Exception):
@@ -28,7 +29,9 @@ def _diagnosed(msg):
         d = cloud_auth.diagnose()
         if not (d["url"] and d["pub"]):
             return msg + ("\n\nالسبب: إعدادات السحابة ناقصة في هذه "
-                          "النسخة.")
+                          "النسخة.\nإن كانت هذه «نسخة المجلد» الجديدة: افتح "
+                          "البرنامج القديم مرةً واحدة وادخل به (بعد تثبيت "
+                          "تحديث 5.11.1)، ثم أغلقه وافتح هذه.")
         if not d["reachable"]:
             return msg + "\n\nالسبب: تعذّر الوصول للخادم — تحقق من الإنترنت."
         if not d.get("rpc"):
@@ -76,6 +79,14 @@ def sign_in(username, password, on_progress=None, on_restored=None):
         session = cloud_auth.login(user, password)
     except Exception as e:                       # noqa: BLE001
         raise LoginError(_diagnosed(str(e)))
+    # 5.11.1: دخولٌ ناجح ← يُحفظ الرابط والمفتاح العام في مجلد المستخدم،
+    # فتعمل نسخة المجلد على هذا الجهاز (لا مفتاح خدمة، ولا يغلب إعداداً)
+    if getattr(sys, "frozen", False):
+        try:
+            import app_config
+            app_config.persist_public_cloud()
+        except Exception:
+            pass
 
     # صلاحيات النظام المحلي تُشتق من صلاحية الحساب السحابي
     session["role_local"] = ("accountant" if session.get("is_super")

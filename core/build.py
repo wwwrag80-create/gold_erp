@@ -9,7 +9,10 @@
     pip install pyinstaller
     python build.py               # بناء كامل
     python build.py --clean       # حذف مخلفات البناء أولاً
-    python build.py --onefile     # ملف واحد (أبطأ إقلاعاً)
+    python build.py --onefile     # ملف واحد (أبطأ إقلاعاً: يُفكّ مع كل تشغيل)
+
+نسخة المجلد (الافتراضية، 5.11.1) لا تُفكّ مع كل تشغيل — فلا شاشة سوداء
+ولا «لا يستجيب» في أول ثوانيها، وبرنامج الحماية يفحص ملفّاتها مرةً واحدة.
     python build.py --console     # نسخة تشخيص بنافذة سوداء تُظهر أي خطأ
                                   # (gold_erp_debug.exe)
 """
@@ -355,13 +358,21 @@ def main():
         print("")
         return 1
     name = APP_NAME + ("_debug" if console else "")
-    exe = DIST / (f"{name}.exe" if sys.platform.startswith("win")
-                  else name)
+    fname = f"{name}.exe" if sys.platform.startswith("win") else name
+    # الملف الواحد في dist/ مباشرة، ونسخة المجلد في dist/<الاسم>/
+    exe = DIST / fname if onefile else DIST / name / fname
     print("")
     print("=" * 52)
     if exe.exists():
-        size = exe.stat().st_size / (1024 * 1024)
+        if onefile:
+            size = exe.stat().st_size / (1024 * 1024)
+        else:
+            size = sum(f.stat().st_size for f in exe.parent.rglob("*")
+                       if f.is_file()) / (1024 * 1024)
         print(f"  SUCCESS: {exe}  ({size:.1f} MB)")
+        if not onefile:
+            print("  نسخة المجلد: انسخ المجلد كله (لا الملف وحده) — "
+                  "والبيانات تبقى في مكانها")
     else:
         print("  [ERROR] Output file was not created.")
         print(f"  Expected: {exe}")

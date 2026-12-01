@@ -459,7 +459,20 @@ def _about_cli():
         info = {"version": config.APP_VERSION,
                 "config_file": str(getattr(config, "__file__", "")),
                 "bundle_dir": str(config.BUNDLE_DIR),
+                "data_dir": str(getattr(config, "BASE_DIR", "")),
                 "overlay": dict(code_overlay.STATE)}
+        # 5.11.1: طريقة التشغيل، وهل وُجدت إعدادات السحابة (نعم/لا فقط)
+        try:
+            from services import perf_report
+            info["package"] = perf_report.package_kind()
+        except Exception as e:                   # noqa: BLE001
+            info["package"] = f"{type(e).__name__}: {e}"
+        try:
+            import app_config
+            info["cloud"] = {"url": bool(app_config.supabase_url()),
+                             "key": bool(app_config.supabase_key())}
+        except Exception as e:                   # noqa: BLE001
+            info["cloud"] = f"{type(e).__name__}: {e}"
     except Exception as e:                       # noqa: BLE001
         info = {"error": f"{type(e).__name__}: {e}"}
     # مكتبة الواجهة الحديثة (4.69): هل بُني هذا الـexe بها؟

@@ -1,0 +1,157 @@
+name: نسخة المجلد لويندوز — بناء وقياس ونشر
+
+# 5.11.1: «الشاشة السوداء و(لا يستجيب) أول التشغيل» سببها الأكبر أن البرنامج
+# ملفٌّ واحد يُفكّ كاملاً (~150 م.ب) في كل تشغيل ويفحصه برنامج الحماية كل مرة.
+# هنا يُبنى البرنامج «مجلداً» لا يُفكّ شيءٌ منه، ويُبنى الملف الواحد للمقارنة:
+#   · يُشغَّل كلٌّ منهما ثلاث مرات ويُقاس زمن ظهور البوابة من سجلّ الإقلاع
+#   · ويُفحص المجلد: مجلد البيانات الدائم نفسه، وقراءة إعدادات السحابة من
+#     نسختها الاحتياطية في مجلد المستخدم (cloud_public.env)
+#   · ثم يُنشر المجلد مضغوطاً مع INSTALL.bat في إصدار «desktop-folder».
+# المبنيّ هنا بلا إعدادات السحابة (لا أسرار في المستودع): يأخذها على جهاز
+# المصنع من النسخة الاحتياطية التي يكتبها البرنامج القديم بعد تحديث 5.11.1.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+    paths:
+      - ".github/workflows/desktop-folder.yml"
+      - "tools/folder_pack/**"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-folder-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  folder:
+    runs-on: windows-latest
+    timeout-minutes: 70
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+      GOLD_ERP_REDUCE_MOTION: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: المكتبات (كما في MAKE_EXE.bat)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install PyQt5 PyQtWebEngine qrcode pillow python-barcode pyinstaller "PyQt-Fluent-Widgets==1.11.3"
+          python -m PyInstaller --version
+
+      - name: بناء الملف الواحد (للمقارنة)
+        run: python tools/ci_build_exe.py
+
+      - name: بناء نسخة المجلد
+        run: python tools/ci_build_exe.py --onedir
+
+      - name: الحجم
+        shell: pwsh
+        run: |
+          "onefile: {0:N1} MB" -f ((Get-Item dist\gold_erp.exe).Length / 1MB)
+          $f = Get-ChildItem dist\gold_erp -Recurse -File
+          "folder : {0:N1} MB in {1} files" -f (($f | Measure-Object Length -Sum).Sum / 1MB), $f.Count
+
+      - name: قياس زمن ظهور البوابة (3 مرات لكلٍّ)
+        shell: pwsh
+        run: |
+          function Stamp($log, $what) {
+            $l = Get-Content $log -Encoding UTF8 | Where-Object { $_ -match [regex]::Escape($what) } | Select-Object -First 1
+            if ($l -match '^\[(.+?)\]') { return [datetime]::ParseExact($Matches[1], "yyyy-MM-dd HH:mm:ss.fff", $null) }
+            return $null
+          }
+          New-Item -ItemType Directory -Force out | Out-Null
+          $res = @()
+          foreach ($i in 1..3) {
+            foreach ($r in @(@{ tag = "onefile"; exe = "dist\gold_erp.exe" },
+                             @{ tag = "folder";  exe = "dist\gold_erp\gold_erp.exe" })) {
+              $tag = "$($r.tag)-$i"
+              $env:JADEITE_DATA_DIR = "$PWD\ci-data-$tag"
+              $t0 = Get-Date
+              $p = Start-Process $r.exe -PassThru
+              $log = $null; $shown = $null
+              foreach ($s in 1..90) {
+                Start-Sleep -Milliseconds 500
+                $log = Get-ChildItem "$PWD\ci-data-$tag" -Recurse -Filter startup.log -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($log) { $shown = Stamp $log.FullName "ظهرت البوابة"; if ($shown) { break } }
+              }
+              Start-Sleep -Seconds 2
+              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+              Get-Process gold_erp, QtWebEngineProcess -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+              Start-Sleep -Seconds 3
+              $secs = if ($shown) { [math]::Round(($shown - $t0).TotalSeconds, 1) } else { -1 }
+              if ($log) { Copy-Item $log.FullName "out\startup-$tag.log" }
+              Write-Host "──── ${tag}: gate shown after $secs s"
+              $res += [pscustomobject]@{ run = $i; kind = $r.tag; seconds = $secs }
+            }
+          }
+          $env:JADEITE_DATA_DIR = ""
+          $res | Format-Table | Out-String | Write-Host
+          foreach ($k in "onefile", "folder") {
+            $ok = $res | Where-Object { $_.kind -eq $k -and $_.seconds -ge 0 }
+            if ($ok) { "{0}: average {1:N1} s (runs: {2})" -f $k, (($ok | Measure-Object seconds -Average).Average), (($ok.seconds) -join ", ") | Tee-Object -Append out\timing.txt }
+            else { "${k}: gate never shown" | Tee-Object -Append out\timing.txt }
+          }
+          $bad = $res | Where-Object { $_.kind -eq "folder" -and $_.seconds -lt 0 }
+          if ($bad) { Write-Host "✘ folder build: gate not shown"; exit 1 }
+
+      - name: فحص نسخة المجلد (البيانات · طريقة التشغيل · إعدادات السحابة)
+        shell: pwsh
+        run: |
+          $env:JADEITE_DATA_DIR = ""
+          Remove-Item Env:\JADEITE_DATA_DIR -ErrorAction SilentlyContinue
+          $seed = Join-Path $env:APPDATA "JadeiteERP"
+          New-Item -ItemType Directory -Force $seed | Out-Null
+          # قيمٌ وهمية للفحص وحده: هل تقرأ نسخة المجلد النسخة الاحتياطية؟
+          "SUPABASE_URL=https://ci-placeholder.example`nSUPABASE_PUBLISHABLE_KEY=ci_placeholder_key`n" | Set-Content -Encoding UTF8 (Join-Path $seed "cloud_public.env")
+          Start-Process dist\gold_erp\gold_erp.exe -ArgumentList "--about", "$PWD\out\about.json" -Wait
+          $a = Get-Content out\about.json -Encoding UTF8 -Raw
+          Write-Host $a
+          $j = $a | ConvertFrom-Json
+          $ok = $true
+          if ($j.package -notmatch "مجلد") { Write-Host "✘ package kind: $($j.package)"; $ok = $false }
+          if ($j.data_dir -notmatch "TreeSoft_System\\Data") { Write-Host "✘ data dir: $($j.data_dir)"; $ok = $false }
+          if (-not ($j.cloud.url -and $j.cloud.key)) { Write-Host "✘ cloud settings not read from cloud_public.env"; $ok = $false }
+          Remove-Item (Join-Path $seed "cloud_public.env") -Force
+          if (-not $ok) { exit 1 }
+          Write-Host "✔ folder build: same data folder, folder mode, reads the cloud settings backup"
+
+      - name: الحزمة (المجلد + INSTALL.bat + README)
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path core\config.py -Pattern '^APP_VERSION = "(.+)"').Matches[0].Groups[1].Value
+          $name = "Jadeite_Folder_$v"
+          New-Item -ItemType Directory -Force "pack\$name" | Out-Null
+          Copy-Item dist\gold_erp "pack\$name\gold_erp" -Recurse
+          Copy-Item tools\folder_pack\INSTALL.bat, tools\folder_pack\README.txt "pack\$name\"
+          Compress-Archive -Path "pack\$name\*" -DestinationPath "$name.zip" -CompressionLevel Optimal
+          $h = (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$h  $name.zip" | Set-Content -Encoding ascii "$name.zip.sha256"
+          "{0}: {1:N1} MB  sha256 {2}" -f "$name.zip", ((Get-Item "$name.zip").Length / 1MB), $h
+          "ZIP=$name.zip" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "VER=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: النشر في إصدار desktop-folder
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          T=$(cat out/timing.txt | tr '\n' ' ')
+          gh release delete desktop-folder --yes --cleanup-tag || true
+          gh release create desktop-folder "$ZIP" "$ZIP.sha256" \
+            --prerelease --target "$GITHUB_SHA" \
+            --title "Jadeite $VER — نسخة المجلد (ويندوز)" \
+            --notes "نسخة المجلد: لا تُفكّ مع كل تشغيل. فكّ الضغط ثم شغّل INSTALL.bat — التفاصيل في README.txt. قياس زمن ظهور البوابة على خادم البناء: $T"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-folder-logs
+          path: out/
+          retention-days: 7

@@ -119,10 +119,55 @@ def _normalize_key(k):
     return k
 
 
+# 5.11.1: نسخةٌ احتياطية من **الرابط والمفتاح العام فقط** في مجلد المستخدم —
+# تُكتب بعد دخولٍ ناجح من نسخةٍ تحملهما، فتجدهما نسخة المجلد المبنية بلا
+# إعدادات. أدنى أولوية: لا تغلب أي إعدادٍ قائم أبداً، ولا تحمل مفتاح الخدمة.
+SEED_NAME = "cloud_public.env"
+_SEED_KEYS = ("SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "SUPABASE_ANON_KEY")
+
+
+def _load_seed():
+    data = {}
+    p = USER_DIR / SEED_NAME
+    try:
+        if not p.exists():
+            return data
+        for line in p.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = _normalize_key(k)
+            if k in _SEED_KEYS:
+                data[k] = v.strip().strip('"').strip("'")
+    except Exception:
+        pass
+    return data
+
+
+def persist_public_cloud():
+    """يحفظ رابط السحابة ومفتاحها **العام** في مجلد المستخدم (احتياطاً) —
+    لتعمل نسخة المجلد على الجهاز نفسه. يعيد True إن كُتب أو تغيّر."""
+    url, key = supabase_url(), supabase_key()
+    if not (url and key):
+        return False
+    want = (f"# نسخة احتياطية: رابط السحابة والمفتاح العام فقط (لا مفاتيح خدمة)\n"
+            f"SUPABASE_URL={url}\nSUPABASE_PUBLISHABLE_KEY={key}\n")
+    p = USER_DIR / SEED_NAME
+    try:
+        if p.exists() and p.read_text(encoding="utf-8") == want:
+            return False
+        p.write_text(want, encoding="utf-8")
+        return True
+    except Exception:
+        return False
+
+
 def _all():
     global _cache
     if _cache is None:
         merged = {}
+        merged.update(_load_seed())
         merged.update(_load_ini())
         merged.update(_load_env_file())
         merged.update({_normalize_key(k): v for k, v in os.environ.items()

@@ -65,21 +65,27 @@ class PanelColumn(QtWidgets.QFrame):
         bl.addWidget(self.value)
         lay.addWidget(box)
 
+        # 5.11.1: زرّ طباعة صور اللوحة ظاهرٌ بارز تحت المربع مباشرة —
+        # كان «🖼 صور» صغيراً باهتاً بجوار «إخفاء الجدول» فلم يُلحظ
+        self.photos = None
+        if key != "collection":
+            self.photos = kit.PushButton("🖨  طباعة صور اللوحة")
+            self.photos.setMinimumHeight(34)
+            self.photos.setToolTip(
+                "ورقة صور الموديلات، وتحت كل صورة أرقام تشغيلها — لأرقام جدول"
+                " هذه اللوحة وحدها، ومعها اسم العميل واسم اللوحة وإجماليها")
+            lay.addWidget(self.photos)
+        else:
+            # لوحة التحصيل نقدٌ بلا أرقام تشغيل: مكانٌ فارغ بالارتفاع نفسه
+            # فتبقى الجداول الأربعة على خطٍّ واحد
+            spacer = QtWidgets.QWidget()
+            spacer.setFixedHeight(34)
+            lay.addWidget(spacer)
+
         self.toggle = kit.PushButton("إخفاء الجدول")
         self.toggle.setObjectName("ghost")
         self.toggle.clicked.connect(self._toggle)
-        # 5.11: «صور» — ورقة صور موديلات أرقام تشغيل هذه اللوحة وحدها
-        self.photos = None
-        row = QtWidgets.QHBoxLayout()
-        row.setSpacing(4)
-        row.addWidget(self.toggle, 1)
-        if key != "collection":
-            self.photos = kit.PushButton("🖼 صور")
-            self.photos.setObjectName("ghost")
-            self.photos.setToolTip("ورقة صور الموديلات وأرقام تشغيلها — لأرقام"
-                                   " جدول هذه اللوحة وحدها")
-            row.addWidget(self.photos)
-        lay.addLayout(row)
+        lay.addWidget(self.toggle)
 
         self.table = make_table()
         _enhance(self.table, key="sales_analytics")
