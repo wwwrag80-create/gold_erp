@@ -88,6 +88,12 @@ def sign_in(username, password, on_progress=None, on_restored=None):
         except Exception:
             pass
 
+    return _after_auth(session, user, say)
+
+
+def _after_auth(session, user, say=_noop):
+    """ما بعد التحقق من الحساب: مساحة المصنع وسنته والنسخ التلقائي —
+    للدخول العادي، ولفتح البرنامج بعد التحديث (`resume`)."""
     # صلاحيات النظام المحلي تُشتق من صلاحية الحساب السحابي
     session["role_local"] = ("accountant" if session.get("is_super")
                              else "accountant")
@@ -126,6 +132,97 @@ def sign_in(username, password, on_progress=None, on_restored=None):
         pass
     say(session.get("notice") or "")
     return session
+
+
+# ══════════════════════════════════════════════════════════════════
+# 5.11.9: بعد التحديث يفتح البرنامج مباشرةً — بلا شاشة دخولٍ ثانية
+# ══════════════════════════════════════════════════════════════════
+#
+# قبل إعادة التشغيل يكتب البرنامج «تذكرةً» صغيرة بجلسة المستخدم نفسه،
+# موقّعةً بسرٍّ على هذا الجهاز وحده، صالحةً دقيقتين ولمرةٍ واحدة: النسخة
+# الجديدة تقرؤها فتُمسح فوراً، وتفتح النظام لصاحبها. وإن انتهت مدتها أو
+# لم يصحّ توقيعها تظهر شاشة الدخول كالعادة. لا كلمة مرور تُكتب أبداً.
+
+RESUME_TTL = 120
+
+
+def _resume_files():
+    # مجلد بيانات البرنامج الثابت — لا مجلد المصنع: النسخة الجديدة تقرأ
+    # التذكرة قبل أن تعرف أي مصنعٍ هي
+    from pathlib import Path
+
+    import config
+    d = Path(str(config.BASE_DIR))
+    d.mkdir(parents=True, exist_ok=True)
+    return d / ".resume", d / ".resume_key"
+
+
+def _resume_key():
+    import os
+    _p, k = _resume_files()
+    try:
+        b = k.read_bytes()
+        if len(b) >= 32:
+            return b
+    except OSError:
+        pass
+    b = os.urandom(32)
+    k.write_bytes(b)
+    return b
+
+
+def write_resume(session):
+    """تذكرة الفتح بعد التحديث (دقيقتان · مرةٌ واحدة)."""
+    import hashlib
+    import hmac
+    import json
+    import time
+    try:
+        body = json.dumps({"s": dict(session or {}), "t": time.time()},
+                          ensure_ascii=False, default=str)
+        sig = hmac.new(_resume_key(), body.encode("utf-8"),
+                       hashlib.sha256).hexdigest()
+        p, _k = _resume_files()
+        p.write_text(sig + "\n" + body, encoding="utf-8")
+        return True
+    except Exception:
+        return False
+
+
+def take_resume():
+    """الجلسة من التذكرة إن صحّت ولم تنتهِ — وتُمسح في كل حال."""
+    import hashlib
+    import hmac
+    import json
+    import time
+    p, _k = _resume_files()
+    try:
+        raw = p.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    try:
+        p.unlink()
+    except OSError:
+        pass
+    try:
+        sig, body = raw.split("\n", 1)
+        good = hmac.new(_resume_key(), body.encode("utf-8"),
+                        hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, good):
+            return None
+        d = json.loads(body)
+        if not (0 <= time.time() - float(d.get("t") or 0) <= RESUME_TTL):
+            return None
+        s = d.get("s") or {}
+        return s if s.get("username") else None
+    except Exception:
+        return None
+
+
+def resume(session, on_progress=None):
+    """يفتح جلسة التذكرة: مساحة المصنع وسنته كما في الدخول العادي."""
+    return _after_auth(dict(session), session.get("username") or "",
+                       on_progress or _noop)
 
 
 # ══════════════════════════════════════════════════════════════════

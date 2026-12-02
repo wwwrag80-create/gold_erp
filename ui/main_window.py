@@ -711,46 +711,48 @@ class MainWindow(QtWidgets.QMainWindow):
 
     # ══════════ دخولُ الواجهة ══════════
     def play_entrance(self):
-        """حركةُ وصولٍ قصيرة بعد البوابة — انزلاقٌ لا مؤثّر (4.98).
+        """بعد البوابة: يبدأ تجهيز الشاشات الأكثر استعمالاً في الفراغ (4.97).
 
-        القائمة الجانبية تنزلق من اليمين والشاشة تصعد قليلاً، في أثناء
-        تمازج النافذة مع البوابة. **تحريكُ موضعٍ فقط**: كان مع كلٍّ منهما
-        مؤثّرُ شفافيةٍ يرسم الواجهة كلها صورةً في كل إطار فيتقطّع الوصول —
-        والشفافية تأتي من تمازج النافذة نفسها (يرسمه ويندوز). ثم يبدأ تجهيز
-        الشاشات الأكثر استعمالاً في أوقات الفراغ."""
+        5.11.9: **لا تحريك لمواضع القائمة والشاشة بعد الآن.** كانت القائمة
+        الجانبية والشاشة تُزاحان باليد (`move`) في حركة الوصول، وهما داخل
+        تخطيط النافذة: إن تغيّر حجم النافذة أثناء الحركة (تكبيرها وهي تظهر)
+        بقيتا في موضعٍ قديم فوق غيرهما — «تداخلت الشاشات فجأة». الوصول الآن
+        بتمازج النافذة وحده، ثم يُعاد ترتيب التخطيط مرّتين للاطمئنان.
+        وإن لم يكتمل التمازج (بطاقة عرضٍ لا تدعم الشفافية) تُظهر النافذة
+        كاملةً فلا تبقى شفّافةً بعد إغلاق البوابة."""
         self._start_prebuild()
+        QtCore.QTimer.singleShot(0, self._settle)
+        QtCore.QTimer.singleShot(900, self._settle)
+        QtCore.QTimer.singleShot(1500, self._ensure_visible)
+        QtCore.QTimer.singleShot(3200, self._ensure_visible)
+
+    def _settle(self):
+        """يُعيد كل شيء إلى مكانه من التخطيط نفسه — لا من موضعٍ محفوظ."""
         try:
-            from ui.widgets.gold_stage import animations_on
-            if not animations_on():
-                return
+            for w in (self.centralWidget(), getattr(self, "side_panel", None),
+                      getattr(self, "stack", None)):
+                lay = w.layout() if w is not None else None
+                if lay is not None:
+                    lay.invalidate()
+                    lay.activate()
+            cw = self.centralWidget()
+            if cw is not None and cw.layout() is not None:
+                cw.layout().setGeometry(cw.rect())
         except Exception:
-            return
-        self._entrance = []
-        for w, dx, dy, delay, ms in ((self.side_panel, 34, 0, 0, 520),
-                                     (self.stack, 0, 20, 90, 560)):
-            if w is None or not w.isVisible():
-                continue
-            base = w.pos()
-            anim = QtCore.QVariantAnimation(self)
-            anim.setStartValue(0.0)
-            anim.setEndValue(1.0)
-            anim.setDuration(ms)
-            anim.setEasingCurve(QtCore.QEasingCurve.OutCubic)
+            pass
 
-            def _step(v, _w=w, _b=base, _dx=dx, _dy=dy):
-                f = 1.0 - float(v)
-                _w.move(int(_b.x() + _dx * f), int(_b.y() + _dy * f))
-
-            def _end(_w=w, _b=base):
-                try:
-                    _w.move(_b)
-                except Exception:
-                    pass
-            anim.valueChanged.connect(_step)
-            anim.finished.connect(_end)
-            _step(0.0)
-            QtCore.QTimer.singleShot(delay, anim.start)
-            self._entrance.append(anim)
+    def _ensure_visible(self):
+        """النافذة ظاهرةٌ تماماً وفي المقدّمة — ولو لم تكتمل حركة الظهور."""
+        try:
+            if self.windowOpacity() < 0.99:
+                self.setWindowOpacity(1.0)
+            if not self.isVisible():
+                self.showMaximized()
+            if self.isMinimized():
+                self.showMaximized()
+            self._settle()
+        except Exception:
+            pass
 
     # ══════════ تخصيص القائمة الجانبية ══════════
     def _nav_layout_path(self):
@@ -1741,9 +1743,14 @@ class MainWindow(QtWidgets.QMainWindow):
 
         كان يسأل «إعادة التشغيل الآن؟» فمن أجّلها بقي على الإصدار القديم في
         الذاكرة والجديد على القرص — ويبدو التحديث كأنه لم يُثبَّت."""
-        info(self, f"اكتمل التحديث إلى الإصدار {res['version']} — يُعاد "
-                   "تشغيل البرنامج الآن ليعمل به.")
-        self._restart_app()
+        # 5.11.9: بلا رسالةٍ تنتظر نقرة — إشعارٌ قصير ثم يُعاد الفتح وحده
+        # (ويفتح الجديد مباشرةً لصاحبه بلا شاشة دخول)
+        try:
+            self.toast(f"✔ اكتمل التحديث إلى الإصدار {res['version']} — "
+                       "يُعاد فتح البرنامج الآن…", 3000)
+        except Exception:
+            pass
+        QtCore.QTimer.singleShot(900, lambda: self._restart_app())
 
     def _restart_app(self):
         """يُغلق البرنامج ويفتحه من جديد (exe أو من المصدر).
@@ -1766,6 +1773,12 @@ class MainWindow(QtWidgets.QMainWindow):
             else:
                 import main as _m
                 cmd = [sys.executable, os.path.abspath(_m.__file__)]
+            # 5.11.9: يفتح الجديد مباشرةً لصاحبه — بلا شاشة دخولٍ ثانية
+            try:
+                from services import login_flow
+                login_flow.write_resume(self.user)
+            except Exception:
+                pass
             if not _launch_after_exit(cmd, env, os.getpid()):
                 # بلا منتظِر (ليس ويندوز): الطريقة السابقة — الجديدة تنتظر
                 env["GOLD_ERP_RELAUNCH"] = "1"
@@ -1774,8 +1787,10 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception as e:                      # noqa: BLE001
             err(self, f"أعد تشغيل البرنامج يدوياً لتفعيل التحديث.\n{e}")
             return
-        # إغلاقٌ حقيقي لا إخفاءٌ بجوار الساعة
+        # إغلاقٌ حقيقي لا إخفاءٌ بجوار الساعة — وسريع (5.11.9): نسخةٌ
+        # احتياطية أُخذت قبل التثبيت نفسه، فلا تُعاد عند الإغلاق
         self._quitting = True
+        self._fast_exit = True
         try:
             self.close()
         except Exception:
@@ -1784,7 +1799,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if tray is not None:
             tray.hide()
         # خيطٌ يبقى يعمل (خادم الرابط مثلاً) لا يمنع الخروج
-        threading.Timer(25.0, lambda: os._exit(0)).start()
+        threading.Timer(6.0, lambda: os._exit(0)).start()
         QtWidgets.QApplication.quit()
 
     def do_update(self):
@@ -3520,9 +3535,11 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception:
             pass
         try:
-            # نسخة الإغلاق: لا تُحفظ إن لم يتغيّر شيء منذ آخر نسخة
-            from services import storage
-            storage.make_backup("exit")
+            # نسخة الإغلاق: لا تُحفظ إن لم يتغيّر شيء منذ آخر نسخة — ولا
+            # عند إعادة التشغيل بعد تحديث (نسختُه أُخذت قبل التثبيت)
+            if not self.__dict__.get("_fast_exit"):
+                from services import storage
+                storage.make_backup("exit")
         except Exception:
             pass
         try:

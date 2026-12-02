@@ -151,7 +151,14 @@ class Fake:
 
 mwm.info = lambda *a, **k: None
 mwm.MainWindow._update_done(Fake(), {"version": "9.9.9"})
-check("اكتمل التحديث ⇒ يُعاد التشغيل وحده بلا سؤال", Fake.restarted == 1)
+from PyQt5 import QtCore as _QC  # noqa: E402
+_end = _QC.QTime.currentTime().addMSecs(1500)
+while _QC.QTime.currentTime() < _end:
+    app.processEvents()
+check("اكتمل التحديث ⇒ يُعاد التشغيل وحده بلا سؤالٍ ولا رسالةٍ تنتظر نقرة",
+      Fake.restarted == 1 and any("اكتمل التحديث" in t for t in Fake.toasts),
+      (Fake.restarted, Fake.toasts))
+Fake.toasts = []
 import main  # noqa: E402
 for _l, f in main.prepare_steps():
     f()
@@ -170,6 +177,29 @@ check("ومرةً واحدة فقط", len(Fake.toasts) == 1)
 check("الإغلاق قبل إعادة التشغيل إغلاقٌ حقيقي (لا إخفاء بجوار الساعة) وبمهلة",
       "self._quitting = True" in mw_src and "os._exit(0)" in mw_src
       and "_launch_after_exit(cmd, env, os.getpid())" in mw_src)
+
+print("── 5) بعد التحديث يفتح النظام مباشرةً لصاحبه (5.11.9)")
+from services import login_flow  # noqa: E402
+login_flow.write_resume({"username": "ali", "tenant_id": "", "id": 3})
+s1 = login_flow.take_resume()
+check("تذكرة الفتح بعد التحديث تُقرأ مرةً واحدة", s1 and s1["username"] == "ali"
+      and login_flow.take_resume() is None, s1)
+login_flow.write_resume({"username": "ali"})
+p_, _k = login_flow._resume_files()
+raw = p_.read_text(encoding="utf-8")
+p_.write_text(raw.replace("ali", "bob"), encoding="utf-8")
+check("وتذكرةٌ غُيّرت باليد لا تُقبل", login_flow.take_resume() is None)
+import json as _json, time as _time, hmac as _hm, hashlib as _hl  # noqa: E401,E402
+body = _json.dumps({"s": {"username": "ali"}, "t": _time.time() - 600})
+p_.write_text(_hm.new(login_flow._resume_key(), body.encode(), _hl.sha256).hexdigest()
+              + "\n" + body, encoding="utf-8")
+check("ومنتهية المدة (أكثر من دقيقتين) لا تُقبل — تظهر شاشة الدخول", login_flow.take_resume() is None)
+check("وإعادة التشغيل تكتب التذكرة وتُغلق بسرعة (بلا نسخة إغلاقٍ ثانية)",
+      "login_flow.write_resume(self.user)" in mw_src or "login_flow.write_resume(self.user)"
+      in (ROOT / "ui" / "main_window.py").read_text(encoding="utf-8"))
+gsrc = (ROOT / "ui" / "gate_window.py").read_text(encoding="utf-8")
+check("والبوابة تفتح النظام بالتذكرة، وإلا شاشة الدخول كالعادة",
+      "_resume_after_update()" in gsrc and "def _resume_failed" in gsrc)
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

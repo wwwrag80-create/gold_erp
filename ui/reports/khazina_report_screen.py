@@ -8,9 +8,9 @@
     + الذهب المصروف إلى الخزينة (صرفٌ ناقص قبض — شاشة سندات الصرف والقبض)
     = رصيد نهاية الفترة
 
-الفترة: اليوم · الأسبوع · الشهر · … · سنةٌ بعينها · أو من/إلى. وتحت الجدول
-عمليات الفترة نفسها بندًا بندًا. ورصيد النهاية يطابق دفتر الأستاذ دائماً
-(ما لا يقع في البنود الأربعة يظهر في «حركات أخرى» إن وُجد).
+الفترة: اليوم · الأسبوع · الشهر · … · سنةٌ بعينها · أو من/إلى. والشاشة
+ملخّصٌ وحده في جدولٍ مرتّب يُطبع كما يُرى (5.11.9). ورصيد النهاية يطابق
+دفتر الأستاذ دائماً (ما لا يقع في البنود الأربعة يظهر في «حركات أخرى»).
 """
 import datetime as _dt
 
@@ -31,9 +31,6 @@ PERIODS = (("month", "هذا الشهر"), ("prev_month", "الشهر الماض
            ("last3", "آخر 3 أشهر"), ("last6", "آخر 6 أشهر"),
            ("quarter", "هذا الربع"), ("year", "هذه السنة"),
            ("prev_year", "السنة الماضية"), ("custom", "تخصيص (من · إلى)"))
-KIND_NAMES = {"supply": "توريد", "losses": "فواقد الورشة",
-              "stones": "فصوص وأحجار", "gold": "ذهب (سند)",
-              "other": "حركة أخرى"}
 
 
 class KhazinaReportScreen(QtWidgets.QWidget):
@@ -52,6 +49,8 @@ class KhazinaReportScreen(QtWidgets.QWidget):
         btn = kit.PushButton("عرض التقرير")
         btn.setObjectName("homeBtn")
         btn.clicked.connect(self.load)
+        self.btn_print = kit.PushButton("🖨 طباعة الملخص")
+        self.btn_print.clicked.connect(self.print_summary)
         self.period.currentIndexChanged.connect(self._period_changed)
         self.year.currentIndexChanged.connect(self._year_changed)
 
@@ -65,6 +64,7 @@ class KhazinaReportScreen(QtWidgets.QWidget):
         head.addWidget(QtWidgets.QLabel("إلى:"))
         head.addWidget(self.d_to)
         head.addWidget(btn)
+        head.addWidget(self.btn_print)
         head.addStretch(1)
 
         self.span = QtWidgets.QLabel()
@@ -73,9 +73,7 @@ class KhazinaReportScreen(QtWidgets.QWidget):
         self.table.setProperty("emptyText", "اختر الفترة ثم «عرض التقرير»")
         _enhance(self.table, key="khazina2")
         self.result = big_label()
-        self.details = make_table()
-        self.details.setProperty("emptyText", "لا عمليات في الفترة")
-        _enhance(self.details, key="khazina2_lines")
+        self.result.setWordWrap(True)
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(title_label("تقرير إنتاج خزينة التصنيع"))
@@ -83,10 +81,7 @@ class KhazinaReportScreen(QtWidgets.QWidget):
         lay.addWidget(self.span)
         lay.addWidget(self.table, 0)
         lay.addWidget(self.result)
-        cap = QtWidgets.QLabel("عمليات الفترة على خزينة التصنيع")
-        cap.setObjectName("cardSub")
-        lay.addWidget(cap)
-        lay.addWidget(self.details, 1)
+        lay.addStretch(1)
         self._fill_years()
         self._period_changed()
 
@@ -142,61 +137,57 @@ class KhazinaReportScreen(QtWidgets.QWidget):
     # ══════════ التقرير ══════════
     def load(self):
         try:
-            from models.reports import TREASURY_ITEMS, treasury_flow
+            from models.reports import summary_rows, treasury_flow
             d1, d2 = dstr(self.d_from), dstr(self.d_to)
             if d1 > d2:
                 raise ValueError("تاريخ «من» بعد تاريخ «إلى»")
             with db(readonly=True) as conn:
                 r = treasury_flow(conn, d1, d2)
             u = kv.unit()
-
-            def w(v):
-                return _nf.f2(kv.g(v))
-            t, n = r["totals"], r["counts"]
-            rows = [("", f"رصيد بداية الفترة ({d1})", w(r["opening"]))]
-            for k, title, sign in TREASURY_ITEMS:
-                extra = ""
-                if k == "gold":
-                    extra = (f" — صرف {w(r['gold_issued'])} · قبض "
-                             f"{w(r['gold_received'])}")
-                elif n.get(k):
-                    extra = f" — {n[k]} عملية"
-                rows.append(("−" if sign < 0 else "+", title + extra, w(t[k])))
-            if abs(t["other"]) >= 0.0005 or n.get("other"):
-                rows.append(("±", f"حركات أخرى (قيد يومي · جرد · صب …) — "
-                                  f"{n['other']} عملية", w(t["other"])))
-            rows.append(("=", f"رصيد نهاية الفترة ({d2})", w(r["closing"])))
-            fill(self.table, ["", "البند", f"الوزن ({u})"], rows)
+            rows = summary_rows(r, d1, d2)
+            fill(self.table, ["", "البند", f"الوزن ({u})"],
+                 [(sign, title, _nf.f2(kv.g(v)))
+                  for sign, title, v, _b in rows])
             bold = QtGui.QFont(self.table.font())
             bold.setBold(True)
-            for i in (0, len(rows) - 1):
+            band = QtGui.QBrush(QtGui.QColor("#F7EFD9"))
+            for i, (_s, _t, _v, strong) in enumerate(rows):
                 for c in range(3):
                     it = self.table.item(i, c)
-                    if it is not None:
+                    if it is None:
+                        continue
+                    it.setTextAlignment(
+                        (QtCore.Qt.AlignRight if c == 1 else
+                         QtCore.Qt.AlignCenter) | QtCore.Qt.AlignVCenter)
+                    if strong:
                         it.setFont(bold)
+                        it.setBackground(band)
+            hh = self.table.horizontalHeader()
+            hh.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
+            hh.setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
+            hh.setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeToContents)
+            self.table.verticalHeader().setVisible(False)
             self.table.setMaximumHeight(
-                self.table.horizontalHeader().height()
-                + sum(self.table.rowHeight(i) for i in range(len(rows))) + 8)
+                hh.height() + sum(self.table.rowHeight(i)
+                                  for i in range(len(rows))) + 8)
             self.span.setText(f"الفترة: {d1} ← {d2}")
-            ok = r["matches"]
             self.result.setText(
-                f"رصيد بداية الفترة {w(r['opening'])} − التوريد "
-                f"{w(t['supply'])} − فواقد الورشة {w(t['losses'])} + الفصوص "
-                f"والأحجار {w(t['stones'])} + الذهب {w(t['gold'])}"
-                + (f" ± أخرى {w(t['other'])}"
-                   if abs(t["other"]) >= 0.0005 else "")
-                + f" = رصيد نهاية الفترة {w(r['closing'])} {u}   "
-                + ("✔ يطابق دفتر الأستاذ" if ok else
-                   f"⚠ دفتر الأستاذ {w(r['ledger_closing'])}"))
-            fill(self.details,
-                 ["التاريخ", "البند", "المستند", f"دخل الخزينة ({u})",
-                  f"خرج من الخزينة ({u})"],
-                 [(x["date"], KIND_NAMES.get(x["kind"], x["kind"]),
-                   x.get("doc") or f"#{x['eid']}",
-                   w(x["in"]) if x["in"] else "",
-                   w(x["out"]) if x["out"] else "")
-                  for x in r["lines"]])
-            self._last = r
+                ("✔ رصيد النهاية يطابق رصيد خزينة التصنيع في دفتر الأستاذ"
+                 if r["matches"] else
+                 f"⚠ دفتر الأستاذ {_nf.f2(kv.g(r['ledger_closing']))} {u}"))
+            self._last = (d1, d2)
+        except Exception as e:
+            err(self, e)
+
+    def print_summary(self):
+        try:
+            if not getattr(self, "_last", None):
+                self.load()
+            d1, d2 = getattr(self, "_last", (dstr(self.d_from),
+                                             dstr(self.d_to)))
+            from services import print_manager
+            print_manager.preview_document(self, "khazina_summary", 0,
+                                           date_from=d1, date_to=d2)
         except Exception as e:
             err(self, e)
 

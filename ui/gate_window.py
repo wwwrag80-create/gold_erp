@@ -29,6 +29,7 @@
 باب أعطالٍ لا تُشخَّص، ومكسبُ الثواني لا يساوي ثمنها. تُنفَّذ الخطوة
 ثم تُعالَج الأحداث، فتبقى الحركة حيّة والسطر يتقدّم بلا خيوط.
 """
+import sys
 import threading
 from pathlib import Path
 
@@ -1356,6 +1357,9 @@ class GateWindow(QtWidgets.QDialog):
         self._ready = True
         # 5.4: فرغ الخيط — يبدأ العرض (بعد أن يكتمل ما بعد هذا السطر)
         QtCore.QTimer.singleShot(0, self._maybe_begin_show)
+        # 5.11.9: بعد التحديث يفتح النظام مباشرةً لصاحبه (تذكرةٌ لمرةٍ واحدة)
+        if not self._busy and not self.user and self._resume_after_update():
+            return True
         if self.card is None:
             # اللوحة تُبنى لاحقاً وتُولد بزرٍّ صالح — لا شيء يُلمس
             if self._failed:
@@ -1434,6 +1438,73 @@ class GateWindow(QtWidgets.QDialog):
         threading.Thread(target=_run, daemon=True,
                          name="GateSignIn").start()
 
+    def _resume_after_update(self):
+        """تذكرة «افتح بعد التحديث» صالحة ⇒ يُفتح النظام بلا شاشة دخول."""
+        try:
+            sess = login_flow.take_resume()
+        except Exception:
+            sess = None
+        if not sess:
+            return False
+        self._busy = True
+        self._resumed = True
+        if self.card is not None:
+            try:
+                self.btn.setEnabled(False)
+                for w in (self.username, self.password, self.remember):
+                    w.setEnabled(False)
+            except Exception:
+                pass
+        self.set_state("✔ تم التحديث — جارٍ فتح النظام…")
+        worker = _LoginWorker(self)
+        worker.progress.connect(self.set_state)
+        worker.done.connect(self._login_ok)
+        worker.failed.connect(self._resume_failed)
+        self._worker = worker
+
+        def _run():
+            try:
+                session = login_flow.resume(sess,
+                                            on_progress=worker.progress.emit)
+            except Exception as e:               # noqa: BLE001
+                worker.failed.emit(str(e) or "تعذّر الفتح")
+                return
+            worker.done.emit(session)
+
+        threading.Thread(target=_run, daemon=True,
+                         name="GateResume").start()
+        return True
+
+    def _resume_failed(self, msg):
+        """تعذّر الفتح المباشر: شاشة الدخول كالعادة — بلا خسارة شيء."""
+        self._busy = False
+        self._resumed = False
+        if self.card is not None:
+            self._unlock_card()
+        self.set_state("سجّل الدخول للمتابعة")
+
+    def showFullScreen(self):
+        """5.11.9: ملء الشاشة بلا «ملء الشاشة الحصري» على ويندوز.
+
+        مشهد البوابة يرسمه محرّك المتصفّح بالبطاقة الرسومية؛ وفي ملء الشاشة
+        الحقيقي يُبدّل ويندوز وضع العرض حين تظهر نافذة النظام فوقه — فتسودّ
+        الشاشة لحظةً ويبدو البرنامج «خرج ثم دخل». نافذةٌ بلا إطار تغطّي
+        الشاشة وتزيد عليها نقطةً واحدة تبدو هي نفسها ولا تُدخل ذلك الوضع."""
+        if not sys.platform.startswith("win"):
+            return super().showFullScreen()
+        try:
+            scr = self.screen() if hasattr(self, "screen") else None
+            scr = scr or QtWidgets.QApplication.primaryScreen()
+            g = scr.geometry()
+            self.setWindowFlags(self.windowFlags()
+                                | QtCore.Qt.FramelessWindowHint)
+            self.setGeometry(g.adjusted(0, 0, 0, 1))
+            self.show()
+            self.raise_()
+            self.activateWindow()
+        except Exception:
+            super().showFullScreen()
+
     def _unlock_card(self):
         try:
             self.busy_line.run(False)
@@ -1450,14 +1521,18 @@ class GateWindow(QtWidgets.QDialog):
         self._reject_shake(str(msg))
 
     def _login_ok(self, session):
-        login_flow.save_last_user(
-            self.username.text() if self.remember.isChecked() else "")
+        resumed = getattr(self, "_resumed", False) or self.card is None
+        if not resumed:
+            login_flow.save_last_user(
+                self.username.text() if self.remember.isChecked() else "")
         self.user = session
         name = (session.get("full_name") or session.get("username")
-                or self.username.text().strip())
+                or (self.username.text().strip() if self.card is not None
+                    else ""))
         self._name = name
         self.set_state(f"أهلاً {name} — جارٍ فتح النظام…")
-        self.card.setEnabled(False)
+        if self.card is not None:
+            self.card.setEnabled(False)
 
         # ══ لا `accept()` هنا ══
         # `QDialog.accept` يُخفي النافذة في اللحظة نفسها. والبوابة

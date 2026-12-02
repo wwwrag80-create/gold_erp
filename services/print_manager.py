@@ -2400,6 +2400,7 @@ DOC_TITLES = {
     "purchases_register": "سجل المشتريات", "day_close": "إقفال اليوم",
     "trial_balance": "ميزان المراجعة", "coa_list": "دليل الحسابات",
     "workshop_losses_log": "سجل خزينة التصنيع",
+    "khazina_summary": "ملخص إنتاج خزينة التصنيع",
     "workshop_accounts": "حسابات الورش", "customer_board": "العملاء",
     "dash_panel": "لوحة التحكم", "cash_flow": "قائمة التدفقات النقدية",
     "income_statement": "قائمة الدخل",
@@ -2445,6 +2446,9 @@ def build_body(doc_type, doc_id, **kw):
         if doc_type == "turnover":
             return en(_tpl_turnover(conn, doc_id, kw.get("date_from"),
                                     kw.get("date_to")))
+        if doc_type == "khazina_summary":
+            return en(_tpl_khazina_summary(conn, doc_id, kw.get("date_from"),
+                                           kw.get("date_to")))
         if doc_type == "tax_sales_register":
             return en(_tpl_tax_sales_register(
                 conn, doc_id, kw.get("date_from"), kw.get("date_to"),
@@ -2700,6 +2704,29 @@ def _tpl_workshop_losses(conn, _id=0, date_from=None, date_to=None):
     return (_header("سجل عمليات خزينة التصنيع — فواقد الورشة", "—", today,
                     show_meta=False)
             + table)
+
+
+def _tpl_khazina_summary(conn, _id=0, date_from=None, date_to=None):
+    """ملخّص إنتاج خزينة التصنيع للفترة (5.11.9) — جدولٌ واحد مرتّب:
+    رصيد البداية − التوريد − فواقد الورشة + الفصوص والأحجار + الذهب
+    المصروف (± أخرى) = رصيد النهاية."""
+    from models.reports import treasury_flow, summary_rows
+    r = treasury_flow(conn, date_from, date_to)
+    rows = summary_rows(r, date_from, date_to)
+    body = ""
+    for sign, title, val, strong in rows:
+        st = ' style="font-weight:bold;background:#F7EFD9"' if strong else ""
+        body += (f'<tr{st}>' + cells(tdw(sign, 6), f'<td class="r">{title}</td>',
+                                    tdw(_gw(val), 22)) + "</tr>")
+    head = cells(thw("", 6), thw("البند", 72), thw(f"الوزن ({_kunit()})", 22))
+    ok = ("✔ يطابق رصيد الخزينة في دفتر الأستاذ" if r["matches"] else
+          f"تنبيه: دفتر الأستاذ {_gw(r['ledger_closing'])}")
+    span = f"{en(date_from or '')} ← {en(date_to or '')}"
+    return (_header("ملخص إنتاج خزينة التصنيع", "—", span, show_meta=False)
+            + f'<div class="note" style="margin:4px 0 8px">الفترة: {span}</div>'
+            + f"{TBL}<tr>{head}</tr>{body}</table>"
+            + f'<div class="note" style="margin-top:8px">{ok}</div>'
+            + _footer(""))
 
 
 def _tpl_workshop_losses_any(conn, _id=0, date_from=None, date_to=None):
@@ -6114,6 +6141,7 @@ BUILDERS = {
     "wo_adjust": _tpl_work_order,
     "workshop_losses": _tpl_workshop_losses_any,
     "workshop_losses_log": _tpl_workshop_losses,
+    "khazina_summary": _tpl_khazina_summary,
     "workshop_accounts": _tpl_workshop_accounts,
     "balance_tree": _tpl_balance_tree,
     "trial_balance": _tpl_trial_balance,
@@ -6194,6 +6222,9 @@ def build_html(doc_type, doc_id, **kw):
         elif doc_type == "turnover":
             html = _tpl_turnover(conn, doc_id, kw.get("date_from"),
                                  kw.get("date_to"))
+        elif doc_type == "khazina_summary":
+            html = _tpl_khazina_summary(conn, doc_id, kw.get("date_from"),
+                                        kw.get("date_to"))
         elif doc_type == "aging":
             html = _tpl_aging(conn, doc_id,
                               kw.get("entity_type", "customer"),

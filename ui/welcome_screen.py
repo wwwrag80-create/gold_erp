@@ -113,22 +113,24 @@ class WelcomeScreen(QtWidgets.QWidget):
         eff = QtWidgets.QGraphicsOpacityEffect(self.box)
         eff.setOpacity(0.0)
         self.box.setGraphicsEffect(eff)
-        base = self.box.pos()
         anim = QtCore.QVariantAnimation(self)
         anim.setStartValue(0.0)
         anim.setEndValue(1.0)
         anim.setDuration(620)
         anim.setEasingCurve(QtCore.QEasingCurve.OutCubic)
 
+        # 5.11.9: ظهورٌ بالشفافية وحدها — بلا تحريك موضعٍ داخل التخطيط
+        # (كان يُبقي المربّع في موضعٍ قديم إن تغيّر حجم النافذة أثناءه)
         def _step(v):
-            f = float(v)
-            eff.setOpacity(f)
-            self.box.move(base.x(), base.y() + int(18 * (1 - f)))
+            eff.setOpacity(float(v))
 
         def _end():
             try:
                 self.box.setGraphicsEffect(None)
-                self.box.move(base)
+                lay = self.layout()
+                if lay is not None:
+                    lay.invalidate()
+                    lay.activate()
             except Exception:
                 pass
 

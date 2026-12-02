@@ -174,6 +174,33 @@ def treasury_flow(conn, date_from, date_to):
             "matches": abs(closing - ledger) < 0.0005, "lines": lines}
 
 
+def summary_rows(r, date_from, date_to):
+    """صفوف ملخّص الخزينة للشاشة وللطباعة معاً — [(إشارة، البند، الوزن18،
+    بارز؟)] — فما يُطبع هو ما يُرى تماماً."""
+    t, n = r["totals"], r["counts"]
+    rows = [("", f"رصيد بداية الفترة ({date_from or 'البداية'})",
+             r["opening"], True)]
+    for k, title, sign in TREASURY_ITEMS:
+        if k == "gold":
+            title = ("الذهب المصروف إلى خزينة التصنيع (صرف "
+                     f"{_nf2(r['gold_issued'])} − قبض {_nf2(r['gold_received'])})")
+        elif n.get(k):
+            title += f" — {n[k]} عملية"
+        rows.append(("−" if sign < 0 else "+", title, t[k], False))
+    if abs(t["other"]) >= 0.0005 or n.get("other"):
+        rows.append(("±", "حركات أخرى (قيد يومي · جرد · صب …) — "
+                          f"{n['other']} عملية", t["other"], False))
+    rows.append(("=", f"رصيد نهاية الفترة ({date_to or 'اليوم'})",
+                 r["closing"], True))
+    return rows
+
+
+def _nf2(v18):
+    from services import karat_view as kv
+    from services import numfmt
+    return numfmt.f2(kv.g(v18))
+
+
 def _group_map(conn):
     """يربط كل حساب بمجموعته الرئيسية (المستوى الثاني) لتصنيف القائمة."""
     rows = conn.execute("SELECT id, code, parent_id FROM accounts").fetchall()
