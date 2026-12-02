@@ -20,9 +20,7 @@ from ui import kit
 
 from database.database import db
 from services import karat_view as kv
-from ui.widgets.common import (big_label, date_edit, dstr, err, fill,
-                               make_table, title_label)
-from ui.widgets.table_tools import enhance as _enhance
+from ui.widgets.common import big_label, date_edit, dstr, err, title_label
 from services import numfmt as _nf
 from services import work_year as _wy
 
@@ -69,21 +67,97 @@ class KhazinaReportScreen(QtWidgets.QWidget):
 
         self.span = QtWidgets.QLabel()
         self.span.setObjectName("cardSub")
-        self.table = make_table()
-        self.table.setProperty("emptyText", "اختر الفترة ثم «عرض التقرير»")
-        _enhance(self.table, key="khazina2")
+        self.table = self._summary_table()
         self.result = big_label()
         self.result.setWordWrap(True)
+
+        # 5.11.9: الملخّص جدولٌ كامل الارتفاع (لا تمرير داخله)، في الوسط
+        # بعرضٍ مريح — كان يُحشر في نحو ثلاثة أسطر بشريط تمرير
+        mid = QtWidgets.QHBoxLayout()
+        mid.addStretch(1)
+        mid.addWidget(self.table, 8)
+        mid.addStretch(1)
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(title_label("تقرير إنتاج خزينة التصنيع"))
         lay.addLayout(head)
         lay.addWidget(self.span)
-        lay.addWidget(self.table, 0)
+        lay.addSpacing(6)
+        lay.addLayout(mid)
+        self.result.setAlignment(QtCore.Qt.AlignCenter)
         lay.addWidget(self.result)
         lay.addStretch(1)
         self._fill_years()
         self._period_changed()
+
+    # ══════════ جدول الملخّص ══════════
+    ROW_H = 46
+
+    def _summary_table(self):
+        t = QtWidgets.QTableWidget(0, 3)
+        t.setHorizontalHeaderLabels(["", "البند", "الوزن"])
+        t.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        t.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
+        t.setFocusPolicy(QtCore.Qt.NoFocus)
+        t.setAlternatingRowColors(False)     # الألوان من الصفوف نفسها
+        t.setWordWrap(True)
+        t.setTextElideMode(QtCore.Qt.ElideNone)
+        t.setShowGrid(True)
+        t.verticalHeader().setVisible(False)
+        t.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        t.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        t.setSizeAdjustPolicy(QtWidgets.QAbstractScrollArea.AdjustIgnored)
+        t.setSizePolicy(QtWidgets.QSizePolicy.Expanding,
+                        QtWidgets.QSizePolicy.Fixed)
+        t.setMinimumWidth(560)
+        t.setMaximumWidth(1100)
+        f = QtGui.QFont(t.font())
+        f.setPointSizeF(max(f.pointSizeF(), 10.5) + 1.5)
+        t.setFont(f)
+        t.setStyleSheet(
+            "QTableWidget{border:1px solid #E2D3A8;border-radius:12px;"
+            "background:#FFFDF7;gridline-color:#EFE6CC}"
+            "QHeaderView::section{background:#F3EAD3;color:#5A4318;"
+            "font-weight:bold;padding:8px;border:0;border-bottom:"
+            "1px solid #E2D3A8}")
+        hh = t.horizontalHeader()
+        hh.setHighlightSections(False)
+        hh.setSectionResizeMode(0, QtWidgets.QHeaderView.Fixed)
+        hh.setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
+        hh.setSectionResizeMode(2, QtWidgets.QHeaderView.Fixed)
+        t.setColumnWidth(0, 56)
+        t.setColumnWidth(2, 230)
+        t.verticalHeader().setSectionResizeMode(
+            QtWidgets.QHeaderView.Fixed)
+        t.verticalHeader().setDefaultSectionSize(self.ROW_H)
+        return t
+
+    def _fit(self):
+        """ارتفاع الجدول = عنوانه + كل صفوفه — فيظهر كاملاً بلا تمرير.
+        والبند الطويل في شاشةٍ ضيّقة يُلفّ سطرين بدل أن يُقصّ."""
+        t = self.table
+        hh = t.horizontalHeader()
+        w = max(80, t.columnWidth(1) - 28)
+        for i in range(t.rowCount()):
+            it = t.item(i, 1)
+            if it is None:
+                continue
+            fm = QtGui.QFontMetrics(it.font() if it.font() else t.font())
+            need = fm.boundingRect(0, 0, w, 0, QtCore.Qt.TextWordWrap,
+                                   it.text()).height() + 18
+            base = self.ROW_H + (6 if it.data(QtCore.Qt.UserRole) else 0)
+            t.setRowHeight(i, max(base, need))
+        head = max(hh.height(), hh.sizeHint().height(), 38)
+        rows = sum(t.rowHeight(i) for i in range(t.rowCount()))
+        t.setFixedHeight(head + rows + 2 * t.frameWidth() + 4)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        QtCore.QTimer.singleShot(0, self._fit)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        QtCore.QTimer.singleShot(0, self._fit)
 
     # ══════════ الفترة ══════════
     def _fill_years(self):
@@ -145,31 +219,41 @@ class KhazinaReportScreen(QtWidgets.QWidget):
                 r = treasury_flow(conn, d1, d2)
             u = kv.unit()
             rows = summary_rows(r, d1, d2)
-            fill(self.table, ["", "البند", f"الوزن ({u})"],
-                 [(sign, title, _nf.f2(kv.g(v)))
-                  for sign, title, v, _b in rows])
-            bold = QtGui.QFont(self.table.font())
+            t = self.table
+            t.setHorizontalHeaderLabels(["", "البند", f"الوزن ({u})"])
+            t.setRowCount(len(rows))
+            bold = QtGui.QFont(t.font())
             bold.setBold(True)
-            band = QtGui.QBrush(QtGui.QColor("#F7EFD9"))
-            for i, (_s, _t, _v, strong) in enumerate(rows):
-                for c in range(3):
-                    it = self.table.item(i, c)
-                    if it is None:
-                        continue
+            band = QtGui.QBrush(QtGui.QColor("#F3E6C2"))
+            plain = (QtGui.QBrush(QtGui.QColor("#FFFDF7")),
+                     QtGui.QBrush(QtGui.QColor("#FBF6EA")))
+            red = QtGui.QBrush(QtGui.QColor("#9A1414"))
+            green = QtGui.QBrush(QtGui.QColor("#1E6B33"))
+            for i, (sign, title, v, strong) in enumerate(rows):
+                vals = (sign, title, _nf.f2(kv.g(v)))
+                for c, txt in enumerate(vals):
+                    it = QtWidgets.QTableWidgetItem(txt)
+                    # البند يبدأ من اليمين دائماً (مطلقاً — لا يُعكس مع اتجاه
+                    # الواجهة العربية فيذهب يساراً)
                     it.setTextAlignment(
-                        (QtCore.Qt.AlignRight if c == 1 else
-                         QtCore.Qt.AlignCenter) | QtCore.Qt.AlignVCenter)
+                        (QtCore.Qt.AlignRight | QtCore.Qt.AlignAbsolute
+                         if c == 1 else QtCore.Qt.AlignCenter)
+                        | QtCore.Qt.AlignVCenter)
+                    if c == 1:
+                        it.setToolTip(txt)
+                    if c == 0 and sign in ("−", "+"):
+                        it.setForeground(red if sign == "−" else green)
+                        it.setFont(bold)
                     if strong:
                         it.setFont(bold)
                         it.setBackground(band)
-            hh = self.table.horizontalHeader()
-            hh.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
-            hh.setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
-            hh.setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeToContents)
-            self.table.verticalHeader().setVisible(False)
-            self.table.setMaximumHeight(
-                hh.height() + sum(self.table.rowHeight(i)
-                                  for i in range(len(rows))) + 8)
+                        it.setData(QtCore.Qt.UserRole, True)
+                    else:
+                        it.setBackground(plain[i % 2])
+                    t.setItem(i, c, it)
+                t.setRowHeight(i, self.ROW_H + (6 if strong else 0))
+            self._fit()
+            QtCore.QTimer.singleShot(0, self._fit)
             self.span.setText(f"الفترة: {d1} ← {d2}")
             self.result.setText(
                 ("✔ رصيد النهاية يطابق رصيد خزينة التصنيع في دفتر الأستاذ"
