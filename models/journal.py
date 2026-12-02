@@ -57,7 +57,7 @@ OP_LABELS = {
     "tax_sales": "مبيعات ضريبية",
     "set_purchases": "مشتريات ضريبية",
     # 5.2.8: كل مصدرٍ باسم شاشته — لا اسم الجدول بالإنجليزية (رابط المدير وغيره)
-    "workshop_losses": "تسوية فواقد الورشة", "mfg_salaries": "رواتب العمال والإدارة",
+    "workshop_losses": "فواقد الورشة", "mfg_salaries": "رواتب العمال والإدارة",
     "manual": "قيد يومي", "opening_entry": "رصيد افتتاحي",
     "year_close": "إقفال السنة", "year_open": "افتتاح السنة",
     "depreciation": "إهلاك", "prepaid": "مصروف مقدّم", "prepaid_amort": "إطفاء مصروف مقدّم",
@@ -248,6 +248,48 @@ def _counterparty(conn, entry_id, self_names, cache, dim=None, ldesc=None):
     return others[0]        # الأول فقط — بلا «وآخرون» ولا أعداد
 
 
+def _entry_party(conn, entry_id, self_ids, cache, ldesc=None):
+    """الجهة صاحبة المستند (عميل · مورد · مندوب …) من أسطر القيد نفسه —
+    غير الحساب المعروض، وغير الخزائن والصناديق الداخلية (5.11.8).
+
+    كان عمود «الطرف» يُظهر الحساب المقابل وحده: فاتورةٌ فيها طقمٌ
+    وايطالي تُظهر في كشف الذهب المشغول «ايطالي / نواعم» بلا اسم العميل،
+    ودفعةٌ بكسرٍ تُظهر «صندوق الكسر» بلا صاحبها. الآن يُعرف صاحب
+    المستند أولاً، والحساب المقابل تحته."""
+    key = (entry_id, ldesc or "")
+    if key not in cache:
+        sql = ("SELECT a.id, a.code, a.name FROM journal_lines l"
+               " JOIN accounts a ON a.id=l.account_id"
+               " JOIN entities n ON n.account_id=a.id AND n.is_deleted=0"
+               "  AND n.entity_type<>'internal' AND COALESCE(n.is_internal,0)=0"
+               " WHERE l.entry_id=?")
+        found = []
+        try:
+            if ldesc:
+                found = conn.execute(sql + " AND l.line_desc=? ORDER BY l.id",
+                                     (entry_id, ldesc)).fetchall()
+            if not found:
+                found = conn.execute(sql + " ORDER BY l.id",
+                                     (entry_id,)).fetchall()
+        except Exception:                        # noqa: BLE001
+            found = []
+        cache[key] = [(r["id"], short_name(r["code"], r["name"]))
+                      for r in found]
+    for aid, name in cache[key]:
+        if aid not in self_ids:
+            return name
+    return None
+
+
+def _party_text(party, counter):
+    """«العميل» ثم تحته الحساب المقابل — أو أحدهما إن تطابقا أو غاب الآخر."""
+    if not party or party == counter:
+        return counter
+    if not counter or counter == "—":
+        return party
+    return f"{party}\n{counter}"
+
+
 def _op_label(source_table, entry_desc):
     if source_table:
         return OP_LABELS.get(source_table, source_table)
@@ -273,10 +315,11 @@ def statement(conn, account_id, date_from=None, date_to=None,
     ids = ([int(account_id)] if isinstance(account_id, int)
            else [int(x) for x in account_id])
     ph = ",".join("?" * len(ids))
-    self_names = set()
+    self_names, own_name = set(), {}
     for r in conn.execute(
-            f"SELECT code, name FROM accounts WHERE id IN ({ph})", ids):
+            f"SELECT id, code, name FROM accounts WHERE id IN ({ph})", ids):
         self_names.add(short_name(r["code"], r["name"]))
+        own_name[r["id"]] = short_name(r["code"], r["name"])
 
     rows, params = [], list(ids)
     gb = cb = 0.0
@@ -297,7 +340,7 @@ def statement(conn, account_id, date_from=None, date_to=None,
     q = ("SELECT e.entry_date d, e.id eid, e.user_note un,"
          " e.source_table st, e.source_id sid,"
          " l.gold_debit gd, l.gold_credit gc, l.cash_debit cd, l.cash_credit cc,"
-         " l.line_desc ld, e.doc_no jdoc,"
+         " l.line_desc ld, e.doc_no jdoc, l.account_id aid,"
          " (SELECT i.kind FROM invoices i WHERE i.id=e.source_id) _kind"
          " FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id"
          f" WHERE e.is_deleted=0 AND l.account_id IN ({ph})" + skip)
@@ -308,7 +351,8 @@ def statement(conn, account_id, date_from=None, date_to=None,
     # الترتيب بمفتاح ثابت لا بمعرّف القيد: القيد المُعاد ترحيله بعد
     # التعديل يرث مفتاح سلفه فيبقى في موضعه الزمني نفسه.
     q += " ORDER BY e.entry_date, COALESCE(e.sort_key, e.id), e.id, l.id"
-    dcache, ccache = {}, {}
+    dcache, ccache, pcache = {}, {}, {}
+    self_ids = set(ids)
 
     # دمج أسطر القيد الواحد على نفس الحساب: الذهب في سطر إجمالي واحد
     # (مهما تعددت الأعيرة) والنقد في سطر مستقل — وتفاصيل الأعيرة
@@ -318,7 +362,7 @@ def statement(conn, account_id, date_from=None, date_to=None,
         # الدمج يشترط تطابق القيد **وبيان السطر** معاً: فالفاتورة تُدمج
         # في سطر واحد، بينما قيد الرواتب يبقى مفصّلاً بسطر لكل موظف
         # لأن بيان كل سطر يحمل اسمه.
-        key = (r["eid"], (r["ld"] or "").strip())
+        key = (r["eid"], (r["ld"] or "").strip(), r["aid"])
         if merged and merged[-1]["_eid"] == key:
             m = merged[-1]
             m["gd"] = round(m["gd"] + r["gd"], 3)
@@ -342,7 +386,7 @@ def statement(conn, account_id, date_from=None, date_to=None,
                        "un": (r["un"] or "").strip(),
                        "st": r["st"], "sid": r["sid"],
                        "_kind": r["_kind"], "_ld": (r["ld"] or "").strip(),
-                       "jdoc": r["jdoc"],
+                       "jdoc": r["jdoc"], "aid": r["aid"],
                        "gd": r["gd"], "gc": r["gc"],
                        "cd": r["cd"], "cc": r["cc"]})
 
@@ -384,11 +428,17 @@ def statement(conn, account_id, date_from=None, date_to=None,
             label = "تسوية"
         rows.append({"date": r["d"], "eid": r["eid"], "op": label,
                      "doc_no": doc_no or r.get("jdoc") or f"#{r['eid']}",
-                     "name": (_counterparty(
-                         conn, r["eid"], self_names, ccache,
-                         "gold" if (r["gd"] or r["gc"]) else
-                         ("cash" if (r["cd"] or r["cc"]) else None),
-                         ldesc=(r.get("_ld") or None))),
+                     # كشفٌ يجمع عدة حسابات (صندوقٌ · إجمالي العملاء):
+                     # صاحبُ السطر منها أولاً — وإلا فصاحبُ المستند
+                     "name": _party_text(
+                         (own_name.get(r["aid"]) if len(ids) > 1 else
+                          _entry_party(conn, r["eid"], self_ids, pcache,
+                                       r.get("_ld") or None)),
+                         _counterparty(
+                             conn, r["eid"], self_names, ccache,
+                             "gold" if (r["gd"] or r["gc"]) else
+                             ("cash" if (r["cd"] or r["cc"]) else None),
+                             ldesc=(r.get("_ld") or None))),
                      "desc": r["un"] or "",
                      "src": r["st"], "sid": r["sid"], "cat": cat,
                      "gd": r["gd"], "gc": r["gc"], "gbal": gb,

@@ -1,11 +1,17 @@
 # -*- coding: utf-8 -*-
-"""تسوية فواقد الورشة — عمليات خزينة التصنيع (صرف · قبض).
+"""تسوية فواقد الورشة — عمليات خزينة التصنيع (قبض · صرف).
 
 **المنطق المحاسبي**: كل عمليةٍ طرفُها خزينة التصنيع، والطرف الآخر
 حسابٌ يُختار (أنواع الفاقد تحت «فواقد الورشة» ويُضاف إليها):
 
-    صرف (فاقد خرج من الخزينة):   مدين حـ/ <الحساب>   ·  دائن حـ/ خزينة التصنيع
-    قبض (ذهب عاد إلى الخزينة):   مدين حـ/ خزينة التصنيع  ·  دائن حـ/ <الحساب>
+    قبض (فاقد خرج من الخزينة):   مدين حـ/ <الحساب>   ·  دائن حـ/ خزينة التصنيع
+    صرف (ذهب دخل إلى الخزينة):   مدين حـ/ خزينة التصنيع  ·  دائن حـ/ <الحساب>
+
+5.11.8: المسمّيان بمنظور الخزينة كشاشة صرف الذهب وقبضه — «صرف» ما دخل
+خزينة التصنيع و«قبض» ما خرج منها (قبضناه منها كسند القبض). والقيمة
+المخزّنة `kind` كما هي ('payment' خروجٌ من الخزينة · 'receipt' دخولٌ
+إليها) فلا يتغيّر أثر سندٍ سابق. والوزن يُكتب بعياره: يُحفظ الوزن
+الفعلي وعياره، ويُقيَّد مكافئه بعيار 18 كسائر النظام.
 
 فيبقى ميزان الذهب متوازناً، ويُعرف نصيب كل مرحلة تشغيلية من الفاقد
 صافياً (المصروف ناقص المسترجع). ولكل عمليةٍ سندُها المطبوع (4.77).
@@ -36,7 +42,9 @@ CREATE TABLE IF NOT EXISTS workshop_losses(
 """
 
 
-KINDS = {"payment": "صرف", "receipt": "قبض"}
+# القيمة المخزّنة ← اسمها (بمنظور خزينة التصنيع — 5.11.8)
+KINDS = {"payment": "قبض", "receipt": "صرف"}
+OUT, IN = "payment", "receipt"          # خروجٌ من الخزينة · دخولٌ إليها
 
 
 def ensure_schema(conn):
@@ -46,9 +54,15 @@ def ensure_schema(conn):
             conn.execute(stmt)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(workshop_losses)")}
     if "kind" not in cols:
-        # السندات السابقة كلها فواقد مصروفة من الخزينة
+        # السندات السابقة كلها فواقد خرجت من الخزينة
         conn.execute("ALTER TABLE workshop_losses ADD COLUMN kind TEXT"
                      " NOT NULL DEFAULT 'payment'")
+    # 5.11.8: الوزن بعياره — الفعلي وعياره (والمكافئ في `weight`)
+    if "karat" not in cols:
+        conn.execute("ALTER TABLE workshop_losses ADD COLUMN karat INTEGER")
+    if "actual_weight" not in cols:
+        conn.execute("ALTER TABLE workshop_losses ADD COLUMN actual_weight"
+                     " REAL")
 
 
 def loss_types(conn):
@@ -104,18 +118,32 @@ def next_doc_no(conn):
 
 
 def create_loss(conn, account_id, weight, loss_date, username,
-                description="", doc_no=None, kind="payment"):
+                description="", doc_no=None, kind="payment", karat=None,
+                actual_weight=None):
     """يرحّل عملية خزينة التصنيع.
 
-    `kind="payment"` صرف: مدين الحساب / دائن خزينة التصنيع (الفاقد).
-    `kind="receipt"` قبض: مدين خزينة التصنيع / دائن الحساب (ما استُرجع).
+    `kind="payment"` قبض: مدين الحساب / دائن خزينة التصنيع (الفاقد خرج).
+    `kind="receipt"` صرف: مدين خزينة التصنيع / دائن الحساب (دخل الخزينة).
+
+    `weight` مكافئ 18. أو `actual_weight` و`karat`: الوزن الفعلي بعياره،
+    ويُحسب مكافئه هنا (5.11.8).
     """
+    from config import BASE_KARAT
+    from services.gold_math import to_base_karat
     ensure_schema(conn)
     if kind not in KINDS:
         raise ValueError("اختر نوع العملية: صرف أو قبض")
-    w = round(float(weight or 0), 3)
+    k = int(karat or 0) or None
+    if actual_weight is not None and k:
+        actual = round(float(actual_weight or 0), 3)
+        w = round(to_base_karat(actual, k), 3)
+    else:
+        w = round(float(weight or 0), 3)
+        k = k or BASE_KARAT
+        actual = (w if k == BASE_KARAT
+                  else round(w * BASE_KARAT / k, 3))
     if w <= 0:
-        raise ValueError("أدخل وزن الفاقد")
+        raise ValueError("أدخل الوزن")
     acc = conn.execute(
         "SELECT id, name FROM accounts WHERE id=? AND is_postable=1",
         (account_id,)).fetchone()
@@ -125,14 +153,17 @@ def create_loss(conn, account_id, weight, loss_date, username,
         raise ValueError("الطرف الآخر لا يكون خزينة التصنيع نفسها")
     date = loss_date or _dt.date.today().isoformat()
     no = doc_no or next_doc_no(conn)
-    desc = f"{KINDS[kind]} خزينة التصنيع — {acc['name']} — {_nf.f2(w)} جم"
+    desc = (f"فواقد الورشة — {KINDS[kind]} خزينة التصنيع — {acc['name']}"
+            f" — {_nf.f2(actual)} جم عيار {k}")
     if description.strip():
         desc += f" — {description.strip()}"
 
     cur = conn.execute(
         "INSERT INTO workshop_losses(doc_no,loss_date,account_id,weight,"
-        "description,created_by,kind) VALUES(?,?,?,?,?,?,?)",
-        (no, date, account_id, w, description.strip(), username, kind))
+        "description,created_by,kind,karat,actual_weight)"
+        " VALUES(?,?,?,?,?,?,?,?,?)",
+        (no, date, account_id, w, description.strip(), username, kind, k,
+         actual))
     loss_id = cur.lastrowid
 
     treasury = acc_id(conn, MFG_TREASURY)
@@ -147,9 +178,11 @@ def create_loss(conn, account_id, weight, loss_date, username,
     conn.execute("UPDATE workshop_losses SET entry_id=? WHERE id=?",
                  (entry_id, loss_id))
     log_action(conn, username, "create", "workshop_losses", loss_id,
-               f"{KINDS[kind]} خزينة التصنيع — {acc['name']}: {_nf.f2(w)} جم")
+               f"{KINDS[kind]} خزينة التصنيع — {acc['name']}: "
+               f"{_nf.f2(actual)} جم عيار {k} (مكافئ 18: {_nf.f2(w)})")
     return {"id": loss_id, "doc_no": no, "entry_id": entry_id,
-            "weight": w, "account": acc["name"], "kind": kind}
+            "weight": w, "account": acc["name"], "kind": kind,
+            "karat": k, "actual_weight": actual}
 
 
 def list_losses(conn, date_from=None, date_to=None):
@@ -218,7 +251,7 @@ def delete_loss(conn, loss_id, username, reason=""):
     conn.execute("UPDATE workshop_losses SET is_deleted=1 WHERE id=?",
                  (loss_id,))
     log_action(conn, username, "delete", "workshop_losses", loss_id,
-               f"حذف سند {KINDS.get(row['kind'], 'صرف')} {row['doc_no']}"
+               f"حذف سند {KINDS.get(row['kind'], 'قبض')} {row['doc_no']}"
                f" — {row['acc_name']} "
                f"{_nf.f2(row['weight'])} جم"
                + (f" | {reason}" if reason else ""))

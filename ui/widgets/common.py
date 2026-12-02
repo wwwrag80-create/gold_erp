@@ -822,17 +822,21 @@ def ledger_rows(table, height=38, wrap_cols=(), max_lines=2):
         longest, col_w = "", {}
         for c in wrap_cols:
             col_w[c] = max(60, table.columnWidth(c) - 14)
-        pick = None
+        pick, two = None, False
         for r in range(min(table.rowCount(), 400)):
             for c in wrap_cols:
                 it = table.item(r, c)
                 t = it.text() if it else ""
+                # 5.11.8: سطرٌ ثانٍ صريح (الطرف ثم الحساب المقابل)
+                two = two or "\n" in t
                 if len(t) > len(longest):
                     longest, pick = t, c
         if longest and pick is not None:
             h = fm.boundingRect(0, 0, col_w[pick], 0,
                                 QtCore.Qt.TextWordWrap, longest).height()
             need = max(1, min(int(max_lines), -(-h // line)))
+        if two:
+            need = max(need, min(2, int(max_lines)))
     table.setWordWrap(need > 1)
     table.setTextElideMode(QtCore.Qt.ElideRight)
     vh = table.verticalHeader()

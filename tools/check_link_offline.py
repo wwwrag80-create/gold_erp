@@ -90,7 +90,10 @@ check("كل ردٍّ من الجهاز يحمل X-MW", all(get(p, q)[0]["headers
 r, _ = get("stmt", {"acc": str(ACC)})
 check("الكشف يُحفظ على الجوال", r["headers"].get("X-MW-Offline") != "no")
 r, _ = get("ops")
-check("صفحة التسجيل لا تُحفظ", r["headers"].get("X-MW-Offline") == "no")
+check("صفحة التسجيل تُحفظ (يُسجَّل منها والجهاز مطفأ — 5.11.8)",
+      r["headers"].get("X-MW-Offline") != "no")
+r, _ = get("ops/unlock")
+check("وصفحة فتحها برمزها لا تُحفظ", r["headers"].get("X-MW-Offline") == "no")
 r, _ = get("sec")
 check("ولا صفحة الرموز", r["headers"].get("X-MW-Offline") == "no")
 with db() as c:
@@ -180,6 +183,38 @@ with db(readonly=True) as c:
 check("وقيدٌ لا يمسّ الطقم لا يغيّر بصمته", p3[f"{BASE}/sets?by=no&q=9101"]["f"]
       == {p["u"]: p for p in allp}[f"{BASE}/sets?by=no&q=9101"]["f"])
 
+print("── 2د) التسجيل والجهاز مطفأ (5.11.8)")
+with db(readonly=True) as c:
+    urls = [p["u"] for p in mweb.offline_list(c, BASE)]
+check("صفحات التسجيل وبيانات الأطقم وتعديل آخر المستندات في «حفظ كل شيء»",
+      f"{BASE}/ops/sale" in urls and f"{BASE}/ops/receipt" in urls
+      and f"{BASE}/offline/wo" in urls and any("/ops/sale?edit=" in u for u in urls), urls[-8:])
+r, b = get("offline/wo")
+wo = json.loads(b)
+check("بيانات كل طقمٍ للبيع والمرتجع كما يردّها الجهاز",
+      "9101" in wo["wo"] and len(wo["wo"]["9101"]) == 2
+      and wo["wo"]["9101"][1].get("ok") and wo["wo"]["9101"][1] == mweb.wo_info(
+          db(readonly=True).__enter__(), "9101", "sale_return"))
+with db(readonly=True) as c:
+    pid = c.execute("SELECT id FROM entities WHERE name='عميل النسخة'").fetchone()[0]
+body = {"nonce": "chk-offline-1", "party": pid, "box": "1400", "date": D,
+        "rows": [{"kind": "cash", "amount": 444}]}
+r1 = mweb.post_op("receipt", dict(body))
+mweb._nonces.clear()                    # = أُعيد تشغيل جهاز المصنع
+r2 = mweb.post_op("receipt", dict(body))
+with db(readonly=True) as c:
+    n = c.execute("SELECT COUNT(*) FROM vouchers WHERE is_deleted=0 AND"
+                  " cash_amount=444").fetchone()[0]
+check("العملية نفسها تُرسل مرتين (ولو بعد إعادة تشغيل الجهاز): تُرحَّل مرةً واحدة",
+      r1.get("ok") and r2.get("again") and n == 1, (r1, r2, n))
+with db(readonly=True) as c:
+    m0 = c.execute("SELECT COUNT(*) FROM web_nonces").fetchone()[0]
+bad = mweb.post_op("receipt", {"nonce": "chk-offline-2", "party": pid, "box": "1400",
+                               "date": D, "rows": []})
+with db(readonly=True) as c:
+    m1 = c.execute("SELECT COUNT(*) FROM web_nonces").fetchone()[0]
+check("وما رُفض لا يُحفظ رقمه (يُصحَّح ويُعاد)", not bad.get("ok") and m1 == m0)
+
 print("── 3) الرابط الموقوف")
 r = mw.handle("GET", ["wrong-token"], {}, {}, None)
 check("رمزٌ خاطئ أو رابطٌ موقوف: X-MW-Gone فيمسح الجوال نسخته",
@@ -198,6 +233,9 @@ check("«خروج» يمسح النسخة", "logout" in sw and "wipe()" in sw)
 check("البحث والجهاز مطفأ: من الفهرس المحفوظ بقواعد البحث نفسها",
       "offline/index" in sw and "function look(" in sw and "nz(" in sw)
 check("الصفحة المضغوطة تُحفظ صحيحة (بلا رأس الضغط)", "delete('Content-Encoding')" in sw)
+check("التسجيل والجهاز مطفأ: يُحفظ على الجوال بترتيبه ويُرسل وحده برقمه الفريد",
+      "indexedDB.open('mw-out'" in sw and "function flush(" in sw
+      and "X-MW-Replay" in sw and "function queue(" in sw)
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

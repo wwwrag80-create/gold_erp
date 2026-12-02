@@ -176,6 +176,12 @@ class AccountMovementDialog(QtWidgets.QDialog):
             fit_columns(t, [w for _c, w in cols])
         except Exception:
             pass
+        # 5.11.8: الطرف قد يكون سطرين (صاحب السطر ثم الحساب المقابل)
+        try:
+            from ui.widgets.common import ledger_rows
+            ledger_rows(t, wrap_cols=(3, 4))
+        except Exception:
+            pass
         # الخلاصة: أول الفترة · الحركة · آخرها
         mov = [r for r in rows if r.get("op") != "رصيد سابق"]
         first = rows[0] if rows and rows[0].get("op") == "رصيد سابق" \

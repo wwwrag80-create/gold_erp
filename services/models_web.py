@@ -863,6 +863,59 @@ function look(w,u,ix){var n=nz((u.searchParams.get('q')||'').slice(0,60)),st=[],
  return L.map(function(r){return {id:r.id,label:r.label,acc:r.acc,type:r.type,sub:r.sub};});}
 function json(x){return new Response(JSON.stringify(x),{status:200,headers:{'Content-Type':'application/json; charset=utf-8','X-MW-From':'phone'}});}
 var down=0;
+// 5.11.8: بيانات كل طقمٍ للبيع والمرتجع (كما يردّها الجهاز) — يكتمل سطر الطقم بلا جهاز
+function wox(){return caches.open(P).then(function(c){return c.match(self.registration.scope.replace(/\/$/,'')+'/offline/wo');})
+ .then(function(x){return x?x.json():null;});}
+function woLook(u,ix){var no=String(u.searchParams.get('no')||'').trim(),m=u.searchParams.get('mode')||'sale',W=(ix&&ix.wo)||{};
+ if(!no)return {ok:false,error:'اكتب رقم التشغيل'};
+ if(m==='supply'){if((ix.bulk||[]).indexOf(no)>=0)return {ok:true,bulk:true,no:no,model:ix.model};
+  if(W[no])return {ok:false,error:'رقم التشغيل '+no+' موجود من قبل — لكل طقمٍ رقمه'};return {ok:true,bulk:false,no:no,'new':true};}
+ if(!W[no])return {ok:false,error:'رقم التشغيل '+no+' غير موجود'};return W[no][m==='sale'?0:1];}
+// ── التسجيل والتعديل والحذف والجهاز مطفأ: تُحفظ على الجوال بترتيبها، وتُرسل
+// وحدها حين يعود — بالرقم الفريد نفسه (nonce) فلا تُرحَّل مرتين أبداً، ويحكم
+// الجهاز في كلٍّ منها عند وصولها كما لو سُجّلت عليه
+function odb(){return new Promise(function(ok,no){var q=indexedDB.open('mw-out',1);
+ q.onupgradeneeded=function(){var d=q.result;if(!d.objectStoreNames.contains('q'))d.createObjectStore('q',{keyPath:'k'});};
+ q.onsuccess=function(){ok(q.result);};q.onerror=function(){no(q.error);};});}
+function ost(mode,fn){return odb().then(function(d){return new Promise(function(ok,no){var t=d.transaction('q',mode),r=fn(t.objectStore('q'));
+ t.oncomplete=function(){ok(r&&r.result);};t.onerror=function(){no(t.error);};});});}
+function qall(){return ost('readonly',function(s){return s.getAll();});}
+function qput(x){return ost('readwrite',function(s){return s.put(x);});}
+function qdel(k){return ost('readwrite',function(s){return s['delete'](k);});}
+var KN={sale:'فاتورة بيع',sale_return:'فاتورة مرتجع',receipt:'سند قبض',payment:'سند صرف',journal:'قيد يومي',supply:'دفعة توريد'};
+function lbl(p){var m=p.match(/\/api\/(post|edit)\/([a-z_]+)/);if(m)return (m[1]==='edit'?'تعديل ':'')+(KN[m[2]]||m[2]);
+ if(/\/api\/delete$/.test(p))return 'حذف مستند';if(/\/api\/merge$/.test(p))return 'دمج فواتير';return 'عملية';}
+function hold(p,j){var m=p.match(/\/api\/post\/(sale|sale_return)$/);if(!m||!j.lines)return Promise.resolve();
+ var url=self.registration.scope.replace(/\/$/,'')+'/offline/wo',i=m[1]==='sale'?0:1;
+ return caches.open(P).then(function(c){return c.match(url).then(function(x){if(!x)return;return x.json().then(function(ix){
+  (j.lines||[]).forEach(function(li){var no=String(li.no||'').trim();if(no&&ix.wo&&ix.wo[no])
+   ix.wo[no][i]={ok:false,error:'الطقم '+no+' في عمليةٍ محفوظة على الجوال لم تُرسل بعد'};});
+  return c.put(url,new Response(JSON.stringify(ix),{headers:{'Content-Type':'application/json','X-MW':'1'}}));});});});}
+function queue(rc,u){return rc.text().then(function(b){var j={};try{j=JSON.parse(b);}catch(_){}
+ var k=String(j.nonce||'');if(k.length<8)return json({ok:false,error:'جهاز المصنع مغلق أو غير متصل'});
+ return qput({k:k,u:u.href,b:b,t:Date.now(),st:'wait',lb:lbl(u.pathname)}).then(function(){return hold(u.pathname,j);})
+  .then(function(){tell({queued:1});return json({ok:true,queued:true,no:'',links:[],
+   msg:lbl(u.pathname)+' محفوظة على الجوال — تُسجَّل في دفاتر المصنع وحدها حين يعود جهاز المصنع'});});});}
+function tell(m){self.clients.matchAll({includeUncontrolled:true}).then(function(cs){
+ cs.forEach(function(c){c.postMessage(Object.assign({mw:'out'},m));});});}
+var flushing=false;
+function flush(){if(flushing)return Promise.resolve();flushing=true;var sent=0,bad=0,stop=false;
+ return qall().then(function(L){L=(L||[]).filter(function(x){return x.st==='wait';}).sort(function(a,b){return a.t-b.t;});
+  return L.reduce(function(pr,x){return pr.then(function(){if(stop)return;
+   return timed(fetch(x.u,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-MW-Replay':'1'},body:x.b}),25000)
+    .then(function(res){if(!ours(res)){stop=true;return;}
+     if(html(res)){stop=true;x.e='ادخل الرابط برمزه لتُرسل';return qput(x);}   // صفحة رمز الدخول: تنتظر
+     return res.json().catch(function(){return {ok:false,error:'ردٌّ غير مفهوم ('+res.status+')'};}).then(function(j){
+      if(j.ok){sent++;return qdel(x.k);}
+      if(j.locked){stop=true;x.e='افتح «تسجيل عمليات» برمزه لتُرسل';return qput(x);}
+      bad++;x.st='bad';x.e=j.error||'تعذّر';return qput(x);});})
+    .catch(function(){stop=true;});});},Promise.resolve());})
+ .then(function(){flushing=false;if(sent||bad)tell({flushed:sent,bad:bad});},function(){flushing=false;});}
+self.addEventListener('message',function(e){if(e.data==='mw-flush')e.waitUntil(flush());});
+function noedit(){return new Response('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
+ '<meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:'+
+ 'system-ui,Tahoma,sans-serif;text-align:center;padding:40px;color:#555">تعديل هذا المستند يحتاج جهاز المصنع — '+
+ 'آخر المستندات تُعدَّل من الجوال ولو كان مطفأً</body></html>',{status:200,headers:{'Content-Type':'text/html; charset=utf-8'}});}
 function none(){return new Response('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
  '<meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:'+
  'system-ui,Tahoma,sans-serif;text-align:center;padding:40px;color:#555">جهاز المصنع غير متصل الآن</body></html>',
@@ -871,14 +924,19 @@ self.addEventListener('fetch',function(e){
  var r=e.request,u=new URL(r.url);
  if(u.origin!==self.location.origin)return;
  if(r.method!=='GET'){
+  if(/\/api\/(post\/[a-z_]+|edit\/[a-z_]+\/\d+|delete|merge)$/.test(u.pathname)){var rc=r.clone();
+   e.respondWith((Date.now()-down<60000?Promise.reject(0):timed(fetch(r),12000)).then(function(res){
+    if(!ours(res))throw 0;down=0;return res;}).catch(function(){down=Date.now();return queue(rc,u);}));return;}
   e.respondWith(fetch(r).then(function(res){if(!ours(res))throw 0;return res;}).catch(function(){
    return new Response(JSON.stringify({ok:false,error:'جهاز المصنع مغلق أو غير متصل — التسجيل والتعديل يعملان حين يعود'}),
     {status:503,headers:{'Content-Type':'application/json; charset=utf-8'}});}));return;}
  var p=u.pathname;
  if(/\/logout$/.test(p)){e.respondWith(wipe().then(function(){return fetch(r);}));return;}
- var am=p.match(/\/api\/(acc|party|cust|models)$/);
- if(am){var offl=function(){return idx().then(function(ix){return json(ix?look(am[1],u,ix):[]);})
-   .catch(function(){return json([]);});};
+ var am=p.match(/\/api\/(acc|party|cust|models|wo)$/);
+ if(am){var offl=function(){return (am[1]==='wo'?wox().then(function(ix){
+     return json(ix?woLook(u,ix):{ok:false,error:'جهاز المصنع غير متصل الآن'});}):
+    idx().then(function(ix){return json(ix?look(am[1],u,ix):[]);}))
+   .catch(function(){return json(am[1]==='wo'?{ok:false,error:'جهاز المصنع غير متصل الآن'}:[]);});};
   e.respondWith(Date.now()-down<60000?offl():timed(fetch(r),6000).then(function(res){
    if(!ours(res))throw 0;down=0;return res;}).catch(function(){down=Date.now();return offl();}));return;}
  if(/\/(sw\.js|ver|imgver)$/.test(p)||/\/offline\/list$/.test(p)||/\/(api|vis)\//.test(p))return;
@@ -893,10 +951,14 @@ self.addEventListener('fetch',function(e){
   if(!ours(res))throw new Error('relay');      // صفحة خطأٍ من الوسيط: الجهاز مطفأ
   if(res.headers.get('X-MW-Gone')==='1'){e.waitUntil(wipe());return res;}
   down=0;
-  if(res.status===200&&(html(res)||/\/offline\/index$/.test(p))&&res.headers.get('X-MW-Offline')!=='no')
+  if(res.status===200&&(html(res)||/\/offline\/(index|wo)$/.test(p))&&res.headers.get('X-MW-Offline')!=='no')
    e.waitUntil(keep(r.url,res.clone()));
   return res;
- }).catch(function(){down=Date.now();return near(u).then(function(c){return c?stale(c):none();});}));
+ }).catch(function(){down=Date.now();
+  // صفحة تعديلٍ لم تُحفظ بعينها: لا «أقرب صفحة» (قد تكون نموذج تسجيلٍ جديد)
+  if(/\/ops(\/|$)/.test(p)&&u.search)return caches.open(P).then(function(c){return c.match(u.href);})
+   .then(function(c){return c?stale(c):noedit();});
+  return near(u).then(function(c){return c?stale(c):none();});}));
 });
 """
 
@@ -1088,6 +1150,12 @@ def handle(method, parts, query, headers, body):
         with db(readonly=True) as conn:
             idx = _mwi.offline_index(conn)
         return _resp(200, json.dumps(idx, ensure_ascii=False),
+                     "application/json", {"Cache-Control": "no-store"})
+    if rest == ["offline", "wo"] and method == "GET":
+        from services import manager_web as _mwo
+        with db(readonly=True) as conn:
+            wo = _mwo.offline_wo(conn)
+        return _resp(200, json.dumps(wo, ensure_ascii=False),
                      "application/json", {"Cache-Control": "no-store"})
     if rest == ["offline", "list"] and method == "GET":
         from services import manager_web as _mwl

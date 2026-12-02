@@ -101,11 +101,47 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   check('وصور الدليل محفوظةٌ تظهر بلا جهاز', img > 0, img);
   await page.goto(stmtUrl);
   const post = await page.evaluate(async b => { const r = await fetch(b + '/api/post/receipt', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } }); return { s: r.status, j: await r.json() }; }, base);
-  check('التسجيل والجهاز مطفأ: رسالة قصيرة لا تعليق', post.s === 503 && /جهاز المصنع/.test(post.j.error), post);
+  check('طلبٌ ناقص والجهاز مطفأ: رسالة قصيرة لا تعليق', !post.j.ok && /جهاز المصنع/.test(post.j.error), post);
+  console.log('── 2ب) التسجيل والتعديل والجهاز مطفأ — يُحفظ على الجوال');
+  await page.goto(base + '/ops/receipt');
+  check('صفحة التسجيل تفتح والجهاز مطفأ', await page.locator('#mwoff').count() === 1 && await page.locator('#post').count() === 1);
+  const party = await page.evaluate(async b => (await (await fetch(b + '/api/party?q=' + encodeURIComponent('عميل النسخة'))).json()), base);
+  const pid = party[0] && party[0].id;
+  const NON = 'e2e' + Date.now().toString(36) + 'rc';
+  const sendRc = () => page.evaluate(async a => { const r = await fetch(a.b + '/api/post/receipt', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ csrf: MW.csrf, nonce: a.n, party: a.p, box: '1400', date: a.d, rows: [{ kind: 'cash', amount: 333 }], notes: 'من الجوال' }) }); return r.json(); },
+    { b: base, n: NON, p: pid, d: day(0) });
+  const q1 = await sendRc();
+  const q1b = await sendRc();                       // الضغط مرتين
+  check('سند قبضٍ والجهاز مطفأ: يُحفظ على الجوال برسالةٍ واضحة', pid && q1.ok && q1.queued && /حين يعود جهاز المصنع/.test(q1.msg) && q1b.queued, { pid, q1 });
+  await page.goto(base + '/ops/sale');
+  const wo = await page.evaluate(async b => (await (await fetch(b + '/api/wo?no=8103&mode=sale')).json()), base);
+  check('بيانات الطقم للبيع تكتمل بلا جهاز (كما يردّها الجهاز)', wo.ok && wo.no === '8103' && wo.avail > 0, wo);
+  const sale = await page.evaluate(async a => { const src = (document.getElementById('src') || {}).value;
+    const r = await fetch(a.b + '/api/post/sale', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ csrf: MW.csrf, nonce: 'e2e' + Date.now().toString(36) + 'sl', party: a.p, src: +src, date: a.d,
+        lines: [{ no: '8103', weight: a.w, karat: 18, wage: 5 }] }) }); return r.json(); }, { b: base, p: pid, d: day(0), w: wo.avail });
+  const wo2 = await page.evaluate(async b => (await (await fetch(b + '/api/wo?no=8103&mode=sale')).json()), base);
+  check('بيع طقمٍ والجهاز مطفأ يُحفظ، ولا يُعرض الطقم نفسه للبيع ثانيةً', sale.queued && !wo2.ok && /محفوظة على الجوال/.test(wo2.error), { sale, wo2 });
+  await page.goto(base + '/ops/sale?edit=999999');
+  check('تعديل مستندٍ لم يُحفظ: سطرٌ واضح لا نموذج تسجيلٍ جديد', /يحتاج جهاز المصنع/.test(await page.content()) && await page.locator('#post').count() === 0);
+  await page.goto(stmtUrl);
+  await page.waitForTimeout(900);
+  check('شريطٌ صغير يذكر ما ينتظر الإرسال', /2 عملية محفوظة على الجوال/.test(await page.locator('#mwq').textContent().catch(() => '')));
   console.log('── 3) عاد جهاز المصنع');
   srv = await start(cfg.port);
   await page.waitForFunction(() => !document.getElementById('mwoff'), null, { timeout: 90000 }).catch(() => {});
   check('الرابط يعود حيّاً وحده («● مباشر»)', await page.locator('#mwoff').count() === 0 && /● مباشر/.test(await page.locator('.live').textContent()));
+  await page.waitForFunction(() => new Promise(ok => { const q = indexedDB.open('mw-out', 1); q.onsuccess = () => {
+    const g = q.result.transaction('q', 'readonly').objectStore('q').getAll(); g.onsuccess = () => ok(g.result.length === 0); }; q.onerror = () => ok(false); }),
+    null, { timeout: 90000, polling: 1000 }).catch(() => {});
+  await page.goto(stmtUrl);
+  const html = await page.content();
+  const n333 = (html.match(/333\.00/g) || []).length;
+  check('عاد الجهاز: سُجّل ما حُفظ على الجوال وحده (السند والبيع) في دفاتر المصنع', n333 >= 1 && /8103|S-/.test(html) && await page.locator('#mwq').count() === 0, { n333 });
+  const again = await sendRc();
+  const n333b = ((await (await page.goto(stmtUrl)).text()).match(/333\.00/g) || []).length;
+  check('ولا يُرحَّل مرتين أبداً (ولو أُعيد الإرسال بعد إعادة تشغيل الجهاز)', again.ok && again.again && n333b === n333, { again, n333, n333b });
   console.log('── 4) تغيّرت البيانات على جهاز المصنع');
   const map0 = await page.evaluate(() => JSON.parse(localStorage.getItem('mw_sync_map') || '{}'));
   const before = await page.locator('#stmtbox tr[data-s]').count();
@@ -121,8 +157,8 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   const refetched = others.filter(u => map1[u] && map0[u] && map1[u].t !== map0[u].t);
   const needless = refetched.filter(u => map1[u].f === map0[u].f);
   const still = others.filter(u => map1[u] && map0[u] && map1[u].f === map0[u].f);
-  check('ولا يُنزَّل من جديد إلا ما تغيّر: كشفا الحسابين اللذين تحرّكا وحدهما', map1[mine] && map0[mine] && map1[mine].f !== map0[mine].f
-    && needless.length === 0 && refetched.length <= 1 && still.length >= 3, { mine: !!mine, others: others.length, refetched: refetched.length, needless: needless.length, still: still.length });
+  check('ولا يُنزَّل من جديد إلا ما تغيّر: كشوف الحسابات التي تحرّكت وحدها', map1[mine] && map0[mine] && map1[mine].f !== map0[mine].f
+    && needless.length === 0 && still.length >= 1, { mine: !!mine, others: others.length, refetched: refetched.length, needless: needless.length, still: still.length });
   console.log('── 5) الخروج يمسح النسخة');
   await page.goto(base + '/logout');
   await page.waitForTimeout(500);

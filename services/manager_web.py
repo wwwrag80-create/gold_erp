@@ -399,9 +399,10 @@ def panel_locked(conn, key):
 #  لا يُحفظ على الجوال: لوحةٌ قفلها المدير برمز، ولا صفحات التسجيل والرموز.
 # ══════════════════════════════════════════════════════════════════
 
-NO_OFFLINE = ("ops", "sec", "taxs", "taxp", "tax", "api", "doc", "vis",
+NO_OFFLINE = ("sec", "taxs", "taxp", "tax", "api", "doc", "vis",
               "login", "logout")
 OFFLINE_MAX = 12000                  # أقصى ما يُحفظ على الجوال
+EDIT_OFFLINE = 150                   # آخر المستندات: تعديلها من الجوال بلا جهاز
 
 
 def offline_ok(conn, rest, query=None):
@@ -409,6 +410,11 @@ def offline_ok(conn, rest, query=None):
     rest = [p for p in (rest or []) if p]
     head = rest[0] if rest else ""
     if head in NO_OFFLINE:
+        return False
+    # 5.11.8: صفحات التسجيل تُحفظ (يُسجَّل منها والجهاز مطفأ فتُرسل حين
+    # يعود) — إلا صفحة فتحها برمز، وإلا إن أُوقف التسجيل من البرنامج
+    if head == "ops" and (rest[1:2] in (["unlock"], ["lock"])
+                          or not ops_enabled(conn)):
         return False
     if not head:
         tab = str((query or {}).get("tab") or "")
@@ -490,6 +496,31 @@ def offline_list(conn, base):
                         "f": fp.get(r["a"], "0"), "r": 1800})
     # 5.11.7: فهرس البحث (أسماء الحسابات والجهات) — يعمل البحث بلا جهاز
     out.append({"u": base + "/offline/index", "f": "", "r": 300})
+    # 5.11.8: التسجيل والجهاز مطفأ — صفحاته، وبيانات كل طقمٍ للبيع والمرتجع،
+    # وصفحات تعديل آخر المستندات
+    if ok("ops") and ops_enabled(conn):
+        agg(base + "/ops", 3600)
+        for k, _t, _s in OPS:
+            agg(base + "/ops/" + k, 3600)
+        out.append({"u": base + "/offline/wo", "f": "", "r": 120})
+        try:
+            recent = [dict(r) for r in conn.execute(
+                "SELECT e.id eid, e.source_table src, e.source_id sid,"
+                " (SELECT MAX(l.id) FROM journal_lines l"
+                "  WHERE l.entry_id=e.id) m FROM journal_entries e"
+                " WHERE e.is_deleted=0 AND (e.source_table IN"
+                " ('invoices','vouchers','manual') OR e.source_table IS NULL)"
+                " ORDER BY e.id DESC LIMIT ?", (EDIT_OFFLINE,))]
+            ctx = _acts_ctx(conn, recent) or {}
+            for r in recent:
+                info = ctx.get(int(r["eid"]))
+                if info and info["kind"] in EDIT_KINDS \
+                        and not info["reversed"]:
+                    out.append({"u": _link(base, "/ops/" + info["kind"],
+                                           edit=r["eid"]),
+                                "f": str(r["m"] or ""), "r": 86400})
+        except Exception:                        # noqa: BLE001
+            pass
     # وصفحة كل طقمٍ (حركة الطقم برقمه) — بصمته من حالته وحركاته
     if ok("sets"):
         mv = {}
@@ -541,6 +572,22 @@ def offline_list(conn, base):
             seen.add(it["u"])
             uniq.append(it)
     return uniq[:OFFLINE_MAX]
+
+
+def offline_wo(conn):
+    """ردّ «بيانات رقم التشغيل» لكل طقم — للبيع وللمرتجع — كما يردّه الجهاز
+    (`wo_info`)، فيُكمل الجوال سطر الطقم والجهاز مطفأ. والحكم الأخير
+    للجهاز عند الإرسال (5.11.8)."""
+    from models import inventory
+    out = {}
+    for r in conn.execute("SELECT work_order_no n FROM work_orders"
+                          " WHERE is_deleted=0"):
+        n = str(r["n"] or "").strip()
+        if n:
+            out[n] = [wo_info(conn, n, "sale"),
+                      wo_info(conn, n, "sale_return")]
+    bulk = [n for n in ("0010", "00010") if inventory.is_bulk_no(n)]
+    return {"wo": out, "bulk": bulk, "model": inventory.ITALIAN_MODEL}
 
 
 def offline_index(conn):
@@ -1076,18 +1123,45 @@ LIVE_JS = r"""
     next();next();}).then(function(){putMap(m);});
   }).catch(function(){}).then(function(){busy=false;
    try{localStorage.setItem('mw_synced',String(Date.now()));}catch(_){}});}
+ // 5.11.8: ما سُجّل على الجوال والجهاز مطفأ — شريطٌ صغير لا يظهر إلا إن
+ // بقي شيءٌ لم يُرسل، ويُرسل وحده حين يعود الجهاز
+ function outbox(){return new Promise(function(ok){if(!window.indexedDB){ok([]);return;}
+  var q=indexedDB.open('mw-out',1);q.onupgradeneeded=function(){var d=q.result;
+   if(!d.objectStoreNames.contains('q'))d.createObjectStore('q',{keyPath:'k'});};
+  q.onerror=function(){ok([]);};q.onsuccess=function(){try{var t=q.result.transaction('q','readonly'),
+   g=t.objectStore('q').getAll();g.onsuccess=function(){ok(g.result||[]);};g.onerror=function(){ok([]);};}catch(_){ok([]);}};});}
+ function drop(k){var q=indexedDB.open('mw-out',1);q.onsuccess=function(){var t=q.result.transaction('q','readwrite');
+  t.objectStore('q')['delete'](k);t.oncomplete=bar;};}
+ function bar(){outbox().then(function(L){var b=document.getElementById('mwq');
+  var w=L.filter(function(x){return x.st==='wait';}),bad=L.filter(function(x){return x.st==='bad';});
+  if(!w.length&&!bad.length){if(b)b.remove();return;}
+  if(!b){b=document.createElement('div');b.id='mwq';b.style.cssText='position:fixed;left:8px;right:8px;bottom:8px;z-index:99;'+
+   'background:#2b2723;color:#fff;border-radius:12px;padding:9px 12px;font:13px/1.6 system-ui,Tahoma,sans-serif;'+
+   'box-shadow:0 4px 14px rgba(0,0,0,.25);direction:rtl';document.body.appendChild(b);}
+  var h='';if(w.length)h+='<div>⏳ '+w.length+' عملية محفوظة على الجوال — تُسجَّل وحدها حين يعود جهاز المصنع'+
+   (w[0].e?' · '+esc(w[0].e):'')+'</div>';
+  bad.forEach(function(x){h+='<div style="color:#ffd7d2">⚠ لم تُسجَّل «'+esc(x.lb)+'»: '+esc(x.e||'')+
+   ' <button data-k="'+esc(x.k)+'" style="margin-inline-start:6px;border:0;border-radius:7px;padding:2px 8px">إزالة</button></div>';});
+  b.innerHTML=h;[].forEach.call(b.querySelectorAll('button[data-k]'),function(x){
+   x.onclick=function(){drop(x.getAttribute('data-k'));};});});}
+ function esc(t){return String(t).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+ function kick(){try{var c=navigator.serviceWorker&&navigator.serviceWorker.controller;if(c)c.postMessage('mw-flush');}catch(_){}}
+ if(ok){navigator.serviceWorker.addEventListener('message',function(e){var d=e.data||{};if(d.mw!=='out')return;bar();
+  if(d.flushed&&live&&!typing()&&!dlg())setTimeout(reload,1500);});}
+ setTimeout(bar,600);
  // كل دقيقة: هل تغيّر شيء على جهاز المصنع؟ فتتحدّث الصفحة وحدها حين يسكن
  // المستخدم — ولا تُعاد صفحةٌ فيها ما كتبه بيده
  function poll(){if(document.hidden)return;
   fetch(base+'/ver',{cache:'no-store',credentials:'same-origin'}).then(function(r){
    if(!r.ok||r.headers.get('X-MW')!=='1')throw 0;return r.json();}).then(function(j){
+   kick();
    if(off){location.reload();return;}
    if(j.v&&j.v!==ver&&live&&Date.now()-last>=20000&&!typing()&&!dlg()){reload();return;}
    sync();
   }).catch(function(){});}
  setInterval(poll,60000);
  document.addEventListener('visibilitychange',function(){if(!document.hidden)poll();});
- setTimeout(function(){if(off)poll();else sync();},off?4000:2500);
+ setTimeout(function(){if(off)poll();else{kick();sync();}},off?4000:2500);
 })();
 """
 
@@ -2477,6 +2551,15 @@ font-weight:700}
 .tbl tr.last td:first-child{box-shadow:inset -4px 0 0 #B8891F}
 """
 
+def _who(name):
+    """عمود الطرف: صاحب السطر، وتحته الحساب المقابل بخطٍّ أهدأ (5.11.8)."""
+    parts = [p for p in str(name or "").split("\n") if p.strip()]
+    if not parts:
+        return ""
+    return _e(parts[0]) + "".join(
+        f'<br><small style="color:#8a7a66">{_e(p)}</small>' for p in parts[1:])
+
+
 def _bal_attr(date, n1, n2, b1, b2, t1, t2):
     """تاريخ السطر ورصيداه بعده وقبله (5.11.7) — بها يُعرض الكشف لأي فترةٍ
     على الجوال والجهاز مطفأ، برصيدٍ سابقٍ صحيح (`_STMT_OFF_JS`)."""
@@ -2671,6 +2754,7 @@ _ACTS_JS = r"""
    MW.post('/api/delete',{eid:+b.getAttribute('data-delx'),reverse:rev,
     nonce:nn()}).then(function(r){if(locked(r))return;
     if(!r.ok){b.disabled=false;MW.toast(r.error||'تعذّر',false);return;}
+    if(r.queued){MW.toast(r.msg,true);var tr=b.closest('tr');if(tr)tr.style.opacity='.4';return;}
     MW.toast(r.msg,true);setTimeout(function(){location.reload();},1100);});});});
  var mg=document.getElementById('mgbtn');if(!mg)return;
  function sel(){return Array.prototype.slice.call(
@@ -2689,7 +2773,8 @@ _ACTS_JS = r"""
    MW.post('/api/merge',{ids:s.map(function(x){return +x.getAttribute('data-id');}),
     nonce:nn()}).then(function(r){if(locked(r))return;mg.disabled=false;
     if(!r.ok){MW.toast(r.error||'تعذّر الدمج',false);return;}
-    MW.toast(r.msg,true);setTimeout(function(){location.reload();},1300);});});};
+    MW.toast(r.msg,true);if(r.queued)return;
+    setTimeout(function(){location.reload();},1300);});});};
 })();
 """
 
@@ -2930,7 +3015,7 @@ def stmt_page(conn, base, csrf, query):
                 "مدين نقد": r["cd"], "دائن نقد": r["cc"]}))
             + f'><td class="n">{mg}{_e(r["date"])}</td>'
             f'<td>{_e(r.get("op") or "")}</td><td class="n">'
-            f'{_e(r.get("doc_no") or "")}</td><td>{_e(r.get("name") or "")}'
+            f'{_e(r.get("doc_no") or "")}</td><td>{_who(r.get("name"))}'
             + (f'<br><small class="note">{_e(r["desc"])}</small>'
                if r.get("desc") else "") + '</td>'
             # 5.7.5: عمودا الرصيد مظلّلان تظليلاً هادئاً — يُعرف بهما الرصيد
@@ -3947,6 +4032,8 @@ _OPS_JS = r"""
      MW.toast(r.error||'تعذّر الترحيل',false);return;}
     if(EDIT){lines=[];b.style.display='none';$('clear').style.display='none';}
     NONCE=nn();if(!EDIT)reset();var ok=$('okbox');ok.style.display='block';
+    if(r.queued){ok.innerHTML='⏳ '+MW.esc(r.msg);MW.toast(r.msg,true);
+     ok.scrollIntoView({behavior:'smooth',block:'center'});return;}
     ok.innerHTML='✔ '+MW.esc(r.msg)+(r.links||[]).map(function(l){
      return ' <a class="btn sm gh" target="_blank" rel="noopener" href="'+
      MW.esc(MW.base+l[1])+'">'+MW.esc(l[0])+'</a>';}).join('');
@@ -4227,6 +4314,34 @@ def _post_supply(conn, data):
             "msg": f"رُحّلت دفعة التوريد {no} — {len(rows)} طقم"}
 
 
+_NONCE_SQL = ("CREATE TABLE IF NOT EXISTS web_nonces(nonce TEXT PRIMARY KEY,"
+              " result TEXT NOT NULL, created_at TEXT DEFAULT"
+              " (datetime('now','localtime')))")
+
+
+def _nonce_get(conn, nonce):
+    conn.execute(_NONCE_SQL)
+    r = conn.execute("SELECT result FROM web_nonces WHERE nonce=?",
+                     (nonce,)).fetchone()
+    if r is None:
+        return None
+    try:
+        return json.loads(r["result"])
+    except ValueError:
+        return {"ok": True, "msg": "سُجّلت من قبل"}
+
+
+def _nonce_put(conn, nonce, res):
+    conn.execute(_NONCE_SQL)
+    keep = {k: v for k, v in (res or {}).items()
+            if k in ("ok", "no", "id", "msg", "links")}
+    conn.execute("INSERT INTO web_nonces(nonce, result) VALUES(?,?)",
+                 (nonce, json.dumps(keep, ensure_ascii=False)))
+    # يكفي حفظها سنة: لا يبقى على جوالٍ ما لم يُرسل أكثر منها
+    conn.execute("DELETE FROM web_nonces WHERE created_at <"
+                 " datetime('now','localtime','-365 days')")
+
+
 def _guarded(data, fn, kind, action="web_post", where="post_op"):
     """كل كتابةٍ من الرابط: nonce واحد = ترحيلٌ واحد، وقفلٌ يُرتّبها،
     ومعاملةٌ ذرّية، والتسجيل مسموحٌ من البرنامج — وإلا سببٌ مفهوم."""
@@ -4244,10 +4359,19 @@ def _guarded(data, fn, kind, action="web_post", where="post_op"):
                     return {"ok": False, "error": "تسجيل العمليات من الرابط "
                                                   "موقوفٌ من البرنامج"}
             with db() as conn:
+                # 5.11.8: الرقم الفريد محفوظٌ في القاعدة مع العملية نفسها
+                # (في المعاملة ذاتها): عمليةٌ سُجّلت على الجوال والجهاز مطفأ
+                # تُرسل حين يعود — ولو أُعيد إرسالها بعد إعادة تشغيل الجهاز
+                # أو انقطع الردّ، لا تُرحَّل مرتين أبداً
+                old = _nonce_get(conn, nonce)
+                if old is not None:
+                    _nonces[nonce] = old
+                    return dict(old, again=True)
                 if action != "web_post" and edits_locked(conn):
                     raise ValueError(EDIT_LOCKED_MSG)
                 res = fn(conn)
                 _audit(conn, kind, res, action)
+                _nonce_put(conn, nonce, res)
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         except Exception as e:                   # noqa: BLE001

@@ -93,6 +93,87 @@ def khazina_production_report(conn, date_from, date_to):
             "other": other, "gold_lines": gold_lines, "jewel_lines": jewel_lines}
 
 
+# 5.11.8: إنتاج خزينة التصنيع كما يقرؤه المصنع — بنودٌ أربعة بين رصيدين
+TREASURY_ITEMS = (
+    ("supply", "الوارد من التصنيع (عمليات التوريد)", -1),
+    ("losses", "فواقد الورشة", -1),
+    ("stones", "الفصوص والأحجار المصروفة", +1),
+    ("gold", "الذهب المصروف إلى خزينة التصنيع (سندات الصرف والقبض)", +1),
+)
+
+
+def treasury_flow(conn, date_from, date_to):
+    """رصيد خزينة التصنيع أول الفترة، ثم حركتها مصنّفةً، ثم رصيد آخرها:
+
+        رصيد البداية − التوريد − فواقد الورشة + الفصوص والأحجار
+        + الذهب المصروف (صرفٌ ناقص قبض) = رصيد النهاية
+
+    كل بندٍ صافيه في الفترة (فحذفُ طقمٍ أو سندٍ يُنقص بنده). وما لا يقع في
+    البنود الأربعة (قيدٌ يدوي · جرد · صب …) يُجمع في «حركات أخرى» فيبقى
+    رصيد النهاية مطابقاً لدفتر الأستاذ دائماً. الأوزان بمكافئ 18."""
+    tid = conn.execute("SELECT id FROM accounts WHERE code='1100'"
+                       ).fetchone()["id"]
+    jr = conn.execute("SELECT id FROM accounts WHERE code='5520'").fetchone()
+    jid = jr["id"] if jr else -1
+    opening = 0.0
+    if date_from:
+        opening = conn.execute(
+            "SELECT COALESCE(SUM(l.gold_debit-l.gold_credit),0) v"
+            " FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id"
+            " WHERE e.is_deleted=0 AND l.account_id=? AND e.entry_date<?",
+            (tid, date_from)).fetchone()["v"]
+    q = ("SELECT e.id eid, e.entry_date d, e.source_table st, e.source_id sid,"
+         " e.doc_no dn, l.gold_debit gd, l.gold_credit gc,"
+         " EXISTS(SELECT 1 FROM journal_lines j WHERE j.entry_id=e.id"
+         "  AND j.account_id=? AND j.gold_credit>0) jw"
+         " FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id"
+         " WHERE e.is_deleted=0 AND l.account_id=?"
+         " AND (l.gold_debit<>0 OR l.gold_credit<>0)")
+    p = [jid, tid]
+    if date_from:
+        q += " AND e.entry_date>=?"
+        p.append(date_from)
+    if date_to:
+        q += " AND e.entry_date<=?"
+        p.append(date_to)
+    tot = {k: 0.0 for k, _t, _s in TREASURY_ITEMS}
+    tot["other"] = 0.0
+    cnt = {k: set() for k in tot}
+    gold_out = gold_in = 0.0
+    lines = []
+    for r in conn.execute(q + " ORDER BY e.entry_date, e.id", p):
+        net = float(r["gd"] or 0) - float(r["gc"] or 0)   # + دخل الخزينة
+        st = r["st"] or ""
+        if st in ("work_orders", "wo_adjust"):
+            k = "supply"
+        elif st == "workshop_losses":
+            k = "losses"
+        elif r["jw"]:
+            k = "stones"
+        elif st == "vouchers":
+            k = "gold"
+            gold_in += float(r["gd"] or 0)
+            gold_out += float(r["gc"] or 0)
+        else:
+            k = "other"
+        sign = dict((a, b) for a, _t, b in TREASURY_ITEMS).get(k, 1)
+        tot[k] += net * sign            # البنود السالبة تُعرض موجبةً
+        cnt[k].add(r["eid"])
+        lines.append({"date": r["d"], "kind": k, "eid": r["eid"],
+                      "src": st, "sid": r["sid"], "doc": r["dn"],
+                      "in": round(float(r["gd"] or 0), 3),
+                      "out": round(float(r["gc"] or 0), 3)})
+    tot = {k: round(v, 3) for k, v in tot.items()}
+    closing = round(opening - tot["supply"] - tot["losses"] + tot["stones"]
+                    + tot["gold"] + tot["other"], 3)
+    ledger = account_balance(conn, tid, date_to=date_to)[0]
+    return {"opening": round(opening, 3), "totals": tot,
+            "counts": {k: len(v) for k, v in cnt.items()},
+            "gold_issued": round(gold_in, 3), "gold_received": round(gold_out, 3),
+            "closing": closing, "ledger_closing": round(ledger, 3),
+            "matches": abs(closing - ledger) < 0.0005, "lines": lines}
+
+
 def _group_map(conn):
     """يربط كل حساب بمجموعته الرئيسية (المستوى الثاني) لتصنيف القائمة."""
     rows = conn.execute("SELECT id, code, parent_id FROM accounts").fetchall()

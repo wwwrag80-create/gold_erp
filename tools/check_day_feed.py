@@ -69,7 +69,7 @@ from services.accounting_engine import _DOC_PREFIX  # noqa: E402
 miss = [k for k in _DOC_PREFIX if not re.search(r"[؀-ۿ]", OP_LABELS.get(k, ""))]
 check("كل مصادر القيود لها اسمٌ عربي", not miss, miss)
 with db(readonly=True) as conn:
-    check("فواقد الورشة باسم شاشتها", _doc_info(conn, "workshop_losses", 1, {})[1] == "تسوية فواقد الورشة",
+    check("فواقد الورشة باسم شاشتها", _doc_info(conn, "workshop_losses", 1, {})[1] == "فواقد الورشة",
           _doc_info(conn, "workshop_losses", 1, {}))
 print(f"{ok} ✔ · {bad} ✘")
 sys.exit(1 if bad else 0)

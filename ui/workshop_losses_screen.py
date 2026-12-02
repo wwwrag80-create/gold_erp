@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
-"""شاشة تسوية فواقد الورشة — عمليات خزينة التصنيع (4.77).
+"""شاشة تسوية فواقد الورشة — عمليات خزينة التصنيع (4.77 · 5.11.8).
 
-كل عمليةٍ طرفُها خزينة التصنيع:
+كل عمليةٍ طرفُها خزينة التصنيع — بمسمّيات شاشة صرف الذهب وقبضه:
 
-    صرف (فاقد خرج):        مدين حـ/ <الحساب>         ·  دائن حـ/ خزينة التصنيع
-    قبض (ذهب عاد للخزينة):  مدين حـ/ خزينة التصنيع    ·  دائن حـ/ <الحساب>
+    قبض (خرج من الخزينة — الفاقد):  مدين حـ/ <الحساب>  ·  دائن حـ/ خزينة التصنيع
+    صرف (دخل إلى الخزينة):           مدين حـ/ خزينة التصنيع  ·  دائن حـ/ <الحساب>
+
+والوزن يُكتب بعياره، ويظهر مكافئه بعيار النظام قبل الترحيل.
 
 الحساب أيُّ حسابٍ من الدليل بالبحث، و«+ إضافة حساب» يُنشئ جديداً تحت
 «فواقد الورشة»،
@@ -24,8 +26,9 @@ from ui.widgets.common import (ask, big_label, confirm_post, date_edit, dstr,
 from services import numfmt as _nf
 from ui.widgets.common import guard_click
 
-KIND_ITEMS = (("payment", "صرف — يخرج الذهب من خزينة التصنيع"),
-              ("receipt", "قبض — يعود الذهب إلى خزينة التصنيع"))
+KIND_ITEMS = (("payment", "قبض — يخرج الذهب من خزينة التصنيع (فاقد)"),
+              ("receipt", "صرف — يدخل الذهب إلى خزينة التصنيع"))
+KARATS = (18, 21, 22, 24)
 
 
 class WorkshopLossesScreen(QtWidgets.QWidget):
@@ -56,10 +59,20 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
         btn_add_acc.clicked.connect(self.new_account)
         self.weight = wspin()
         self.weight.valueChanged.connect(self._preview)
+        # 5.11.8: الوزن بعياره — والمكافئ بعيار النظام يظهر بجانبه
+        self.karat = kit.ComboBox()
+        for k in KARATS:
+            self.karat.addItem(f"عيار {k}", k)
+        i = self.karat.findData(int(kv.active()))
+        self.karat.setCurrentIndex(max(i, 0))
+        self.karat.setMaximumWidth(110)
+        self.karat.currentIndexChanged.connect(self._preview)
+        self.eq = QtWidgets.QLabel()
+        self.eq.setObjectName("cardSub")
         self.desc = kit.LineEdit()
         self.desc.setPlaceholderText("البيان (اختياري)")
 
-        self.btn_post = kit.PushButton("📤 ترحيل الصرف")
+        self.btn_post = kit.PushButton("📥 ترحيل القبض")
         self.btn_post.setObjectName("homeBtn")
         self.btn_post.clicked.connect(self.save)
 
@@ -76,11 +89,16 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
         r2.addWidget(QtWidgets.QLabel("الحساب:"))
         r2.addWidget(self.account, 0)
         r2.addWidget(btn_add_acc)
-        r2.addWidget(QtWidgets.QLabel(f"الوزن ({kv.unit()}):"))
+        r2.addWidget(QtWidgets.QLabel("الوزن:"))
         r2.addWidget(self.weight, 0)
-        r2.addWidget(QtWidgets.QLabel("البيان:"))
-        r2.addWidget(self.desc, 1)
-        r2.addWidget(self.btn_post)
+        r2.addWidget(self.karat, 0)
+        r2.addWidget(self.eq, 0)
+        r2.addStretch(1)
+
+        r3 = QtWidgets.QHBoxLayout()
+        r3.addWidget(QtWidgets.QLabel("البيان:"))
+        r3.addWidget(self.desc, 1)
+        r3.addWidget(self.btn_post)
 
         # القيد قبل ترحيله — يتبع العملية والحساب والوزن
         self.effect = QtWidgets.QLabel()
@@ -91,6 +109,7 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
         fl = QtWidgets.QVBoxLayout(form)
         fl.addLayout(r1)
         fl.addLayout(r2)
+        fl.addLayout(r3)
         fl.addWidget(self.effect)
 
         self.treasury = big_label()
@@ -101,7 +120,7 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
         btn_refresh = kit.PushButton("↻ تحديث")
         btn_refresh.clicked.connect(self.refresh)
         btn_doc = kit.PushButton("🖨 طباعة السند المحدد")
-        btn_doc.setToolTip("قالب السند: سند صرف أو سند قبض — خزينة التصنيع"
+        btn_doc.setToolTip("قالب السند: سند قبض أو سند صرف — خزينة التصنيع"
                            " (أو نقرة مزدوجة على السطر)")
         btn_doc.clicked.connect(self.print_selected)
         btn_print = kit.PushButton("🖨 طباعة السجل")
@@ -128,20 +147,32 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
     def _kind(self):
         return self.kind.currentData() or "payment"
 
+    def _k(self):
+        return int(self.karat.currentData() or kv.active())
+
+    def _w18(self):
+        """الوزن المكتوب بعياره ← مكافئ 18 للقيد."""
+        from services.gold_math import to_base_karat
+        return to_base_karat(float(self.weight.value() or 0), self._k())
+
     def _preview(self, *_):
-        pay = self._kind() == "payment"
-        self.btn_post.setText("📤 ترحيل الصرف" if pay else "📥 ترحيل القبض")
+        out = self._kind() == "payment"          # قبض: يخرج من الخزينة
+        self.btn_post.setText("📥 ترحيل القبض" if out else "📤 ترحيل الصرف")
         acc = self.account.currentText().split("—")[-1].strip() or "الحساب"
         w = float(self.weight.value() or 0)
-        amt = f"{_nf.f2(w)} {kv.unit()}" if w else "بالوزن"
-        if pay:
+        eq = kv.g(self._w18())
+        self.eq.setText(f"= المكافئ {_nf.f2(eq)} {kv.unit()}" if w else
+                        f"المكافئ بعيار النظام ({kv.unit()})")
+        amt = (f"{_nf.f2(w)} جم عيار {self._k()} (مكافئ {_nf.f2(eq)}"
+               f" {kv.unit()})" if w else "بالوزن")
+        if out:
             self.effect.setText(
                 f"القيد:  مدين حـ/ {acc}  ·  دائن حـ/ خزينة التصنيع  — {amt}"
-                "   (الذهب يخرج من الخزينة)")
+                "   (قبض: الذهب يخرج من الخزينة)")
         else:
             self.effect.setText(
                 f"القيد:  مدين حـ/ خزينة التصنيع  ·  دائن حـ/ {acc}  — {amt}"
-                "   (الذهب يعود إلى الخزينة)")
+                "   (صرف: الذهب يدخل إلى الخزينة)")
 
     def refresh(self):
         try:
@@ -157,12 +188,17 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
             self.treasury.setText(
                 f"رصيد خزينة التصنيع: {_nf.f2(kv.g(g))} جم {kv.label()}")
             self.rows = rows
+            def actual(r):
+                return (f"{_nf.f2(r['actual_weight'])}"
+                        if r.get("actual_weight") is not None else "—")
             fill(self.table,
                  ["رقم السند", "التاريخ", "العملية", "الحساب",
-                  f"الوزن ({kv.unit()})", "البيان"],
+                  "الوزن", "العيار", f"المكافئ ({kv.unit()})", "البيان"],
                  [(r["doc_no"] or "—", r["loss_date"],
-                   wl.KINDS.get(r.get("kind") or "payment", "صرف"),
-                   r["acc_name"], f"{_nf.f2(kv.g(r['weight']))}",
+                   wl.KINDS.get(r.get("kind") or "payment", "قبض"),
+                   r["acc_name"], actual(r),
+                   str(r.get("karat") or "—"),
+                   f"{_nf.f2(kv.g(r['weight']))}",
                    r["description"] or "")
                   for r in rows])
             red, green = QtGui.QColor("#9A1414"), QtGui.QColor("#1E6B33")
@@ -171,15 +207,16 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
                 if it is not None:
                     it.setForeground(green if r.get("kind") == "receipt"
                                      else red)
-            pay = sum(float(r["weight"] or 0) for r in rows
+            out = sum(float(r["weight"] or 0) for r in rows
                       if (r.get("kind") or "payment") == "payment")
-            rec = sum(float(r["weight"] or 0) for r in rows
+            inn = sum(float(r["weight"] or 0) for r in rows
                       if r.get("kind") == "receipt")
             u = kv.unit()
             self.totals.setText(
-                f"{len(rows)} عملية   |   صرف {_nf.f2(kv.g(pay))} {u}   ·   "
-                f"قبض {_nf.f2(kv.g(rec))} {u}   ·   صافي الفاقد "
-                f"{_nf.f2(kv.g(pay - rec))} {u}")
+                f"{len(rows)} عملية   |   قبض (خرج من الخزينة) "
+                f"{_nf.f2(kv.g(out))} {u}   ·   صرف (دخل الخزينة) "
+                f"{_nf.f2(kv.g(inn))} {u}   ·   صافي الفاقد "
+                f"{_nf.f2(kv.g(out - inn))} {u}")
             self._preview()
         except Exception as e:
             err(self, e)
@@ -223,25 +260,29 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
                 raise ValueError("أدخل الوزن")
             kind = self._kind()
             acc = self.account.currentText().split("—")[-1].strip()
-            pay = kind == "payment"
+            out = kind == "payment"
+            k = self._k()
+            eq = kv.g(self._w18())
             if not confirm_post(
-                    self, f"{'سند صرف' if pay else 'سند قبض'} — "
-                          f"خزينة التصنيع\n\n"
+                    self, f"فواقد الورشة — {'سند قبض' if out else 'سند صرف'}"
+                          f" — خزينة التصنيع\n\n"
                           f"الحساب: {acc}\n"
-                          f"الوزن: {_nf.f2(w)} {kv.unit()}\n"
+                          f"الوزن: {_nf.f2(w)} جم عيار {k}\n"
+                          f"المكافئ: {_nf.f2(eq)} {kv.unit()}\n"
                           f"التاريخ: {dstr(self.date)}\n\n"
                           + (f"مدين  حـ/ {acc}\nدائن  حـ/ خزينة التصنيع"
-                             if pay else
+                             if out else
                              f"مدين  حـ/ خزينة التصنيع\nدائن  حـ/ {acc}")):
                 return
             with db() as conn:
                 r = wl.create_loss(
-                    conn, aid, kv.store(w), dstr(self.date),
+                    conn, aid, None, dstr(self.date),
                     self.user["username"], self.desc.text().strip(),
-                    doc_no=self.doc_no.text().strip() or None, kind=kind)
-            posted(self, f"رُحّل {'الصرف' if pay else 'القبض'} {r['doc_no']}"
-                         f" — {r['account']} بوزن "
-                         f"{_nf.f2(kv.g(r['weight']))} {kv.unit()}",
+                    doc_no=self.doc_no.text().strip() or None, kind=kind,
+                    karat=k, actual_weight=w)
+            posted(self, f"رُحّل {'القبض' if out else 'الصرف'} {r['doc_no']}"
+                         f" — {r['account']}: {_nf.f2(w)} جم عيار {k}"
+                         f" (مكافئ {_nf.f2(kv.g(r['weight']))} {kv.unit()})",
                    "workshop_losses", r["id"])
             self.weight.setValue(0)
             self.desc.clear()
@@ -256,7 +297,7 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
             r = self._selected()
             pay = (r.get("kind") or "payment") == "payment"
             if not ask(self,
-                       f"حذف {'سند الصرف' if pay else 'سند القبض'} "
+                       f"حذف {'سند القبض' if pay else 'سند الصرف'} "
                        f"{r['doc_no']}؟\n\n"
                        f"الحساب: {r['acc_name']}\n"
                        f"الوزن: {_nf.f2(kv.g(r['weight']))} {kv.unit()}\n\n"

@@ -1833,7 +1833,9 @@ def _tpl_statement(conn, account_id, date_from=None, date_to=None,
         tot_dia += _dv * (-1 if "مرتجع" in (r["op"] or "") else 1)
         body_rows += "<tr>" + cells(
             tdw(en(r["date"]), 9), tdw(r["op"], 9),
-            tdw(en(r["doc_no"] or ""), 9), tdw(r["name"] or "", 12),
+            tdw(en(r["doc_no"] or ""), 9),
+            # 5.11.8: صاحب السطر ثم تحته الحساب المقابل
+            tdw((r["name"] or "").replace("\n", "<br>"), 12),
             tdw(r["desc"] or "", 16 if dia is None else 12, "right"),
             tdw(_w(_g(r["gd"])) if r["gd"] else "", 7),
             tdw(_w(_g(r["gc"])) if r["gc"] else "", 7),
@@ -2670,25 +2672,30 @@ def _tpl_workshop_losses(conn, _id=0, date_from=None, date_to=None):
     from models import workshop_losses as wl
     rows = wl.list_losses(conn, date_from, date_to)
     today = _qd(QtCore.QDate.currentDate())
+    def act(r):
+        return (en(_nf.f2(r["actual_weight"]))
+                if r.get("actual_weight") is not None else "—")
     body = "".join(
         "<tr>" + cells(
             tdw(en(r["doc_no"] or "—")), tdw(en(r["loss_date"])),
-            tdw(wl.KINDS.get(r.get("kind") or "payment", "صرف")),
+            tdw(wl.KINDS.get(r.get("kind") or "payment", "قبض")),
             f'<td class="r">{r["acc_name"]}</td>',
+            tdw(act(r)), tdw(en(str(r.get("karat") or "—"))),
             tdw(_gw(r["weight"])),
             f'<td class="r">{r["description"] or ""}</td>') + "</tr>"
         for r in rows)
     if not body:
-        body = f'<tr><td {TD} colspan="6">لا توجد سندات</td></tr>'
+        body = f'<tr><td {TD} colspan="8">لا توجد سندات</td></tr>'
     pay = round(sum(float(r["weight"] or 0) for r in rows
                     if (r.get("kind") or "payment") == "payment"), 3)
     rec = round(sum(float(r["weight"] or 0) for r in rows
                     if r.get("kind") == "receipt"), 3)
     head = cells(thw("رقم السند"), thw("التاريخ"), thw("العملية"),
-                 thw("الحساب"), thw("الوزن (جم)"), thw("البيان"))
+                 thw("الحساب"), thw("الوزن"), thw("العيار"),
+                 thw(f"المكافئ ({_kunit()})"), thw("البيان"))
     foot = cells(thw("الإجمالي"), thw(""), thw(f"{len(rows)} سند"),
-                 thw(f"صرف {_gw(pay)} · قبض {_gw(rec)}"),
-                 thw(f"صافي {_gw(pay - rec)}"), thw(""))
+                 thw(f"قبض {_gw(pay)} · صرف {_gw(rec)}"), thw(""), thw(""),
+                 thw(f"صافي الفاقد {_gw(pay - rec)}"), thw(""))
     table = f"{TBL}<tr>{head}</tr>{body}<tr>{foot}</tr></table>"
     return (_header("سجل عمليات خزينة التصنيع — فواقد الورشة", "—", today,
                     show_meta=False)
@@ -2710,11 +2717,14 @@ def _tpl_workshop_loss_doc(conn, loss_id):
     if not r:
         raise ValueError("السند غير موجود")
     kind = r.get("kind") or "payment"
-    pay = kind == "payment"
-    title = ("سند صرف — خزينة التصنيع" if pay
-             else "سند قبض — خزينة التصنيع")
-    lead = ("صُرف من خزينة التصنيع إلى حساب" if pay
-            else "قُبض إلى خزينة التصنيع من حساب")
+    pay = kind == "payment"              # خرج من الخزينة ⇐ «قبض» (5.11.8)
+    title = ("فواقد الورشة — سند قبض — خزينة التصنيع" if pay
+             else "فواقد الورشة — سند صرف — خزينة التصنيع")
+    lead = ("قُبض من خزينة التصنيع إلى حساب" if pay
+            else "صُرف إلى خزينة التصنيع من حساب")
+    k = r.get("karat")
+    actual = (en(_nf.f2(r["actual_weight"]))
+              if r.get("actual_weight") is not None else _gw(r["weight"]))
     t = conn.execute("SELECT id, name, code FROM accounts WHERE code='1100'"
                      ).fetchone()
     tg, _tc = account_balance(conn, t["id"]) if t else (0.0, 0.0)
@@ -2729,11 +2739,13 @@ def _tpl_workshop_loss_doc(conn, loss_id):
       <span class="party-name">{r["acc_name"]}</span>{deleted}</div>
     <br/>
     {TBL}
-      <tr>{cells(thw("العملية", 20), thw("الحساب", 35),
-                 thw(f"الوزن ({_kunit()})", 20), thw("البيان", 25))}</tr>
-      <tr>{cells(tdw(wl.KINDS[kind], 20), tdw(r["acc_name"], 35),
-                 tdw(_gw(r["weight"]), 20),
-                 tdw(r["description"] or "—", 25, "right"))}</tr>
+      <tr>{cells(thw("العملية", 14), thw("الحساب", 28), thw("الوزن", 13),
+                 thw("العيار", 9), thw(f"المكافئ ({_kunit()})", 14),
+                 thw("البيان", 22))}</tr>
+      <tr>{cells(tdw(wl.KINDS[kind], 14), tdw(r["acc_name"], 28),
+                 tdw(actual, 13), tdw(en(str(k)) if k else _kunit(), 9),
+                 tdw(_gw(r["weight"]), 14),
+                 tdw(r["description"] or "—", 22, "right"))}</tr>
     </table>
     <br/>
     {TBL}
