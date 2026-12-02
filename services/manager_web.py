@@ -1077,14 +1077,21 @@ NO_LIVE = ("ops", "sec", "taxs", "taxp", "tax", "sale", "purchase")
 
 LIVE_CSS = ""
 
-# الصفحة نفسها: تسجّل عامل الخدمة، وتسأل جهاز المصنع كل دقيقة «هل تغيّر
+# الصفحة نفسها: تسجّل عامل الخدمة، وتسأل جهاز المصنع كل نصف دقيقة «هل تغيّر
 # شيء؟» فتتحدّث وحدها حين يسكن المستخدم (لا تقطع قراءته ولا كتابته)،
 # وتحدّث في الخلفية ما حُفظ على الجوال ليبقى آخرَ ما يكون إن انطفأ الجهاز
 LIVE_JS = r"""
 (function(){var de=document.documentElement,base=de.getAttribute('data-base');
  if(!base)return;var P='mw-pages-v1',SK='mw_sync_map';
  var ok=('serviceWorker' in navigator)&&window.isSecureContext&&!!window.caches;
- if(ok){try{navigator.serviceWorker.register(base+'/sw.js',{scope:base}).catch(function(){});}catch(_){}}
+ if(ok){try{navigator.serviceWorker.register(base+'/sw.js',{scope:base}).catch(function(){});}catch(_){}
+  // 5.11.12: النسخة على الجوال لا يمسحها المتصفح حين تضيق مساحته، ويحدّثها
+  // في الخلفية والرابط مغلق (حيث يسمح المتصفح: الرابط المثبّت على أندرويد)
+  try{if(navigator.storage&&navigator.storage.persist&&!/Firefox\//.test(navigator.userAgent))
+   navigator.storage.persisted().then(function(p){if(!p)return navigator.storage.persist();}).catch(function(){});}catch(_){}
+  try{navigator.serviceWorker.ready.then(function(g){if(!g.periodicSync||!navigator.permissions)return;
+   return navigator.permissions.query({name:'periodic-background-sync'}).then(function(st){
+    if(st.state==='granted')return g.periodicSync.register('mw-pages',{minInterval:15*60*1000});});}).catch(function(){});}catch(_){}}
  var ver=de.getAttribute('data-ver')||'',live=document.body.getAttribute('data-live')!=='0';
  var off=!!document.getElementById('mwoff'),last=Date.now(),busy=false,key='mw_y:'+location.pathname+location.search;
  // 5.11.10: صفحةٌ عُرضت من الجوال لبطء الاتصال — يُسأل الجهاز بعد لحظات لا بعد دقيقة
@@ -1103,28 +1110,50 @@ LIVE_JS = r"""
  function abs(u){return new URL(u,location.href).href;}
  function getMap(){try{return JSON.parse(localStorage.getItem(SK)||'{}')||{};}catch(_){return {};}}
  function putMap(m){try{localStorage.setItem(SK,JSON.stringify(m));}catch(_){}}
- function one(u){return fetch(u,{credentials:'same-origin',headers:{'X-MW-Save':'1','Accept':'text/html'}})
+ function one(it){return fetch(it.u,{credentials:'same-origin',headers:{'X-MW-Save':'1','Accept':'text/html',
+   'X-MW-F':encodeURIComponent(it.f||''),'X-MW-V':it.v||''}})
   .then(function(r){return r.ok&&r.headers.get('X-MW')==='1'&&r.headers.get('X-MW-Offline')!=='no';})
   .catch(function(){return false;});}
+ // 5.11.12: ما حُفظ محدَّثاً (بعلامته) — من عامل الخدمة في الخلفية أو قبل أن
+ // تُمسح خريطة المتابعة — لا يُنزَّل ثانيةً
+ function fresh(q,j,have,m,now){
+  // الصورة رابطها بإصدارها: محفوظةٌ = محدَّثة
+  q.forEach(function(it){if(it.img&&have[it.u]){m[it.u]={f:it.f,v:j.v,t:now};it.skip=1;}});
+  var c=q.filter(function(it){return have[it.u]&&!it.img;});
+  if(!c.length)return Promise.resolve(q.filter(function(it){return !it.skip;}));
+  return caches.open(P).then(function(ca){return Promise.all(c.map(function(it){return ca.match(it.u).then(function(x){
+   if(!x)return;var f=x.headers.get('X-MW-F'),v=x.headers.get('X-MW-V'),t=+(x.headers.get('X-MW-Saved')||0);
+   if(f===null||(it.f&&f!==encodeURIComponent(it.f)))return;
+   if(it.r&&v!==j.v&&now-t>=it.r*1000)return;
+   m[it.u]={f:it.f,v:v||'',t:t};it.skip=1;});}));})
+  .then(function(){return q.filter(function(it){return !it.skip;});},function(){return q;});}
+ // لا تُسأل القائمة كلها إلا إذا تغيّرت البيانات منذ آخر حفظٍ كامل، أو حان
+ // موعد لوحةٍ مؤجَّلة، أو مضت نصف ساعة — رفقاً بباقة الجوال وبجهاز المصنع
+ function need(v){try{var s=JSON.parse(localStorage.getItem('mw_sv')||'{}')||{},n=Date.now();
+  return !(s.ok&&s.v===v&&n<(s.due||0));}catch(_){return true;}}
  // يحفظ في الخلفية ما تغيّر من صفحات الرابط وحده — بلا نقرٍ ولا إشعار
- function sync(){if(!ok||busy||off)return;busy=true;
+ function sync(){if(!ok||busy||off)return;busy=true;var full=false,vv='',due=Date.now()+1800000;
   Promise.all([fetch(base+'/offline/list',{cache:'no-store',credentials:'same-origin'}).then(function(r){
     if(!r.ok||r.headers.get('X-MW')!=='1')throw 0;return r.json();}),
    Promise.all([P,'mw-img-v1'].map(function(n){return caches.open(n).then(function(c){return c.keys();});}))
     .then(function(ls){var h={};ls.forEach(function(ks){ks.forEach(function(k){h[k.url]=1;});});return h;})]).then(function(x){
-   var j=x[0],have=x[1],m=getMap(),now=Date.now(),q=[],seen={};
+   var j=x[0],have=x[1],m=getMap(),now=Date.now(),q=[],seen={};vv=j.v||'';
    (j.pages||[]).forEach(function(it){var u=abs(it.u),s=have[u]?m[u]:null;seen[u]=1;
-    if(!s||(it.f&&it.f!==s.f)||(it.r&&s.v!==j.v&&now-s.t>=it.r*1000))q.push({u:u,f:it.f});});
+    var e={u:u,f:it.f,v:j.v,r:it.r,img:it.img};
+    if(!s||(it.f&&it.f!==s.f))q.push(e);
+    else if(it.r&&s.v!==j.v){if(now-s.t>=it.r*1000)q.push(e);else due=Math.min(due,s.t+it.r*1000);}});
    Object.keys(m).forEach(function(u){if(!seen[u]||!have[u])delete m[u];});
-   return new Promise(function(done){var i=0,n=0,bad=0;
-    if(!q.length){done();return;}
-    function next(){if(i>=q.length||bad>=3){if(n>=i)done();return;}var it=q[i++];
-     one(it.u).then(function(g){n++;if(g){bad=0;m[it.u]={f:it.f,v:j.v,t:Date.now()};
+   return fresh(q,j,have,m,now).then(function(q){return new Promise(function(done){var i=0,n=0,bad=0;
+    if(!q.length){done(true);return;}
+    function fin(){done(bad<3);}
+    function next(){if(i>=q.length||bad>=3){if(n>=i)fin();return;}var it=q[i++];
+     one(it).then(function(g){n++;if(g){bad=0;m[it.u]={f:it.f,v:j.v,t:Date.now()};
       if(n%10===0)putMap(m);}else bad++;
-      if(n>=q.length||(bad>=3&&n>=i))done();else next();});}
-    next();next();}).then(function(){putMap(m);});
-  }).catch(function(){}).then(function(){busy=false;
-   try{localStorage.setItem('mw_synced',String(Date.now()));}catch(_){}});}
+      if(n>=q.length||(bad>=3&&n>=i))fin();else next();});}
+    next();next();});}).then(function(b){full=b;putMap(m);});
+  }).catch(function(){}).then(function(){busy=false;var n=Date.now();
+   try{localStorage.setItem('mw_synced',String(n));
+    if(vv)localStorage.setItem('mw_sv',JSON.stringify({v:vv,ok:full,t:n,due:due}));}catch(_){}});}
  // 5.11.8: ما سُجّل على الجوال والجهاز مطفأ — شريطٌ صغير لا يظهر إلا إن
  // بقي شيءٌ لم يُرسل، ويُرسل وحده حين يعود الجهاز
  function outbox(){return new Promise(function(ok){if(!window.indexedDB){ok([]);return;}
@@ -1159,11 +1188,14 @@ LIVE_JS = r"""
    kick();
    if(off){location.reload();return;}
    if(j.v&&j.v!==ver&&live&&Date.now()-last>=20000&&!typing()&&!dlg()){reload();return;}
-   sync();
+   if(need(j.v))sync();
   }).catch(function(){});}
- setInterval(poll,60000);
+ // 5.11.12: كل نصف دقيقة (سؤالٌ صغير)، وفور عودة الشبكة أو الرجوع إلى الصفحة
+ setInterval(poll,30000);
  document.addEventListener('visibilitychange',function(){if(!document.hidden)poll();});
- setTimeout(function(){if(off||slowp)poll();else{kick();sync();}},off?4000:(slowp?3000:2500));
+ window.addEventListener('online',function(){setTimeout(poll,1500);});
+ window.addEventListener('pageshow',function(e){if(e.persisted)poll();});
+ setTimeout(function(){if(off||slowp)poll();else{kick();if(need(ver))sync();}},off?4000:(slowp?3000:2500));
 })();
 """
 

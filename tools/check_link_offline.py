@@ -278,5 +278,52 @@ check("التسجيل والجهاز مطفأ: يُحفظ على الجوال ب
       "indexedDB.open('mw-out'" in sw and "function flush(" in sw
       and "X-MW-Replay" in sw and "function queue(" in sw)
 
+check("الرابط مغلق: يُرسل المحفوظ وحده حين يعود الاتصال، ويحدّث النسخة في الخلفية",
+      "addEventListener('sync'" in sw and "register('mw-out')" in sw
+      and "addEventListener('periodicsync'" in sw and "function bgSync(" in sw)
+check("امتلأت مساحة الجوال: تُفرَّغ الصور وتُحفظ الصفحة (الأرقام أولاً)",
+      "caches.delete(I).then(function(){return put(P,url,mk);})" in sw)
+check("كل صفحةٍ محفوظة تحمل بصمتها فلا تُنزَّل ثانيةً",
+      "h.set('X-MW-F',f)" in sw and "h.set('X-MW-V',v)" in sw)
+
+print("── 5) لا يتوقف أبداً (5.11.12)")
+lj = mweb.LIVE_JS
+check("يُطلب من المتصفح ألا يمسح النسخة حين تضيق مساحته",
+      "navigator.storage.persist()" in lj)
+check("التحديث في الخلفية والرابط مغلق (الرابط المثبّت)",
+      "periodicSync.register('mw-pages'" in lj)
+check("يسأل الجهاز كل نصف دقيقة، وفور عودة الشبكة أو الرجوع للصفحة",
+      "setInterval(poll,30000)" in lj and "'online'" in lj and "pageshow" in lj)
+check("ولا تُسأل القائمة كلها إلا إذا تغيّرت البيانات (رفقاً بالباقة)",
+      "if(need(j.v))sync();" in lj and "function fresh(" in lj)
+check("الدخول برمز الرابط يدوم سنة (يبطل وحده إن تغيّر الرمز أو الرابط)",
+      mw.COOKIE_DAYS >= 365)
+calls = []
+_orig = mweb.offline_list
+
+
+def _count(conn, base):
+    calls.append(1)
+    return _orig(conn, base)
+
+
+mweb.offline_list = _count
+try:
+    _r1, b1 = get("offline/list")
+    _r2, b2 = get("offline/list")
+    n_same = len(calls)
+    with db() as c:
+        post_entry(c, D, "تجربة الذاكرة", [
+            {"account_id": ACC, "cash_debit": 5},
+            {"account_id": acc_id(c, "1400"), "cash_credit": 5}], username="t")
+    _r3, b3 = get("offline/list")
+finally:
+    mweb.offline_list = _orig
+check("قائمة النسخة تُحسب مرةً لكل بصمة بيانات (جوالان معاً لا يثقلان الجهاز)",
+      n_same <= 1 and b1 == b2, n_same)
+check("وتُحسب من جديد فور تغيّر البيانات",
+      len(calls) == n_same + 1 and json.loads(b3)["v"] != json.loads(b1)["v"],
+      len(calls))
+
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

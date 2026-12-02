@@ -67,7 +67,8 @@ MODES = (
     ("lan", "شبكة المصنع فقط — بلا إنترنت"),
 )
 COOKIE = "mw"
-COOKIE_DAYS = 30
+# 5.11.12: سنة — لا يُطلب رمز الدخول كل شهر (يبطل وحده إن تغيّر الرمز أو الرابط)
+COOKIE_DAYS = 365
 # المصغّرة أكبر قليلاً (4.57): الجوال يكبّر الشبكة بالأصابع فتُرى الصورة
 # بأضعاف حجمها في الصف، وكاملُها يُفتح بالنقر عليها
 THUMB_W, FULL_W = 640, 1600
@@ -835,9 +836,15 @@ function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp
 function timed(p,ms){return new Promise(function(ok,no){var t=setTimeout(function(){no(new Error('timeout'));},ms);
  p.then(function(x){clearTimeout(t);ok(x);},function(e){clearTimeout(t);no(e);});});}
 function bare(hs){var h=new Headers(hs);h.delete('Content-Encoding');h.delete('Content-Length');return h;}
-function keep(url,res){return res.blob().then(function(b){var h=bare(res.headers);
- h.set('X-MW-Saved',String(Date.now()));
- return caches.open(P).then(function(c){return c.put(url,new Response(b,{status:200,headers:h}));});});}
+// 5.11.12: تُحفظ مع الصفحة بصمتها (X-MW-F) وبصمة البيانات (X-MW-V) — فيعرف
+// الجوال والعامل في الخلفية ما هو محدَّثٌ فلا يُنزَّل ثانيةً. وإن امتلأت مساحة
+// الجوال: تُفرَّغ الصور (تُنزَّل من جديد) وتُحفظ الصفحة — الأرقام أولاً
+function put(n,url,mk){return caches.open(n).then(function(c){return c.put(url,mk());});}
+function keep(url,res,f,v){return res.blob().then(function(b){var h=bare(res.headers);
+ h.set('X-MW-Saved',String(Date.now()));if(f!=null)h.set('X-MW-F',f);if(v!=null)h.set('X-MW-V',v);
+ var mk=function(){return new Response(b,{status:200,headers:h});};
+ return put(P,url,mk).catch(function(){return caches.delete(I).then(function(){return put(P,url,mk);});});})
+ .catch(function(){});}
 function stale(c){return c.text().then(function(t){
  // بلا شريطٍ ولا شرح: «● مباشر» يصير «● آخر تحديث» بوقت النسخة نفسها
  t=t.replace(/<body([^>]*)>/,function(m){return m+'<i id="mwoff" hidden></i>';})
@@ -906,7 +913,7 @@ function hold(p,j){var m=p.match(/\/api\/post\/(sale|sale_return)$/);if(!m||!j.l
 function queue(rc,u){return rc.text().then(function(b){var j={};try{j=JSON.parse(b);}catch(_){}
  var k=String(j.nonce||'');if(k.length<8)return json({ok:false,error:'جهاز المصنع مغلق أو غير متصل'});
  return qput({k:k,u:u.href,b:b,t:Date.now(),st:'wait',lb:lbl(u.pathname)}).then(function(){return hold(u.pathname,j);})
-  .then(function(){tell({queued:1});return json({ok:true,queued:true,no:'',links:[],
+  .then(function(){tell({queued:1});later();return json({ok:true,queued:true,no:'',links:[],
    msg:lbl(u.pathname)+' محفوظة على الجوال — تُسجَّل في دفاتر المصنع وحدها حين يعود جهاز المصنع'});});});}
 function tell(m){self.clients.matchAll({includeUncontrolled:true}).then(function(cs){
  cs.forEach(function(c){c.postMessage(Object.assign({mw:'out'},m));});});}
@@ -923,7 +930,36 @@ function flush(){if(flushing)return Promise.resolve();flushing=true;var sent=0,b
       bad++;x.st='bad';x.e=j.error||'تعذّر';return qput(x);});})
     .catch(function(){stop=true;});});},Promise.resolve());})
  .then(function(){flushing=false;if(sent||bad)tell({flushed:sent,bad:bad});},function(){flushing=false;});}
-self.addEventListener('message',function(e){if(e.data==='mw-flush')e.waitUntil(flush());});
+// 5.11.12: والرابط مغلق — يوقظ المتصفح العامل:
+//  · «sync»: عاد الاتصال فتُرسل العمليات المحفوظة (ويعيد المحاولة وحده إن بقي شيء)
+//  · «periodicsync» (الرابط المثبّت): تُحدَّث النسخة كلها في الخلفية بما تغيّر وحده
+function waiting(){return qall().then(function(L){return (L||[]).some(function(x){return x.st==='wait';});});}
+function later(){try{if(self.registration.sync)return self.registration.sync.register('mw-out').catch(function(){});}catch(_){}
+ return Promise.resolve();}
+var bgBusy=false;
+function bgSync(){if(bgBusy)return Promise.resolve();bgBusy=true;var b=self.registration.scope.replace(/\/$/,'');
+ return timed(fetch(b+'/offline/list',{cache:'no-store',credentials:'same-origin'}),30000).then(function(r){
+  if(r.headers.get('X-MW-Gone')==='1')return wipe().then(function(){throw 0;});
+  if(!r.ok||!ours(r)||(r.headers.get('Content-Type')||'').indexOf('json')<0)throw 0;return r.json();})
+ .then(function(j){return Promise.all([caches.open(P),caches.open(I)]).then(function(cs){var now=Date.now(),q=[];
+  return Promise.all((j.pages||[]).map(function(it){var u=new URL(it.u,self.location.href).href;
+   return cs[it.img?1:0].match(u).then(function(x){if(it.img){if(!x)q.push({u:u,img:1});return;}
+    var f=x&&x.headers.get('X-MW-F'),v=x&&x.headers.get('X-MW-V'),t=+((x&&x.headers.get('X-MW-Saved'))||0);
+    if(!x||(it.f&&f!==encodeURIComponent(it.f))||(it.r&&v!==j.v&&now-t>=it.r*1000))q.push({u:u,f:encodeURIComponent(it.f||'')});});}))
+  .then(function(){var i=0,bad=0;
+   function one(){if(i>=q.length||bad>=3)return Promise.resolve();var it=q[i++];
+    return timed(fetch(it.u,{credentials:'same-origin',headers:{'Accept':it.img?'image/*':'text/html'}}),25000).then(function(res){
+     if(!ours(res)||!res.ok){bad++;return;}bad=0;
+     if(it.img)return caches.open(I).then(function(c){return c.put(it.u,res);}).catch(function(){});
+     if(res.headers.get('X-MW-Offline')==='no')return;
+     return keep(it.u,res,it.f,j.v);},function(){bad++;}).then(one);}
+   return Promise.all([one(),one()]);});});})
+ .catch(function(){}).then(function(){bgBusy=false;});}
+self.addEventListener('message',function(e){if(e.data==='mw-flush')e.waitUntil(flush());
+ else if(e.data==='mw-bg')e.waitUntil(flush().then(bgSync));});
+self.addEventListener('sync',function(e){if(e.tag!=='mw-out')return;
+ e.waitUntil(flush().then(waiting).then(function(w){if(w)throw new Error('wait');}));});
+self.addEventListener('periodicsync',function(e){if(e.tag==='mw-pages')e.waitUntil(flush().then(bgSync));});
 function noedit(){return new Response('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
  '<meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:'+
  'system-ui,Tahoma,sans-serif;text-align:center;padding:40px;color:#555">تعديل هذا المستند يحتاج جهاز المصنع — '+
@@ -974,7 +1010,7 @@ self.addEventListener('fetch',function(e){
  if(/\/(sw\.js|ver|imgver)$/.test(p)||/\/offline\/list$/.test(p)||/\/(api|vis)\//.test(p))return;
  if(/\/img\//.test(p)){
   e.respondWith(fetch(r).then(function(res){if(res.ok&&ours(res)){var c=res.clone();
-    caches.open(I).then(function(x){x.put(r.url,c);});}else if(!ours(res))throw 0;return res;})
+    caches.open(I).then(function(x){return x.put(r.url,c);}).catch(function(){});}else if(!ours(res))throw 0;return res;})
    .catch(function(){return caches.open(I).then(function(x){return x.match(r.url);})
     .then(function(c){return c||new Response('',{status:504});});}));return;}
  var save=r.headers.get('X-MW-Save')==='1',nav=r.mode==='navigate'||save;
@@ -985,7 +1021,7 @@ self.addEventListener('fetch',function(e){
   down=0;
   if(res.headers.get('X-MW-Gone')==='1'){e.waitUntil(wipe());return res;}
   if(res.status===200&&(html(res)||/\/offline\/(index|wo)$/.test(p))&&res.headers.get('X-MW-Offline')!=='no')
-   e.waitUntil(keep(r.url,res.clone()));
+   e.waitUntil(keep(r.url,res.clone(),save?r.headers.get('X-MW-F'):null,save?r.headers.get('X-MW-V'):null));
   return res;});}
  function fall(){down=Date.now();
   // صفحة تعديلٍ لم تُحفظ بعينها: لا «أقرب صفحة» (قد تكون نموذج تسجيلٍ جديد)
@@ -1083,6 +1119,26 @@ def _install_head(base):
 
 
 _NO_SAVE = {"X-MW-Offline": "no"}
+
+# 5.11.12: قوائم النسخة على الجوال (الصفحات · الفهرس · الأطقم) تُحسب مرةً
+# لكل بصمة بيانات — جوالان أو ثلاثة يسألون معاً فلا يُعاد الاستعلام الثقيل،
+# ولا تتغيّر النتيجة إلا إذا تغيّرت البيانات نفسها
+_MEMO = {}
+_MEMO_LOCK = threading.Lock()
+
+
+def _memo(kind, key, fn):
+    """نتيجة fn() محفوظةً بمفتاحها (القاعدة + البصمة) — آخر نتيجةٍ لكل نوع."""
+    import config
+    k = (str(config.DB_PATH), key)
+    with _MEMO_LOCK:
+        hit = _MEMO.get(kind)
+        if hit and hit[0] == k:
+            return hit[1]
+    val = fn()
+    with _MEMO_LOCK:
+        _MEMO[kind] = (k, val)
+    return val
 
 
 def data_version():
@@ -1190,25 +1246,22 @@ def handle(method, parts, query, headers, body):
         return _resp(200, json.dumps({"v": data_version(),
                                       "t": time.strftime("%Y-%m-%d %H:%M")}),
                      "application/json", {"Cache-Control": "no-store"})
-    if rest == ["offline", "index"] and method == "GET":
-        from services import manager_web as _mwi
-        with db(readonly=True) as conn:
-            idx = _mwi.offline_index(conn)
-        return _resp(200, json.dumps(idx, ensure_ascii=False),
-                     "application/json", {"Cache-Control": "no-store"})
-    if rest == ["offline", "wo"] and method == "GET":
+    if rest[:1] == ["offline"] and len(rest) == 2 and method == "GET" \
+            and rest[1] in ("index", "wo", "list"):
         from services import manager_web as _mwo
-        with db(readonly=True) as conn:
-            wo = _mwo.offline_wo(conn)
-        return _resp(200, json.dumps(wo, ensure_ascii=False),
-                     "application/json", {"Cache-Control": "no-store"})
-    if rest == ["offline", "list"] and method == "GET":
-        from services import manager_web as _mwl
-        with db(readonly=True) as conn:
-            pages = _mwl.offline_list(conn, base)
-        return _resp(200, json.dumps({"v": data_version(), "pages": pages},
-                                     ensure_ascii=False),
-                     "application/json", {"Cache-Control": "no-store"})
+        what, v = rest[1], data_version()
+
+        def build():
+            with db(readonly=True) as conn:
+                if what == "index":
+                    x = _mwo.offline_index(conn)
+                elif what == "wo":
+                    x = _mwo.offline_wo(conn)
+                else:
+                    x = {"v": v, "pages": _mwo.offline_list(conn, base)}
+            return json.dumps(x, ensure_ascii=False).encode("utf-8")
+        return _resp(200, _memo(what, (base, v), build), "application/json",
+                     {"Cache-Control": "no-store", "X-MW-V": v})
     # 5.6.0: الهيكل الجديد — الرئيسية والصناديق وحركة المصنع وكشف الحساب
     # وتسجيل العمليات (`services.manager_web`)
     from services import manager_web

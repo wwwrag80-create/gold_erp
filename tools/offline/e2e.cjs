@@ -162,6 +162,66 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   const still = others.filter(u => map1[u] && map0[u] && map1[u].f === map0[u].f);
   check('ولا يُنزَّل من جديد إلا ما تغيّر: كشوف الحسابات التي تحرّكت وحدها', map1[mine] && map0[mine] && map1[mine].f !== map0[mine].f
     && needless.length === 0 && still.length >= 1, { mine: !!mine, others: others.length, refetched: refetched.length, needless: needless.length, still: still.length });
+  console.log('── 4ج) والرابط مغلق: العامل يحدّث النسخة ويرسل المحفوظ في الخلفية (5.11.12)');
+  const v0 = (await page.evaluate(async b => (await (await fetch(b + '/ver', { cache: 'no-store' })).json()), base)).v;
+  const ctx2 = await browser.newContext({ viewport: { width: 390, height: 800 } });
+  // جوالٌ ثانٍ لا تُزامن صفحتُه شيئاً (كأن الرابط مغلق) — العامل وحده يعمل
+  await ctx2.addInitScript(v => { try { if (!localStorage.getItem('e2e_free'))
+    localStorage.setItem('mw_sv', JSON.stringify({ v, ok: true, t: Date.now(), due: Date.now() + 3600e3 })); } catch (_) {} }, v0);
+  const p2 = await ctx2.newPage();
+  await p2.goto(base);
+  await p2.evaluate(() => navigator.serviceWorker.ready);
+  const csrf2 = await p2.evaluate(() => MW.csrf);
+  await p2.goto(base + '/sw.js');
+  const cdp = await ctx2.newCDPSession(p2);
+  const regs = {};
+  cdp.on('ServiceWorker.workerRegistrationUpdated', e => e.registrations.forEach(r => { regs[r.registrationId] = r; }));
+  await cdp.send('ServiceWorker.enable');
+  await p2.waitForTimeout(600);
+  const reg = Object.values(regs).find(r => !r.isDeleted);
+  const origin = new URL(base).origin;
+  const state = () => p2.evaluate(async b => {
+    const L = (await (await fetch(b + '/offline/list', { cache: 'no-store' })).json()).pages;
+    const P = await caches.open('mw-pages-v1'), I = await caches.open('mw-img-v1');
+    let miss = 0, tagged = 0, pages = 0; const saved = {};
+    for (const it of L) { const u = new URL(it.u, location.href).href; const x = await (it.img ? I : P).match(u);
+      if (!it.img) pages++;
+      if (!x) miss++; else if (!it.img) { if (x.headers.get('X-MW-F') !== null) tagged++; saved[u] = x.headers.get('X-MW-Saved'); } }
+    return { total: L.length, pages, miss, tagged, saved };
+  }, base);
+  const s0 = await state();
+  await cdp.send('ServiceWorker.dispatchPeriodicSyncEvent', { origin, registrationId: reg.registrationId, tag: 'mw-pages' });
+  let s1 = s0;
+  for (let k = 0; k < 60; k++) { await p2.waitForTimeout(2000); s1 = await state(); if (!s1.miss) break; }
+  check('والرابط مغلق: العامل ينزّل النسخة كلها في الخلفية (تحديثٌ دوري) — كل صفحةٍ ببصمتها', reg && s0.miss > 0 && s1.miss === 0 && s1.tagged >= s1.pages - 1,
+    { reg: !!reg, before: s0.miss, after: s1.miss, tagged: s1.tagged, pages: s1.pages });
+  // ضاعت خريطة المتابعة على الجوال: ما حفظه العامل محدَّثاً لا يُنزَّل ثانيةً
+  await p2.evaluate(() => { localStorage.setItem('e2e_free', '1'); localStorage.removeItem('mw_sv'); localStorage.removeItem('mw_sync_map'); localStorage.removeItem('mw_synced'); });
+  await p2.goto(base);
+  await p2.waitForFunction(() => !!localStorage.getItem('mw_synced'), null, { timeout: 120000 }).catch(() => {});
+  await p2.goto(base + '/sw.js');
+  const s2 = await state();
+  const home = new URL(base, origin).href;
+  const again2 = Object.keys(s1.saved).filter(u => u !== home && s2.saved[u] !== s1.saved[u]);
+  const map2 = await p2.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('mw_sync_map') || '{}')).length);
+  check('والصفحة بعدها لا تعيد تنزيل ما حفظه العامل محدَّثاً', again2.length === 0 && map2 >= s2.total - 1, { again: again2.length, map2, total: s2.total });
+  const NON2 = 'e2e' + Date.now().toString(36) + 'bg';
+  await p2.evaluate(a => new Promise((ok, no) => { const q = indexedDB.open('mw-out', 1);
+    q.onupgradeneeded = () => { const d = q.result; if (!d.objectStoreNames.contains('q')) d.createObjectStore('q', { keyPath: 'k' }); };
+    q.onsuccess = () => { const t = q.result.transaction('q', 'readwrite');
+      t.objectStore('q').put({ k: a.n, u: a.b + '/api/post/receipt', t: Date.now(), st: 'wait', lb: 'سند قبض',
+        b: JSON.stringify({ csrf: a.c, nonce: a.n, party: a.p, box: '1400', date: a.d, rows: [{ kind: 'cash', amount: 444 }], notes: 'في الخلفية' }) });
+      t.oncomplete = () => ok(); t.onerror = () => no(t.error); }; q.onerror = () => no(q.error); }),
+    { b: base, n: NON2, c: csrf2, p: pid, d: day(0) });
+  await cdp.send('ServiceWorker.dispatchSyncEvent', { origin, registrationId: reg.registrationId, tag: 'mw-out', lastChance: false });
+  const emptied = await p2.waitForFunction(() => new Promise(ok => { const q = indexedDB.open('mw-out', 1); q.onsuccess = () => {
+    const g = q.result.transaction('q', 'readonly').objectStore('q').getAll(); g.onsuccess = () => ok(g.result.length === 0); }; q.onerror = () => ok(false); }),
+    null, { timeout: 30000, polling: 500 }).then(() => true).catch(() => false);
+  await cdp.send('ServiceWorker.dispatchSyncEvent', { origin, registrationId: reg.registrationId, tag: 'mw-out', lastChance: true });
+  await p2.waitForTimeout(800);
+  const n444 = ((await (await page.goto(stmtUrl)).text()).match(/444\.00/g) || []).length;
+  check('عمليةٌ محفوظة على الجوال تُرسل وحدها حين يعود الاتصال والرابط مغلق — مرةً واحدة', emptied && n444 >= 1, { emptied, n444 });
+  await ctx2.close();
   console.log('── 4ب) رمز دخول الرابط عبر الجوال');
   fs.writeFileSync(CFG + '.cmd', 'pin');
   await page.waitForTimeout(1500);
