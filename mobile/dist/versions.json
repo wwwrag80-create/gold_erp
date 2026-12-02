@@ -166,5 +166,12 @@
   "file": "jadeite-mobile-1.16.0.apk",
   "sha256": "0e9fe40dd78c665499b976b419994549d1550f18566ae237e0ee26b4a2180044",
   "notes": ""
+ },
+ {
+  "version": "1.17.1",
+  "code": 34,
+  "file": "jadeite-mobile-1.17.1.apk",
+  "sha256": "0df5909da8d0f8633a7dfaedb43cc5aba050e8a51b8aa569c07c3a89cfbb5955",
+  "notes": ""
  }
 ]
