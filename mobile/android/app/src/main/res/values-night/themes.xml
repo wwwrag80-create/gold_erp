@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+    <!-- ألوان لوحة النظام: الخلفية bg والشريط surface -->
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@color/surface</item>
         <item name="android:navigationBarColor">@color/surface</item>
-        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightStatusBar">true</item>
         <item name="android:colorAccent">@color/gold</item>
+        <!-- 1.17: مظهرٌ فاتح ثابت ولو كان الجوال على الوضع الليلي -->
+        <item name="android:forceDarkAllowed">false</item>
     </style>
 </resources>

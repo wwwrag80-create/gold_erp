@@ -134,6 +134,11 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setTextZoom(100);
+        // 1.17: مظهرٌ فاتح ثابت — لا يُعتِّم النظامُ الصفحةَ في الوضع الليلي
+        try {
+            if (Build.VERSION.SDK_INT >= 29 && Build.VERSION.SDK_INT < 33) s.setForceDark(WebSettings.FORCE_DARK_OFF);
+            if (Build.VERSION.SDK_INT >= 33) s.setAlgorithmicDarkeningAllowed(false);
+        } catch (Throwable ignored) { /* WebView قديم */ }
         web.setWebViewClient(new LocalClient(() -> {
             pageReady = true;
             if (openUpdateWhenReady) {
@@ -552,7 +557,31 @@ public class MainActivity extends Activity {
         return v;
     }
 
-    void capture(String html, String name) {
+    void capture(String html, String name) { capture(html, name, null); }
+
+    /** 1.17: صورة الفاتورة إلى واتساب مباشرةً ومعها نصّها العربي — بلا نافذة المشاركة
+     *  (كانت تظهر بلغة الجهاز الإنجليزية، ويُرسَل النص وحده بلا صورة). */
+    void sendWhatsApp(File f, String text) {
+        Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".files", f);
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType("image/png");
+        i.putExtra(Intent.EXTRA_STREAM, uri);
+        if (text != null && !text.isEmpty()) i.putExtra(Intent.EXTRA_TEXT, text);
+        i.setClipData(ClipData.newRawUri(f.getName(), uri));
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        for (String pkg : new String[]{"com.whatsapp", "com.whatsapp.w4b"}) {
+            try {
+                getPackageManager().getPackageInfo(pkg, 0);
+                i.setPackage(pkg);
+                startActivity(i);
+                return;
+            } catch (Exception ignored) { /* غير مثبّت — التالي */ }
+        }
+        i.setPackage(null);
+        startActivity(Intent.createChooser(i, "إرسال"));
+    }
+
+    void capture(String html, String name, final String waText) {
         // الصفحة بعرض 1000 (الفاتورة) — أو بعرض الجوال كما تعلنه (`page-width`، كشف الحساب)
         int pw = 1000;
         Matcher pm = Pattern.compile("<!--page-width:(\\d{3,4})-->").matcher(html);
@@ -584,7 +613,9 @@ public class MainActivity extends Activity {
                     java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
                     bmp.compress(Bitmap.CompressFormat.PNG, 100, bo);
                     bmp.recycle();
-                    sendFile(shareFile(name + ".png", bo.toByteArray()), "image/png", Lang.t(MainActivity.this, "مشاركة المستند", "Share the document"));
+                    File png = shareFile(name + ".png", bo.toByteArray());
+                    if (waText != null) sendWhatsApp(png, waText);
+                    else sendFile(png, "image/png", Lang.t(MainActivity.this, "مشاركة المستند", "Share the document"));
                 } catch (Throwable e) {
                     toast(Lang.t(MainActivity.this, "تعذّر تجهيز الصورة: ", "Couldn't prepare the image: ") + e.getMessage());
                 } finally {
@@ -717,6 +748,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void shareHtmlImage(String html, String name) {
             ui.post(() -> capture(html, name));
+        }
+
+        @JavascriptInterface
+        public void shareWhatsApp(String html, String name, String text) {
+            ui.post(() -> capture(html, name, text == null ? "" : text));
         }
 
         @JavascriptInterface

@@ -46,6 +46,13 @@
       if (w) { w.document.write(html); w.document.close(); }
       return false;
     },
+    // 1.17: «إرسال واتس» — صورة المستند إلى واتساب مباشرةً ومعها نصّه العربي
+    shareWhatsApp(html, name, text) {
+      if (A && A.shareWhatsApp) { A.shareWhatsApp(html, name, text || ""); return true; }
+      if (A) { A.shareHtmlImage(html, name); return true; }       // تطبيقٌ أقدم: الصورة وحدها
+      Bridge.shareText(text || "");
+      return false;
+    },
     // طباعة — ومنها «حفظ PDF» في نافذة الطباعة
     printHtml(html, name) {
       if (A) { A.printHtml(html, name); return; }

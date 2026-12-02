@@ -12,6 +12,8 @@
 
     <!-- لعرض «الكاميرا» مع المعرض عند اختيار صورة الطقم (أندرويد 11+) -->
     <queries>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>

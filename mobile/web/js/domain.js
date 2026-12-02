@@ -39,7 +39,11 @@
     purchase: "مشتريات (بضاعة)", purchase_return: "مرتجع (بضاعة)",
     receipt: "تحصيل", payment: "سداد", opening: "رصيد افتتاحي",
   };
-  const PREFIX = { sale: "S", sale_return: "R", purchase: "P", purchase_return: "PR", receipt: "RV", payment: "PV" };
+  const PREFIX = { sale: "S", sale_return: "R", purchase: "P", purchase_return: "PR", receipt: "RV", payment: "PV",
+    expense: "EX" };
+  // 1.17: المصروفات النقدية — أسماؤها تُختار بلمسة، ويُضاف إليها
+  const EXPENSE_DEFAULTS = ["وقود", "أكل وضيافة", "اتصالات", "نقل وتوصيل", "إيجار", "كهرباء وماء",
+    "صيانة", "رواتب", "أخرى"];
   // ما يدخل يد المندوب من أطقم وما يخرج منها
   const IN_KINDS = ["sale_return", "purchase"];
   const OUT_KINDS = ["sale", "purchase_return"];
@@ -53,9 +57,61 @@
         viewKarat: 18, stoneRate: Gold.STONE_DISCOUNT_RATE,
         showBalanceOnInvoice: true, theme: "auto", lastBackup: "",
       },
-      seq: { S: 0, R: 0, P: 0, PR: 0, RV: 0, PV: 0 },
+      seq: { S: 0, R: 0, P: 0, PR: 0, RV: 0, PV: 0, EX: 0 },
       shops: [], invoices: [], vouchers: [], held: [],
+      expenses: [], expenseNames: EXPENSE_DEFAULTS.slice(),
     };
+  }
+
+  // ══ المصروفات النقدية (1.17) ══
+  // مصروفٌ = اسمه ومبلغه وبيانه وتاريخه؛ يخرج من صندوق النقد معي (`holdings`)
+  function saveExpense(st, d) {
+    const name = String((d && d.name) || "").trim();
+    if (!name) throw new Error(T("اختر المصروف"));
+    const amount = R(Number((d && d.amount) || 0), 2);
+    if (!(amount > 0)) throw new Error(T("اكتب مبلغ المصروف"));
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(d.date || "")) ? d.date : today();
+    st.expenses = st.expenses || [];
+    let rec = d.id ? st.expenses.find((x) => x.id === d.id) : null;
+    if (rec) Object.assign(rec, { name, amount, date, note: String(d.note || "").trim(), updatedAt: nowStamp() });
+    else {
+      rec = { id: uid("x"), no: nextNo(st, "expense"), kind: "expense", date, name, amount,
+        note: String(d.note || "").trim(), createdAt: nowStamp() };
+      st.expenses.push(rec);
+    }
+    addExpenseName(st, name);
+    return rec;
+  }
+  function deleteExpense(st, id) { st.expenses = (st.expenses || []).filter((x) => x.id !== id); }
+  function addExpenseName(st, name) {
+    const n = String(name || "").trim();
+    if (!n) return false;
+    st.expenseNames = st.expenseNames || EXPENSE_DEFAULTS.slice();
+    if (st.expenseNames.includes(n)) return false;
+    st.expenseNames.push(n);
+    return true;
+  }
+  function expensesIn(st, from, to) {
+    return (st.expenses || []).filter((x) => (!from || x.date >= from) && (!to || x.date <= to));
+  }
+  // أرصدة المصروفات في الفترة: لكل اسمٍ مجموعه وعدده وآخر تاريخ — الأكبر أولاً
+  function expenseBalances(st, from, to) {
+    const m = new Map();
+    let total = 0;
+    for (const x of expensesIn(st, from, to)) {
+      const r = m.get(x.name) || { name: x.name, total: 0, count: 0, last: "" };
+      r.total = R(r.total + x.amount, 2); r.count++; if (x.date > r.last) r.last = x.date;
+      m.set(x.name, r);
+      total = R(total + x.amount, 2);
+    }
+    return { rows: [...m.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)), total };
+  }
+  // كشف مصروفٍ واحد (أو الكل): زمنياً بمجموعٍ متراكم — الأحدث أسفل
+  function expenseStatement(st, name, from, to) {
+    const rows = expensesIn(st, from, to).filter((x) => !name || x.name === name)
+      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : String(a.createdAt || "").localeCompare(String(b.createdAt || ""))));
+    let run = 0;
+    return { rows: rows.map((x) => { run = R(run + x.amount, 2); return Object.assign({}, x, { run }); }), total: run };
   }
 
   let _uid = 0;
@@ -760,6 +816,14 @@
         }
       }
     }
+    // 1.17: المصروفات النقدية تخرج من صندوق النقد
+    cash.expSum = 0;
+    for (const x of (st.expenses || []).slice().sort(docOrder)) {
+      cash.amount = R(cash.amount - x.amount, 2);
+      cash.expSum = R(cash.expSum + x.amount, 2);
+      cash.moves.push({ sign: -1, amount: x.amount, date: x.date, party: null, doc: x, notes: x.note || "", expense: true });
+    }
+    cash.moves.sort((a, b) => (a.opening ? -1 : b.opening ? 1 : docOrder(a.doc, b.doc)));
     // الأطقم في اليد: ما دخل (مرتجعٌ من عميل · بضاعةٌ من مصنع) ولم يخرج
     // (بيعٌ لعميل · إرجاعٌ لمصنع). الخارج يُطابق بطقمه المختار (`src`) أو باسمه
     const pieces = new Map();
@@ -936,7 +1000,8 @@
   function toBackup(st, photos) {
     const out = { format: BACKUP_FORMAT, version: 1, savedAt: nowStamp(),
       settings: st.settings, seq: st.seq, shops: st.shops,
-      invoices: st.invoices, vouchers: st.vouchers, held: st.held };
+      invoices: st.invoices, vouchers: st.vouchers, held: st.held,
+      expenses: st.expenses || [], expenseNames: st.expenseNames || EXPENSE_DEFAULTS.slice() };
     if (photos) out.photos = photos;
     return out;
   }
@@ -956,9 +1021,10 @@
     const st = newState();
     Object.assign(st.settings, obj.settings || {});
     Object.assign(st.seq, obj.seq || {});
-    for (const k of ["shops", "invoices", "vouchers", "held"]) {
+    for (const k of ["shops", "invoices", "vouchers", "held", "expenses"]) {
       st[k] = Array.isArray(obj[k]) ? obj[k] : [];
     }
+    if (Array.isArray(obj.expenseNames) && obj.expenseNames.length) st.expenseNames = obj.expenseNames.slice();
     diamondWagesUpgrade(st);              // نسخةٌ قديمة: قيمة الماس أجورٌ فيها أيضاً
     return st;
   }
@@ -989,6 +1055,7 @@
     GRADES, grade, boardSide, board, hasMovement, holdings, debtSummary, pieceById, docOrder,
     partyKarat, openHold, saveOpenHold,
     diamondOf, diamondValueOf, diamondStatement, lineWages, allDiamonds, backupPhotos, exposure, linePhotos, docPhotos, MAX_PHOTOS,
+    EXPENSE_DEFAULTS, saveExpense, deleteExpense, addExpenseName, expensesIn, expenseBalances, expenseStatement,
   };
   root.Domain = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

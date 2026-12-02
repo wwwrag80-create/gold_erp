@@ -7,5 +7,7 @@
         <item name="android:navigationBarColor">@color/surface</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:colorAccent">@color/gold</item>
+        <!-- 1.17: مظهرٌ فاتح ثابت ولو كان الجوال على الوضع الليلي -->
+        <item name="android:forceDarkAllowed">false</item>
     </style>
 </resources>

@@ -507,17 +507,30 @@
     // اللوحات: البيع والمرتجع يميناً، والمشتريات ومرتجعها يساراً — كلٌّ منها لأي حساب (عميلاً كان أو مصنعاً)
     const tile = (icon, label, hint, to, fac) => h("button", { class: "op-tile" + (fac ? " fac" : ""), onclick: () => go(to) },
       h("span", { class: "op-ic" }, ico(icon, 26)), h("span", { class: "op-t" }, label), h("span", { class: "op-h" }, hint));
+    // 1.17: المصروفات النقدية — لوحةٌ عريضة (كلوحتين) لتسجيلٍ سريع
+    const today0 = D.expensesIn(s, t, t).reduce((a, x) => a + x.amount, 0);
     v.append(h("div", { class: "op-grid" },
-      tile("receipt", T("بيع"), T("لأي حساب · ذهب · أجور · ماس"), "invoice/new?kind=sale"),
-      tile("return", T("مرتجع"), T("يرجع إلى يدك"), "invoice/new?kind=sale_return"),
-      tile("package", T("مشتريات (بضاعة)"), T("تدخل يدك"), "invoice/new?kind=purchase", true),
-      tile("return", T("مرتجع (بضاعة)"), T("يخرج من يدك"), "invoice/new?kind=purchase_return", true),
+      tile("receipt", T("بيع إلى العميل"), T("لأي حساب · ذهب · أجور · ماس"), "invoice/new?kind=sale"),
+      tile("return", T("مرتجع من العميل"), T("يرجع إلى يدك"), "invoice/new?kind=sale_return"),
+      tile("package", T("مشتريات بضاعة من الموردين"), T("تدخل يدك"), "invoice/new?kind=purchase", true),
+      tile("return", T("مرتجع بضاعة إلى الموردين"), T("يخرج من يدك"), "invoice/new?kind=purchase_return", true),
       tile("in", T("تحصيل (قبض)"), T("قبض واستلام من العملاء والمصانع"), "voucher/new?kind=receipt"),
-      tile("out", T("سداد (دفع)"), T("سداد للعملاء والمصانع"), "voucher/new?kind=payment", true)));
+      tile("out", T("سداد (دفع)"), T("سداد للعملاء والمصانع"), "voucher/new?kind=payment", true),
+      h("button", { class: "op-tile wide exp", onclick: () => go("expenses") },
+        h("span", { class: "op-ic" }, ico("coins", 26)),
+        h("span", { class: "grow" }, h("span", { class: "op-t" }, T("المصروفات النقدية")),
+          h("span", { class: "op-h" }, today0 > 0 ? T("مصروفات اليوم {0} ريال — اختر المصروف واكتب مبلغه", f2(today0))
+            : T("اختر المصروف · اكتب المبلغ · «إضافة مصروف» — يُحفظ فوراً"))),
+        ico("chevron", 20, "muted"))));
     // كشف حساب
     v.append(h("button", { class: "wide-tile", onclick: pickPartyThen(null, (id) => go(`statement/${id}`)) },
       h("span", { class: "op-ic" }, ico("book", 24)),
       h("span", { class: "grow" }, h("span", { class: "op-t" }, T("كشف حساب")), h("span", { class: "op-h" }, T("عميل أو مصنع — بالذهب أو بالألماس، ويُرسَل صورة"))),
+      ico("chevron", 20, "muted")));
+    // 1.17: كشف المصروفات — أرصدتها، وكشف كل مصروف
+    v.append(h("button", { class: "wide-tile exp", onclick: () => go("expstmt") },
+      h("span", { class: "op-ic" }, ico("list", 24)),
+      h("span", { class: "grow" }, h("span", { class: "op-t" }, T("كشف المصروفات")), h("span", { class: "op-h" }, T("أرصدة المصروفات وكشف كل مصروف — بالشهر أو باليوم أو بمدة"))),
       ico("chevron", 20, "muted")));
     // بحث عن طقم: باسمه أو وزنه — ومع من هو الآن
     v.append(h("button", { class: "wide-tile search", onclick: () => go("wo") },
@@ -778,12 +791,12 @@
       : quickBtn("edit", fac ? T("تعديل المصنع") : T("تعديل العميل"), () => go(`shop-form/${id}`));
     v.append(h("div", { class: "quick" }, ...(fac ? [
       quickBtn("out", T("سداد (دفع)"), () => go(`voucher/new?kind=payment&shop=${id}`)),
-      quickBtn("package", T("مشتريات (بضاعة)"), () => go(`invoice/new?kind=purchase&shop=${id}`)),
-      quickBtn("return", T("مرتجع (بضاعة)"), () => go(`invoice/new?kind=purchase_return&shop=${id}`)),
+      quickBtn("package", T("مشتريات بضاعة من الموردين"), () => go(`invoice/new?kind=purchase&shop=${id}`)),
+      quickBtn("return", T("مرتجع بضاعة إلى الموردين"), () => go(`invoice/new?kind=purchase_return&shop=${id}`)),
       quickBtn("book", T("كشف الحساب"), () => go(`statement/${id}`)), contact,
     ] : [
-      quickBtn("receipt", T("بيع"), () => go(`invoice/new?kind=sale&shop=${id}`)),
-      quickBtn("return", T("مرتجع"), () => go(`invoice/new?kind=sale_return&shop=${id}`)),
+      quickBtn("receipt", T("بيع إلى العميل"), () => go(`invoice/new?kind=sale&shop=${id}`)),
+      quickBtn("return", T("مرتجع من العميل"), () => go(`invoice/new?kind=sale_return&shop=${id}`)),
       quickBtn("in", T("تحصيل (قبض)"), () => go(`voucher/new?kind=receipt&shop=${id}`)),
       quickBtn("book", T("كشف الحساب"), () => go(`statement/${id}`)), contact,
     ])));
@@ -907,7 +920,7 @@
   }
 
   // ══ الفاتورة: بيع · مرتجع — مشتريات (بضاعة) · مرتجع (بضاعة) — كلها لأي حساب، عميلاً أو مصنعاً ══
-  const INV_TITLE = { sale: T("بيع"), sale_return: T("مرتجع"), purchase: T("مشتريات (بضاعة)"), purchase_return: T("مرتجع (بضاعة)") };
+  const INV_TITLE = { sale: T("بيع إلى العميل"), sale_return: T("مرتجع من العميل"), purchase: T("مشتريات بضاعة من الموردين"), purchase_return: T("مرتجع بضاعة إلى الموردين") };
 
   // رأس المستند: نوعه، والحساب (يُبدَّل بلمسة)، والتاريخ — مكان خاناتٍ في الصفحة
   function docHeader(title, partyName, partyPh, date, onParty, onDate) {
@@ -1635,7 +1648,7 @@
     v.append(h("div", { class: "quick" },
       quickBtn("share", T("مشاركة صورة"), () => B.shareHtmlImage(html, name)),
       quickBtn("printer", T("طباعة / PDF"), () => B.printHtml(html, name)),
-      isInv ? quickBtn("chat", T("نص واتساب"), () => B.shareText(P.invoiceText(s, d))) : quickBtn("book", T("كشف الحساب"), () => go(`statement/${d.shopId}`)),
+      isInv ? quickBtn("chat", T("إرسال واتس"), () => B.shareWhatsApp(html, name, P.invoiceText(s, d))) : quickBtn("book", T("كشف الحساب"), () => go(`statement/${d.shopId}`)),
       quickBtn("edit", T("تعديل"), () => go(`${isInv ? "invoice" : "voucher"}/edit/${d.id}`)),
       quickBtn("trash", T("حذف"), async () => {
         if (!(await confirmSheet(T("حذف {0} {1}؟\n\nيُلغى أثره من رصيد «{2}».", T(D.KIND_LABEL[d.kind]), d.no, shopTitle(d.shopId)), T("حذف"), true))) return;
@@ -2036,9 +2049,7 @@
     const langSel = h("select", { class: "in", id: "lang-sel", onchange: (e) => switchLang(e.target.value) },
       h("option", { value: "ar", text: "العربية" }), h("option", { value: "en", text: "English" }));
     langSel.value = root.I18N.lang;
-    const theme = h("select", { class: "in" }, h("option", { value: "auto", text: T("تلقائي (حسب الجوال)") }),
-      h("option", { value: "light", text: T("☀ فاتح") }), h("option", { value: "dark", text: T("🌙 ليلي") }));
-    theme.value = S0.theme || "auto";
+    const theme = { value: "light" };            // 1.17: فاتحٌ ثابت — لا اختيار
     const save = async () => {
       try {
         const r = rate.getVal();
@@ -2114,7 +2125,7 @@
         h("div", { class: "grid2" }, field(T("الجوال"), phone), field(T("الرقم الضريبي"), vatNo)),
         h("div", { style: { height: "8px" } }), field(T("العنوان"), address)),
       h("div", { class: "card" }, h("h2", null, T("الحساب والعرض")),
-        h("div", { class: "grid2" }, field(T("نسبة خصم الأحجار %"), rate), field(T("المظهر"), theme),
+        h("div", { class: "grid2" }, field(T("نسبة خصم الأحجار %"), rate), 
           field(T("اللغة"), langSel, "span2")),
         h("label", { class: "switch" }, showBal, T("إظهار رصيد العميل في الفاتورة"))),
       h("button", { class: "btn block", onclick: save, style: { marginBottom: "12px" } }, T("حفظ الإعدادات")),
@@ -2134,6 +2145,164 @@
   }
 
   // ══ العملاء — المبيعات والتحصيل (كشاشة العملاء في البرنامج) ══
+  // ══ المصروفات النقدية (1.17): اختر المصروف · المبلغ · البيان · «إضافة مصروف» ══
+  // يُحفظ فوراً، ويبقى المصروف المختار للمصروف التالي — تسجيلٌ سريع بلا شاشاتٍ ولا أسئلة
+  function expensesScreen(q) {
+    const s = st();
+    setBar(T("المصروفات النقدية"), null, { actions: [
+      h("button", { class: "icon-btn", "aria-label": T("كشف المصروفات"), onclick: () => go("expstmt") }, ico("list", 21))] });
+    setTab("home");
+    const v = view();
+    let picked = q.n || (App._lastExp && s.expenseNames.includes(App._lastExp) ? App._lastExp : "");
+    const grid = h("div", { class: "exp-grid" });
+    const amt = numInput({ placeholder: T("المبلغ (ريال)"), enter: "next", hl: true });
+    const note = h("input", { class: "in", placeholder: T("البيان (اختياري)"), enterkeyhint: "done" });
+    const date = h("input", { class: "in", type: "date", value: D.today() });
+    date.dataset.autofocus = "no";
+    const cashNow = h("div", { class: "muted small" });
+    const list = h("div");
+    function drawNames() {
+      grid.innerHTML = "";
+      for (const n of s.expenseNames) {
+        grid.append(h("button", { type: "button", class: "chip exp-n" + (n === picked ? " on" : ""),
+          onclick: () => { picked = n; App._lastExp = n; drawNames(); setTimeout(() => amt.focus(), 30); } }, n));
+      }
+      grid.append(h("button", { type: "button", class: "chip exp-n add", onclick: addName }, ico("plus", 15), T(" مصروف جديد")));
+    }
+    async function addName() {
+      const r = await sheet((box, close) => {
+        const inp = h("input", { class: "in", placeholder: T("اسم المصروف — مثل: وقود") });
+        box.append(h("h3", null, ico("plus", 20), T(" مصروف جديد")), field(T("الاسم"), inp),
+          h("div", { class: "actions" }, h("button", { class: "btn", onclick: () => close(inp.value.trim()) }, T("إضافة")),
+            h("button", { class: "btn ghost", onclick: () => close(null) }, T("إلغاء"))));
+        inp.addEventListener("keydown", (e) => { if (e.key === "Enter") close(inp.value.trim()); });
+      });
+      if (!r) return;
+      D.addExpenseName(s, r);
+      if (await persist(S.meta(s))) { picked = r; App._lastExp = r; drawNames(); setTimeout(() => amt.focus(), 30); }
+    }
+    function drawToday() {
+      const hd = D.holdings(s);
+      cashNow.textContent = T("معك نقداً الآن: {0} ريال", f2(hd.cash.amount));
+      const d0 = date.value || D.today();
+      const rows = D.expensesIn(s, d0, d0).slice().reverse();
+      const tot = rows.reduce((a, x) => a + x.amount, 0);
+      list.innerHTML = "";
+      list.append(h("div", { class: "spread", style: { margin: "14px 2px 6px" } },
+        h("b", null, d0 === D.today() ? T("مصروفات اليوم") : T("مصروفات {0}", dmy(d0))),
+        h("b", { class: "num" }, T("{0} ريال", f2(tot)))));
+      if (!rows.length) list.append(h("div", { class: "empty" }, T("لا مصروفات في هذا اليوم بعد")));
+      for (const x of rows) list.append(expRow(x, drawToday));
+    }
+    async function add() {
+      const a = amt.getVal();
+      try {
+        const rec = D.saveExpense(s, { name: picked, amount: a, note: note.value, date: date.value });
+        if (await persist([["expenses", "put", rec], ...S.meta(s)])) {
+          toast(T("أُضيف مصروف «{0}» {1} ريال", rec.name, f2(rec.amount)));
+          amt.value = ""; note.value = "";
+          drawToday();
+          setTimeout(() => amt.focus(), 30);
+        } else D.deleteExpense(s, rec.id);
+      } catch (e) { err(e); }
+    }
+    amt.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); note.focus(); } });
+    note.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+    date.addEventListener("change", drawToday);
+    drawNames();
+    v.append(h("div", { class: "card" },
+      h("div", { class: "muted small", style: { marginBottom: "6px" } }, T("١) اختر المصروف")), grid,
+      h("div", { class: "grid2", style: { marginTop: "12px" } }, field(T("٢) المبلغ"), amt), field(T("التاريخ"), date)),
+      field(T("٣) البيان"), note),
+      h("button", { class: "btn wide-btn", style: { marginTop: "12px", width: "100%" }, onclick: add }, ico("plus", 18), T(" إضافة مصروف")),
+      h("div", { style: { marginTop: "8px" } }, cashNow)), list);
+    drawToday();
+    if (picked) setTimeout(() => amt.focus(), 80);
+  }
+  // سطر مصروف: اسمه ومبلغه وبيانه — ولمسةٌ تحذفه بعد تأكيد
+  function expRow(x, after) {
+    return h("div", { class: "list-item", onclick: async () => {
+      if (!(await confirmSheet(T("حذف مصروف «{0}» {1} ريال ({2})؟", x.name, f2(x.amount), x.no), T("حذف"), true))) return;
+      const s = st();
+      D.deleteExpense(s, x.id);
+      if (await persist([["expenses", "del", x.id]])) { toast(T("حُذف {0}", x.no)); after(); }
+    } },
+      h("span", { class: "avatar ret" }, ico("coins", 18)),
+      h("div", { class: "grow" },
+        h("div", { class: "spread" }, h("span", { class: "t" }, x.name), h("b", { class: "num bal-on" }, "−" + f2(x.amount))),
+        h("div", { class: "spread muted small" }, h("span", { dir: "ltr", text: x.no }), h("span", { dir: "ltr", text: dmy(x.date) })),
+        x.note ? h("div", { class: "muted small" }, x.note) : null));
+  }
+
+  // ══ كشف المصروفات (1.17): الأرصدة في الفترة، ولمسةٌ على مصروفٍ تعرض كشفه ══
+  // الفترة: هذا الشهر افتراضاً — أو اليوم، أو الشهر الماضي، أو مدةٌ تُحدَّد
+  function expenseStmtScreen(q) {
+    const s = st();
+    const t = D.today(), ym = t.slice(0, 7);
+    const from = q.from !== undefined ? q.from : ym + "-01";
+    const to = q.to !== undefined ? q.to : "";
+    const name = q.n || "";
+    const url = (o) => {
+      const x = Object.assign({ from, to, n: name }, o);
+      return "expstmt?" + ["from", "to", "n"].map((k) => `${k}=${encodeURIComponent(x[k] || "")}`).join("&");
+    };
+    setBar(T("كشف المصروفات"), name || null, { actions: [
+      h("button", { class: "icon-btn", "aria-label": T("مصروف جديد"), onclick: () => go("expenses" + (name ? "?n=" + encodeURIComponent(name) : "")) }, ico("plus", 21))] });
+    setTab("home");
+    const v = view();
+    const d = new Date(+t.slice(0, 4), +t.slice(5, 7) - 2, 1);
+    const prev = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    const lastDay = (x) => `${x}-${String(new Date(+x.slice(0, 4), +x.slice(5, 7), 0).getDate()).padStart(2, "0")}`;
+    const presets = [[T("اليوم"), t, t], [T("هذا الشهر"), ym + "-01", ""], [T("الشهر الماضي"), prev + "-01", lastDay(prev)],
+      [T("هذه السنة"), t.slice(0, 4) + "-01-01", ""], [T("منذ البداية"), "", ""]];
+    const chips = h("div", { class: "chips wrap", style: { marginBottom: "8px" } });
+    for (const [label, a, b] of presets) {
+      chips.append(h("button", { class: "chip" + (from === a && to === b ? " on" : ""), onclick: () => replace(url({ from: a, to: b })) }, label));
+    }
+    const fIn = h("input", { class: "in", type: "date", value: from });
+    const tIn = h("input", { class: "in", type: "date", value: to });
+    fIn.dataset.autofocus = "no";
+    const span = `${from ? dmy(from) : T("البداية")} ← ${to ? dmy(to) : T("اليوم")}`;
+    v.append(h("div", { class: "card" }, chips,
+      h("div", { class: "grid2" }, field(T("من"), fIn), field(T("إلى"), tIn)),
+      h("button", { class: "btn ghost", style: { marginTop: "8px", width: "100%" }, onclick: () => replace(url({ from: fIn.value, to: tIn.value })) },
+        ico("calendar", 17), T(" عرض المدة"))));
+    if (!name) {
+      const b = D.expenseBalances(s, from || null, to || null);
+      v.append(h("div", { class: "spread", style: { margin: "12px 2px 6px" } },
+        h("b", null, T("أرصدة المصروفات — {0}", span)), h("b", { class: "num" }, T("{0} ريال", f2(b.total)))));
+      if (!b.rows.length) v.append(h("div", { class: "empty" }, T("لا مصروفات في هذه الفترة")));
+      for (const r of b.rows) {
+        v.append(h("div", { class: "list-item", onclick: () => go(url({ n: r.name })) },
+          h("span", { class: "avatar ret" }, ico("coins", 18)),
+          h("div", { class: "grow" },
+            h("div", { class: "spread" }, h("span", { class: "t" }, r.name), h("b", { class: "num" }, T("{0} ريال", f2(r.total)))),
+            h("div", { class: "spread muted small" }, h("span", null, T("{0} عملية", r.count)), h("span", { dir: "ltr", text: dmy(r.last) }))),
+          ico("chevron", 18, "muted")));
+      }
+      if (b.rows.length) {
+        v.append(h("button", { class: "wide-tile", style: { marginTop: "10px" }, onclick: () => go(url({ n: "*" })) },
+          h("span", { class: "op-ic" }, ico("list", 22)),
+          h("span", { class: "grow" }, h("span", { class: "op-t" }, T("كل المصروفات")), h("span", { class: "op-h" }, T("كشفٌ واحد بكل العمليات في الفترة"))),
+          ico("chevron", 20, "muted")));
+      }
+      return;
+    }
+    // كشف مصروفٍ واحد (أو الكل): الأقدم أعلى والأحدث أسفل — ويُفتح على آخرها
+    const k = name === "*" ? "" : name;
+    const stt = D.expenseStatement(s, k, from || null, to || null);
+    v.append(h("div", { class: "spread", style: { margin: "12px 2px 6px" } },
+      h("b", null, (k || T("كل المصروفات")) + " — " + span), h("b", { class: "num" }, T("{0} ريال", f2(stt.total)))));
+    if (!stt.rows.length) v.append(h("div", { class: "empty" }, T("لا حركة في هذه الفترة")));
+    for (const x of stt.rows) {
+      const row = expRow(x, () => route());
+      row.querySelector(".grow").append(h("div", { class: "spread muted small" },
+        h("span", null, k ? "" : x.name), h("span", { class: "num" }, T("المجموع: {0}", f2(x.run)))));
+      v.append(row);
+    }
+    setTimeout(() => window.scrollTo(0, document.body.scrollHeight), 60);
+  }
+
   function periodPresets() {
     const t = D.today(), ym = t.slice(0, 7);
     const d = new Date(+t.slice(0, 4), +t.slice(5, 7) - 2, 1);
@@ -2454,15 +2623,15 @@
     const list = h("div");
     if (!moves.length) list.append(h("div", { class: "empty" }, T("لا حركة")));
     for (const m of moves) {
-      const to = m.opening ? "opening" : `doc/vo/${m.doc.id}`;
+      const to = m.opening ? "opening" : m.expense ? `expstmt?n=${encodeURIComponent(m.doc.name)}` : `doc/vo/${m.doc.id}`;
       list.append(h("div", { class: "list-item", onclick: () => { close(); setTimeout(() => go(to), 30); } },
         h("span", { class: "avatar" + (m.sign < 0 ? " ret" : "") }, ico(m.opening ? "coins" : m.sign > 0 ? "in" : "out", 18)),
         h("div", { class: "grow" },
-          h("div", { class: "spread" }, h("span", { class: "t" }, m.opening ? T("رصيد افتتاحي") : m.party ? m.party.name : "—"),
+          h("div", { class: "spread" }, h("span", { class: "t" }, m.opening ? T("رصيد افتتاحي") : m.expense ? m.doc.name : m.party ? m.party.name : "—"),
             h("b", { class: "num " + (m.sign > 0 ? "bal-for" : "bal-on") }, (m.sign > 0 ? "+" : "−") + fmt(m))),
           h("div", { class: "spread muted small" },
             m.opening ? h("span", null, T("ما كان معي قبل التطبيق"))
-              : h("span", null, (m.sign > 0 ? T("تحصيل") : T("دفع")) + " · ", h("span", { dir: "ltr", text: m.doc.no })),
+              : h("span", null, (m.expense ? T("مصروف") : m.sign > 0 ? T("تحصيل") : T("دفع")) + " · ", h("span", { dir: "ltr", text: m.doc.no })),
             h("span", { dir: "ltr", text: dmy(m.date) })),
           m.notes ? h("div", { class: "muted small" }, m.notes) : null)));
     }
@@ -2488,6 +2657,7 @@
         h("div", { class: "totals", style: { marginBottom: "10px" } },
           c.open ? sumRow(T("رصيد افتتاحي"), T("{0} ريال", f2(c.open))) : null,
           sumRow(T("حصّلته من العملاء"), T("{0} ريال", f2(c.inSum))), sumRow(T("دفعته للمصانع"), T("{0} ريال", f2(c.outSum))),
+          c.expSum ? sumRow(T("المصروفات النقدية"), T("{0} ريال", f2(c.expSum))) : null,
           sumRow(T("معي الآن"), T("{0} ريال", f2(c.amount)), "grand")),
         movesList(c.moves, (m) => T("{0} ريال", f2(m.amount)), close));
     });
@@ -2716,14 +2886,14 @@
       box.append(h("h3", null, T("عملية جديدة")),
         h("div", { class: "sec-title" }, T("البيع والتحصيل")),
         h("div", { class: "quick" },
-          quickBtn("receipt", T("بيع"), () => close("invoice/new?kind=sale")),
-          quickBtn("return", T("مرتجع"), () => close("invoice/new?kind=sale_return")),
+          quickBtn("receipt", T("بيع إلى العميل"), () => close("invoice/new?kind=sale")),
+          quickBtn("return", T("مرتجع من العميل"), () => close("invoice/new?kind=sale_return")),
           quickBtn("in", T("تحصيل (قبض)"), () => close("voucher/new?kind=receipt"))),
         h("div", { class: "sec-title" }, T("المشتريات والسداد")),
         h("div", { class: "quick" },
           quickBtn("out", T("سداد (دفع)"), () => close("voucher/new?kind=payment")),
-          quickBtn("package", T("مشتريات (بضاعة)"), () => close("invoice/new?kind=purchase")),
-          quickBtn("return", T("مرتجع (بضاعة)"), () => close("invoice/new?kind=purchase_return"))),
+          quickBtn("package", T("مشتريات بضاعة من الموردين"), () => close("invoice/new?kind=purchase")),
+          quickBtn("return", T("مرتجع بضاعة إلى الموردين"), () => close("invoice/new?kind=purchase_return"))),
         h("div", { class: "sec-title" }, T("حساب جديد")),
         h("div", { class: "quick" },
           quickBtn("store", T("عميل جديد"), () => close("shop-form")),
@@ -2778,6 +2948,8 @@
         case "voucher": return voucherEditor(q, parts[1], parts[2]);
         case "doc": return docView(parts[1], parts[2]);
         case "statement": return statementScreen(parts[1], q);
+        case "expenses": return expensesScreen(q);
+        case "expstmt": return expenseStmtScreen(q);
         case "log": return logScreen(q);
         case "wo": return woScreen(q);
         case "held": return heldScreen();
@@ -2792,10 +2964,9 @@
     }
   }
 
+  // 1.17: مظهرٌ فاتح ثابت — كان يتبع الوضع الليلي في الجوال فيظهر داكناً لأكثر الناس
   function applyTheme() {
-    const t = st().settings.theme || "auto";
-    if (t === "auto") document.documentElement.removeAttribute("data-theme");
-    else document.documentElement.setAttribute("data-theme", t);
+    document.documentElement.setAttribute("data-theme", "light");
   }
 
   // فحص التحديث عند كل فتحٍ للتطبيق وعودته من الخلفية — بحدّ دقيقتين بين فحصين، فإصدارٌ نُشر

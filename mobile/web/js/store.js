@@ -5,8 +5,10 @@
 (function (root) {
   "use strict";
   const T = (...a) => root.I18N.T(...a);
-  const DB_NAME = "jadeite_mobile", VER = 2;
-  const STORES = ["shops", "invoices", "vouchers", "held", "meta"];
+  const DB_NAME = "jadeite_mobile", VER = 3;
+  // 1.17 (الإصدار 3): مخزن المصروفات النقدية — يُنشأ وحده فوق البيانات القائمة
+  const STORES = ["shops", "invoices", "vouchers", "held", "expenses", "meta"];
+  const DOCS = ["shops", "invoices", "vouchers", "held", "expenses"];
   // صور الأطقم في مخزنٍ وحده (الإصدار 2): لا تُحمَّل مع الحالة ولا تثقلها
   const PHOTOS = "photos";
   let db = null, fallback = false;
@@ -47,10 +49,11 @@
       } catch (e) { /* يبدأ فارغاً */ }
       return st;
     }
-    for (const s of ["shops", "invoices", "vouchers", "held"]) st[s] = await all(s);
+    for (const s of DOCS) st[s] = await all(s);
     for (const m of await all("meta")) {
       if (m.key === "settings") Object.assign(st.settings, m.value || {});
       if (m.key === "seq") Object.assign(st.seq, m.value || {});
+      if (m.key === "expenseNames" && Array.isArray(m.value) && m.value.length) st.expenseNames = m.value;
     }
     return st;
   }
@@ -78,7 +81,8 @@
   const put = (s, v) => write([[s, "put", v]]);
   const del = (s, id) => write([[s, "del", id]]);
   const meta = (st) => [["meta", "put", { key: "settings", value: st.settings }],
-    ["meta", "put", { key: "seq", value: st.seq }]];
+    ["meta", "put", { key: "seq", value: st.seq }],
+    ["meta", "put", { key: "expenseNames", value: st.expenseNames || [] }]];
 
   async function replaceAll(st) {
     if (fallback || !db) {
@@ -88,11 +92,12 @@
     await new Promise((resolve, reject) => {
       const tx = db.transaction(STORES, "readwrite");
       for (const s of STORES) tx.objectStore(s).clear();
-      for (const s of ["shops", "invoices", "vouchers", "held"]) {
-        for (const v of st[s]) tx.objectStore(s).put(v);
+      for (const s of DOCS) {
+        for (const v of st[s] || []) tx.objectStore(s).put(v);
       }
       tx.objectStore("meta").put({ key: "settings", value: st.settings });
       tx.objectStore("meta").put({ key: "seq", value: st.seq });
+      tx.objectStore("meta").put({ key: "expenseNames", value: st.expenseNames || [] });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });

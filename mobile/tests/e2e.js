@@ -69,12 +69,15 @@ function check(name, cond, detail) {
   await page.goto(url);
   await page.waitForSelector("#tabs");
   const tiles = await page.locator(".op-tile .op-t").allInnerTexts();
-  check("الرئيسية: ستّ لوحاتٍ بالترتيب", tiles.join("،") ===
-    "بيع،مرتجع،مشتريات (بضاعة)،مرتجع (بضاعة)،تحصيل (قبض)،سداد (دفع)", tiles.join("،"));
+  // 1.17: أسماء اللوحات بأطرافها، ولوحة «المصروفات النقدية» عريضةً بعدها
+  check("الرئيسية: ستّ لوحاتٍ بالترتيب ثم «المصروفات النقدية» عريضة", tiles.join("،") ===
+    "بيع إلى العميل،مرتجع من العميل،مشتريات بضاعة من الموردين،مرتجع بضاعة إلى الموردين،تحصيل (قبض)،سداد (دفع)،المصروفات النقدية"
+    && (await page.locator(".op-tile.wide").count()) === 1, tiles.join("،"));
   const hints = await page.locator(".op-tile .op-h").allInnerTexts();
   check("وتحت التحصيل والسداد توضيحهما", hints[4] === "قبض واستلام من العملاء والمصانع" && hints[5] === "سداد للعملاء والمصانع", hints.join("،"));
-  check("ثم «كشف حساب» ثم «بحث عن طقم» ثم «الأطقم التي معي» ثم «عمليات اليوم» — ولا لوحات أرصدة", (await page.locator(".wide-tile .op-t").allInnerTexts()).join("،") ===
-    "كشف حساب،بحث عن طقم،الأطقم التي معي (0)،عمليات اليوم (0)" && (await page.locator(".kpis").count()) === 0);
+  check("ثم «كشف حساب» ثم «كشف المصروفات» ثم «بحث عن طقم» ثم «الأطقم التي معي» ثم «عمليات اليوم» — ولا لوحات أرصدة", (await page.locator(".wide-tile .op-t").allInnerTexts()).join("،") ===
+    "كشف حساب،كشف المصروفات،بحث عن طقم،الأطقم التي معي (0)،عمليات اليوم (0)" && (await page.locator(".kpis").count()) === 0,
+    (await page.locator(".wide-tile .op-t").allInnerTexts()).join("،"));
   check("الاسم: ÀUR، والشعار في الشريط", (await text("#bar h1")).includes("ÀUR") &&
     (await page.locator("#bar img.bar-logo").count()) === 1);
   // سعر الأونصة والأعيرة تحت الشعار والاسم — بمعادلات البرنامج (2650.40$)
@@ -496,7 +499,8 @@ function check(name, cond, detail) {
   await page.locator(".sheet .doc-acts .btn", { hasText: "تعديل" }).click();
   await page.waitForURL(/#\/invoice\/edit\//);
   await page.waitForTimeout(250);
-  check("وتعديله يفتح المرتجع بسطره", (await text("#bar h1")).includes("مرتجع R-00001") && (await page.locator(".line").count()) === 1);
+  check("وتعديله يفتح المرتجع بسطره", (await text("#bar h1")).includes("مرتجع من العميل R-00001") && (await page.locator(".line").count()) === 1,
+    await text("#bar h1"));
   await page.locator("details.opts summary").click();
   await page.locator("details.opts input.in").fill("مرتجعٌ مُعدَّل");
   await page.locator("details.opts input.in").dispatchEvent("input");
@@ -620,7 +624,7 @@ function check(name, cond, detail) {
   await page.waitForSelector(".sheet");
   const ns = await text(".sheet");
   check("«+» بلا قبض ولا صرف: البيع والتحصيل · المشتريات والسداد", ns.includes("البيع والتحصيل") && ns.includes("المشتريات والسداد") &&
-    ns.includes("مشتريات (بضاعة)") && ns.includes("مرتجع (بضاعة)") &&
+    ns.includes("مشتريات بضاعة من الموردين") && ns.includes("مرتجع بضاعة إلى الموردين") && ns.includes("بيع إلى العميل") &&
     ns.includes("تحصيل (قبض)") && ns.includes("سداد (دفع)") && !ns.includes("سند قبض") && !ns.includes("سند صرف"));
   await page.goBack();
 
@@ -798,17 +802,66 @@ function check(name, cond, detail) {
   const cl = await page.evaluate((id) => App.state.invoices.find((d) => d.shopId === id).lines[0], kh.id);
   check("والسطر مربوطٌ بطقم الرصيد الافتتاحي", cl.src && cl.src.startsWith("op:") && cl.karat === 21, JSON.stringify(cl));
 
-  // الوضع الليلي
-  await page.evaluate(() => { App.state.settings.theme = "dark"; document.documentElement.setAttribute("data-theme", "dark"); });
+  // 1.17: مظهرٌ فاتح ثابت — ولو كان الجوال على الوضع الليلي
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.evaluate(() => { App.state.settings.theme = "dark"; });
+  await page.goto(url + "#/home");
+  await page.reload();
+  await page.waitForSelector("#tabs");
+  await page.waitForTimeout(300);
+  const bgDark = await page.evaluate(() => [document.documentElement.getAttribute("data-theme"),
+    getComputedStyle(document.body).backgroundColor]);
+  const lum = (c) => { const m = String(c).match(/\d+/g) || [0, 0, 0]; return (+m[0] + +m[1] + +m[2]) / 3; };
+  check("الجوال على الوضع الليلي: التطبيق فاتحٌ كما هو", bgDark[0] === "light" && lum(bgDark[1]) > 200, bgDark);
+  await shot("home_phone_dark_mode");
+  await page.goto(url + "#/settings");
+  await page.waitForTimeout(300);
+  check("ولا اختيار «المظهر» في الإعدادات", !(await page.locator("#view").innerText()).includes("المظهر"));
+  await page.emulateMedia({ colorScheme: "light" });
+
+  // 1.17: المصروفات النقدية — اختر · مبلغ · بيان · «إضافة مصروف»
+  const cashBefore = await page.evaluate(() => Domain.holdings(App.state).cash.amount);
   await page.goto(url + "#/home");
   await page.waitForTimeout(300);
-  await shot("home_dark");
-  await page.goto(url + "#/holdings");
-  await page.waitForTimeout(300);
-  await shot("holdings_dark");
-  await page.goto(url + "#/customers?view=factories");
+  await tap(".op-tile.wide.exp");
+  await page.waitForURL(/#\/expenses/);
   await page.waitForTimeout(200);
-  await shot("factories_dark");
+  await page.locator(".exp-grid .chip", { hasText: "وقود" }).click();
+  await page.locator(".card input.in.n").first().fill("75");
+  await page.locator(".card input[placeholder='البيان (اختياري)']").fill("سيارة التوصيل");
+  await tap(".card .btn:has-text('إضافة مصروف')");
+  await page.waitForTimeout(400);
+  await page.locator(".card input.in.n").first().fill("25");
+  await page.locator(".card input.in.n").first().press("Enter");
+  await page.locator(".card input[placeholder='البيان (اختياري)']").press("Enter");
+  await page.waitForTimeout(400);
+  const expView = await page.locator("#view").innerText();
+  check("المصروف يُضاف بلمسة ويبقى المختار للتالي (75 ثم 25): مصروفات اليوم 100.00",
+    /مصروفات اليوم\s*100\.00 ريال/.test(expView) && expView.includes("سيارة التوصيل"), expView.slice(0, 400));
+  const cashAfter = await page.evaluate(() => Domain.holdings(App.state).cash.amount);
+  check("ويخرج من صندوق النقد معي", Math.abs(cashBefore - 100 - cashAfter) < 0.001, [cashBefore, cashAfter]);
+  await shot("expenses");
+  await page.reload();
+  await page.waitForSelector("#tabs");
+  await page.waitForTimeout(300);
+  check("ويبقى بعد إعادة فتح التطبيق", await page.evaluate(() => (App.state.expenses || []).length === 2));
+  await page.goto(url + "#/home");
+  await page.waitForTimeout(300);
+  await page.locator(".wide-tile.exp").click();
+  await page.waitForURL(/#\/expstmt/);
+  await page.waitForTimeout(300);
+  const bal = await page.locator("#view").innerText();
+  check("كشف المصروفات: هذا الشهر افتراضاً، ورصيد «وقود» 100.00",
+    (await page.locator(".chip.on", { hasText: "هذا الشهر" }).count()) === 1 && /وقود[\s\S]*100\.00/.test(bal), bal.slice(0, 300));
+  await shot("expenses_balances");
+  await page.locator("#view .list-item", { hasText: "وقود" }).first().click();
+  await page.waitForTimeout(300);
+  const one = await page.locator("#view").innerText();
+  check("ولمس المصروف يعرض كشفه: آخر العمليات بالمجموع المتراكم", /المجموع: 75\.00/.test(one) && /المجموع: 100\.00/.test(one), one.slice(0, 300));
+  await shot("expenses_statement");
+  await page.locator(".chip", { hasText: "اليوم" }).first().click();
+  await page.waitForTimeout(300);
+  check("وباليوم كذلك", /100\.00/.test(await page.locator("#view").innerText()));
 
   // 1.13.4: بيعٌ بالماس وقيمته فقط — ملخّصه «ماس فقط» وتحته ماسه وقيمته
   await page.goto(url + "#/invoice/new?kind=sale");
@@ -831,6 +884,10 @@ function check(name, cond, detail) {
     !(await dOnly.locator(".dia-line").innerText()).includes("300.00"), (await page.locator("#view").innerText()).slice(0, 400));
   await shot("account_diamond_only");
 
+  const anyInv = await page.evaluate(() => (App.state.invoices[0] || {}).id);
+  await page.goto(url + "#/doc/inv/" + anyInv);
+  await page.waitForTimeout(300);
+  check("في الفاتورة زرّ «إرسال واتس» (الصورة مع نصّها)", (await page.locator(".quick button", { hasText: "إرسال واتس" }).count()) === 1);
   check("بلا أي خطأ في الصفحة", !errors.length, errors.slice(0, 3).join(" | "));
   await browser.close();
   srv.close();

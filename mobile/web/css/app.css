@@ -432,6 +432,13 @@ main#view.enter { animation: view-in .22s ease-out; }
   box-shadow: 0 2px 8px rgba(0,0,0,.06);
 }
 .op-tile.fac { border-color: var(--line2); background: linear-gradient(170deg, var(--hdrBg), var(--surface) 70%); }
+/* 1.17: لوحة المصروفات النقدية — عريضة بعرض لوحتين */
+.op-tile.wide { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 12px; min-height: 84px; }
+.op-tile.wide .grow { display: flex; flex-direction: column; gap: 4px; flex: 1 1 auto; }
+.op-tile.exp .op-ic { background: #B4532A; }
+.exp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.exp-grid .chip.exp-n { min-height: 46px; padding: 6px 8px; font-size: 14px; justify-content: center; text-align: center; white-space: normal; }
+.exp-grid .chip.exp-n.add { color: var(--goldDim); border-style: dashed; }
 .op-tile:active, .wide-tile:active { transform: scale(.97); box-shadow: none; }
 .op-ic { width: 48px; height: 48px; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center;
   background: var(--gold); color: var(--onGold); flex: 0 0 auto; box-shadow: 0 3px 8px rgba(0,0,0,.15); }
