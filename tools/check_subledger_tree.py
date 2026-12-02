@@ -1,0 +1,149 @@
+"""الأستاذ المساعد يتبع شجرة الحسابات (5.11.15).
+
+    python3 tools/check_subledger_tree.py
+
+* حسابٌ يُنقل في الدليل من العملاء إلى مجموعةٍ أخرى يخرج من أستاذ العملاء
+  ويدخل أستاذ مجموعته الجديدة — ومجموع كل أستاذ = رصيد حسابه الرقابي في
+  الدليل = صفّه في لوحة التحكم.
+* نوع الجهة يتبع مكانها: خرج من العملاء إلى مجموعةٍ بلا نوع ← «جهة أخرى».
+* ما نُقل قبل هذا الإصدار يُصحَّح عند التشغيل.
+* ▲▼ في لوحة التحكم يحرّكان الصف الصحيح ولو غاب حسابٌ من الجدول، وكود
+  الحساب المعاد ترقيمه يتبعه في اللوحات.
+"""
+import datetime
+import os
+import pathlib
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+os.chdir(ROOT)
+os.environ["JADEITE_DATA_DIR"] = tempfile.mkdtemp(prefix="subledger_")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import main  # noqa: E402
+
+for _l, f in main.prepare_steps():
+    f()
+from database.database import db  # noqa: E402
+from models import coa, entities  # noqa: E402
+from models import dash_panels as dp  # noqa: E402
+from models.accounts import acc_id  # noqa: E402
+from services.accounting_engine import post_entry  # noqa: E402
+
+OK, BAD = [], []
+
+
+def check(name, cond, info=""):
+    (OK if cond else BAD).append(name)
+    print(("  ✔ " if cond else "  ✘ ") + name + ("" if cond else f"  [{info}]"))
+
+
+D = datetime.date.today().isoformat()
+
+
+def bal(conn, code):
+    r = dp.account_rows(conn, [code])[0]
+    return round(r["cash_balance"], 2), round(r["gold_balance"], 3)
+
+
+def led(conn, cat):
+    s, d = entities.subledger_summary(conn, cat)
+    return round(s["total_cash"], 2), round(s["total_gold"], 3), d
+
+
+with db() as c:
+    A = entities.add_entity(c, "عميل أ", "customer", username="t")
+    B = entities.add_entity(c, "عميل ب", "customer", username="t")
+    C = entities.add_entity(c, "عميل ج", "customer", username="t")
+    for e, cash, gold in ((A, 1000, 5), (B, 250, 0), (C, 40, 1.5)):
+        aid = entities.get_entity(c, e)["account_id"]
+        post_entry(c, D, "رصيد", [
+            {"account_id": aid, "cash_debit": cash, "gold_debit": gold},
+            {"account_id": acc_id(c, "1400"), "cash_credit": cash},
+            {"account_id": acc_id(c, "1100"), "gold_credit": gold}],
+            username="t")
+    cust0 = bal(c, "1600")
+    # مجموعةٌ جديدة في الدليل (أنشأها المحاسب) بجوار العملاء
+    par = c.execute("SELECT parent_id FROM accounts WHERE code='1600'").fetchone()[0]
+    G = coa.add_sub_account(c, par, "أرصدة جهات أخرى", "t")
+    G = G if isinstance(G, int) else G["id"]
+    c.execute("UPDATE accounts SET is_postable=0 WHERE id=?", (G,))
+    aA = entities.get_entity(c, A)["account_id"]
+    coa.move_account(c, aA, G, "t")
+    aB = entities.get_entity(c, B)["account_id"]
+    coa.move_account(c, aB, acc_id(c, "1650"), "t")
+
+with db(readonly=True) as c:
+    gcode = c.execute("SELECT code FROM accounts WHERE id=?", (G,)).fetchone()[0]
+    lc, lg, dc = led(c, "customer")
+    check("حسابٌ نُقل من العملاء يخرج من أستاذ العملاء",
+          not any(d["account_id"] in (aA, aB) for d in dc), [d["name"] for d in dc])
+    check("ومجموع أستاذ العملاء = رصيد «إجمالي العملاء» في الدليل ولوحة التحكم",
+          (lc, lg) == bal(c, "1600") and bal(c, "1600") != cust0,
+          ((lc, lg), bal(c, "1600"), cust0))
+    oc, og, do = led(c, "other")
+    check("والجهات الأخرى: دخلها ما نُقل إليها، ومجموعها = لوحة التحكم",
+          any(d["account_id"] == aB for d in do) and (oc, og) == bal(c, "1650"),
+          ((oc, og), bal(c, "1650")))
+    groups = entities.extra_ledger_groups(c)
+    key = f"acc:{G}"
+    check("المجموعة الجديدة في الدليل لها أستاذٌ مساعد في الشاشة",
+          any(k == key for _l, k in groups), groups)
+    xc, xg, dx = led(c, key)
+    check("وفيه حسابها المنقول ومجموعه = رصيد المجموعة",
+          [d["account_id"] for d in dx] == [aA] and (xc, xg) == bal(c, gcode),
+          ((xc, xg), bal(c, gcode)))
+    tA = entities.get_entity(c, A)["entity_type"]
+    tB = entities.get_entity(c, B)["entity_type"]
+    check("نوع الجهة يتبع مكانها: خرج من العملاء ← «جهة أخرى»", tA == "other"
+          and tB == "other", (tA, tB))
+
+# بياناتٌ نُقلت قبل هذا الإصدار: النوع بقي «عميل»
+with db() as c:
+    c.execute("UPDATE entities SET entity_type='customer' WHERE id=?", (A,))
+with db() as c:
+    fixed = entities.resync_all_types(c, "system")
+with db(readonly=True) as c:
+    check("ما نُقل قبل هذا الإصدار يُصحَّح عند التشغيل",
+          entities.get_entity(c, A)["entity_type"] == "other" and fixed, fixed)
+
+# ▲▼ في لوحة التحكم ورقم الحساب المعاد ترقيمه
+from PyQt5 import QtWidgets  # noqa: E402
+app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+from ui import dashboard_screen as ds  # noqa: E402
+panels = dp.load_panels()
+panels.append({"key": "t", "title": "تجربة", "accounts": ["9999", "1400", "1500", "1100"],
+               "kind": "accounts", "ratios": [], "date_from": "", "date_to": "",
+               "period": "", "unit": "gold", "start": ""})
+dp.save_panels(panels)
+s = ds.DashboardScreen({"username": "admin", "role": "admin", "id": 1})
+s.panels = dp.load_panels()
+s.current = len(s.panels) - 1
+s.refresh()
+names = [s.table.item(r, 0).text()[:4] for r in range(s.table.rowCount() - 1)]
+s.table.setCurrentCell(1, 0)          # 1500 (والكود 9999 غير موجود فلا صفّ له)
+s.move_row(-1)
+after = [s.table.item(r, 0).text()[:4] for r in range(s.table.rowCount() - 1)]
+check("▲ يحرّك الصف المحدد ولو غاب حسابٌ من الجدول", names == ["1400", "1500", "1100"]
+      and after == ["1500", "1400", "1100"] and s.table.currentRow() == 0, (names, after))
+s.move_row(1)
+after2 = [s.table.item(r, 0).text()[:4] for r in range(s.table.rowCount() - 1)]
+check("و▼ يعيده", after2 == ["1400", "1500", "1100"], after2)
+with db() as c:
+    aC = entities.get_entity(c, C)["account_id"]
+    oldc = c.execute("SELECT code FROM accounts WHERE id=?", (aC,)).fetchone()[0]
+    p2 = dp.load_panels()
+    p2[-1]["accounts"].append(oldc)
+    dp.save_panels(p2)
+    r = coa.move_account(c, aC, G, "t", recode=True)
+check("حسابٌ نُقل بإعادة ترقيم: كوده الجديد يتبعه في اللوحات (فلا يختفي صفّه)",
+      r["code"] != oldc and r["code"] in dp.load_panels()[-1]["accounts"]
+      and oldc not in dp.load_panels()[-1]["accounts"], (oldc, r["code"]))
+with db(readonly=True) as c:
+    xc, xg, dx = led(c, key)
+    check("وأستاذ المجموعة يضمّه ومجموعه = رصيدها", aC in [d["account_id"] for d in dx]
+          and (xc, xg) == bal(c, gcode), ((xc, xg), bal(c, gcode)))
+
+print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
+sys.exit(1 if BAD else 0)

@@ -672,6 +672,7 @@ def move_account(conn, account_id, new_parent_id, username, recode=False,
                      (par["type"], n, aid))
     old_code = acc["code"]
     new_code = old_code
+    codes0 = {aid: get_account(conn, aid)["code"] for aid in sub}
     if recode:
         prog = _program_codes()
         q = ",".join("?" * len(sub))
@@ -704,6 +705,15 @@ def move_account(conn, account_id, new_parent_id, username, recode=False,
         conn.execute("UPDATE accounts SET is_postable=1 WHERE id=?",
                      (old_par["id"],))
     recompute_levels(conn)
+    # 5.11.15: اللوحات تتبع الكود الجديد (بعد إعادة الترقيم)
+    try:
+        moved_codes = {codes0[a]: get_account(conn, a)["code"] for a in sub
+                       if get_account(conn, a)["code"] != codes0[a]}
+        if moved_codes:
+            from models import dash_panels as _dp
+            _dp.rename_codes(moved_codes)
+    except Exception:
+        pass
     # حسابُ جهة تعامل: نوعها يتبع مجموعته الرقابية الجديدة (عميل/مورد/
     # جهة أخرى) — فلا تبقى «عميلاً» وحسابها بين الموردين
     synced = []

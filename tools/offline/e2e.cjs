@@ -80,6 +80,11 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   await page.goto(stmtUrl);
   const liveRows = await page.locator('#stmtbox tr[data-s]').count();
   check('والصفحة حيّة: «● مباشر»', /● مباشر/.test(await page.locator('.live').textContent()));
+  await page.goto(base + '/moves?g=all');
+  const mt = await page.evaluate(() => { const t = document.querySelector('table.tbl'); const r = t && t.rows[t.rows.length - 1];
+    return r ? { cls: r.className, first: r.cells[0].textContent, w: r.cells[4] && r.cells[4].textContent } : null; });
+  check('«فواتير / حركة المصنع»: صفٌّ أخير بالإجمالي (مجموع الأوزان) في كل قسم', mt && /mwtot/.test(mt.cls) && mt.first === 'الإجمالي' && /\d/.test(mt.w || ''), mt);
+  await page.goto(stmtUrl);
   const tot = await page.evaluate(() => { const t = document.querySelector('#stmtbox table'); const r = t && t.rows[t.rows.length - 1];
     return r ? { cls: r.className, first: r.cells[0].textContent, nums: [].filter.call(r.cells, c => /\d/.test(c.textContent)).length } : null; });
   check('صفٌّ أخير بالإجمالي في الكشف (مجموع كل عمودٍ والرصيد الأخير) — كالبرنامج المكتبي', tot && /mwtot/.test(tot.cls) && tot.first === 'الإجمالي' && tot.nums >= 2, tot);
@@ -128,6 +133,12 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
     const u = new URL(i.getAttribute('src'), location.href); u.searchParams.set('full', '1');
     const r = await fetch(u.href); return { s: r.status, t: r.headers.get('Content-Type'), n: (await r.blob()).size }; });
   check('والصورة الكاملة بلا جهاز: تُعرض المصغّرة المحفوظة بدلها', full.s === 200 && /^image\//.test(full.t || '') && full.n > 0, full);
+  const retry = await page.evaluate(async () => { const i = document.querySelector('img[src*="/img/"]'); if (!i) return { s: -1 };
+    const u = new URL(i.getAttribute('src'), location.href); const out = {};
+    u.searchParams.set('r', '3'); let r = await fetch(u.href); out.retry = r.status + ' ' + (await r.blob()).size;
+    u.searchParams.delete('r'); u.searchParams.set('v', 'older-or-newer'); r = await fetch(u.href); out.other = r.status + ' ' + (await r.blob()).size;
+    return out; });
+  check('صورة الدليل لا تختفي أبداً: إعادة المحاولة تجد المحفوظة، وإصدارٌ آخر يُعرض بالمحفوظ منها', /^200 [1-9]/.test(retry.retry || '') && /^200 [1-9]/.test(retry.other || ''), retry);
   await page.goto(stmtUrl);
   const post = await page.evaluate(async b => { const r = await fetch(b + '/api/post/receipt', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } }); return { s: r.status, j: await r.json() }; }, base);
   check('طلبٌ ناقص والجهاز مطفأ: رسالة قصيرة لا تعليق', !post.j.ok && /جهاز المصنع/.test(post.j.error), post);

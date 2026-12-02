@@ -553,6 +553,17 @@ class DashboardScreen(QtWidgets.QWidget):
         except Exception as e:
             err(self, e)
 
+    @staticmethod
+    def _acc_pos(p, row):
+        """موضع حساب الصف المعروض في قائمة اللوحة (برمزه) — أو -1."""
+        code = (row or {}).get("code")
+        accs = p.get("accounts") or []
+        if code in accs:
+            return accs.index(code)
+        if code == dp.ITALIAN_ACC and dp.ITALIAN in accs:
+            return accs.index(dp.ITALIAN)
+        return -1
+
     def move_row(self, delta):
         """يحرّك الحساب المحدد في ترتيب الجدول."""
         try:
@@ -561,12 +572,19 @@ class DashboardScreen(QtWidgets.QWidget):
                 raise ValueError("ترتيب صفوف هذه اللوحة تلقائي")
             i = self.table.currentRow()
             accs = p["accounts"]
-            if not (0 <= i < len(accs)):
+            rows = getattr(self, "_rows", None) or []
+            if not (0 <= i < len(rows)):
                 raise ValueError("اختر حساباً من الجدول أولاً")
             j = i + delta
-            if not (0 <= j < len(accs)):
+            if not (0 <= j < len(rows)):
                 return
-            accs[i], accs[j] = accs[j], accs[i]
+            # 5.11.15: الصف المعروض ← موضع حسابه في اللوحة **برمزه** — كان
+            # بالرقم، فإن غاب حسابٌ من الجدول (نُقل أو أُعيد ترقيمه في الدليل)
+            # انزاحت المواضع فلا يتحرّك الصف (أو يتحرّك غيره)
+            a, b = self._acc_pos(p, rows[i]), self._acc_pos(p, rows[j])
+            if a < 0 or b < 0:
+                raise ValueError("هذا الصف لا يُحرَّك")
+            accs[a], accs[b] = accs[b], accs[a]
             dp.save_panels(self.panels)
             self.refresh()
             self.table.setCurrentCell(j, 0)

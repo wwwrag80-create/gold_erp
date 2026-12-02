@@ -112,9 +112,107 @@ def name_exists(conn, name, entity_type):
     return None
 
 
+# الفئات التي حسابها الرقابي واحدٌ في الشجرة — أستاذها المساعد = فروعه
+TREE_LEDGER = ("customer", "supplier", "other")
+GROUP_PREFIX = "acc:"          # فئةٌ هي مجموعةٌ في الدليل نفسها (acc:<id>)
+
+
+def ledger_root(conn, category):
+    """معرّف الحساب الرقابي لفئةٍ في الأستاذ المساعد — أو None (الشركاء
+    والموظفون والعمال: كلٌّ منهم حسابان فيُقرؤون من الجهات نفسها)."""
+    cat = str(category or "")
+    if cat.startswith(GROUP_PREFIX):
+        try:
+            return int(cat[len(GROUP_PREFIX):])
+        except ValueError:
+            return None
+    if cat in TREE_LEDGER or _et.get(cat) is not None:
+        code = PARENT_CODE.get(cat)
+        if code:
+            r = conn.execute("SELECT id FROM accounts WHERE code=?",
+                             (code,)).fetchone()
+            return r["id"] if r else None
+    return None
+
+
+def extra_ledger_groups(conn):
+    """5.11.15: مجموعاتٌ في الدليل تحتها حسابات جهات وليست حساباً رقابياً
+    معروفاً (نقل المحاسب حساباتٍ إليها) — لكلٍّ منها أستاذٌ مساعد بفروعه.
+    يعيد [(العنوان، المفتاح)]."""
+    from models.accounts import subtree_ids
+    known = set()
+    for c in list(PARENT_CODE.values()) + list(_et.control_codes()) + [
+            PARTNER_CAPITAL_PARENT, PARTNER_CURRENT_PARENT,
+            EMPLOYEE_ACCRUED_PARENT, WORKER_ACCRUED_PARENT]:
+        r = conn.execute("SELECT id FROM accounts WHERE code=?",
+                         (c,)).fetchone()
+        if r:
+            known.update(subtree_ids(conn, r["id"]))
+    out, seen = [], set()
+    for r in conn.execute(
+            "SELECT DISTINCT p.id, p.code, p.name FROM entities e"
+            " JOIN accounts a ON a.id=e.account_id"
+            " JOIN accounts p ON p.id=a.parent_id"
+            " WHERE e.is_deleted=0 AND e.entity_type<>'internal'"
+            " ORDER BY p.code"):
+        if r["id"] in known or r["id"] in seen:
+            continue
+        seen.add(r["id"])
+        out.append((f"{r['code']} — {r['name']}", f"{GROUP_PREFIX}{r['id']}"))
+    return out
+
+
+def _tree_ledger(conn, root_id, label):
+    """أستاذٌ مساعد من الشجرة: كل حساب حركةٍ تحت الحساب الرقابي — جهةً كان
+    أو حساباً فرعياً عادياً — فمجموعه = رصيد الحساب الرقابي نفسه دائماً
+    (في الدليل ولوحة التحكم)، ولا يبقى فيه حسابٌ نُقل خارجه."""
+    from models.accounts import subtree_ids
+    ids = subtree_ids(conn, root_id)
+    if not ids:
+        return ({"count": 0, "total_cash": 0.0, "total_gold": 0.0,
+                 "label": label}, [])
+    q = ",".join("?" * len(ids))
+    ents = {r["account_id"]: r for r in conn.execute(
+        f"SELECT * FROM entities WHERE is_deleted=0 AND account_id IN ({q})",
+        ids)}
+    details, tot_cash, tot_gold = [], 0.0, 0.0
+    for a in conn.execute(
+            f"SELECT id, code, name, is_postable FROM accounts WHERE id IN"
+            f" ({q}) AND id<>? ORDER BY code", ids + [root_id]):
+        e = ents.get(a["id"])
+        if not a["is_postable"] and e is None:
+            continue                     # مجموعةٌ فرعية: فروعها في الجدول
+        g, c = account_balance(conn, a["id"])
+        name = e["name"] if e is not None else a["name"]
+        details.append({"id": e["id"] if e is not None else None,
+                        "name": name,
+                        "phone": e["phone"] if e is not None else "",
+                        "gold": g, "cash": c, "cap_gold": 0.0,
+                        "cap_cash": 0.0, "account_id": a["id"],
+                        "code": a["code"]})
+        tot_cash = round(tot_cash + c, 2)
+        tot_gold = round(tot_gold + g, 3)
+    details.sort(key=lambda d: normalize_name(d["name"]))
+    return ({"count": len(details), "total_cash": tot_cash,
+             "total_gold": tot_gold, "label": label}, details)
+
+
 def subledger_summary(conn, entity_type):
     """أرصدة الأستاذ المساعد لفئة كاملة (حساب مراقبة تجميعي):
-    يعيد (ملخص الفئة، تفاصيل كل جهة)."""
+    يعيد (ملخص الفئة، تفاصيل كل جهة).
+
+    5.11.15: العملاء والموردون والجهات الأخرى وكل نوعٍ أنشأه المستخدم (وأي
+    مجموعةٍ في الدليل) تُقرأ من **الشجرة** — فروع حسابها الرقابي — لا من
+    نوع الجهة: فحسابٌ نُقل في الدليل يخرج من أستاذه القديم ويدخل الجديد،
+    ومجموع الأستاذ = رصيد الحساب الرقابي في الدليل ولوحة التحكم."""
+    root = ledger_root(conn, entity_type)
+    if root is not None:
+        label = TYPE_LABELS.get(entity_type, "")
+        if str(entity_type).startswith(GROUP_PREFIX):
+            r = conn.execute("SELECT code, name FROM accounts WHERE id=?",
+                             (root,)).fetchone()
+            label = f"{r['code']} — {r['name']}" if r else ""
+        return _tree_ledger(conn, root, label)
     rows = list_entities(conn, (entity_type,))
     details, tot_cash, tot_gold = [], 0.0, 0.0
     for r in rows:
@@ -799,6 +897,15 @@ def type_of_account(conn, account_id):
     return None
 
 
+def resync_all_types(conn, username="system"):
+    """5.11.15: تصحيحٌ لمرةٍ واحدة لما نُقل قبل هذا الإصدار — نوع كل جهةٍ
+    تجارية يتبع مكان حسابها في الشجرة. يعيد [(اسم، قديم، جديد)]."""
+    ids = [r["account_id"] for r in conn.execute(
+        "SELECT account_id FROM entities WHERE is_deleted=0"
+        " AND account_id IS NOT NULL")]
+    return sync_types_from_tree(conn, ids, username)
+
+
 def sync_types_from_tree(conn, account_ids, username):
     """بعد نقل حسابات في الشجرة: الجهة التجارية يتبع نوعُها مجموعةَ
     حسابها الجديدة، ويُصحَّح بادئ اسم الحساب («عميل: » ← «مورد: »).
@@ -815,6 +922,10 @@ def sync_types_from_tree(conn, account_ids, username):
         if old not in trade_types():
             continue
         new = type_of_account(conn, e["account_id"])
+        if not new and old in ("customer", "supplier"):
+            # 5.11.15: خرج من مجموعة العملاء/الموردين إلى مجموعةٍ لا نوع لها
+            # («أرصدة جهات أخرى» أنشأها المحاسب): لم يعد عميلاً ولا مورداً
+            new = "other"
         if not new or new == old:
             continue
         conn.execute("UPDATE entities SET entity_type=? WHERE id=?",

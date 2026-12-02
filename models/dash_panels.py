@@ -208,6 +208,29 @@ def rename_titles(old, new):
     return n
 
 
+def rename_codes(mapping):
+    """5.11.15: حسابٌ تغيّر كوده في الدليل (نقلٌ بإعادة ترقيم) — يتبعه في
+    اللوحات وأشرطة نسبها، فلا يختفي صفّه من الجدول. يعيد عدد التغييرات."""
+    mapping = {str(a): str(b) for a, b in (mapping or {}).items() if a != b}
+    if not mapping or not _cfg_path().exists():
+        return 0
+    panels, n = load_panels(), 0
+    for x in panels:
+        accs = x.get("accounts") or []
+        for i, c in enumerate(accs):
+            if c in mapping:
+                accs[i] = mapping[c]
+                n += 1
+        for r in x.get("ratios") or []:
+            for k in ("first", "second"):
+                if r.get(k) in mapping:
+                    r[k] = mapping[r[k]]
+                    n += 1
+    if n:
+        save_panels(panels)
+    return n
+
+
 def load_panels():
     """لوحات المستخدم — أو الافتراضية عند أول تشغيل."""
     try:

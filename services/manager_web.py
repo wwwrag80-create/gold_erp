@@ -1225,10 +1225,14 @@ LIVE_JS = r"""
   data=data.filter(function(r){return getComputedStyle(r).display!=='none';});
   var useN=hs.some(function(h){return h.classList.contains('n');}),sums=[];
   hs.forEach(function(h,i){var bal=h.classList.contains('bal'),tx=h.textContent;
-   if(!bal&&!(useN?h.classList.contains('n'):!/رقم|#|التاريخ|تاريخ|كود|العيار|نسبة|%|سعر|الرصيد/.test(tx)))return;
+   var dv=data.some(function(r){return r.cells[i].hasAttribute('data-v');});
+   if(!bal&&!dv&&!(useN?h.classList.contains('n'):!/رقم|#|التاريخ|تاريخ|كود|العيار|نسبة|%|سعر|الرصيد/.test(tx)))return;
    if(bal){for(var k=data.length-1;k>=0;k--){if(data[k].cells[i].textContent.trim()){sums[i]={html:data[k].cells[i].innerHTML};break;}}return;}
    var s=0,c=0,d=0,bad=false;
-   data.forEach(function(r){var t=r.cells[i].textContent.trim();if(!t||t==='—'||t==='-')return;var v=num(t);
+   data.forEach(function(r){var td=r.cells[i],t=td.textContent.trim();
+    if(td.hasAttribute('data-v')){var x=parseFloat(td.getAttribute('data-v'));if(isNaN(x))return;s+=x;c++;
+     var m0=t.replace(/[\u066C,]/g,'').match(/\d+\.(\d+)/);d=Math.max(d,m0?m0[1].length:2);return;}
+    if(!t||t==='—'||t==='-')return;var v=num(t);
     if(v===null){bad=true;return;}s+=v;c++;var f=(t.replace(/[^\d.]/g,'').split('.')[1]||'');d=Math.max(d,f.length);});
    if(!bad&&c)sums[i]={v:s,d:d};});
   if(!data.length||!sums.some(Boolean)){if(old)old.remove();return;}
@@ -2940,6 +2944,19 @@ def _amount_txt(d):
     return f'{_m(d["cash"])} ريال' if d.get("cash") else "—"
 
 
+def _amount_val(d):
+    """5.11.15: رقم عمود «الأجور / النقد» وحده — لصفّ الإجمالي في كل قسم."""
+    det = d.get("detail") or {}
+    g = d["group"]
+    if g in ("sale", "sale_return") and det:
+        v = det.get("wages")
+    elif g in ("receipt", "payment") and det:
+        v = det.get("cash")
+    else:
+        v = d.get("cash")
+    return round(float(v or 0), 2)
+
+
 def moves_page(conn, base, csrf, query):
     from models import day_feed
     g = query.get("g") if query.get("g") in dict(MOVE_KINDS) else ""
@@ -2996,8 +3013,9 @@ def moves_page(conn, base, csrf, query):
             + (f'<br><small class="note">{_e(d["desc"])}</small>'
                if d["group"] == "supply" and d.get("party")
                and d.get("desc") else "")
-            + f'</td><td class="n">{_w(w) + " " + u if w else "—"} {sets}</td>'
-            f'<td>{_e(_amount_txt(d))}</td>'
+            + f'</td><td class="n" data-v="{_gv(w)}">{_w(w) + " " + u if w else "—"} {sets}</td>'
+            + (f'<td data-v="{_amount_val(d)}">' if g != "all" else '<td>')
+            + f'{_e(_amount_txt(d))}</td>'
             f'<td class="acts">{_doc_links(base, d.get("src"), d.get("sid"), d.get("eid"))}'
             f' {_row_acts(base, actx, d.get("eid"), d.get("no"))}'
             f'</td></tr>')

@@ -281,8 +281,11 @@ check("التسجيل والجهاز مطفأ: يُحفظ على الجوال ب
 check("الرابط مغلق: يُرسل المحفوظ وحده حين يعود الاتصال، ويحدّث النسخة في الخلفية",
       "addEventListener('sync'" in sw and "register('mw-out')" in sw
       and "addEventListener('periodicsync'" in sw and "function bgSync(" in sw)
-check("امتلأت مساحة الجوال: تُفرَّغ الصور وتُحفظ الصفحة (الأرقام أولاً)",
-      "caches.delete(I).then(function(){return put(P,url,mk);})" in sw)
+check("امتلأت مساحة الجوال: تُخلى المستندات وتُحفظ الصفحة — والصور لا تُمسّ",
+      "trim().then(function(){return put(P,url,mk);})" in sw
+      and sw.count("caches.delete(I)") == 1 and "function wipe(){return Promise.all([caches.delete(P),caches.delete(I)])" in sw)
+check("صورة الدليل بإعادة المحاولة («r=») تُعرض من المحفوظة، وإلا أي نسخةٍ منها",
+      "key.searchParams.delete('r')" in sw and "function anyVer(" in sw)
 check("كل صفحةٍ محفوظة تحمل بصمتها فلا تُنزَّل ثانيةً",
       "h.set('X-MW-F',f)" in sw and "h.set('X-MW-V',v)" in sw)
 

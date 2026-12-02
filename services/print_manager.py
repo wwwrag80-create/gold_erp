@@ -2276,6 +2276,13 @@ def _tpl_balances(conn, entity_type, rows):
 
     today = _qd(QtCore.QDate.currentDate())
     label = TYPE_LABELS.get(entity_type, entity_type or "")
+    if str(entity_type or "").startswith("acc:"):     # مجموعةٌ في الدليل (5.11.15)
+        try:
+            a = conn.execute("SELECT code, name FROM accounts WHERE id=?",
+                             (int(str(entity_type)[4:]),)).fetchone()
+            label = f"{a['code']} — {a['name']}" if a else ""
+        except Exception:                        # noqa: BLE001
+            label = ""
     body = f'''
     <div {WIDE}>تاريخ الكشف: <b>{en(today)}</b></div>
     {TBL}

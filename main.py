@@ -305,6 +305,13 @@ def prepare_steps():
             ensure_internal_counterparties(conn)
             ensure_employee_accrual_accounts(conn)
             ensure_system_tags(conn)
+            # 5.11.15: نوع كل جهةٍ تجارية يتبع مكان حسابها في الدليل — ما
+            # نُقل قبل هذا الإصدار إلى مجموعةٍ بلا نوع (عميلٌ صار «جهة أخرى»)
+            try:
+                from models.entities import resync_all_types
+                resync_all_types(conn, "system")
+            except Exception:
+                pass
             # حالة كل طقم من سلسلة حركته المنظّمة (4.75): ما أفسدته عملياتٌ
             # سابقة (نقل فاتورة · حذف بيعٍ قديم) يُصحَّح ويُسجَّل في السجل
             try:

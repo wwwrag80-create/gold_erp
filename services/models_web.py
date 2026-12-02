@@ -838,12 +838,16 @@ function timed(p,ms){return new Promise(function(ok,no){var t=setTimeout(functio
 function bare(hs){var h=new Headers(hs);h.delete('Content-Encoding');h.delete('Content-Length');return h;}
 // 5.11.12: تُحفظ مع الصفحة بصمتها (X-MW-F) وبصمة البيانات (X-MW-V) — فيعرف
 // الجوال والعامل في الخلفية ما هو محدَّثٌ فلا يُنزَّل ثانيةً. وإن امتلأت مساحة
-// الجوال: تُفرَّغ الصور (تُنزَّل من جديد) وتُحفظ الصفحة — الأرقام أولاً
+// الجوال (5.11.15): تُخلى المستندات المحفوظة (أقلّها حاجةً) وتُحفظ الصفحة —
+// والصور لا تُمسّ أبداً (كان مسحها كلها يُخفي صور الدليل)
 function put(n,url,mk){return caches.open(n).then(function(c){return c.put(url,mk());});}
+function trim(){return caches.open(P).then(function(c){return c.keys().then(function(ks){
+ return Promise.all(ks.filter(function(k){return /\/doc\//.test(new URL(k.url).pathname);})
+  .map(function(k){return c['delete'](k);}));});});}
 function keep(url,res,f,v){return res.blob().then(function(b){var h=bare(res.headers);
  h.set('X-MW-Saved',String(Date.now()));if(f!=null)h.set('X-MW-F',f);if(v!=null)h.set('X-MW-V',v);
  var mk=function(){return new Response(b,{status:200,headers:h});};
- return put(P,url,mk).catch(function(){return caches.delete(I).then(function(){return put(P,url,mk);});});})
+ return put(P,url,mk).catch(function(){return trim().then(function(){return put(P,url,mk);});});})
  .catch(function(){});}
 function stale(c){return c.text().then(function(t){
  // بلا شريطٍ ولا شرح: «● مباشر» يصير «● آخر تحديث» بوقت النسخة نفسها
@@ -1060,14 +1064,24 @@ self.addEventListener('fetch',function(e){
  if(/\/img\//.test(p)){
   // 5.11.13: الصورة برابط إصدارها (v=) لا تتغيّر أبداً — تُعرض من الجوال فوراً
   // بلا انتظار الجهاز؛ والكاملة والجهاز مطفأ: المصغّرة المحفوظة بدلها
-  var fixed=u.searchParams.has('v');
-  function thumb(){if(u.searchParams.get('full')!=='1')return Promise.resolve(null);var t=new URL(u.href);
+  // 5.11.15: مفتاح الحفظ بلا «r=» (رقم إعادة المحاولة في الصفحة) — كانت
+  // إعادة المحاولة تطلب رابطاً آخر فلا تجد المحفوظة فتبقى الصورة فارغة
+  var key=new URL(u.href);key.searchParams.delete('r');var ks=key.href,fixed=key.searchParams.has('v'),
+   isFull=key.searchParams.get('full')==='1';
+  function thumb(){if(!isFull)return Promise.resolve(null);var t=new URL(ks);
    t.searchParams.delete('full');return caches.open(I).then(function(x){return x.match(t.href);});}
-  function fromNet(){return fetch(r).then(function(res){if(res.ok&&ours(res)){var c=res.clone();
-    e.waitUntil(caches.open(I).then(function(x){return x.put(r.url,c);}).catch(function(){}));}else if(!ours(res))throw 0;return res;});}
-  e.respondWith(caches.open(I).then(function(x){return x.match(r.url);}).then(function(hit){
+  // أي نسخةٍ محفوظة من الصورة نفسها (إصدارٌ أقدم أو المصغّرة) — خيرٌ من فراغ
+  function anyVer(){return caches.open(I).then(function(x){return x.keys().then(function(L){var same=null,other=null;
+   L.forEach(function(k){var v=new URL(k.url);if(v.pathname!==key.pathname)return;
+    if((v.searchParams.get('full')==='1')===isFull)same=k;else other=k;});
+   var k=same||other;return k?x.match(k):null;});});}
+  function fromNet(){return fetch(r).then(function(res){if(!ours(res))throw 0;
+   if(!res.ok)throw res;var c=res.clone();
+   e.waitUntil(caches.open(I).then(function(x){return x.put(ks,c);}).catch(function(){}));return res;});}
+  e.respondWith(caches.open(I).then(function(x){return x.match(ks);}).then(function(hit){
    if(hit&&fixed)return hit;
-   return fromNet().catch(function(){return hit||thumb().then(function(t){return t||new Response('',{status:504});});});}));return;}
+   return fromNet().catch(function(bad){return hit||thumb().then(function(t){return t||anyVer();})
+    .then(function(t){return t||(bad instanceof Response?bad:new Response('',{status:504}));});});}));return;}
  var save=r.headers.get('X-MW-Save')==='1',nav=r.mode==='navigate'||save;
  if(!nav)return;
  function net(){return fetch(r).then(function(res){
@@ -1936,6 +1950,15 @@ _IMG_JS = """
   setTimeout(function(){var u=t.src.replace(/([?&])r=\\d+&?/,'$1')
    .replace(/[?&]$/,'');t.src=u+(u.indexOf('?')<0?'?':'&')+'r='+(n+1);},
    800*Math.pow(2,n));},true);
+ // 5.11.15: صورةٌ بقيت فارغة بعد المحاولات: تُعاد كل 20 ثانية، وفوراً حين
+ // تعود الشبكة أو الصفحة — فلا تبقى فارغةً أبداً
+ function again(){[].forEach.call(document.querySelectorAll('img[data-r]'),function(t){
+  if(t.complete&&t.naturalWidth>0)return;if(+(t.getAttribute('data-r')||0)<5)return;
+  t.setAttribute('data-r','0');var u=t.src.replace(/([?&])r=\\d+&?/,'$1').replace(/[?&]$/,'');
+  t.src=u+(u.indexOf('?')<0?'?':'&')+'r=9';});}
+ setInterval(function(){if(!document.hidden)again();},20000);
+ window.addEventListener('online',again);
+ document.addEventListener('visibilitychange',function(){if(!document.hidden)again();});
  // والصورة المستبدَلة أو المضافة تظهر في الصفحة المفتوحة وحدها
  var base=document.documentElement.getAttribute('data-base');
  if(!base||!window.fetch)return;

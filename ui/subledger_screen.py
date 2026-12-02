@@ -35,8 +35,7 @@ class SubLedgerScreen(QtWidgets.QWidget):
         self._rows = []
 
         self.category = kit.ComboBox()
-        for label, val in CATEGORIES:
-            self.category.addItem(label, val)
+        self._fill_categories()
         self.category.currentIndexChanged.connect(self.refresh)
         self.search = kit.LineEdit()
         self.search.setPlaceholderText("بحث بالاسم داخل الفئة…")
@@ -90,6 +89,38 @@ class SubLedgerScreen(QtWidgets.QWidget):
         note.setObjectName("cardSub")
         note.setWordWrap(True)
         lay.addWidget(note)
+
+    def _fill_categories(self):
+        """الفئات الثابتة + كل نوعٍ أنشأه المستخدم + كل مجموعةٍ في الدليل
+        نُقلت إليها حسابات جهات (5.11.15) — مع إبقاء الفئة المختارة."""
+        cur = self.category.currentData()
+        cats = list(CATEGORIES)
+        try:
+            from models import entity_types as _et
+            with db(readonly=True) as conn:
+                for code, r in _et.all_types(conn).items():
+                    if r.get("parent_code"):
+                        cats.append((f"إجمالي {r.get('plural') or r.get('label')}",
+                                     code))
+                cats += entities.extra_ledger_groups(conn)
+        except Exception:
+            pass
+        self.category.blockSignals(True)
+        try:
+            self.category.clear()
+            for label, val in cats:
+                self.category.addItem(label, val)
+            i = self.category.findData(cur) if cur else 0
+            self.category.setCurrentIndex(max(i, 0))
+        finally:
+            self.category.blockSignals(False)
+
+    def showEvent(self, e):
+        try:
+            self._fill_categories()
+        except Exception:
+            pass
+        super().showEvent(e)
 
     def open_ledger(self):
         r = self.table.currentRow()
@@ -184,6 +215,14 @@ class SubLedgerScreen(QtWidgets.QWidget):
             if not ok or not str(new).strip():
                 return
             eid = r.get("id") if isinstance(r, dict) else r["id"]
+            if eid is None:
+                # حسابٌ فرعي في المجموعة ليس جهة: يُعدَّل اسمه في الدليل
+                with db() as conn:
+                    coa.rename_account(conn, r["account_id"], str(new).strip(),
+                                       self.user["username"])
+                info(self, f"عُدّل اسم الحساب إلى «{str(new).strip()}».")
+                self.refresh()
+                return
             with db() as conn:
                 ent = conn.execute(
                     "SELECT account_id FROM entities WHERE id=?",
