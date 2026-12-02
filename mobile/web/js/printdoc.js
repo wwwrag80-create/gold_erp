@@ -19,7 +19,7 @@
     '<rect x="2" y="6.5" width="20" height="11" rx="2" fill="#2F9E5B" stroke="#1C6B3C" stroke-width="1.3"/>' +
     '<circle cx="12" cy="12" r="2.8" fill="none" stroke="#E6F7EC" stroke-width="1.5"/></svg>';
   const gI = (v) => ICO_GOLD + v, cI = (v) => ICO_CASH + v;
-  // عيار الحساب (العميل/المصنع) ومكافئه — لكل مستندٍ عيار حسابه
+  // عيار الحساب (العميل/المورد) ومكافئه — لكل مستندٍ عيار حسابه
   const pK = (st, shopId) => D.partyKarat(D.shopById(st, shopId), st.settings.viewKarat || 18);
 
   function base() {
@@ -115,7 +115,7 @@
 
   const APP = "ÀUR";
   const INV_TITLE = { sale: T("فاتورة بيع"), sale_return: T("مرتجع"), purchase: T("مشتريات (بضاعة)"), purchase_return: T("مرتجع (بضاعة)") };
-  const PARTY_WORD = { sale: T("العميل"), sale_return: T("من"), purchase: T("المصنع"), purchase_return: T("إلى") };
+  const PARTY_WORD = { sale: T("العميل"), sale_return: T("من"), purchase: T("المورد"), purchase_return: T("إلى") };
 
   function balTxt(v, unit) {
     if (Math.abs(v) < 0.005) return "0.00";
@@ -154,7 +154,7 @@
       return `<td class="ph"><div class="phs">${ids.slice(0, 4).map((id) => `<img src="${ph[id]}" alt="">`).join("")}</div>${ids.length > 4 ? `<small>+${ids.length - 4}</small>` : ""}</td>`;
     };
     const shop = D.shopById(st, inv.shopId) || { name: "—" };
-    // عيار حساب العميل/المصنع
+    // عيار حساب العميل/المورد
     const k = pK(st, inv.shopId);
     const title = (INV_TITLE[inv.kind] || T("فاتورة")) + (inv.vat ? T(" ضريبية") : "");
     // عمود الماس، وبعده قيمة الماس (ريال) — 1.15.0: وهي ضمن الأجور (عمود الأجور شاملٌ لها)
@@ -193,7 +193,7 @@
 
   function voucherHtml(st, v) {
     const shop = D.shopById(st, v.shopId) || { name: "—" };
-    // عيار حساب العميل/المصنع
+    // عيار حساب العميل/المورد
     const k = pK(st, v.shopId);
     const title = v.kind === "receipt" ? T("سند تحصيل (قبض)") : T("سند سداد (دفع)");
     let rows = "", n = 0;
@@ -217,7 +217,7 @@
   // `kView`: عيارٌ آخر للعرض فقط (يُختار أعلى الكشف) — وإلا عيار الحساب
   function statementHtml(st, shopId, from, to, mode, filter, kView) {
     const shop = D.shopById(st, shopId) || { name: "—" };
-    // عيار حساب العميل/المصنع
+    // عيار حساب العميل/المورد
     const k = kView || pK(st, shopId);
     const fac = D.isFactory(shop);
     const period = from || to ? T("من {0} إلى {1}", from ? dmy(from) : T("البداية"), to ? dmy(to) : T("اليوم")) : T("كل الفترات");
@@ -225,13 +225,13 @@
     const op = (r) => `${esc(T(r.label))}${r.no ? `<small>${ltr(r.no)}</small>` : ""}${r.desc ? `<small>${esc(r.desc)}</small>` : ""}`;
     // التاريخ يوماً وشهراً، والسنة تحته — فيتّسع الجدول لعرض الجوال
     const dt = (iso) => iso ? `${ltr(iso.slice(8, 10) + "-" + iso.slice(5, 7))}<small>${iso.slice(0, 4)}</small>` : "";
-    const partyRow = `<div class="party"><div><b>${fac ? T("المصنع") : T("العميل")}:</b> ${esc(shop.name)}</div>
+    const partyRow = `<div class="party"><div><b>${fac ? T("المورد") : T("العميل")}:</b> ${esc(shop.name)}</div>
       <div class="muted">${period}${mode === "diamond" ? T(" · الماس بالقيراط") : T(" · الذهب بعيار {0}", k)}</div></div>`;
     let body;
     if (mode === "diamond") {
       // الماس فوق وقيمته (ريال) تحته في كل خانة — كالذهب والأجور في كشف الذهب
       const s = D.diamondStatement(st, shopId, from, to);
-      // للمصنع: البضاعة «+» والإرجاع «−» — من جهته
+      // للمورد: البضاعة «+» والإرجاع «−» — من جهته
       const f = fac ? -1 : 1;
       const z = (x) => Math.abs(x) < 0.005;
       const dc = (dv, vv, isBal) => {
@@ -287,7 +287,7 @@
     return page(T("كشف حساب {0}", shop.name), body, true);
   }
 
-  // اسم الفرز: للعميل المبيعات · المرتجعات · التحصيل، وللمصنع البضاعة · الإرجاع · السداد
+  // اسم الفرز: للعميل المبيعات · المرتجعات · التحصيل، وللمورد البضاعة · الإرجاع · السداد
   function filterLabel(fac, f) {
     const m = fac ? { sales: T("البضاعة"), returns: T("الإرجاع"), collect: T("السداد") }
       : { sales: T("المبيعات"), returns: T("المرتجعات"), collect: T("التحصيل") };
@@ -297,7 +297,7 @@
   // نصٌّ قصير للمشاركة في واتساب
   function invoiceText(st, inv) {
     const shop = D.shopById(st, inv.shopId) || { name: "" };
-    // عيار حساب العميل/المصنع
+    // عيار حساب العميل/المورد
     const k = pK(st, inv.shopId);
     const { after } = D.balanceAround(st, inv);
     return [`${INV_TITLE[inv.kind] || T("فاتورة")} ${inv.no} — ${dmy(inv.date)}`,

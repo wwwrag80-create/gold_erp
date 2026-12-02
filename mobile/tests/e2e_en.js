@@ -114,8 +114,8 @@ function check(name, cond, detail) {
   await screen("customer_page", null);
   await page.goto(url + "#/shop-form?type=factory");
   await page.waitForTimeout(250);
-  await fill("Factory name", "Atlas Gold Factory");
-  await fill("Agreed factory charge", "8");
+  await fill("Supplier name", "Atlas Gold Supplier");
+  await fill("Agreed supplier charge", "8");
   await tap(".footer-bar .btn:has-text('Save')");
   await page.waitForURL(/#\/shop\//);
 
@@ -179,7 +179,7 @@ function check(name, cond, detail) {
     (await page.locator(".boxes").innerText()).includes("Gold 21K"));
   const debt = await page.locator(".debt-card").innerText();
   check("Holdings starts with “Debts and the gold I have” per karat", debt.includes("Debts and the gold I have") &&
-    debt.includes("I have (scrap)") && debt.includes("Owed by customers") && debt.includes("I owe factories") && debt.includes("21K"), debt);
+    debt.includes("I have (scrap)") && debt.includes("Owed by customers") && debt.includes("I owe suppliers") && debt.includes("21K"), debt);
   check("Sets are not in holdings", (await page.locator("#view .wide-tile.sets").count()) === 0);
   await screen("holdings", null);
   await screen("holdings_boxsheet", null, async () => { await page.locator(".box-tile").first().click(); await page.waitForSelector(".sheet"); });

@@ -25,7 +25,7 @@
   const st = () => App.state;
   // عيار المجاميع: يُختار أعلى «الممتلكات» وحدها، لما يجمع حساباتٍ بأعيرةٍ مختلفة
   const vk = () => parseInt(st().settings.viewKarat || 18, 10);
-  // 1.13.1: لكل عميلٍ ومصنعٍ عياره ومكافئه — به رصيده وكشفه وفواتيره وتحصيله وسداده،
+  // 1.13.1: لكل عميلٍ وموردٍ عياره ومكافئه — به رصيده وكشفه وفواتيره وتحصيله وسداده،
   // ومنه يبدأ سطر الذهب. والكشف وحده يُعرض بعيارٍ آخر عند الطلب (للعرض فقط)
   const pk = (party) => D.partyKarat(party, vk());
   const ek = pk;
@@ -33,14 +33,14 @@
   const dmy = P.dmy;
   const view = () => document.getElementById("view");
 
-  // الرصيد بكلمته: العميل «عليه» (لي عنده) أو «له»، والمصنع «عليّ» (له عندي) أو «لي»
+  // الرصيد بكلمته: العميل «عليه» (لي عنده) أو «له»، والمورد «عليّ» (له عندي) أو «لي»
   function balWord(v, fac) {
     if (fac) return v < 0 ? T("عليّ") : T("لي");
     return v > 0 ? T("عليه") : T("له");
   }
   function balSpan(v, unit, fac) {
     if (Math.abs(v) < 0.005) return h("span", { class: "muted" }, "0.00");
-    const owing = fac ? v < 0 : v > 0;   // أحمر: ما على العميل لي، أو ما عليّ للمصنع
+    const owing = fac ? v < 0 : v > 0;   // أحمر: ما على العميل لي، أو ما عليّ للمورد
     return h("span", { class: owing ? "bal-on" : "bal-for" }, `${f2(Math.abs(v))} ${unit} ${balWord(v, fac)}`);
   }
   function balText(v, unit, fac) {
@@ -228,7 +228,7 @@
     return h("span", { class: "badge" + (isRetKind(kind) ? " ret" : ""), text: T(D.KIND_LABEL[kind]) });
   }
 
-  // وزن المستند بعيار حسابه (العميل/المصنع) — والوحدة تذكر العيار إن خالف عيار المجاميع
+  // وزن المستند بعيار حسابه (العميل/المورد) — والوحدة تذكر العيار إن خالف عيار المجاميع
   const unitK = (k) => T("جم عيار {0}", k);
   function docSummary(d) {
     const k = pk(D.shopById(st(), d.shopId));
@@ -315,7 +315,7 @@
   }
   // من أين جاء الطقم الذي معي، ومتى — نصّاً، أو عناصرَ لا ينكسر فيها التاريخ
   const pieceOrigin = (p) => (p.fromKind === "opening" ? T("من الرصيد الافتتاحي")
-    : T("{0} «{1}»", p.fromKind === "purchase" ? T("من مصنع") : T("مرتجع من"), p.party ? p.party.name : "—"));
+    : T("{0} «{1}»", p.fromKind === "purchase" ? T("من مورد") : T("مرتجع من"), p.party ? p.party.name : "—"));
   function pieceFrom(p) {
     return `${pieceOrigin(p)}${p.date ? " · " + dmy(p.date) : ""}`;
   }
@@ -504,7 +504,7 @@
           ico("history", 18), T(" عندك نسخة سابقة من بياناتك؟ اضغط هنا لاسترجاعها من ملف")));
       }
     }
-    // اللوحات: البيع والمرتجع يميناً، والمشتريات ومرتجعها يساراً — كلٌّ منها لأي حساب (عميلاً كان أو مصنعاً)
+    // اللوحات: البيع والمرتجع يميناً، والمشتريات ومرتجعها يساراً — كلٌّ منها لأي حساب (عميلاً كان أو مورداً)
     const tile = (icon, label, hint, to, fac) => h("button", { class: "op-tile" + (fac ? " fac" : ""), onclick: () => go(to) },
       h("span", { class: "op-ic" }, ico(icon, 26)), h("span", { class: "op-t" }, label), h("span", { class: "op-h" }, hint));
     // 1.17: المصروفات النقدية — لوحةٌ عريضة (كلوحتين) لتسجيلٍ سريع
@@ -514,8 +514,8 @@
       tile("return", T("مرتجع من العميل"), T("يرجع إلى يدك"), "invoice/new?kind=sale_return"),
       tile("package", T("مشتريات بضاعة من الموردين"), T("تدخل يدك"), "invoice/new?kind=purchase", true),
       tile("return", T("مرتجع بضاعة إلى الموردين"), T("يخرج من يدك"), "invoice/new?kind=purchase_return", true),
-      tile("in", T("تحصيل (قبض)"), T("قبض واستلام من العملاء والمصانع"), "voucher/new?kind=receipt"),
-      tile("out", T("سداد (دفع)"), T("سداد للعملاء والمصانع"), "voucher/new?kind=payment", true),
+      tile("in", T("تحصيل (قبض)"), T("قبض واستلام من العملاء والموردين"), "voucher/new?kind=receipt"),
+      tile("out", T("سداد (دفع)"), T("سداد للعملاء والموردين"), "voucher/new?kind=payment", true),
       h("button", { class: "op-tile wide exp", onclick: () => go("expenses") },
         h("span", { class: "op-ic" }, ico("coins", 26)),
         h("span", { class: "grow" }, h("span", { class: "op-t" }, T("المصروفات النقدية")),
@@ -525,7 +525,7 @@
     // كشف حساب
     v.append(h("button", { class: "wide-tile", onclick: pickPartyThen(null, (id) => go(`statement/${id}`)) },
       h("span", { class: "op-ic" }, ico("book", 24)),
-      h("span", { class: "grow" }, h("span", { class: "op-t" }, T("كشف حساب")), h("span", { class: "op-h" }, T("عميل أو مصنع — بالذهب أو بالألماس، ويُرسَل صورة"))),
+      h("span", { class: "grow" }, h("span", { class: "op-t" }, T("كشف حساب")), h("span", { class: "op-h" }, T("عميل أو مورد — بالذهب أو بالألماس، ويُرسَل صورة"))),
       ico("chevron", 20, "muted")));
     // 1.17: كشف المصروفات — أرصدتها، وكشف كل مصروف
     v.append(h("button", { class: "wide-tile exp", onclick: () => go("expstmt") },
@@ -564,7 +564,7 @@
     if (sp) v.append(sponsorCard(sp));
   }
 
-  // بطاقة الراعي: مصنعٌ أو مورّدٌ يصل إلى المستخدمين — وتُغلق أسبوعاً بلمسة
+  // بطاقة الراعي: موردٌ أو مورّدٌ يصل إلى المستخدمين — وتُغلق أسبوعاً بلمسة
   function sponsorCard(p) {
     const open = (url) => B.openUrl(url);
     return h("div", { class: "sponsor" },
@@ -584,7 +584,7 @@
     return sheet((box) => {
       box.append(h("h3", null, ico("megaphone", 20), T(" أعلن في التطبيق")),
         h("div", { style: { lineHeight: "1.8", marginBottom: "10px" } }, c.text ||
-          T("اعرض مصنعك أو نشاطك لكل مناديب الذهب الذين يستعملون التطبيق: بطاقةٌ في الشاشة الرئيسية باسمك ورقمك.")),
+          T("اعرض نشاطك لكل مناديب الذهب الذين يستعملون التطبيق: بطاقةٌ في الشاشة الرئيسية باسمك ورقمك.")),
         h("div", { class: "actions" },
           c.whatsapp ? h("button", { class: "btn", onclick: () => B.openUrl(`https://wa.me/${c.whatsapp}`) }, ico("chat", 18), T("واتساب")) : null,
           c.phone ? h("button", { class: "btn ghost", onclick: () => B.openUrl(`tel:${c.phone}`) }, ico("phone", 18), T("اتصال")) : null));
@@ -654,7 +654,7 @@
     return h("button", { onclick: fn }, h("span", { class: "i" }, ico(icon, 24)), h("span", null, label));
   }
 
-  // ══ الحسابات: العملاء والمصانع ══
+  // ══ الحسابات: العملاء والموردين ══
   // `type`: «shop» أو «factory» — أو null لكل الحسابات
   function partyItems(type) {
     const s = st();
@@ -664,15 +664,15 @@
       .map((x) => {
         const fac = D.isFactory(x), k = pk(x);
         return { id: x.id, title: x.name, fac: fac ? 1 : 0,
-          sub: (type ? "" : fac ? T("مصنع · ") : T("عميل · ")) +
+          sub: (type ? "" : fac ? T("مورد · ") : T("عميل · ")) +
             T("ذهب {0} · نقد {1}", balText(G.g(bals[x.id].gold18, k), T("جم عيار {0}", k), fac), balText(bals[x.id].cash, T("ريال"), fac)) };
       });
   }
   function pickPartyThen(type, fn) {
     return async () => {
       const fac = type === "factory";
-      const it = await pickSheet(type ? T("اختر {0}", fac ? T("المصنع") : T("العميل")) : T("اختر الحساب"), partyItems(type),
-        { addLabel: type ? (fac ? T("+ مصنع جديد") : T("+ عميل جديد")) : null, empty: T("لا حسابات بعد") });
+      const it = await pickSheet(type ? T("اختر {0}", fac ? T("المورد") : T("العميل")) : T("اختر الحساب"), partyItems(type),
+        { addLabel: type ? (fac ? T("+ مورد جديد") : T("+ عميل جديد")) : null, empty: T("لا حسابات بعد") });
       if (!it) return;
       if (it.add) { go(fac ? "shop-form?type=factory" : "shop-form"); return; }
       fn(it.id);
@@ -683,21 +683,21 @@
     const s = st();
     const mode = q.view === "board" ? "board" : q.view === "factories" ? "factories" : "shops";
     const fac = mode === "factories";
-    setBar(T("الحسابات"), T("{0} عميل · {1} مصنع", D.shopsOnly(s).length, D.factoriesOnly(s).length), { back: false,
-      actions: mode === "board" ? [] : [h("button", { class: "icon-btn", "aria-label": fac ? T("مصنع جديد") : T("عميل جديد"),
-        onclick: () => go(fac ? "shop-form?type=factory" : "shop-form") }, ico("plus", 20), h("span", null, fac ? T("مصنع") : T("عميل")))] });
+    setBar(T("الحسابات"), T("{0} عميل · {1} مورد", D.shopsOnly(s).length, D.factoriesOnly(s).length), { back: false,
+      actions: mode === "board" ? [] : [h("button", { class: "icon-btn", "aria-label": fac ? T("مورد جديد") : T("عميل جديد"),
+        onclick: () => go(fac ? "shop-form?type=factory" : "shop-form") }, ico("plus", 20), h("span", null, fac ? T("مورد") : T("عميل")))] });
     setTab("customers");
     const v = view();
     v.append(h("div", { class: "seg", style: { marginBottom: "10px" } },
       h("button", { class: mode === "shops" ? "on" : "", onclick: () => replace("customers") }, T("العملاء")),
-      h("button", { class: fac ? "on" : "", onclick: () => replace("customers?view=factories") }, T("المصانع")),
+      h("button", { class: fac ? "on" : "", onclick: () => replace("customers?view=factories") }, T("الموردين")),
       h("button", { class: mode === "board" ? "on" : "", onclick: () => replace("customers?view=board") }, T("المبيعات والتحصيل"))));
     if (mode === "board") return boardView(v, q);
     partyList(v, fac);
   }
 
   function partyList(v, fac) {
-    const q = h("input", { class: "in", type: "search", placeholder: fac ? T("ابحث باسم المصنع أو الجوال…") : T("ابحث باسم العميل أو الجوال…") });
+    const q = h("input", { class: "in", type: "search", placeholder: fac ? T("ابحث باسم المورد أو الجوال…") : T("ابحث باسم العميل أو الجوال…") });
     const sortSeg = h("div", { class: "chips", style: { margin: "8px 0" } });
     let sort = "name";
     const list = h("div");
@@ -707,7 +707,7 @@
       const t = q.value.trim();
       const all = fac ? D.factoriesOnly(s) : D.shopsOnly(s);
       const arr = all.filter((x) => !t || x.name.includes(t) || (x.phone || "").includes(t));
-      // «الأكثر»: للعميل أكبر ما عليه، وللمصنع أكبر ما عليّ له (السالب) — بمكافئ 18 فالأعيرة تُقارن
+      // «الأكثر»: للعميل أكبر ما عليه، وللمورد أكبر ما عليّ له (السالب) — بمكافئ 18 فالأعيرة تُقارن
       const sg = fac ? -1 : 1;
       if (sort === "name") arr.sort((a, b) => a.name.localeCompare(b.name, "ar"));
       if (sort === "gold") arr.sort((a, b) => sg * (bals[b.id].gold18 - bals[a.id].gold18));
@@ -715,7 +715,7 @@
       list.innerHTML = "";
       if (!arr.length) {
         list.append(h("div", { class: "empty" }, all.length ? T("لا نتائج") : fac
-          ? T("لا مصانع بعد — اضغط «+ مصنع» لإضافة المصنع الذي تأخذ منه البضاعة وتدفع له.")
+          ? T("لا موردين بعد — اضغط «+ مورد» لإضافة المورد الذي تأخذ منه البضاعة وتدفع له.")
           : T("لا عملاء بعد — اضغط «+ عميل» لإضافة أول عميل.")));
       }
       const dias = D.allDiamonds(s);
@@ -746,7 +746,7 @@
       z(v) ? h("b", { class: "v muted" }, "0.00")
         : h("b", { class: "v " + ((fac ? v < 0 : v > 0) ? "bal-on" : "bal-for") }, `${f2(Math.abs(v))} ${unit}`),
       z(v) ? null : h("span", { class: "w " + ((fac ? v < 0 : v > 0) ? "bal-on" : "bal-for") }, balWord(v, fac)));
-    // الماس كالكشف: للمصنع البضاعة «+» من جهته
+    // الماس كالكشف: للمورد البضاعة «+» من جهته
     const f = fac ? -1 : 1, dia = f * ((dm && dm.diamond) || 0);
     const dcell = h("div", { class: "ab dia" }, h("span", { class: "lb" }, T("💎 الماس")),
       z(dia) ? h("b", { class: "v muted" }, "—") : h("b", { class: "v" }, T("{0} قيراط", f2(dia))));
@@ -768,7 +768,7 @@
     if (!shop) { replace("customers"); return; }
     const fac = D.isFactory(shop);
     const k = pk(shop);
-    setBar(shop.name, (fac ? T("مصنع") : T("عميل")) + T(" · عيار {0}", k) + (shop.phone ? " · " + shop.phone : ""), {
+    setBar(shop.name, (fac ? T("مورد") : T("عميل")) + T(" · عيار {0}", k) + (shop.phone ? " · " + shop.phone : ""), {
       actions: [h("button", { class: "icon-btn", "aria-label": T("تعديل"), onclick: () => go(`shop-form/${id}`) }, ico("edit", 20))] });
     setTab("customers");
     const b = D.balance(s, id);
@@ -785,10 +785,10 @@
     }
     if (shop.agreedWage18) {
       v.append(h("div", { class: "note-bar info", style: { marginBottom: "12px" } },
-        T("{0}: {1} ريال لكل جرام عيار {2}", fac ? T("أجرة المصنع المتفق عليها") : T("الأجرة المتفق عليها"), f2(G.rate(shop.agreedWage18, k)), k)));
+        T("{0}: {1} ريال لكل جرام عيار {2}", fac ? T("أجرة المورد المتفق عليها") : T("الأجرة المتفق عليها"), f2(G.rate(shop.agreedWage18, k)), k)));
     }
     const contact = shop.phone ? quickBtn("phone", T("اتصال"), () => B.dial(shop.phone))
-      : quickBtn("edit", fac ? T("تعديل المصنع") : T("تعديل العميل"), () => go(`shop-form/${id}`));
+      : quickBtn("edit", fac ? T("تعديل المورد") : T("تعديل العميل"), () => go(`shop-form/${id}`));
     v.append(h("div", { class: "quick" }, ...(fac ? [
       quickBtn("out", T("سداد (دفع)"), () => go(`voucher/new?kind=payment&shop=${id}`)),
       quickBtn("package", T("مشتريات بضاعة من الموردين"), () => go(`invoice/new?kind=purchase&shop=${id}`)),
@@ -803,7 +803,7 @@
     if (shop.notes) v.append(h("div", { class: "card small" }, shop.notes));
     const docs = D.docsOf(s, id).reverse();
     v.append(h("div", { class: "sec-title" }, T("العمليات ({0})", docs.length)));
-    if (!docs.length) v.append(h("div", { class: "empty" }, fac ? T("لا عمليات مع هذا المصنع بعد") : T("لا عمليات لهذا العميل بعد")));
+    if (!docs.length) v.append(h("div", { class: "empty" }, fac ? T("لا عمليات مع هذا المورد بعد") : T("لا عمليات لهذا العميل بعد")));
     docs.slice(0, 60).forEach((d) => v.append(docItem(d)));
   }
 
@@ -811,18 +811,18 @@
     const s = st();
     const shop = id ? D.shopById(s, id) : null;
     const fac = shop ? D.isFactory(shop) : (q && q.type === "factory");
-    const word = fac ? T("المصنع") : T("العميل");
-    // حسابٌ جديد: «نوع الجهة» أولاً — عميل أو مصنع — ويُعاد النموذج بنوعه ومعه ما كُتب من الاسم والجوال
+    const word = fac ? T("المورد") : T("العميل");
+    // حسابٌ جديد: «نوع الجهة» أولاً — عميل أو مورد — ويُعاد النموذج بنوعه ومعه ما كُتب من الاسم والجوال
     const typeSeg = shop ? null : h("div", { class: "seg" },
-      ...[["shop", T("عميل")], ["factory", T("مصنع")]].map(([t, label]) => h("button", { type: "button",
+      ...[["shop", T("عميل")], ["factory", T("مورد")]].map(([t, label]) => h("button", { type: "button",
         class: (t === "factory") === !!fac ? "on" : "", onclick: () => {
           if ((t === "factory") === !!fac) return;
           const qs = [t === "factory" ? "type=factory" : "", name.value ? "nm=" + encodeURIComponent(name.value) : "",
             phone.value ? "ph=" + encodeURIComponent(phone.value) : ""].filter(Boolean).join("&");
           replace("shop-form" + (qs ? "?" + qs : ""));
         } }, label)));
-    setBar(shop ? T("تعديل {0}", word) : fac ? T("مصنع جديد") : T("عميل جديد"), "", { noTabs: true });
-    // عيار الحساب: لكل عميلٍ ومصنعٍ عياره — به يُعرض رصيده وكشفه، ويبدأ به كل سطرٍ في فواتيره
+    setBar(shop ? T("تعديل {0}", word) : fac ? T("مورد جديد") : T("عميل جديد"), "", { noTabs: true });
+    // عيار الحساب: لكل عميلٍ وموردٍ عياره — به يُعرض رصيده وكشفه، ويبدأ به كل سطرٍ في فواتيره
     let k = shop ? ek(shop) : vk();
     const karatSel = h("select", { class: "in" }, G.KARATS.map((x) => h("option", { value: x, text: T("عيار {0}", x) })));
     karatSel.value = String(k);
@@ -836,7 +836,7 @@
     const cashIn = numInput({ value: Math.abs(oc) });
     const wageF = field("", wage), goldF = field("", goldIn);
     const labels = () => {
-      wageF.firstChild.textContent = fac ? T("أجرة المصنع المتفق عليها (ريال لكل جرام عيار {0}) — تُملأ تلقائياً في البضاعة", k)
+      wageF.firstChild.textContent = fac ? T("أجرة المورد المتفق عليها (ريال لكل جرام عيار {0}) — تُملأ تلقائياً في البضاعة", k)
         : T("الأجرة المتفق عليها (ريال لكل جرام عيار {0}) — تُملأ تلقائياً في الفواتير", k);
       goldF.firstChild.textContent = T("ذهب (جم عيار {0})", k);
     };
@@ -859,7 +859,7 @@
       k = nk;
       labels();
     });
-    // الاتجاه: للعميل «عليه» موجب و«له» سالب — وللمصنع «عليّ» سالب و«لي» موجب
+    // الاتجاه: للعميل «عليه» موجب و«له» سالب — وللمورد «عليّ» سالب و«لي» موجب
     const segOf = (val) => {
       let on = fac ? (val > 0 ? "for" : "on") : (val < 0 ? "for" : "on");
       const seg = h("div", { class: "seg" });
@@ -876,18 +876,18 @@
     const date = h("input", { class: "in", type: "date", value: shop ? shop.openDate : D.today() });
     const v = view();
     v.append(
-      h("div", { class: "card" }, h("h2", null, fac ? T("بيانات المصنع") : T("بيانات العميل")),
+      h("div", { class: "card" }, h("h2", null, fac ? T("بيانات المورد") : T("بيانات العميل")),
         typeSeg ? field(T("نوع الجهة"), typeSeg) : null, typeSeg ? h("div", { style: { height: "8px" } }) : null,
         field(T("اسم {0}", word), name), h("div", { style: { height: "8px" } }),
         field(T("الجوال"), phone), h("div", { style: { height: "8px" } }),
         field(T("عيار الحساب"), karatSel),
         h("div", { class: "muted small", style: { margin: "4px 0 8px" } },
-          fac ? T("بهذا العيار يظهر رصيد المصنع وكشفه ومكافئه في السداد، ويبدأ به كل سطرٍ في بضاعته.") : T("بهذا العيار يظهر رصيد العميل وكشفه ومكافئه في التحصيل، ويبدأ به كل سطرٍ في فواتيره.")),
+          fac ? T("بهذا العيار يظهر رصيد المورد وكشفه ومكافئه في السداد، ويبدأ به كل سطرٍ في بضاعته.") : T("بهذا العيار يظهر رصيد العميل وكشفه ومكافئه في التحصيل، ويبدأ به كل سطرٍ في فواتيره.")),
         wageF,
         h("div", { style: { height: "8px" } }), field(T("ملاحظات"), notes)),
       h("div", { class: "card" }, h("h2", null, fac ? T("دَينٌ سابق (اختياري)") : T("رصيد افتتاحي (اختياري)")),
         h("div", { class: "muted small", style: { marginBottom: "8px" } },
-          fac ? T("ما كان بينك وبين المصنع قبل أول عملية في التطبيق.") : T("ما كان بينك وبين العميل قبل أول فاتورة في التطبيق.")),
+          fac ? T("ما كان بينك وبين المورد قبل أول عملية في التطبيق.") : T("ما كان بينك وبين العميل قبل أول فاتورة في التطبيق.")),
         h("div", { class: "grid2" }, goldF, field(T("الاتجاه"), gSeg),
           field(T("نقد (ريال)"), cashIn), field(T("الاتجاه"), cSeg), field(T("بتاريخ"), date, "span2"))));
     const save = async () => {
@@ -902,7 +902,7 @@
           openCash: cSeg.sign() * cv, openDate: date.value || D.today(), karat: k,
         });
         if (await persist([["shops", "put", rec]])) {
-          toast(fac ? T("حُفظ المصنع") : T("حُفظ العميل"));
+          toast(fac ? T("حُفظ المورد") : T("حُفظ العميل"));
           if (shop) history.back(); else replace(`shop/${rec.id}`);
         }
       } catch (e) { err(e); }
@@ -919,7 +919,7 @@
       shop ? h("button", { class: "btn ghost", onclick: del }, T("حذف")) : null));
   }
 
-  // ══ الفاتورة: بيع · مرتجع — مشتريات (بضاعة) · مرتجع (بضاعة) — كلها لأي حساب، عميلاً أو مصنعاً ══
+  // ══ الفاتورة: بيع · مرتجع — مشتريات (بضاعة) · مرتجع (بضاعة) — كلها لأي حساب، عميلاً أو مورداً ══
   const INV_TITLE = { sale: T("بيع إلى العميل"), sale_return: T("مرتجع من العميل"), purchase: T("مشتريات بضاعة من الموردين"), purchase_return: T("مرتجع بضاعة إلى الموردين") };
 
   // رأس المستند: نوعه، والحساب (يُبدَّل بلمسة)، والتاريخ — مكان خاناتٍ في الصفحة
@@ -967,7 +967,7 @@
     const isOut = () => D.OUT_KINDS.includes(inv.kind);
     const partyWord = () => T("الحساب");
     const party = () => D.shopById(s, inv.shopId);
-    // عيار الحساب: إجماليات الفاتورة والرصيد بعدها بعيار العميل/المصنع، ومنه يبدأ كل سطر
+    // عيار الحساب: إجماليات الفاتورة والرصيد بعدها بعيار العميل/المورد، ومنه يبدأ كل سطر
     const partyK = () => ek(party());
     const ent = { karat: partyK(), stoneRate: s.settings.stoneRate, regManual: false, fromCard: false, shadow: null,
       editIdx: null, lastWo: "", src: "", lid: null, smallV: 0, afterV: 0, exact18: null, photos: [] };
@@ -979,7 +979,7 @@
         inv.date, pickParty, (d) => { inv.date = d; header(); refresh(); });
     };
     async function pickParty() {
-      // أي حسابٍ — العملاء ثم المصانع، ونوع كلٍّ تحت اسمه — والجديد يُختار نوعه في نموذجه
+      // أي حسابٍ — العملاء ثم الموردين، ونوع كلٍّ تحت اسمه — والجديد يُختار نوعه في نموذجه
       const fac = forFactory();
       const it = await pickSheet(T("اختر الحساب"), partyItems(null),
         { addLabel: T("+ حساب جديد"), empty: T("لا حسابات بعد") });
@@ -1123,7 +1123,7 @@
       if (diaVal.isBlank() && li && li.diamondValue > 0) diaVal.setVal(li.diamondValue);
     };
 
-    // الطقوم التي في يدي — للبيع، وما جاء من مصنعٍ للإرجاع إليه
+    // الطقوم التي في يدي — للبيع، وما جاء من موردٍ للإرجاع إليه
     function availablePieces() {
       if (!isOut()) return [];
       const used = new Set(inv.lines.map((l) => l.src).filter(Boolean));
@@ -1147,7 +1147,7 @@
       woIn.value = p.name; ent.lastWo = p.name;
       fillFrom(p.line);
       ent.src = p.id;
-      // الأجور من الجهة نفسها: بيع مرتجعٍ بأجور بيعه، وإرجاعٌ للمصنع بأجور المصنع
+      // الأجور من الجهة نفسها: بيع مرتجعٍ بأجور بيعه، وإرجاعٌ للمورد بأجور المورد
       if ((inv.kind === "sale" && p.fromKind === "sale_return") || (inv.kind === "purchase_return" && p.fromKind === "purchase")) {
         offerWages(p.line);
       }
@@ -1351,7 +1351,7 @@
       if (inv.vat) totalsBox.append(row(T("ضريبة 15% على الأجور"), f2(t.vatAmt), "", icoCash));
       totalsBox.append(row(T("الإجمالي"), f2(t.grand) + T(" ريال"), "grand", icoCash));
       if (inv.shopId) {
-        // اتجاه الرصيد بنوع الحساب نفسه (عميل/مصنع) لا بنوع الفاتورة — فالبيع قد يكون لمصنع
+        // اتجاه الرصيد بنوع الحساب نفسه (عميل/مورد) لا بنوع الفاتورة — فالبيع قد يكون لمورد
         const fac = D.isFactory(party());
         const before = D.balance(s, inv.shopId, inv.id);
         const e = D.effects({ kind: inv.kind, totalW18: t.totalW18, grand: t.grand });
@@ -1456,7 +1456,7 @@
   const Num_round3 = (x) => root.Num.pyRound(x, 3);
   const Num_round2 = (x) => root.Num.pyRound(x, 2);
 
-  // ══ التحصيل من عميل · الدفع لمصنع ══
+  // ══ التحصيل من عميل · الدفع لمورد ══
   function voucherEditor(q, mode, docId) {
     const s = st();
     let vo;
@@ -1474,9 +1474,9 @@
     // عيار الحساب ومكافئه: منه يبدأ سطر الذهب، وبه المكافئ والخصم وزناً والرصيد قبل وبعد
     let k = pk(p0);
     if (!editing) vo.rows.forEach((r) => { if (r.kind === "gold") r.karat = k; });
-    // التحصيل (القبض) والسداد (الدفع) مع العملاء والمصانع كليهما — والأثر على الرصيد واحد:
+    // التحصيل (القبض) والسداد (الدفع) مع العملاء والموردين كليهما — والأثر على الرصيد واحد:
     // التحصيل يُنقص ما على الحساب (أو يزيد ما له)، والسداد عكسه
-    const word = T("العميل أو المصنع");
+    const word = T("العميل أو المورد");
     const label = isPay ? T("سداد (دفع)") : T("تحصيل (قبض)");
     const header = () => {
       const sh = D.shopById(s, vo.shopId);
@@ -1489,11 +1489,11 @@
     const boxOf = (karat) => (hd.boxes.find((b) => b.karat === karat) || { weight: 0 }).weight;
 
     async function pickParty() {
-      // السداد: المصانع أولاً، والتحصيل: العملاء أولاً
+      // السداد: الموردين أولاً، والتحصيل: العملاء أولاً
       const items = partyItems(null);
       if (isPay) items.sort((a, b) => (b.fac - a.fac));
       const it = await pickSheet(T("اختر {0}", word), items,
-        { addLabel: isPay ? T("+ مصنع جديد") : T("+ عميل جديد"), empty: T("لا حسابات بعد") });
+        { addLabel: isPay ? T("+ مورد جديد") : T("+ عميل جديد"), empty: T("لا حسابات بعد") });
       if (!it) return;
       if (it.add) { go(isPay ? "shop-form?type=factory" : "shop-form"); return; }
       vo.shopId = it.id; header();
@@ -1711,7 +1711,7 @@
     const fac = D.isFactory(shop);
     const mode = q.view === "diamond" ? "diamond" : "gold";
     const from = q.from || "", to = q.to || "";
-    // الفرز (1.11): الكل · المبيعات · المرتجعات · التحصيل (وللمصنع: البضاعة · الإرجاع · السداد)
+    // الفرز (1.11): الكل · المبيعات · المرتجعات · التحصيل (وللمورد: البضاعة · الإرجاع · السداد)
     const filter = mode === "gold" && D.ST_FILTERS.includes(q.f) ? q.f : "";
     // عيار الحساب، وعيار العرض: عيارٌ آخر يُختار أعلى الكشف للعرض فقط (لا يُحفظ ولا يغيّر الحساب)
     const ak = pk(shop);
@@ -1739,7 +1739,7 @@
     // الشريط: الحساب يُبدَّل بلمسة، والمشاركة صورةً والطباعة أيقونتان
     setBar(T("كشف حساب"), h("span", { class: "sub bar-chips" },
       h("button", { type: "button", class: "chip-btn party", onclick: pickPartyThen(null, (nid) => replace(url({ id: nid }))) },
-        h("span", { class: "t" }, (fac ? T("مصنع · ") : "") + shop.name), h("span", { class: "car" }, "▾")),
+        h("span", { class: "t" }, (fac ? T("مورد · ") : "") + shop.name), h("span", { class: "car" }, "▾")),
       mode === "gold" ? h("button", { type: "button", class: "chip-btn kar" + (k !== ak ? " alt" : ""), onclick: karatViewSheet },
         h("span", { class: "t" }, T("عيار {0}", k)), h("span", { class: "car" }, "▾")) : null), {
       actions: [
@@ -1800,7 +1800,7 @@
     if (mode === "diamond") {
       // الماس فوق وقيمته تحته — كالذهب والأجور في كشف الذهب
       const res = D.diamondStatement(s, id, from || null, to || null);
-      const f = fac ? -1 : 1;     // للمصنع: البضاعة «+» والإرجاع «−» من جهته
+      const f = fac ? -1 : 1;     // للمورد: البضاعة «+» والإرجاع «−» من جهته
       const ln = (cls, ic, txt) => h("span", { class: cls }, ic, h("span", { class: "num", dir: "ltr" }, txt));
       const dcell = (dv, vv, isBal) => {
         const z = (x) => Math.abs(x) < 0.005;
@@ -1917,10 +1917,10 @@
   function setWhere(t) {
     const who = t.party ? t.party.name : "—";
     if (t.where === "in") return { short: T("معك"), cls: "badge grade good",
-      long: t.last.kind === "opening" ? T("معك — من الرصيد الافتتاحي") : T("معك — {0} «{1}»", t.last.kind === "purchase" ? T("من مصنع") : T("مرتجعٌ من"), who) };
+      long: t.last.kind === "opening" ? T("معك — من الرصيد الافتتاحي") : T("معك — {0} «{1}»", t.last.kind === "purchase" ? T("من مورد") : T("مرتجعٌ من"), who) };
     if (t.where === "customer") return { short: T("عند «{0}»", who), cls: "badge",
       long: T("عند «{0}» — مباعٌ بالفاتورة {1}", who, t.last.inv.no) };
-    return { short: T("رجع إلى «{0}»", who), cls: "badge ret", long: T("رجع إلى المصنع «{0}» — {1} {2}", who, T(D.KIND_LABEL[t.last.kind]), t.last.inv.no) };
+    return { short: T("رجع إلى «{0}»", who), cls: "badge ret", long: T("رجع إلى المورد «{0}» — {1} {2}", who, T(D.KIND_LABEL[t.last.kind]), t.last.inv.no) };
   }
   function woScreen(q) {
     const s = st();
@@ -2022,7 +2022,7 @@
       item("list", T("سجل العمليات"), T("كل الفواتير والسندات — بحثٌ ونوع"), () => go("log")),
       item("search", T("بحث عن طقم"), T("باسمه أو وزنه — ومع من هو الآن"), () => go("wo")),
       item("pause", T("المعلّقات"), T("{0} فاتورة لم تُحفظ", st().held.length), () => go("held")),
-      item("book", T("كشف حساب"), T("عميل أو مصنع"), pickPartyThen(null, (id) => go(`statement/${id}`))),
+      item("book", T("كشف حساب"), T("عميل أو مورد"), pickPartyThen(null, (id) => go(`statement/${id}`))),
       item("coins", T("الرصيد الافتتاحي للممتلكات"), T("ما كان معك قبل التطبيق: ذهب · نقد · أطقم"), () => go("opening")),
       us.unsupported ? null : item("update", T("التحديثات"), us.available ? T("يوجد إصدارٌ جديد") : T("الإصدار {0}", us.version), updateSheet),
       item("settings", T("الإعدادات والحفظ"), T("اسم النشاط · عيار المجاميع · المظهر · الحفظ التلقائي"), () => go("settings")),
@@ -2080,7 +2080,7 @@
         const obj = JSON.parse(await f.text());
         const ns = D.fromBackup(obj);
         const msg = T("استرجاع النسخة المحفوظة {0}:\n", (obj.savedAt || "").slice(0, 10)) +
-          T("{0} عميل ومصنع · {1} فاتورة · {2} سند\n\n", ns.shops.length, ns.invoices.length, ns.vouchers.length) +
+          T("{0} عميل ومورد · {1} فاتورة · {2} سند\n\n", ns.shops.length, ns.invoices.length, ns.vouchers.length) +
           T("تُستبدل بها كل البيانات الحالية في هذا الجوال.");
         if (!(await confirmSheet(msg, T("استرجاع"), true))) return;
         await S.replaceAll(ns);
@@ -2141,7 +2141,7 @@
         fileIn),
       B.native ? h("button", { class: "btn ghost block", style: { marginBottom: "12px" }, onclick: updateSheet }, ico("update", 18), T("التحديثات")) : null,
       h("div", { class: "muted small", style: { textAlign: "center", margin: "16px 0" } },
-        T("{0} · الإصدار {1} · {2} عميل · {3} مصنع · {4} فاتورة · {5} سند", APP_NAME, B.appVersion(), D.shopsOnly(s).length, D.factoriesOnly(s).length, s.invoices.length, s.vouchers.length)));
+        T("{0} · الإصدار {1} · {2} عميل · {3} مورد · {4} فاتورة · {5} سند", APP_NAME, B.appVersion(), D.shopsOnly(s).length, D.factoriesOnly(s).length, s.invoices.length, s.vouchers.length)));
   }
 
   // ══ العملاء — المبيعات والتحصيل (كشاشة العملاء في البرنامج) ══
@@ -2397,7 +2397,7 @@
     }
 
     // ── لوحة «المديونية والذهب الذي معي» (1.11): لكل عيارٍ ما معي (الكسر)، وما لي
-    // عند العملاء، وما عليّ للمصانع — ثم النقد، ثم المجموع بعيار المجاميع ──
+    // عند العملاء، وما عليّ للموردين — ثم النقد، ثم المجموع بعيار المجاميع ──
     const ex = D.exposure(s);
     v.append(debtCard(s, hd, ex, k));
 
@@ -2421,7 +2421,7 @@
     if (grid.children.length) v.append(grid);
     else {
       v.append(h("div", { class: "note-bar info", style: { margin: "0 0 12px" } },
-        T("ما تحصّله من العملاء يظهر هنا في صندوق عياره، والنقد في صندوقه. وما تسدّده للمصانع يُخصم منها.")));
+        T("ما تحصّله من العملاء يظهر هنا في صندوق عياره، والنقد في صندوقه. وما تسدّده للموردين يُخصم منها.")));
     }
     // (الأطقم التي معي انتقلت إلى لوحات الرئيسية — 1.11)
     const big = (cls, icon, title, val, unit, sub, onclick) => h("button", { class: "wide-tile big " + cls, onclick },
@@ -2431,22 +2431,22 @@
         h("span", { class: "op-h" }, sub)),
       ico("chevron", 20, "muted"));
 
-    // ── حساباتي: لي عند العملاء، وعليّ للمصانع — كلٌّ بعياره داخل القائمة ──
+    // ── حساباتي: لي عند العملاء، وعليّ للموردين — كلٌّ بعياره داخل القائمة ──
     const facN = ex.factories.filter((x) => x.owe18 > 0.0005 || x.oweCash > 0.005).length;
     const cusN = ex.customers.filter((x) => x.gold18 > 0.0005 || x.cash > 0.005).length;
     v.append(h("div", { class: "sec-title" }, T("حساباتي")),
       big("cus", "users", T("لي عند العملاء"), gw(ex.cusGold18, k), T(" جم عيار {0}", k),
         T("وأجور {0} ريال · {1} عميل — اضغط لترى كل عميل بعياره", f2(ex.cusCash), cusN), () => customersSheet(ex)),
-      big("fac", "package", T("عليّ للمصانع"), gw(ex.facGold18, k), T(" جم عيار {0}", k),
-        T("ونقد {0} ريال · {1} مصنع — اضغط لترى كل مصنع بعياره", f2(ex.facCash), facN), () => factoriesSheet(ex)));
+      big("fac", "package", T("عليّ للموردين"), gw(ex.facGold18, k), T(" جم عيار {0}", k),
+        T("ونقد {0} ريال · {1} مورد — اضغط لترى كل مورد بعياره", f2(ex.facCash), facN), () => factoriesSheet(ex)));
     v.append(h("div", { class: "quick" },
       quickBtn("in", T("تحصيل (قبض)"), () => go("voucher/new?kind=receipt")),
       quickBtn("out", T("سداد (دفع)"), () => go("voucher/new?kind=payment")),
       quickBtn("coins", T("الرصيد الافتتاحي"), () => go("opening"))));
   }
 
-  // لوحة المديونية: جدولٌ صغير — العيار · معي (كسر) · لي عند العملاء · عليّ للمصانع.
-  // ولمس الخانة يفتح تفصيلها: صندوق العيار، أو العملاء، أو المصانع
+  // لوحة المديونية: جدولٌ صغير — العيار · معي (كسر) · لي عند العملاء · عليّ للموردين.
+  // ولمس الخانة يفتح تفصيلها: صندوق العيار، أو العملاء، أو الموردين
   function debtCard(s, hd, ex, k) {
     const ds = D.debtSummary(s, k);
     const cell = (val, dec, onclick) => {
@@ -2475,13 +2475,13 @@
     }
     const card = h("div", { class: "card debt-card" }, h("h2", null, ico("scale", 18), T("المديونية والذهب الذي معي")));
     if (!tbody.children.length) {
-      card.append(h("div", { class: "muted small" }, T("لا ذهب معك ولا ديون بعد — يظهر هنا كل عيارٍ وحده: ما معك، وما لك عند العملاء، وما عليك للمصانع.")));
+      card.append(h("div", { class: "muted small" }, T("لا ذهب معك ولا ديون بعد — يظهر هنا كل عيارٍ وحده: ما معك، وما لك عند العملاء، وما عليك للموردين.")));
       return card;
     }
     card.append(h("table", { class: "debt-tbl" },
       h("thead", null, h("tr", null, h("th", null, T("العيار")), h("th", null, T("معي (كسر)")),
-        h("th", null, T("لي عند العملاء")), h("th", null, T("عليّ للمصانع")))), tbody),
-      h("div", { class: "muted small debt-hint" }, T("كل عيارٍ بوزنه في عياره — والعميل والمصنع في عيار حسابه. اضغط على أي رقمٍ لتفصيله.")));
+        h("th", null, T("لي عند العملاء")), h("th", null, T("عليّ للموردين")))), tbody),
+      h("div", { class: "muted small debt-hint" }, T("كل عيارٍ بوزنه في عياره — والعميل والمورد في عيار حسابه. اضغط على أي رقمٍ لتفصيله.")));
     return card;
   }
 
@@ -2525,7 +2525,7 @@
     v.append(
       h("div", { class: "note-bar info", style: { marginBottom: "12px" } },
         T("اكتب ما كان معك قبل أول عمليةٍ تسجّلها في التطبيق — فيبدأ منه «معي الآن». ") +
-        T("أمّا ما لك عند كل عميل وما عليك لكل مصنع فيُكتب في «رصيد افتتاحي» داخل حسابه.")),
+        T("أمّا ما لك عند كل عميل وما عليك لكل مورد فيُكتب في «رصيد افتتاحي» داخل حسابه.")),
       h("div", { class: "card" }, h("h2", null, ico("coins", 18), T("ذهبٌ في يدي (كل عيارٍ بوزنه)")),
         h("div", { class: "grid2" }, ...G.KARATS.map((x) => field(T("عيار {0} (جم)", x), goldIns[x])))),
       h("div", { class: "card" }, h("h2", null, ico("receipt", 18), T("نقدٌ في يدي")), field(T("المبلغ (ريال)"), cashIn)),
@@ -2535,7 +2535,7 @@
       h("div", { class: "card" }, field(T("بتاريخ"), date),
         h("div", { class: "row", style: { marginTop: "10px", flexWrap: "wrap" } },
           h("button", { class: "btn ghost sm", onclick: () => go("customers") }, ico("users", 16), T("أرصدة العملاء")),
-          h("button", { class: "btn ghost sm", onclick: () => go("customers?view=factories") }, ico("package", 16), T("أرصدة المصانع")))));
+          h("button", { class: "btn ghost sm", onclick: () => go("customers?view=factories") }, ico("package", 16), T("أرصدة الموردين")))));
     const save = async () => {
       try {
         const gold = {};
@@ -2577,15 +2577,15 @@
     });
   }
 
-  // كل مصنع: كم أخذتُ منه، وكم أرجعتُ وسدّدتُ، وكم عليّ له الآن
+  // كل مورد: كم أخذتُ منه، وكم أرجعتُ وسدّدتُ، وكم عليّ له الآن
   async function factoriesSheet(ex) {
     const k = vk();
     const id = await sheet((box, close) => {
-      box.append(h("h3", null, ico("package", 20), T(" عليّ للمصانع")),
+      box.append(h("h3", null, ico("package", 20), T(" عليّ للموردين")),
         h("div", { class: "totals", style: { marginBottom: "10px" } },
-          sumRow(T("عليّ للمصانع ذهباً"), T("{0} جم عيار {1}", gw(ex.facGold18), k), "grand"),
+          sumRow(T("عليّ للموردين ذهباً"), T("{0} جم عيار {1}", gw(ex.facGold18), k), "grand"),
           sumRow(T("وعليّ نقداً"), T("{0} ريال", f2(ex.facCash)))));
-      if (!ex.factories.length) box.append(h("div", { class: "empty" }, T("لا مصانع بعد")));
+      if (!ex.factories.length) box.append(h("div", { class: "empty" }, T("لا موردين بعد")));
       for (const x of ex.factories) {
         const pk1 = pk(x.party);
         box.append(h("div", { class: "list-item", onclick: () => close(x.party.id) },
@@ -2645,7 +2645,7 @@
       box.append(h("h3", null, ico("coins", 20), T(" صندوق ذهب عيار {0}", b.karat)),
         h("div", { class: "totals", style: { marginBottom: "10px" } },
           b.open ? sumRow(T("رصيد افتتاحي"), T("{0} جم", f2(b.open))) : null,
-          sumRow(T("حصّلته من العملاء"), T("{0} جم", f2(b.inSum))), sumRow(T("دفعته للمصانع"), T("{0} جم", f2(b.outSum))),
+          sumRow(T("حصّلته من العملاء"), T("{0} جم", f2(b.inSum))), sumRow(T("دفعته للموردين"), T("{0} جم", f2(b.outSum))),
           sumRow(T("معي الآن"), T("{0} جم", f2(b.weight)), "grand"),
           b.karat !== vk() ? h("div", { class: "muted small" }, T("= {0} جم مكافئ عيار {1}", gw(G.store(b.weight, b.karat)), vk())) : null),
         movesList(b.moves, (m) => T("{0} جم", f2(m.weight)), close));
@@ -2656,14 +2656,14 @@
       box.append(h("h3", null, ico("receipt", 20), T(" صندوق النقد والأجور")),
         h("div", { class: "totals", style: { marginBottom: "10px" } },
           c.open ? sumRow(T("رصيد افتتاحي"), T("{0} ريال", f2(c.open))) : null,
-          sumRow(T("حصّلته من العملاء"), T("{0} ريال", f2(c.inSum))), sumRow(T("دفعته للمصانع"), T("{0} ريال", f2(c.outSum))),
+          sumRow(T("حصّلته من العملاء"), T("{0} ريال", f2(c.inSum))), sumRow(T("دفعته للموردين"), T("{0} ريال", f2(c.outSum))),
           c.expSum ? sumRow(T("المصروفات النقدية"), T("{0} ريال", f2(c.expSum))) : null,
           sumRow(T("معي الآن"), T("{0} ريال", f2(c.amount)), "grand")),
         movesList(c.moves, (m) => T("{0} ريال", f2(m.amount)), close));
     });
   }
   // ══ التحديثات ══
-  // عيار عرض الممتلكات (أعلى «الممتلكات» وحدها): لمجاميعها — ولكل عميلٍ ومصنعٍ عياره
+  // عيار عرض الممتلكات (أعلى «الممتلكات» وحدها): لمجاميعها — ولكل عميلٍ وموردٍ عياره
   function karatButton() {
     return h("button", { class: "k-chip", "aria-label": T("عيار العرض"), onclick: karatSheet },
       ico("coins", 16), h("span", null, T("عيار {0}", vk())), " ▾");
@@ -2673,7 +2673,7 @@
     const k = await sheet((box, close) => {
       box.append(h("h3", null, ico("coins", 20), T(" عيار عرض الممتلكات")),
         h("div", { class: "muted small", style: { marginBottom: "10px" } },
-          T("به تظهر مجاميع الممتلكات: ما معي، وما عند العملاء، وما عليّ للمصانع. ولكل عميلٍ ومصنعٍ عياره في حسابه.")),
+          T("به تظهر مجاميع الممتلكات: ما معي، وما عند العملاء، وما عليّ للموردين. ولكل عميلٍ وموردٍ عياره في حسابه.")),
         h("div", { class: "k-grid" }, G.KARATS.map((x) => h("button", { class: "chip" + (x === cur ? " on" : ""),
           onclick: () => close(x) }, T("عيار {0}", x)))));
     });
@@ -2853,7 +2853,7 @@
       h("div", { class: "lang-top" }, langChip()),
       h("img", { src: "img/icon.png", alt: "", class: "welcome-logo" }),
       h("h2", null, APP_NAME),
-      h("div", { class: "muted" }, T("حساباتك مع العملاء والمصانع"))];
+      h("div", { class: "muted" }, T("حساباتك مع العملاء والموردين"))];
     let body;
     if (info.mode === "found") {
       body = [
@@ -2897,7 +2897,7 @@
         h("div", { class: "sec-title" }, T("حساب جديد")),
         h("div", { class: "quick" },
           quickBtn("store", T("عميل جديد"), () => close("shop-form")),
-          quickBtn("package", T("مصنع جديد"), () => close("shop-form?type=factory")),
+          quickBtn("package", T("مورد جديد"), () => close("shop-form?type=factory")),
           quickBtn("search", T("بحث عن طقم"), () => close("wo"))));
     });
     if (r) setTimeout(() => go(r), 30);

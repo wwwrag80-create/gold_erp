@@ -262,12 +262,12 @@ async function main() {
     await run(ev, `location.hash = "#/shop-form"; await t.sleep(300); t.fill("اسم العميل", ${JSON.stringify(n)});
       ${w ? `t.fill("الأجرة المتفق عليها", "${w}");` : ""} t.click("حفظ"); await t.sleep(400);`);
   }
-  await run(ev, `location.hash = "#/shop-form?type=factory"; await t.sleep(300); t.fill("اسم المصنع", "مصنع الريان");
-    t.fill("أجرة المصنع", "8"); t.click("حفظ"); await t.sleep(400);`);
-  check("أُضيف محلان ومصنع", (await ev("App.state.shops.length")) === 3 && (await ev("App.state.shops.filter((x) => x.type === 'factory').length")) === 1);
+  await run(ev, `location.hash = "#/shop-form?type=factory"; await t.sleep(300); t.fill("اسم المورد", "مورد الريان");
+    t.fill("أجرة المورد", "8"); t.click("حفظ"); await t.sleep(400);`);
+  check("أُضيف محلان ومورد", (await ev("App.state.shops.length")) === 3 && (await ev("App.state.shops.filter((x) => x.type === 'factory').length")) === 1);
 
-  // بضاعة من المصنع: T1 باسمه، وطقمٌ بوزنه فقط
-  await run(ev, `location.hash = "#/invoice/new?kind=purchase"; await t.sleep(400); await t.pick("مصنع الريان");
+  // بضاعة من المورد: T1 باسمه، وطقمٌ بوزنه فقط
+  await run(ev, `location.hash = "#/invoice/new?kind=purchase"; await t.sleep(400); await t.pick("مورد الريان");
     t.fill("الطقم", "T1"); await t.sleep(150); t.fill("الوزن (جم)", "12"); t.fill("💎 الماس", "0.5");`);
   // زرّ الصورة (بلمسةٍ حقيقية) يفتح نافذة أندرويد: الكاميرا والمعرض
   // تُنتظر النافذة حتى 8 ثوانٍ (المحاكي البطيء)، ولمسةٌ ثانيةٌ واحدة إن ضاعت الأولى
@@ -330,8 +330,8 @@ async function main() {
     await t.sleep(200); t.click("حفظ السند"); await t.confirm("حفظ السند"); await t.sleep(800);`);
   check("حُفظ التحصيل RV-00001", (await ev("document.querySelector('#bar h1').innerText")).includes("RV-00001"));
 
-  // دفعٌ للمصنع من الصناديق: 2 جم عيار 21 + 30 ريالاً
-  await run(ev, `location.hash = "#/voucher/new?kind=payment"; await t.sleep(400); await t.pick("مصنع الريان");
+  // دفعٌ للمورد من الصناديق: 2 جم عيار 21 + 30 ريالاً
+  await run(ev, `location.hash = "#/voucher/new?kind=payment"; await t.sleep(400); await t.pick("مورد الريان");
     t.fill("العيار", "21"); t.fill("الوزن (جم)", "2"); t.click("+ نقد"); await t.sleep(200); t.fill("المبلغ", "30");
     await t.sleep(200);`);
   check("يذكر ما في صندوق عيار 21 (3.00)", await ev("__t.text().includes('معك في صندوق عيار 21: 3.00 جم')"));
@@ -378,7 +378,7 @@ async function main() {
   // T1 بِيع؛ وسطر البضاعة 20 جم بلا اسمٍ بضاعةٌ بالوزن لا طقم (1.11) — فلا طقم معي
   check("الممتلكات: صندوق 21 فيه 1.00 جم، والنقد 20، ولا طقم معي", hd.b21 === 1 && hd.cash === 20 && hd.n === 0, JSON.stringify(hd));
   check("بلا لوحة «صافي ما لي»", await ev("document.querySelectorAll('.net-card').length === 0"));
-  check("لوحة «المديونية والذهب الذي معي» أولاً، ثم صناديقها، ثم لي عند العملاء · عليّ للمصانع — والأطقم ليست هنا",
+  check("لوحة «المديونية والذهب الذي معي» أولاً، ثم صناديقها، ثم لي عند العملاء · عليّ للموردين — والأطقم ليست هنا",
     (await ev("document.querySelector('#view .card') === document.querySelector('.debt-card')")) &&
     (await ev("document.querySelector('.debt-card').innerText")).includes("عيار 21") &&
     (await ev("document.querySelectorAll('.box-tile').length")) === 2 &&
@@ -507,7 +507,7 @@ async function main() {
   await sleep(800);
   shot("restore_confirm");
   await run(ev, `await t.confirm("استرجاع"); await t.sleep(800);`);
-  check("استُرجع كل شيء: 4 فواتير وسندان ومحلان ومصنع", (await ev("App.state.invoices.length")) === 4 &&
+  check("استُرجع كل شيء: 4 فواتير وسندان ومحلان ومورد", (await ev("App.state.invoices.length")) === 4 &&
     (await ev("App.state.vouchers.length")) === 2 && (await ev("App.state.shops.length")) === 3);
   check(`والحفظ التلقائي مستمرٌّ في ملف ÀUR نفسه (${bi2.readable ? "مباشرةً بلا نافذة" : "عبر نافذة المجلد"})`,
     (await ev("Bridge.backupFolder()")) === "ÀUR" && ["tree", "auto"].includes(await ev("Bridge.backupInfo().mode")),

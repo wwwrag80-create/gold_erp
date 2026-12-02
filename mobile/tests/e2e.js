@@ -58,7 +58,7 @@ function check(name, cond, detail) {
   // ملف الرعاة التجريبي (بدل GitHub)
   const PROMO = { channel: "jadeite-promo", footer: "أُنشئ بتطبيق «نظام محاسبي للذهب» — 0559876543",
     contact: { phone: "0559876543", whatsapp: "966559876543", text: "" },
-    items: [{ id: "ad-1", title: "مصنع الريان للذهب", text: "أطقم عيار 21 بأسعار المصنع", phone: "0501234567",
+    items: [{ id: "ad-1", title: "مورد الريان للذهب", text: "أطقم عيار 21 بأسعار المورد", phone: "0501234567",
       whatsapp: "966501234567", link: "javascript:alert(1)", until: "2099-01-01" },
     { id: "ad-old", title: "إعلانٌ منتهٍ", until: "2000-01-01" }] };
   await page.route("https://raw.githubusercontent.com/**/promo.json*", (r) => r.fulfill({ json: PROMO }));
@@ -74,7 +74,7 @@ function check(name, cond, detail) {
     "بيع إلى العميل،مرتجع من العميل،مشتريات بضاعة من الموردين،مرتجع بضاعة إلى الموردين،تحصيل (قبض)،سداد (دفع)،المصروفات النقدية"
     && (await page.locator(".op-tile.wide").count()) === 1, tiles.join("،"));
   const hints = await page.locator(".op-tile .op-h").allInnerTexts();
-  check("وتحت التحصيل والسداد توضيحهما", hints[4] === "قبض واستلام من العملاء والمصانع" && hints[5] === "سداد للعملاء والمصانع", hints.join("،"));
+  check("وتحت التحصيل والسداد توضيحهما", hints[4] === "قبض واستلام من العملاء والموردين" && hints[5] === "سداد للعملاء والموردين", hints.join("،"));
   check("ثم «كشف حساب» ثم «كشف المصروفات» ثم «بحث عن طقم» ثم «الأطقم التي معي» ثم «عمليات اليوم» — ولا لوحات أرصدة", (await page.locator(".wide-tile .op-t").allInnerTexts()).join("،") ===
     "كشف حساب،كشف المصروفات،بحث عن طقم،الأطقم التي معي (0)،عمليات اليوم (0)" && (await page.locator(".kpis").count()) === 0,
     (await page.locator(".wide-tile .op-t").allInnerTexts()).join("،"));
@@ -86,7 +86,7 @@ function check(name, cond, detail) {
   check("سعر الذهب في الرأس: الأونصة ثم عيار 24·22·21·18 بمعادلات البرنامج",
     gp.map((x) => x.replace(/\s+/g, " ").trim()).join(" | ") ===
     "الأونصة $ 2,650.40 | عيار 24 319.55 | عيار 22 292.92 | عيار 21 279.60 | عيار 18 240.52", gp.join(" | "));
-  check("ولا «حساباتي مع العملاء والمصانع» في الرأس", !(await text("#bar")).includes("حساباتي مع العملاء والمصانع"));
+  check("ولا «حساباتي مع العملاء والموردين» في الرأس", !(await text("#bar")).includes("حساباتي مع العملاء والموردين"));
   await shot("home_gold");
   await tap("#gp-strip");
   await page.waitForSelector(".sheet");
@@ -115,7 +115,7 @@ function check(name, cond, detail) {
   await tap("button:has-text('حفظ الإعدادات')");
   await page.waitForTimeout(200);
 
-  // محلان ومصنع
+  // محلان ومورد
   for (const [name, wage] of [["محل الأمانة", "20"], ["محل النخبة", ""]]) {
     await page.goto(url + "#/shop-form");
     await fill("اسم العميل", name);
@@ -125,24 +125,24 @@ function check(name, cond, detail) {
   }
   await page.goto(url + "#/shop-form?type=factory");
   await page.waitForTimeout(150);
-  check("نموذج المصنع: «دَينٌ سابق» و«عليّ له»", (await page.content()).includes("دَينٌ سابق") && (await page.content()).includes("عليّ له"));
-  await fill("اسم المصنع", "مصنع الريان");
-  await fill("أجرة المصنع", "8");
+  check("نموذج المورد: «دَينٌ سابق» و«عليّ له»", (await page.content()).includes("دَينٌ سابق") && (await page.content()).includes("عليّ له"));
+  await fill("اسم المورد", "مورد الريان");
+  await fill("أجرة المورد", "8");
   await fill("ذهب (جم عيار 18)", "50");
   await tap(".footer-bar .btn:has-text('حفظ')");
   await page.waitForURL(/#\/shop\//);
   await page.waitForTimeout(200);
-  check("المصنع: عليّ له 50.00 جم", (await text(".kpis")).includes("50.00 جم عيار 18 عليّ"), await text(".kpis"));
-  check("أُضيف محلان ومصنع", (await page.evaluate(() => [App.state.shops.length, App.state.shops.filter((x) => x.type === "factory").length].join())) === "3,1");
+  check("المورد: عليّ له 50.00 جم", (await text(".kpis")).includes("50.00 جم عيار 18 عليّ"), await text(".kpis"));
+  check("أُضيف محلان ومورد", (await page.evaluate(() => [App.state.shops.length, App.state.shops.filter((x) => x.type === "factory").length].join())) === "3,1");
   await shot("factory_page");
 
-  // بضاعة من المصنع: طقمٌ باسمه وآخر بلا اسم
+  // بضاعة من المورد: طقمٌ باسمه وآخر بلا اسم
   await page.goto(url + "#/invoice/new?kind=purchase");
   await page.waitForSelector(".sheet");
-  // 1.16: المشتريات لأي حساب — القائمة فيها العملاء والمصانع، ونوع كلٍّ تحت اسمه
-  check("اختيار الحساب يعرض كل الحسابات (محلان ومصنع) بأنواعها", (await page.locator(".sheet .list-item").count()) === 3 &&
-    (await text(".sheet")).includes("مصنع ·") && (await text(".sheet")).includes("عميل ·"));
-  await page.locator(".sheet .list-item", { hasText: "مصنع الريان" }).click();
+  // 1.16: المشتريات لأي حساب — القائمة فيها العملاء والموردين، ونوع كلٍّ تحت اسمه
+  check("اختيار الحساب يعرض كل الحسابات (محلان ومورد) بأنواعها", (await page.locator(".sheet .list-item").count()) === 3 &&
+    (await text(".sheet")).includes("مورد ·") && (await text(".sheet")).includes("عميل ·"));
+  await page.locator(".sheet .list-item", { hasText: "مورد الريان" }).click();
   await page.waitForTimeout(150);
   const html0 = await page.content();
   check("لا خانة موديل ولا فصوص ولا «الأحجار بعد الخصم»", !html0.includes("رقم الموديل") && !html0.includes("الفصوص") && !html0.includes("بعد الخصم"));
@@ -167,8 +167,8 @@ function check(name, cond, detail) {
   await tap("button:has-text('+ إضافة')");
   await page.waitForTimeout(250);
   const l1 = page.locator(".line").first();
-  // 1.15.0: قيمة الماس تُضاف إلى الأجور — أجر المصنع 12 × 8 = 96 + الماس 750 = 846
-  check("أجر المصنع المتفق عليه (96) مع قيمة الماس (750) = 846 في السطر", (await l1.innerText()).includes("846.00") &&
+  // 1.15.0: قيمة الماس تُضاف إلى الأجور — أجر المورد 12 × 8 = 96 + الماس 750 = 846
+  check("أجر المورد المتفق عليه (96) مع قيمة الماس (750) = 846 في السطر", (await l1.innerText()).includes("846.00") &&
     (await l1.innerText()).includes("الأجور مع الماس"), await l1.innerText());
   check("والسطر بصورته (وعليها +1) وماسه", (await l1.locator("img.thumb").count()) === 1 && (await l1.locator(".thumb-n").innerText()) === "+1" &&
     (await l1.innerText()).includes("0.50"));
@@ -197,7 +197,7 @@ function check(name, cond, detail) {
   check("الأطقم التي معي ليست في الممتلكات", (await page.locator("#view .wide-tile.sets").count()) === 0 &&
     !(await text("#view")).includes("الأطقم التي معي"));
   const dc = (await text(".debt-card")).replace(/\s+/g, " ");
-  check("لوحة المديونية أعلى الممتلكات (قبل «معي الآن»): عيار 18 — عليّ للمصانع 82.00",
+  check("لوحة المديونية أعلى الممتلكات (قبل «معي الآن»): عيار 18 — عليّ للموردين 82.00",
     (await page.evaluate(() => document.querySelector("#view > .card, #view > .debt-card") === document.querySelector(".debt-card"))) &&
     dc.includes("المديونية والذهب الذي معي") && dc.includes("معي (كسر)") && dc.includes("لي عند العملاء") && dc.includes("عيار 18") && dc.includes("82.00"), dc);
   await shot("holdings_debt");
@@ -227,18 +227,18 @@ function check(name, cond, detail) {
   await page.goto(url + "#/holdings");
   await page.waitForTimeout(250);
   const ft = (await text(".wide-tile.fac")).replace(/\s+/g, " ");
-  check("عليّ للمصانع: 82.00 (50 سابق + 32 بضاعة)", ft.includes("عليّ للمصانع") && ft.includes("82.00"), ft);
+  check("عليّ للموردين: 82.00 (50 سابق + 32 بضاعة)", ft.includes("عليّ للموردين") && ft.includes("82.00"), ft);
   await page.locator(".wide-tile.fac").click();
   await page.waitForSelector(".sheet");
   const fs1 = (await text(".sheet")).replace(/\s+/g, " ");
-  check("ولكل مصنع: أخذتُ 32.00 · وعليّ 82.00", fs1.includes("مصنع الريان") && fs1.includes("أخذتُ 32.00") && fs1.includes("82.00 جم عيار 18 عليّ"), fs1);
+  check("ولكل مورد: أخذتُ 32.00 · وعليّ 82.00", fs1.includes("مورد الريان") && fs1.includes("أخذتُ 32.00") && fs1.includes("82.00 جم عيار 18 عليّ"), fs1);
   await page.goBack();
   await page.waitForTimeout(200);
 
   // بيعٌ لمحل: الوزن غير المسمّى (20 جم) بالوزن مباشرةً — لا يُختار من الأطقم — وسطرٌ بوزنٍ فقط
   await page.goto(url + "#/invoice/new?kind=sale");
   await page.waitForSelector(".sheet");
-  check("والبيع لأي حسابٍ كذلك (محلان ومصنع)", (await page.locator(".sheet .list-item").count()) === 3);
+  check("والبيع لأي حسابٍ كذلك (محلان ومورد)", (await page.locator(".sheet .list-item").count()) === 3);
   await page.locator(".sheet .list-item", { hasText: "محل الأمانة" }).click();
   await page.waitForTimeout(150);
   await tap("button:has-text('اختر من الطقوم التي معي (1)')");
@@ -248,7 +248,7 @@ function check(name, cond, detail) {
   await page.goBack();
   await page.waitForTimeout(250);
   await fill("الوزن (جم)", "20");
-  check("الوزن يُكتب مباشرةً 20 ولا يأخذ أجر المصنع",
+  check("الوزن يُكتب مباشرةً 20 ولا يأخذ أجر المورد",
     (await page.locator(".sheet").count()) === 0 &&
     (await page.locator("label.f", { hasText: "الأجور" }).locator("input").inputValue()) === "");
   check("والأجور المتفق عليها تُقترح للوزن (20 × 20 = 400)", (await page.locator("label.f", { hasText: "الأجور" }).locator("input").getAttribute("placeholder")) === "تلقائي 400.00");
@@ -307,10 +307,10 @@ function check(name, cond, detail) {
   await page.waitForURL(/#\/doc\/vo\//);
   check("رُحّل التحصيل RV-00001", (await text("#bar h1")).includes("RV-00001"));
 
-  // دفعٌ للمصنع من الصناديق: 4 جم عيار 21 + 200 نقداً
+  // دفعٌ للمورد من الصناديق: 4 جم عيار 21 + 200 نقداً
   await page.goto(url + "#/voucher/new?kind=payment");
   await page.waitForSelector(".sheet");
-  await page.locator(".sheet .list-item", { hasText: "مصنع الريان" }).click();
+  await page.locator(".sheet .list-item", { hasText: "مورد الريان" }).click();
   await page.waitForTimeout(100);
   await page.locator("label.f", { hasText: "العيار" }).locator("select").selectOption("21");
   await fill("الوزن (جم)", "4");
@@ -333,8 +333,8 @@ function check(name, cond, detail) {
   const ct = (await text(".wide-tile.cus")).replace(/\s+/g, " ");
   // الأمانة: 25 − 5 − 7 = 13 ذهباً، و500 − 100 − 300 = 100 أجوراً
   check("لي عند العملاء: 13.00 وأجور 100.00", ct.includes("لي عند العملاء") && ct.includes("13.00") && ct.includes("100.00"), ct);
-  // أجور المصنع 256 + قيمة الماس 750 − 200 = 806
-  check("وعليّ للمصانع بعد السداد: 77.33 ونقد 806.00", (await text(".wide-tile.fac")).includes("77.33") && (await text(".wide-tile.fac")).includes("806.00"),
+  // أجور المورد 256 + قيمة الماس 750 − 200 = 806
+  check("وعليّ للموردين بعد السداد: 77.33 ونقد 806.00", (await text(".wide-tile.fac")).includes("77.33") && (await text(".wide-tile.fac")).includes("806.00"),
     await text(".wide-tile.fac"));
   await page.locator(".wide-tile.cus").click();
   await page.waitForSelector(".sheet");
@@ -349,8 +349,8 @@ function check(name, cond, detail) {
   await page.locator(".box-tile", { hasText: "عيار 21" }).click();
   await page.waitForSelector(".sheet");
   const bs = await text(".sheet");
-  check("تفصيل الصندوق: من «محل الأمانة» +6.00 وإلى «مصنع الريان» −4.00 بتاريخه",
-    bs.includes("محل الأمانة") && bs.includes("+6.00") && bs.includes("مصنع الريان") && bs.includes("−4.00") && bs.includes("RV-00001"), bs);
+  check("تفصيل الصندوق: من «محل الأمانة» +6.00 وإلى «مورد الريان» −4.00 بتاريخه",
+    bs.includes("محل الأمانة") && bs.includes("+6.00") && bs.includes("مورد الريان") && bs.includes("−4.00") && bs.includes("RV-00001"), bs);
   await shot("box_detail");
   await page.goBack();
   await page.waitForTimeout(150);
@@ -379,7 +379,7 @@ function check(name, cond, detail) {
     (await page.locator("label.f", { hasText: "الوزن (جم)" }).locator("input").inputValue()) === "12.00");
   check("ويحمل ماسه 0.50 وصورتيه", (await page.locator("label.f", { hasText: "💎 الماس (قيراط)" }).locator("input").inputValue()) === "0.50" &&
     (await page.locator(".photo-pick img.thumb").count()) === 2);
-  check("وقيمة ماس المصنع لا تُنقل للبيع (كالأجور)", (await page.locator("label.f", { hasText: "💎 قيمة الماس" }).locator("input").inputValue()) === "");
+  check("وقيمة ماس المورد لا تُنقل للبيع (كالأجور)", (await page.locator("label.f", { hasText: "💎 قيمة الماس" }).locator("input").inputValue()) === "");
   await fill("الأجور", "180");
   await fill("💎 قيمة الماس", "900");
   await tap("button:has-text('+ إضافة')");
@@ -438,13 +438,13 @@ function check(name, cond, detail) {
     await page.evaluate(() => { const a = Bridge.adsState(); return a.web === true && a.enabled === false && a.visible === false &&
       !document.querySelector('script[src*="googlesyndication"]') && !document.getElementById("webad"); }));
 
-  // كشف حساب المصنع
+  // كشف حساب المورد
   const facId = await page.evaluate(() => App.state.shops.find((s) => s.type === "factory").id);
   await page.goto(url + `#/statement/${facId}`);
   await page.waitForTimeout(200);
   const fk = await text(".st-bal");
   // 50 + 32 − (4 جم عيار 21 = 4.667) = 77.33 عليّ · أجور 256 + الماس 750 − 200 = 806 عليّ
-  check("كشف المصنع: 77.33 جم و806.00 ريال عليّ (قيمة الماس ضمن الأجور)", fk.includes("77.33 جم عيار 18 عليّ") && fk.includes("806.00 ريال عليّ"), fk);
+  check("كشف المورد: 77.33 جم و806.00 ريال عليّ (قيمة الماس ضمن الأجور)", fk.includes("77.33 جم عيار 18 عليّ") && fk.includes("806.00 ريال عليّ"), fk);
   await shot("factory_statement");
 
   // كشف حساب المحل
@@ -565,10 +565,10 @@ function check(name, cond, detail) {
   await tap("#tabs button[data-tab=customers]");
   await page.waitForURL(/#\/customers$/);
   await page.waitForTimeout(200);
-  await tap(".seg button:has-text('المصانع')");
+  await tap(".seg button:has-text('الموردين')");
   await page.waitForURL(/view=factories/);
   await page.waitForTimeout(200);
-  check("الحسابات ← المصانع: مصنعٌ واحد عليّ له", (await page.locator(".list-item .avatar.fac").count()) === 1 &&
+  check("الحسابات ← الموردين: موردٌ واحد عليّ له", (await page.locator(".list-item .avatar.fac").count()) === 1 &&
     (await text(".list-item")).includes("عليّ"));
   await shot("factories");
   await tap(".seg button:has-text('المبيعات والتحصيل')");
@@ -578,7 +578,7 @@ function check(name, cond, detail) {
   check("المبيعات والتحصيل: الأمانة صافي 20.00 وتحصيل 7.00 وباقي 13.00",
     at.includes("20.00") && at.includes("7.00") && at.includes("13.00") && at.includes("التحصيل"), at);
   check("وفيها العملاء وحدهم", (await page.locator(".list-item.col").count()) <= 2 &&
-    !(await page.content()).includes("مصنع الريان"));
+    !(await page.content()).includes("مورد الريان"));
   await shot("board");
 
   // الرئيسية
@@ -587,7 +587,7 @@ function check(name, cond, detail) {
   check("عمليات اليوم (6)", (await text(".wide-tile.today")).includes("عمليات اليوم (6)"), await text(".wide-tile.today"));
   await page.waitForSelector(".sponsor");
   const sp = (await text(".sponsor")).replace(/\s+/g, " ");
-  check("بطاقة الراعي في أسفل الرئيسية: «مصنع الريان للذهب» بواتساب واتصال", sp.includes("راعٍ") && sp.includes("مصنع الريان للذهب") &&
+  check("بطاقة الراعي في أسفل الرئيسية: «مورد الريان للذهب» بواتساب واتصال", sp.includes("راعٍ") && sp.includes("مورد الريان للذهب") &&
     sp.includes("واتساب") && sp.includes("اتصال"), sp);
   check("والرابط غير https لا يظهر، والإعلان المنتهي لا يظهر", !sp.includes("التفاصيل") && (await page.locator(".sponsor").count()) === 1);
   check("وهي بعد لوحات العمليات", await page.evaluate(() => {
@@ -628,16 +628,16 @@ function check(name, cond, detail) {
     ns.includes("تحصيل (قبض)") && ns.includes("سداد (دفع)") && !ns.includes("سند قبض") && !ns.includes("سند صرف"));
   await page.goBack();
 
-  // 1.16: حسابٌ جديد — «نوع الجهة» (عميل · مصنع)، والاسم المكتوب يبقى عند التبديل
+  // 1.16: حسابٌ جديد — «نوع الجهة» (عميل · مورد)، والاسم المكتوب يبقى عند التبديل
   await page.goto(url + "#/shop-form");
   await page.waitForTimeout(200);
-  check("حسابٌ جديد: «نوع الجهة» عميل · مصنع، والعميل مختار", (await page.content()).includes("نوع الجهة") &&
+  check("حسابٌ جديد: «نوع الجهة» عميل · مورد، والعميل مختار", (await page.content()).includes("نوع الجهة") &&
     (await page.locator(".seg button.on", { hasText: "عميل" }).count()) === 1);
   await fill("اسم العميل", "جهة التجربة");
-  await page.locator(".seg button", { hasText: "مصنع" }).first().click();
+  await page.locator(".seg button", { hasText: "مورد" }).first().click();
   await page.waitForTimeout(200);
-  check("اختيار «مصنع» يجعله نموذج مصنع ويُبقي الاسم", (await text("#bar h1")).includes("مصنع جديد") &&
-    (await page.locator("label.f", { hasText: "اسم المصنع" }).locator("input").inputValue()) === "جهة التجربة");
+  check("اختيار «مورد» يجعله نموذج مورد ويُبقي الاسم", (await text("#bar h1")).includes("مورد جديد") &&
+    (await page.locator("label.f", { hasText: "اسم المورد" }).locator("input").inputValue()) === "جهة التجربة");
   await page.goto(url + "#/home");
   await page.waitForTimeout(200);
 

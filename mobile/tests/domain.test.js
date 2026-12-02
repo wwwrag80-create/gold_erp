@@ -181,13 +181,13 @@ check("وملفٌ غريب يُرفض", throws(() => D.fromBackup({ foo: 1 }), /
 
 }
 
-// ══ المندوب: المصانع، البضاعة، التحصيل، الدفع، والممتلكات ══
+// ══ المندوب: الموردين، البضاعة، التحصيل، الدفع، والممتلكات ══
 {
   const t = D.newState();
   const shopA = D.saveShop(t, { name: "محل السلام" });
-  const fac = D.saveShop(t, { name: "مصنع الريان", type: "factory", openGold18: -50, openCash: -1000, openDate: "2026-01-01" });
-  check("المصنع يُحفظ بنوعه", D.isFactory(fac) && !D.isFactory(shopA) && D.factoriesOnly(t).length === 1 && D.shopsOnly(t).length === 1);
-  check("ولا يتحوّل المحل مصنعاً", throws(() => D.saveShop(t, { ...shopA, type: "factory" }), /لا يتحوّل/));
+  const fac = D.saveShop(t, { name: "مورد الريان", type: "factory", openGold18: -50, openCash: -1000, openDate: "2026-01-01" });
+  check("المورد يُحفظ بنوعه", D.isFactory(fac) && !D.isFactory(shopA) && D.factoriesOnly(t).length === 1 && D.shopsOnly(t).length === 1);
+  check("ولا يتحوّل المحل مورداً", throws(() => D.saveShop(t, { ...shopA, type: "factory" }), /لا يتحوّل/));
   check("رصيده الافتتاحي: عليّ 50 جم و1000 ريال", D.balance(t, fac.id).gold18 === -50 && D.balance(t, fac.id).cash === -1000);
 
   // الطقم بلا اسم: الوزن وحده يكفي
@@ -196,18 +196,18 @@ check("وملفٌ غريب يُرفض", throws(() => D.fromBackup({ foo: 1 }), /
   check("وسطران بلا اسم في فاتورةٍ واحدة لا يُعدّان تكراراً", !throws(() => D.checkLines([plain, D.buildLine({ reg: 5, wage: 1 })])));
   check("لكن الوزن لازم", throws(() => D.buildLine({ reg: 0, wage: 5 }), /أدخل الوزن/));
 
-  // بضاعة من المصنع: طقمان، أحدهما بلا اسم
+  // بضاعة من المورد: طقمان، أحدهما بلا اسم
   const pin = D.saveInvoice(t, { kind: "purchase", shopId: fac.id, date: "2026-02-01",
     lines: [D.buildLine({ wo: "T1", reg: 20, wage: 5 }), D.buildLine({ reg: 12, wage: 5 })] });
   check("رقمها P-00001", pin.no === "P-00001", pin.no);
-  // 1.16: البيع والمرتجع والمشتريات ومرتجعها لأي حساب — عميلاً أو مصنعاً (على نسخةٍ فلا تمسّ ما بعدها)
+  // 1.16: البيع والمرتجع والمشتريات ومرتجعها لأي حساب — عميلاً أو مورداً (على نسخةٍ فلا تمسّ ما بعدها)
   {
     const t2 = JSON.parse(JSON.stringify(t));
     const near = (a, b) => Math.abs(a - b) < 1e-6;
     const fb0 = D.balance(t2, fac.id);
     const sf = D.saveInvoice(t2, { kind: "sale", shopId: fac.id, date: "2026-02-02", lines: [D.buildLine({ reg: 4, wage: 5 })] });
     const fb1 = D.balance(t2, fac.id);
-    check("بيعٌ لمصنعٍ يُقبل، ويُنقص ما عليّ له بوزنه وأجوره", sf.kind === "sale" && sf.totalW18 > 0 &&
+    check("بيعٌ لموردٍ يُقبل، ويُنقص ما عليّ له بوزنه وأجوره", sf.kind === "sale" && sf.totalW18 > 0 &&
       near(fb1.gold18, fb0.gold18 + sf.totalW18) && near(fb1.cash, fb0.cash + sf.grand), { fb0, fb1 });
     const sb0 = D.balance(t2, shopA.id);
     const pc = D.saveInvoice(t2, { kind: "purchase", shopId: shopA.id, date: "2026-02-02", lines: [D.buildLine({ reg: 3, wage: 2 })] });
@@ -218,13 +218,13 @@ check("وملفٌ غريب يُرفض", throws(() => D.fromBackup({ foo: 1 }), /
     const pr = D.saveInvoice(t2, { kind: "purchase_return", shopId: shopA.id, date: "2026-02-03", lines: [D.buildLine({ reg: 1, wage: 2 })] });
     check("والمرتجع ومرتجع البضاعة لأي حسابٍ كذلك", rt.kind === "sale_return" && pr.kind === "purchase_return");
     check("وبلا حساب: «اختر الحساب»", throws(() => D.saveInvoice(t2, { kind: "sale", shopId: "", lines: [plain] }), /اختر الحساب/));
-    check("والكشف يعرض بيع المصنع في حسابه", D.statement(t2, fac.id, null, null).rows.some((r) => r.kind === "sale"));
+    check("والكشف يعرض بيع المورد في حسابه", D.statement(t2, fac.id, null, null).rows.some((r) => r.kind === "sale"));
   }
   let fb = D.balance(t, fac.id);
-  check("عليّ للمصنع: 50 + 32 = 82 جم، و1000 + 160 = 1160 ريال", fb.gold18 === -82 && fb.cash === -1160, fb);
+  check("عليّ للمورد: 50 + 32 = 82 جم، و1000 + 160 = 1160 ريال", fb.gold18 === -82 && fb.cash === -1160, fb);
   let hd = D.holdings(t);
   // الطقم الذي معي هو المسمّى وحده (1.11): سطر الوزن بلا اسمٍ بضاعةٌ بالوزن لا طقم
-  check("طقمٌ واحد في يدي من المصنع (T1) — والسطر بلا اسم ليس طقماً", hd.pieces.length === 1 && hd.pieces[0].name === "T1" &&
+  check("طقمٌ واحد في يدي من المورد (T1) — والسطر بلا اسم ليس طقماً", hd.pieces.length === 1 && hd.pieces[0].name === "T1" &&
     hd.pieces[0].party.id === fac.id && hd.setsW18 === 20, hd.pieces.map((p) => p.name));
 
   // بيع الطقم المسمّى بالاسم، والوزن الآخر بالوزن مباشرةً
@@ -240,27 +240,27 @@ check("وملفٌ غريب يُرفض", throws(() => D.fromBackup({ foo: 1 }), /
   hd = D.holdings(t);
   check("المرتجع T1 في يدي، من «محل السلام»", hd.pieces.length === 1 && hd.pieces[0].name === "T1" && hd.pieces[0].party.id === shopA.id);
   check("وحركته: بضاعة · بيع · مرتجع", D.woHistory(t, "T1").map((m) => m.kind).join(",") === "purchase,sale,sale_return");
-  // إرجاعه للمصنع يخرجه من يدي ويُنقص ما عليّ
+  // إرجاعه للمورد يخرجه من يدي ويُنقص ما عليّ
   const pr = D.saveInvoice(t, { kind: "purchase_return", shopId: fac.id, date: "2026-02-04", lines: [D.buildLine({ wo: "T1", reg: 20, wage: 5 })] });
   hd = D.holdings(t);
   fb = D.balance(t, fac.id);
-  check("إرجاع لمصنع PR-00001: خرج من يدي، وعليّ 62 جم و1060 ريال",
+  check("إرجاع لمورد PR-00001: خرج من يدي، وعليّ 62 جم و1060 ريال",
     pr.no === "PR-00001" && hd.pieces.length === 0 && fb.gold18 === -62 && fb.cash === -1060, fb);
 
-  // التحصيل من المحل يملأ صناديقي، والدفع للمصنع يُنقصها
+  // التحصيل من المحل يملأ صناديقي، والدفع للمورد يُنقصها
   const rv = D.saveVoucher(t, { kind: "receipt", shopId: shopA.id, date: "2026-02-05",
     rows: [{ kind: "gold", weight: 10, karat: 21 }, { kind: "gold", weight: 3, karat: 18 }, { kind: "cash", amount: 200 }] });
-  // 1.14: التحصيل (قبض) والسداد (دفع) مع العملاء والمصانع — وبلا حسابٍ يُرفض
+  // 1.14: التحصيل (قبض) والسداد (دفع) مع العملاء والموردين — وبلا حسابٍ يُرفض
   check("التحصيل رقمه RV-00001، وبلا حسابٍ يُرفض", rv.no === "RV-00001" &&
-    throws(() => D.saveVoucher(t, { kind: "receipt", shopId: "", rows: [{ kind: "cash", amount: 1 }] }), /اختر العميل أو المصنع/));
+    throws(() => D.saveVoucher(t, { kind: "receipt", shopId: "", rows: [{ kind: "cash", amount: 1 }] }), /اختر العميل أو المورد/));
   {
-    // قبضٌ من مصنعٍ ودفعٌ لعميل على نسخةٍ منفصلة: الأثر على الرصيد والصناديق صحيح
+    // قبضٌ من موردٍ ودفعٌ لعميل على نسخةٍ منفصلة: الأثر على الرصيد والصناديق صحيح
     const t2 = JSON.parse(JSON.stringify(t));
     const fb0 = D.balance(t2, fac.id), sb0 = D.balance(t2, shopA.id), cash0 = D.holdings(t2).cash.amount;
     const r2 = D.saveVoucher(t2, { kind: "receipt", shopId: fac.id, date: "2026-02-05", rows: [{ kind: "cash", amount: 100 }] });
     const p2 = D.saveVoucher(t2, { kind: "payment", shopId: shopA.id, date: "2026-02-05", rows: [{ kind: "cash", amount: 40 }] });
     const fb1 = D.balance(t2, fac.id), sb1 = D.balance(t2, shopA.id);
-    check("قبضٌ من مصنع: يزيد ما عليّ له 100 ريال، ويدخل صندوق النقد", r2.no === "RV-00002" &&
+    check("قبضٌ من مورد: يزيد ما عليّ له 100 ريال، ويدخل صندوق النقد", r2.no === "RV-00002" &&
       Num.pyRound(fb1.cash - fb0.cash, 2) === -100 && fb1.gold18 === fb0.gold18, [fb0, fb1]);
     check("دفعٌ لعميل: يزيد ما عليه 40 ريالاً، ويخرج من صندوق النقد", p2.no === "PV-00001" &&
       Num.pyRound(sb1.cash - sb0.cash, 2) === 40 && Num.pyRound(D.holdings(t2).cash.amount - cash0, 2) === 60);
@@ -274,10 +274,10 @@ check("وملفٌ غريب يُرفض", throws(() => D.fromBackup({ foo: 1 }), /
     rows: [{ kind: "gold", weight: 6, karat: 21 }, { kind: "cash", amount: 150 }] });
   hd = D.holdings(t);
   fb = D.balance(t, fac.id);
-  check("الدفع للمصنع PV-00001: صندوق 21 بقي 4 جم والنقد 50",
+  check("الدفع للمورد PV-00001: صندوق 21 بقي 4 جم والنقد 50",
     pv.no === "PV-00001" && hd.boxes.find((b) => b.karat === 21).weight === 4 && hd.cash.amount === 50, hd.cash);
-  check("وحركة الصندوق: دفعٌ لـ«مصنع الريان» أولاً ثم التحصيل", hd.boxes[0].moves[0].sign === -1 && hd.boxes[0].moves[0].party.id === fac.id);
-  check("ونقص ما عليّ للمصنع: 6 جم عيار 21 = 7 جم مكافئ 18 → 55 جم، و910 ريال", fb.gold18 === -55 && fb.cash === -910, fb);
+  check("وحركة الصندوق: دفعٌ لـ«مورد الريان» أولاً ثم التحصيل", hd.boxes[0].moves[0].sign === -1 && hd.boxes[0].moves[0].party.id === fac.id);
+  check("ونقص ما عليّ للمورد: 6 جم عيار 21 = 7 جم مكافئ 18 → 55 جم، و910 ريال", fb.gold18 === -55 && fb.cash === -910, fb);
   check("ذهب الممتلكات بمكافئ 18: 4 × 21/18 + 3 = 7.667", hd.gold18 === 7.667, hd.gold18);
   check("المبيعات والتحصيل للمحلات وحدها", D.board(t, null, null).rows.length === 1);
 }
@@ -286,7 +286,7 @@ check("وملفٌ غريب يُرفض", throws(() => D.fromBackup({ foo: 1 }), /
 {
   const t = D.newState();
   const sh = D.saveShop(t, { name: "محل الماس" });
-  const fa = D.saveShop(t, { name: "مصنع الماس", type: "factory" });
+  const fa = D.saveShop(t, { name: "مورد الماس", type: "factory" });
   const li = D.buildLine({ wo: "D1", reg: 10, wage: 5, diamond: 0.5, photo: "ph_abc" });
   check("السطر يحمل صورته وماسه", li.photo === "ph_abc" && li.diamond === 0.5);
   check("والتعبئة منه تنقل الصورة", D.lineToEntry(li, 18).photos.join() === "ph_abc");
@@ -312,7 +312,7 @@ check("وملفٌ غريب يُرفض", throws(() => D.fromBackup({ foo: 1 }), /
   const dp = D.diamondStatement(t, sh.id, "2026-03-03", null);
   check("من تاريخ: رصيدٌ سابق 0.75 ثم المرتجع", dp.rows[0].kind === "prev" && dp.rows[0].bal === 0.75 && dp.diamond === 0.5, dp.rows);
   const df = D.diamondStatement(t, fa.id);
-  check("وللمصنع: البضاعة سالبة كالذهب (−0.75)", df.diamond === -0.75 && df.minus === 0.75);
+  check("وللمورد: البضاعة سالبة كالذهب (−0.75)", df.diamond === -0.75 && df.minus === 0.75);
   check("الماس لا يدخل رصيد الذهب", D.balance(t, sh.id).gold18 === 13);
   const bk = D.toBackup(t, { ph_ok: "data:image/jpeg;base64,AAAA", "../x": "data:image/jpeg;base64,AA", ph_bad: "javascript:1" });
   const got = D.backupPhotos(JSON.parse(JSON.stringify(bk)));
@@ -342,7 +342,7 @@ check("وملفٌ غريب يُرفض", throws(() => D.fromBackup({ foo: 1 }), /
 {
   const t = D.newState();
   const sh = D.saveShop(t, { name: "محل القيمة" });
-  const fa = D.saveShop(t, { name: "مصنع القيمة", type: "factory" });
+  const fa = D.saveShop(t, { name: "مورد القيمة", type: "factory" });
   const l1 = D.buildLine({ wo: "V1", reg: 10, wages: 90, diamond: 0.5, diamondValue: 1500.555 });
   check("السطر يحمل قيمة ماسه (1500.56)", l1.diamondValue === 1500.56 && l1.wages === 90, l1.diamondValue);
   check("والتعبئة منه تنقلها", D.lineToEntry(l1, 18).diamondValue === 1500.56);
@@ -389,17 +389,17 @@ check("وملفٌ غريب يُرفض", throws(() => D.fromBackup({ foo: 1 }), /
   check("من تاريخ: رصيد القيمة السابق 2000.56", dp.rows[0].kind === "prev" && dp.rows[0].vbal === 2000.56 && dp.value === 1800.56, dp.rows[0]);
   D.saveInvoice(t, { kind: "purchase", shopId: fa.id, date: "2026-04-01", lines: [D.buildLine({ wo: "V9", reg: 3, wages: 5, diamond: 0.1, diamondValue: 250 })] });
   const df = D.diamondStatement(t, fa.id);
-  check("وللمصنع: البضاعة سالبة كالماس (−250)", df.value === -250 && df.vminus === 250 && df.diamond === -0.1);
+  check("وللمورد: البضاعة سالبة كالماس (−250)", df.value === -250 && df.vminus === 250 && df.diamond === -0.1);
   const ad = D.allDiamonds(t);
   check("صافي الماس وقيمته لكل حساب = صافي كشفه", ad[sh.id].diamond === ds.diamond && ad[sh.id].value === ds.value &&
     ad[fa.id].diamond === df.diamond && ad[fa.id].value === df.value, ad);
 }
 
-// ══ الممتلكات: ذهب المصانع عندي، وذهبي عند العملاء ══
+// ══ الممتلكات: ذهب الموردين عندي، وذهبي عند العملاء ══
 {
   const t = D.newState();
-  const f1 = D.saveShop(t, { name: "مصنع أ", type: "factory", openGold18: -10, openDate: "2026-01-01" });
-  const f2_ = D.saveShop(t, { name: "مصنع ب", type: "factory" });
+  const f1 = D.saveShop(t, { name: "مورد أ", type: "factory", openGold18: -10, openDate: "2026-01-01" });
+  const f2_ = D.saveShop(t, { name: "مورد ب", type: "factory" });
   const c1 = D.saveShop(t, { name: "عميل أ" });
   const c2 = D.saveShop(t, { name: "عميل ب" });
   D.saveInvoice(t, { kind: "purchase", shopId: f1.id, date: "2026-02-01", lines: [D.buildLine({ reg: 30, wages: 90 })] });
@@ -411,9 +411,9 @@ check("وملفٌ غريب يُرفض", throws(() => D.fromBackup({ foo: 1 }), /
   D.saveVoucher(t, { kind: "receipt", shopId: c2.id, date: "2026-02-05", rows: [{ kind: "gold", weight: 6, karat: 18 }] });
   const ex = D.exposure(t);
   const a = ex.factories.find((x) => x.party.id === f1.id);
-  check("مصنع أ: أخذتُ 30 · أرجعتُ 5 · سدّدتُ 6 — وعليّ 10 + 30 − 5 − 6 = 29", a.took18 === 30 && a.back18 === 5 && a.paid18 === 6 && a.owe18 === 29, a);
+  check("مورد أ: أخذتُ 30 · أرجعتُ 5 · سدّدتُ 6 — وعليّ 10 + 30 − 5 − 6 = 29", a.took18 === 30 && a.back18 === 5 && a.paid18 === 6 && a.owe18 === 29, a);
   check("وعليّ له نقداً 90 − 15 − 50 = 25", a.oweCash === 25, a.oweCash);
-  check("ذهب المصانع عندي: 29 + 8 = 37 — الأكثر أولاً", ex.facGold18 === 37 && ex.factories[0].party.id === f1.id && ex.facCash === 25);
+  check("ذهب الموردين عندي: 29 + 8 = 37 — الأكثر أولاً", ex.facGold18 === 37 && ex.factories[0].party.id === f1.id && ex.facCash === 25);
   const b = ex.customers.find((x) => x.party.id === c2.id);
   check("عميل ب دفع أكثر مما أخذ: له 2 — فلا يُحسب في «عند العملاء»", b.gold18 === -2 && ex.cusGold18 === 20 && ex.cusCash === 240, ex);
 }
@@ -421,7 +421,7 @@ check("وملفٌ غريب يُرفض", throws(() => D.fromBackup({ foo: 1 }), /
 // ══ البحث عن طقم: باسمه أو وزنه — ومع من هو الآن (1.6) ══
 {
   const t = D.newState();
-  const f = D.saveShop(t, { name: "مصنع الريان", type: "factory" });
+  const f = D.saveShop(t, { name: "مورد الريان", type: "factory" });
   const c = D.saveShop(t, { name: "محل الأمانة" });
   const c2 = D.saveShop(t, { name: "مجوهرات النخبة" });
   const p = D.saveInvoice(t, { kind: "purchase", shopId: f.id, date: "2026-03-01", lines: [
@@ -442,7 +442,7 @@ check("وملفٌ غريب يُرفض", throws(() => D.fromBackup({ foo: 1 }), /
   check("ط-101: عند «محل الأمانة» — مباعٌ بالفاتورة S-00001", a.where === "customer" && a.party.id === c.id && a.last.inv.no === "S-00001", a.where);
   check("وحركتاه: بضاعة ثم بيع، ووزنه 24.50 عيار 18 وصورتاه", a.moves.map((m) => m.kind).join(",") === "purchase,sale" &&
     a.weight === 24.5 && a.karat === 18 && a.photos.join() === "ph1,ph2");
-  check("ط-102 رجع إلى المصنع", D.searchSets(t, "ط-102")[0].where === "factory");
+  check("ط-102 رجع إلى المورد", D.searchSets(t, "ط-102")[0].where === "factory");
   check("بلا مسافةٍ ولا شَرطة وبأرقامٍ عربية: «ط١٠١» = ط-101", names(D.searchSets(t, "ط١٠١")) === "ط-101");
   check("وجزءٌ من الاسم: «101» يجد ط-101", names(D.searchSets(t, "101")) === "ط-101");
   check("الألف والتاء: «خاتم ٧» و«خاتم7»", names(D.searchSets(t, "خاتم ٧")) === "خاتم 7" && names(D.searchSets(t, "خاتم7")) === "خاتم 7");
@@ -461,12 +461,12 @@ check("وملفٌ غريب يُرفض", throws(() => D.fromBackup({ foo: 1 }), /
   check("بعد المرتجع: ط-101 معك", D.searchSets(t, "ط-101")[0].where === "in");
 }
 
-// ══ 1.9: عيار الحساب لكل عميلٍ ومصنع، والرصيد الافتتاحي للممتلكات ══
+// ══ 1.9: عيار الحساب لكل عميلٍ ومورد، والرصيد الافتتاحي للممتلكات ══
 {
   const t = D.newState();
   const c21 = D.saveShop(t, { name: "عميل 21", karat: 21, openGold18: 7, openDate: "2026-01-01" });
   const c18 = D.saveShop(t, { name: "عميل بلا عيار" });
-  const f22 = D.saveShop(t, { name: "مصنع 22", type: "factory", karat: "22", openGold18: -11, openDate: "2026-01-01" });
+  const f22 = D.saveShop(t, { name: "مورد 22", type: "factory", karat: "22", openGold18: -11, openDate: "2026-01-01" });
   check("عيار الحساب يُحفظ (21 · 22) — والقديم بلا عيارٍ يأخذ 18", c21.karat === 21 && f22.karat === 22 && c18.karat === 18);
   check("وعيارٌ غير مدعوم يرجع 18", D.saveShop(t, { name: "عميل 19", karat: 19 }).karat === 18);
   check("partyKarat: عيار الحساب، وإلا عيار المجاميع", D.partyKarat(c21, 18) === 21 && D.partyKarat({}, 22) === 22 && D.partyKarat(null) === 18);
@@ -520,19 +520,19 @@ check("وملفٌ غريب يُرفض", throws(() => D.fromBackup({ foo: 1 }), /
   const c21 = D.saveShop(t, { name: "عميل 21", karat: 21, openGold18: 7, openCash: 300, openDate: "2026-01-01" });
   const c18 = D.saveShop(t, { name: "عميل 18", openGold18: 2.5, openDate: "2026-01-01" });
   D.saveShop(t, { name: "عميل دائن", openGold18: -4, openDate: "2026-01-01" });
-  D.saveShop(t, { name: "مصنع 22", type: "factory", karat: 22, openGold18: -11, openCash: -150, openDate: "2026-01-01" });
-  const f18 = D.saveShop(t, { name: "مصنع 18", type: "factory", openGold18: -5, openDate: "2026-01-01" });
+  D.saveShop(t, { name: "مورد 22", type: "factory", karat: 22, openGold18: -11, openCash: -150, openDate: "2026-01-01" });
+  const f18 = D.saveShop(t, { name: "مورد 18", type: "factory", openGold18: -5, openDate: "2026-01-01" });
   D.saveOpenHold(t, { date: "2026-01-01", gold: { 21: 12, 24: 1.5 }, cash: 1000, sets: [{ name: "OP1", karat: 21, weight: 7 }] });
   D.saveVoucher(t, { kind: "receipt", shopId: c18.id, date: "2026-02-01", rows: [{ kind: "gold", weight: 3, karat: 18 }] });
   const ds = D.debtSummary(t, 18);
   const at = (k) => ds.rows.find((r) => r.karat === k) || {};
   check("لكل عيارٍ صفّ — الأعلى أولاً: 24 · 22 · 21 · 18", ds.rows.map((r) => r.karat).join() === "24,22,21,18", ds.rows);
   check("عيار 21: معي 12 · لي عند العملاء 6.00 (7 مكافئ 18) · عليّ 0", at(21).inHand === 12 && at(21).cust === 6 && at(21).fac === 0, at(21));
-  check("عيار 18: معي 3 (تحصيل) · وعميل 18 بعد التحصيل لا شيء عليه · وعليّ لمصنع 18: 5", at(18).inHand === 3 && at(18).cust === 0 && at(18).fac === 5, at(18));
-  check("عيار 22: عليّ لمصنع 22: 11 مكافئ 18 = 9.00 جم عيار 22", at(22).fac === 9 && at(22).inHand === 0, at(22));
+  check("عيار 18: معي 3 (تحصيل) · وعميل 18 بعد التحصيل لا شيء عليه · وعليّ لمورد 18: 5", at(18).inHand === 3 && at(18).cust === 0 && at(18).fac === 5, at(18));
+  check("عيار 22: عليّ لمورد 22: 11 مكافئ 18 = 9.00 جم عيار 22", at(22).fac === 9 && at(22).inHand === 0, at(22));
   check("عيار 24: معي 1.5 فقط", at(24).inHand === 1.5 && !at(24).cust && !at(24).fac);
   check("العميل الدائن (له عندي) لا يُحسب في «لي عند العملاء»", ds.rows.every((r) => r.cust >= 0));
-  check("النقد: معي 1000 · لي عند العملاء 300 · عليّ للمصانع 150", ds.cash.inHand === 1000 && ds.cash.cust === 300 && ds.cash.fac === 150, ds.cash);
+  check("النقد: معي 1000 · لي عند العملاء 300 · عليّ للموردين 150", ds.cash.inHand === 1000 && ds.cash.cust === 300 && ds.cash.fac === 150, ds.cash);
   check("ولا تدخل الأطقم في اللوحة (الكسر وحده في «معي»)", at(21).inHand === 12);
 
   // بيانات قديمة: طقمٌ افتتاحي بلا اسم — لا يُعدّ معي، ويُحفظ الرصيد إن كان خرج بفاتورة
@@ -545,14 +545,14 @@ check("وملفٌ غريب يُرفض", throws(() => D.fromBackup({ foo: 1 }), /
     !throws(() => D.saveOpenHold(t, { date: "2026-01-01", sets: [{ id: "old", name: "", karat: 18, weight: 4 }, { id: "n1", name: "OP1", karat: 21, weight: 7 }] })));
   check("لكن طقمٌ جديد بلا اسم مرفوض", throws(() => D.saveOpenHold(t, { date: "2026-01-01", sets: [{ id: "old", name: "", karat: 18, weight: 4 },
     { name: "", karat: 21, weight: 1 }] }), /اكتب اسم كل طقم/));
-  // بضاعةٌ بالوزن من المصنع بلا اسم: تزيد ما عليّ للمصنع، ولا تظهر في الأطقم ولا في اختيار البيع
+  // بضاعةٌ بالوزن من المورد بلا اسم: تزيد ما عليّ للمورد، ولا تظهر في الأطقم ولا في اختيار البيع
   D.saveInvoice(t, { kind: "purchase", shopId: f18.id, date: "2026-02-04", lines: [D.buildLine({ reg: 30, wages: 100 }), D.buildLine({ wo: "NEW", reg: 9, wages: 10 })] });
   hd = D.holdings(t);
   check("بضاعة بلا اسم ليست طقماً معي — وNEW طقم", hd.pieces.map((p) => p.name).sort().join() === "NEW,OP1", hd.pieces.map((p) => p.name));
-  check("وما عليّ لمصنع 18 زاد 39: 5 + 39 = 44", D.debtSummary(t, 18).rows.find((r) => r.karat === 18).fac === 44);
-  // فرز كشف المصنع: البضاعة = فواتير البضاعة وحدها (في «له»)
+  check("وما عليّ لمورد 18 زاد 39: 5 + 39 = 44", D.debtSummary(t, 18).rows.find((r) => r.karat === 18).fac === 44);
+  // فرز كشف المورد: البضاعة = فواتير البضاعة وحدها (في «له»)
   const fv = D.statementView(t, f18.id, null, null, "sales");
-  check("كشف المصنع — فرز البضاعة: P وحدها في «له» 39", fv.fac && fv.rows.length === 1 && fv.rows[0].kind === "purchase" &&
+  check("كشف المورد — فرز البضاعة: P وحدها في «له» 39", fv.fac && fv.rows.length === 1 && fv.rows[0].kind === "purchase" &&
     fv.totals.gc === 39 && fv.totals.gd === 0, fv.totals);
   const fa = D.statementView(t, f18.id);
   check("والكل: الافتتاحي 5 + البضاعة 39 في «له»، والباقي −44 (عليّ)", fa.totals.gc === 44 && fa.totals.gbal === -44 && fa.gold18 === -44, fa.totals);
