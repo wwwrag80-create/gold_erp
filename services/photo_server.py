@@ -171,6 +171,13 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             from services import tenant_db, year_db
             tenant_db.unpin_thread_year()
+            tenant_db.unpin_thread_tenant()
+            # 5.11.10: لم يدخل أحدٌ بعد (شاشة الدخول · بعد إعادة التشغيل)
+            # ⇒ الرابط على قاعدة آخر مصنعٍ دخل على هذا الجهاز — لا الافتراضية
+            if not tenant_db.active_tenant():
+                t = tenant_db.link_tenant()
+                if t:
+                    tenant_db.pin_thread_tenant(t)
             tenant_db.pin_thread_year(year_db.link_year())
         except Exception:
             pass

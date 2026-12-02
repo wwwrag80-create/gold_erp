@@ -123,6 +123,9 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
         lines: [{ no: '8103', weight: a.w, karat: 18, wage: 5 }] }) }); return r.json(); }, { b: base, p: pid, d: day(0), w: wo.avail });
   const wo2 = await page.evaluate(async b => (await (await fetch(b + '/api/wo?no=8103&mode=sale')).json()), base);
   check('بيع طقمٍ والجهاز مطفأ يُحفظ، ولا يُعرض الطقم نفسه للبيع ثانيةً', sale.queued && !wo2.ok && /محفوظة على الجوال/.test(wo2.error), { sale, wo2 });
+  await page.goto(base + '/no-such-page');
+  check('صفحةٌ لم تُحفظ والجهاز مطفأ: تُعرض صفحةٌ محفوظة لا صفحةٌ فارغة', await page.locator('#mwoff').count() === 1
+    && !/غير متصل الآن/.test(await page.content()));
   await page.goto(base + '/ops/sale?edit=999999');
   check('تعديل مستندٍ لم يُحفظ: سطرٌ واضح لا نموذج تسجيلٍ جديد', /يحتاج جهاز المصنع/.test(await page.content()) && await page.locator('#post').count() === 0);
   await page.goto(stmtUrl);
@@ -159,6 +162,15 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   const still = others.filter(u => map1[u] && map0[u] && map1[u].f === map0[u].f);
   check('ولا يُنزَّل من جديد إلا ما تغيّر: كشوف الحسابات التي تحرّكت وحدها', map1[mine] && map0[mine] && map1[mine].f !== map0[mine].f
     && needless.length === 0 && still.length >= 1, { mine: !!mine, others: others.length, refetched: refetched.length, needless: needless.length, still: still.length });
+  console.log('── 4ب) رمز دخول الرابط عبر الجوال');
+  fs.writeFileSync(CFG + '.cmd', 'pin');
+  await page.waitForTimeout(1500);
+  await page.goto(base);
+  const askPin = await page.locator('input[name=pin]').count();
+  if (askPin) { await page.fill('input[name=pin]', '1234'); await Promise.all([page.waitForNavigation({ timeout: 30000 }).catch(() => {}), page.locator('input[name=pin]').press('Enter')]); }
+  await page.waitForTimeout(800);
+  const afterPin = await page.content();
+  check('الدخول برمز الرابط يمرّ (لا رسالة «غير متصل»)', askPin === 1 && /● مباشر/.test(afterPin) && !/غير متصل/.test(afterPin), { askPin });
   console.log('── 5) الخروج يمسح النسخة');
   await page.goto(base + '/logout');
   await page.waitForTimeout(500);

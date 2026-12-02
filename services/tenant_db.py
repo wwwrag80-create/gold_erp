@@ -44,6 +44,8 @@ def set_active_tenant(tenant_id):
     global _active_tenant_id
     with _lock:
         _active_tenant_id = (tenant_id or "").strip() or None
+    if _active_tenant_id:
+        remember_link_tenant(_active_tenant_id)
     # عيار العرض يخصّ قاعدة المصنع نفسه، وهو محفوظ في الذاكرة تسريعاً.
     # تبديل المصنع يوجب نسيانه، وإلا قرأ مصنعٌ أرقامه بعيار غيره.
     try:
@@ -56,8 +58,52 @@ def set_active_tenant(tenant_id):
 
 
 def active_tenant():
+    if getattr(_tl, "tpinned", False):          # خيطٌ من خيوط خادم الرابط
+        return getattr(_tl, "tenant", None)
     with _lock:
         return _active_tenant_id
+
+
+# ══ 5.11.10: رابط المدير يعمل والبرنامج على شاشة الدخول ══
+# كان خادم الرابط يبدأ قبل الدخول وقاعدته الافتراضية (لا قاعدة المصنع)،
+# فيجد الرابط «غير موجود» ويقول للجوال «أُلغي» — فيمسح الجوال نسخته كلها،
+# ثم إن أُطفئ الجهاز لم يبقَ ما يُعرض. الآن يُحفظ آخر مصنعٍ دخل على هذا
+# الجهاز، وخيوط الرابط تقرأ قاعدته مباشرةً ولو لم يدخل أحدٌ بعد.
+LINK_TENANT_FILE = ".link_tenant"
+
+
+def _link_tenant_path():
+    import config
+    return Path(str(config.BASE_DIR)) / LINK_TENANT_FILE
+
+
+def remember_link_tenant(tid):
+    try:
+        p = _link_tenant_path()
+        if p.exists() and p.read_text(encoding="utf-8").strip() == tid:
+            return
+        p.write_text(tid, encoding="utf-8")
+    except Exception:
+        pass
+
+
+def link_tenant():
+    """آخر مصنعٍ دخل على هذا الجهاز — أو None."""
+    try:
+        t = _link_tenant_path().read_text(encoding="utf-8").strip()
+        return t or None
+    except Exception:
+        return None
+
+
+def pin_thread_tenant(tid):
+    _tl.tpinned = True
+    _tl.tenant = (tid or "").strip() or None
+
+
+def unpin_thread_tenant():
+    _tl.tpinned = False
+    _tl.tenant = None
 
 
 def clear_active_tenant():

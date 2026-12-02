@@ -707,6 +707,12 @@ def _resp(code, body, ctype="text/html; charset=utf-8", headers=None):
     return {"code": code, "body": body, "ctype": ctype, "headers": h}
 
 
+_WAIT = ("<!DOCTYPE html><html dir='rtl' lang='ar'><meta charset='utf-8'>"
+         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+         "<body style='font-family:system-ui,Tahoma;padding:30px;"
+         "text-align:center;color:#555'><h3>البرنامج يُفتح على جهاز المصنع"
+         "…</h3></body></html>")
+
 _GONE = ("<!DOCTYPE html><html dir='rtl' lang='ar'><meta charset='utf-8'>"
          "<meta name='viewport' content='width=device-width,initial-scale=1'>"
          "<body style='font-family:system-ui,Tahoma;padding:30px;"
@@ -812,9 +818,15 @@ def _icon(size=512):
 # شريطٍ ولا شرح، «● مباشر» يصير «● آخر تحديث» بوقتها. والتسجيل والتعديل
 # يحتاجان الجهاز فيُرفضان برسالةٍ قصيرة.
 _SW_JS = r"""var P='mw-pages-v1',I='mw-img-v1';
-self.addEventListener('install',function(){self.skipWaiting();});
+// 5.11.10: عند التثبيت تُحفظ الرئيسية فوراً — فلا يبقى الجوال بلا صفحة
+self.addEventListener('install',function(e){self.skipWaiting();
+ var home=self.registration.scope.replace(/\/$/,'');
+ e.waitUntil(timed(fetch(home,{credentials:'same-origin'}).then(function(res){
+  if(res.ok&&ours(res)&&html(res)&&res.headers.get('X-MW-Offline')!=='no')return keep(home,res);}),15000)
+  .catch(function(){}));});
 self.addEventListener('activate',function(e){e.waitUntil(self.clients.claim());});
-function ours(r){return !!(r&&r.headers&&r.headers.get('X-MW')==='1');}
+// ردٌّ من الجهاز: بعلامته، أو تحويلٌ (بعد رمز الدخول) لا تُقرأ رؤوسه
+function ours(r){return !!(r&&(r.type==='opaqueredirect'||(r.headers&&r.headers.get('X-MW')==='1')));}
 function html(r){return (r.headers.get('Content-Type')||'').indexOf('text/html')===0;}
 function wipe(){return Promise.all([caches.delete(P),caches.delete(I)]);}
 function z(n){return (n<10?'0':'')+n;}
@@ -916,6 +928,26 @@ function noedit(){return new Response('<!DOCTYPE html><html dir="rtl" lang="ar">
  '<meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:'+
  'system-ui,Tahoma,sans-serif;text-align:center;padding:40px;color:#555">تعديل هذا المستند يحتاج جهاز المصنع — '+
  'آخر المستندات تُعدَّل من الجوال ولو كان مطفأً</body></html>',{status:200,headers:{'Content-Type':'text/html; charset=utf-8'}});}
+// الصفحة المحفوظة تُعرض فوراً حين يبطؤ الاتصال، والجديدة تُحفظ في الخلفية
+function slow(c){return c.text().then(function(t){
+ t=t.replace(/<body([^>]*)>/,function(m){return m+'<i id="mwslow" hidden></i>';});
+ var h=bare(c.headers);h.set('X-MW-From','phone');return new Response(t,{status:200,headers:h});});}
+// أي صفحةٍ محفوظة (الرئيسية أولاً) — خيرٌ من صفحةٍ فارغة
+function anyPage(){return caches.open(P).then(function(c){return c.keys().then(function(ks){
+ var home=self.registration.scope.replace(/\/$/,''),k=null;
+ ks.forEach(function(x){var v=new URL(x.url);if(k||/\/(offline|api)\//.test(v.pathname))return;k=x;});
+ return c.match(home).then(function(h){return h||(k?c.match(k):null);});});});}
+// لا شيء محفوظ بعد: صفحةٌ تتصل وحدها كل بضع ثوانٍ وتُفتح حين يرد الجهاز
+function wait(){var b=self.registration.scope.replace(/\/$/,'');
+ return new Response('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
+ '<meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:'+
+ 'system-ui,Tahoma,sans-serif;text-align:center;padding:48px 20px;color:#5a4a36;background:#FBF8F1">'+
+ '<div style="font-size:34px">⏳</div><h3 style="margin:12px 0 6px">جارٍ الاتصال بجهاز المصنع…</h3>'+
+ '<p style="color:#8a7a66;margin:0">تُفتح الصفحة وحدها حين يتصل</p><script>(function(){'+
+ 'function t(){fetch("'+b+'/ver",{cache:"no-store",credentials:"same-origin"}).then(function(r){'+
+ 'if(r.ok&&r.headers.get("X-MW")==="1")location.reload();}).catch(function(){});}'+
+ 'setInterval(t,5000);document.addEventListener("visibilitychange",function(){if(!document.hidden)t();});})();'+
+ '</script></body></html>',{status:200,headers:{'Content-Type':'text/html; charset=utf-8'}});}
 function none(){return new Response('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
  '<meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:'+
  'system-ui,Tahoma,sans-serif;text-align:center;padding:40px;color:#555">جهاز المصنع غير متصل الآن</body></html>',
@@ -945,20 +977,29 @@ self.addEventListener('fetch',function(e){
     caches.open(I).then(function(x){x.put(r.url,c);});}else if(!ours(res))throw 0;return res;})
    .catch(function(){return caches.open(I).then(function(x){return x.match(r.url);})
     .then(function(c){return c||new Response('',{status:504});});}));return;}
- var nav=r.mode==='navigate'||r.headers.get('X-MW-Save')==='1';
+ var save=r.headers.get('X-MW-Save')==='1',nav=r.mode==='navigate'||save;
  if(!nav)return;
- e.respondWith(timed(fetch(r),9000).then(function(res){
+ function net(){return fetch(r).then(function(res){
+  if(res.type==='opaqueredirect')return res;    // تحويلٌ من الجهاز: يتبعه المتصفح
   if(!ours(res))throw new Error('relay');      // صفحة خطأٍ من الوسيط: الجهاز مطفأ
-  if(res.headers.get('X-MW-Gone')==='1'){e.waitUntil(wipe());return res;}
   down=0;
+  if(res.headers.get('X-MW-Gone')==='1'){e.waitUntil(wipe());return res;}
   if(res.status===200&&(html(res)||/\/offline\/(index|wo)$/.test(p))&&res.headers.get('X-MW-Offline')!=='no')
    e.waitUntil(keep(r.url,res.clone()));
-  return res;
- }).catch(function(){down=Date.now();
+  return res;});}
+ function fall(){down=Date.now();
   // صفحة تعديلٍ لم تُحفظ بعينها: لا «أقرب صفحة» (قد تكون نموذج تسجيلٍ جديد)
   if(/\/ops(\/|$)/.test(p)&&u.search)return caches.open(P).then(function(c){return c.match(u.href);})
    .then(function(c){return c?stale(c):noedit();});
-  return near(u).then(function(c){return c?stale(c):none();});}));
+  return near(u).then(function(c){return c?stale(c):anyPage().then(function(a){return a?stale(a):wait();});});}
+ if(save){e.respondWith(timed(net(),25000).catch(fall));return;}      // الحفظ في الخلفية
+ e.respondWith(caches.open(P).then(function(c){return c.match(u.href);}).then(function(hit){
+  var n=net();e.waitUntil(n.catch(function(){}));
+  if(!hit)return timed(n,25000).catch(fall);     // لا نسخة: يُنتظر الجهاز أطول
+  return new Promise(function(ok){var done=false;
+   var tm=setTimeout(function(){if(done)return;done=true;slow(hit).then(ok);},3500);
+   n.then(function(res){if(done)return;done=true;clearTimeout(tm);ok(res);},
+    function(){if(done)return;done=true;clearTimeout(tm);fall().then(ok);});});}));
 });
 """
 
@@ -1088,8 +1129,12 @@ def handle(method, parts, query, headers, body):
         enabled = _get(conn, K_ENABLED, "0") == "1"
         secret = _get(conn, K_SECRET).strip()
         pin_hash = _get(conn, K_PIN).strip()
-    if not (enabled and token and secret
-            and hmac.compare_digest(str(parts[0]), token)):
+    if not (token and secret):
+        # 5.11.10: لا رابط في هذه القاعدة (لم تُعرف قاعدة المصنع بعد) — ليس
+        # «أُلغي»: ردٌّ بلا علامة الجهاز، فيعرض الجوال نسخته المحفوظة ولا يمسحها
+        return {"code": 503, "body": _WAIT, "ctype": "text/html; charset=utf-8",
+                "headers": {"Cache-Control": "no-store", "Retry-After": "30"}}
+    if not (enabled and hmac.compare_digest(str(parts[0]), token)):
         # 5.11.5: الرابط موقوفٌ أو تغيّر — تُمسح نسخته من جوال المدير
         return _resp(404, _GONE, headers={"X-MW-Gone": "1"})
     base = f"/{PREFIX}/{token}"

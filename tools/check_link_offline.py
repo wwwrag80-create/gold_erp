@@ -215,6 +215,42 @@ with db(readonly=True) as c:
     m1 = c.execute("SELECT COUNT(*) FROM web_nonces").fetchone()[0]
 check("وما رُفض لا يُحفظ رقمه (يُصحَّح ويُعاد)", not bad.get("ok") and m1 == m0)
 
+print("── 2هـ) الجهاز على شاشة الدخول لا «يُلغي» الرابط (5.11.10)")
+with db() as c:
+    keep_tok = mw._get(c, mw.K_TOKEN)
+    mw._set(c, mw.K_TOKEN, "")          # = قاعدةٌ ليس فيها الرابط (قبل معرفة المصنع)
+r = mw.handle("GET", [TOK], {}, {}, None)
+with db() as c:
+    mw._set(c, mw.K_TOKEN, keep_tok)
+check("قاعدةٌ بلا رابط: ردٌّ «انتظر» بلا علامة الجهاز ولا «أُلغي» — فلا يُمسح المحفوظ",
+      r["code"] == 503 and "X-MW-Gone" not in r["headers"] and "X-MW" not in r["headers"], r["headers"])
+import threading as _th  # noqa: E402
+from services import tenant_db  # noqa: E402
+import config as _cfg  # noqa: E402
+tenant_db.set_active_tenant("tLINK")
+tenant_db.clear_active_tenant()
+seen = {}
+
+
+def _t():
+    t = tenant_db.link_tenant()
+    tenant_db.pin_thread_tenant(t)
+    seen["p"] = str(_cfg.DB_PATH)
+    tenant_db.unpin_thread_tenant()
+    seen["after"] = str(_cfg.DB_PATH)
+
+
+th = _th.Thread(target=_t)
+th.start()
+th.join()
+check("ولم يدخل أحدٌ بعد: خيط الرابط يقرأ قاعدة آخر مصنعٍ دخل على الجهاز",
+      tenant_db.link_tenant() == "tLINK" and "tLINK" in seen["p"] and "tLINK" not in seen["after"]
+      and "tLINK" not in str(_cfg.DB_PATH), seen)
+import pathlib as _pl  # noqa: E402
+_pl.Path(str(_cfg.BASE_DIR), tenant_db.LINK_TENANT_FILE).unlink()
+ps = (ROOT / "services" / "photo_server.py").read_text(encoding="utf-8")
+check("وخادم الرابط يفعل ذلك لكل طلب", "tenant_db.pin_thread_tenant(t)" in ps)
+
 print("── 3) الرابط الموقوف")
 r = mw.handle("GET", ["wrong-token"], {}, {}, None)
 check("رمزٌ خاطئ أو رابطٌ موقوف: X-MW-Gone فيمسح الجوال نسخته",
@@ -230,6 +266,11 @@ check("يحفظ الصفحات ويعرض المحفوظ بلا شريطٍ ول�
 check("وصفحةٌ لم تُحفظ: أقرب محفوظ (الصفحة نفسها ثم الرئيسية)", "near(u)" in sw)
 check("التسجيل والجهاز مطفأ: رسالةٌ قصيرة (503)", "503" in sw and "جهاز المصنع مغلق" in sw)
 check("«خروج» يمسح النسخة", "logout" in sw and "wipe()" in sw)
+check("التحويل بعد رمز الدخول يُقبل من الجهاز (لا «غير متصل»)", "opaqueredirect" in sw)
+check("الاتصال البطيء: المحفوظ فوراً والجديد يُحفظ في الخلفية", "function slow(" in sw and "3500" in sw)
+check("لا صفحة فارغة: أي صفحةٍ محفوظة، وإلا صفحةٌ تتصل وحدها",
+      "function anyPage(" in sw and "function wait(" in sw and "location.reload()" in sw)
+check("والرئيسية تُحفظ عند التثبيت", "addEventListener('install'" in sw and "keep(home,res)" in sw)
 check("البحث والجهاز مطفأ: من الفهرس المحفوظ بقواعد البحث نفسها",
       "offline/index" in sw and "function look(" in sw and "nz(" in sw)
 check("الصفحة المضغوطة تُحفظ صحيحة (بلا رأس الضغط)", "delete('Content-Encoding')" in sw)

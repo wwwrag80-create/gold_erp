@@ -1087,6 +1087,8 @@ LIVE_JS = r"""
  if(ok){try{navigator.serviceWorker.register(base+'/sw.js',{scope:base}).catch(function(){});}catch(_){}}
  var ver=de.getAttribute('data-ver')||'',live=document.body.getAttribute('data-live')!=='0';
  var off=!!document.getElementById('mwoff'),last=Date.now(),busy=false,key='mw_y:'+location.pathname+location.search;
+ // 5.11.10: صفحةٌ عُرضت من الجوال لبطء الاتصال — يُسأل الجهاز بعد لحظات لا بعد دقيقة
+ var slowp=!!document.getElementById('mwslow');
  ['scroll','touchstart','keydown','mousedown','wheel','input'].forEach(function(ev){
   window.addEventListener(ev,function(){last=Date.now();},{passive:true,capture:true});});
  try{var y=sessionStorage.getItem(key);if(y!==null){sessionStorage.removeItem(key);
@@ -1161,7 +1163,7 @@ LIVE_JS = r"""
   }).catch(function(){});}
  setInterval(poll,60000);
  document.addEventListener('visibilitychange',function(){if(!document.hidden)poll();});
- setTimeout(function(){if(off)poll();else{kick();sync();}},off?4000:2500);
+ setTimeout(function(){if(off||slowp)poll();else{kick();sync();}},off?4000:(slowp?3000:2500));
 })();
 """
 

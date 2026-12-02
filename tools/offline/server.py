@@ -105,3 +105,10 @@ while True:
                             {"account_id": acc_id(c, "1400"),
                              "cash_credit": 777}], username="t")
             print("posted", flush=True)
+        elif what == "pin":
+            with db() as c:
+                if hasattr(mw, "set_pin"):
+                    mw.set_pin(c, "1234")
+                else:
+                    mw._set(c, mw.K_PIN, mw._hash_pin("1234"))
+            print("pin", flush=True)
