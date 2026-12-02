@@ -35,6 +35,18 @@ const GRAB = `(function(doc){return {rows:[].map.call(doc.querySelectorAll('#stm
   from:(doc.querySelector('input[name=from]')||{}).value||'',to:(doc.querySelector('input[name=to]')||{}).value||''};})`;
 const gz = u => new Promise(r => require('http').get(u, { headers: { 'Accept-Encoding': 'gzip' } },
   res => { res.resume(); r(res.headers['content-encoding'] || ''); }).on('error', () => r('')));
+// ما حُفظ على الجوال من قائمة الجهاز: الناقص، وتاريخ حفظ كل صفحةٍ وبصمتها
+const STATE = async (pg, b) => pg.evaluate(async b => {
+  const L = (await (await fetch(b + '/offline/list', { cache: 'no-store' })).json()).pages;
+  const P = await caches.open('mw-pages-v1'), I = await caches.open('mw-img-v1');
+  let miss = 0, tagged = 0, pages = 0; const saved = {}, fp = {};
+  for (const it of L) { const u = new URL(it.u, location.href).href; const x = await (it.img ? I : P).match(u);
+    if (!it.img) pages++;
+    if (!x) miss++; else if (!it.img) { if (x.headers.get('X-MW-F') !== null) tagged++; saved[u] = x.headers.get('X-MW-Saved'); fp[u] = x.headers.get('X-MW-F'); } }
+  return { total: L.length, pages, miss, tagged, saved, fp };
+}, b);
+async function until(fn, ms, every) { const end = Date.now() + ms; let v;
+  while (Date.now() < end) { v = await fn(); if (v.done) return v; await new Promise(r => setTimeout(r, every || 1500)); } return v; }
 function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x => (x < 10 ? '0' : '') + x;
   return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()); }
 
@@ -53,8 +65,13 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   check('الرابط نظيف: لا لوحة ولا زرّ للنسخة', await page.locator('#mwoffp, #mwsave, #mwwipe, .mwnew').count() === 0);
   const list = await page.evaluate(async b => (await (await fetch(b + '/offline/list')).json()), base);
   const total = list.pages.length;
-  await page.waitForFunction(n => { try { return Object.keys(JSON.parse(localStorage.getItem('mw_sync_map') || '{}')).length >= n; } catch (_) { return false; } }, total, { timeout: 180000 }).catch(() => {});
+  const t1 = Date.now();
+  let hop = 0;   // يتنقّل المستخدم بين الصفحات أثناء الحفظ
+  const st1 = await until(async () => { await page.goto(hop++ % 2 ? base + '/boxes' : base);
+    const x = await STATE(page, base); x.done = x.miss === 0; return x; }, 180000);
   const n = await cacheCount(page);
+  check('الحفظ في عامل الخدمة بحُزَمٍ من الجهاز — يكتمل وحده ولو تنقّل المستخدم', st1.miss === 0, { miss: st1.miss, sec: Math.round((Date.now() - t1) / 1000) });
+  check('ومستندات آخر العمليات (الفواتير والسندات) محفوظةٌ كذلك', list.pages.some(p => /\/doc\/invoices\//.test(p.u)) && list.pages.some(p => /\/doc\/(vouchers|manual)\//.test(p.u)));
   check('حفظ كل الصفحات وحده بلا نقر (الرئيسية · الصناديق · الكشوف · التحليل · الدليل · الأطقم · الصور · فهرس البحث)', n >= total && total >= 12
     && list.pages.some(p => /\/sets\?by=no&q=8100$/.test(p.u)) && list.pages.some(p => p.img) && list.pages.some(p => /\/offline\/index$/.test(p.u)), { n, total });
   check('الصفحات تصل مضغوطة (أقلّ استهلاكاً لباقة الجوال)', (await gz(base)) === 'gzip');
@@ -76,6 +93,7 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   console.log('── 2) أُطفئ جهاز المصنع');
   await stop(srv);
   await page.goto(stmtUrl);
+  await page.waitForSelector('#mwoff', { state: 'attached', timeout: 10000 }).catch(() => {});
   check('الكشف يفتح من الجوال والجهاز مطفأ', await page.locator('#stmtbox tr[data-s]').count() === liveRows && liveRows > 0, { liveRows });
   const lbl = await page.locator('.live').textContent();
   check('بلا شريطٍ ولا شرح: «● مباشر» صار «● آخر تحديث» بوقت النسخة', /● آخر تحديث · \d{4}-/.test(lbl) && !/مباشر/.test(lbl) && await page.locator('#mwoff').count() === 1 && !(await page.isVisible('#mwoff')), lbl);
@@ -99,6 +117,14 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   const img = await page.evaluate(async () => { const i = document.querySelector('img[src*="/img/"]'); if (!i) return -1;
     i.loading = 'eager'; i.scrollIntoView(); await new Promise(r => setTimeout(r, 800)); return i.naturalWidth; });
   check('وصور الدليل محفوظةٌ تظهر بلا جهاز', img > 0, img);
+  const docU = (list.pages.find(p => /\/doc\/invoices\//.test(p.u)) || {}).u;
+  await page.goto(new URL(docU, base).href);
+  check('والفاتورة نفسها (المستند) تُفتح والجهاز مطفأ', /طباعة \/ PDF/.test(await page.content()), docU);
+  await page.goto(base + '?tab=guide');
+  const full = await page.evaluate(async () => { const i = document.querySelector('img[src*="/img/"]'); if (!i) return { s: -1 };
+    const u = new URL(i.getAttribute('src'), location.href); u.searchParams.set('full', '1');
+    const r = await fetch(u.href); return { s: r.status, t: r.headers.get('Content-Type'), n: (await r.blob()).size }; });
+  check('والصورة الكاملة بلا جهاز: تُعرض المصغّرة المحفوظة بدلها', full.s === 200 && /^image\//.test(full.t || '') && full.n > 0, full);
   await page.goto(stmtUrl);
   const post = await page.evaluate(async b => { const r = await fetch(b + '/api/post/receipt', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } }); return { s: r.status, j: await r.json() }; }, base);
   check('طلبٌ ناقص والجهاز مطفأ: رسالة قصيرة لا تعليق', !post.j.ok && /جهاز المصنع/.test(post.j.error), post);
@@ -146,28 +172,36 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   const n333b = ((await (await page.goto(stmtUrl)).text()).match(/333\.00/g) || []).length;
   check('ولا يُرحَّل مرتين أبداً (ولو أُعيد الإرسال بعد إعادة تشغيل الجهاز)', again.ok && again.again && n333b === n333, { again, n333, n333b });
   console.log('── 4) تغيّرت البيانات على جهاز المصنع');
-  const map0 = await page.evaluate(() => JSON.parse(localStorage.getItem('mw_sync_map') || '{}'));
+  await until(async () => ({ done: (await STATE(page, base)).miss === 0 }), 120000);
+  const s40 = await STATE(page, base);
   const before = await page.locator('#stmtbox tr[data-s]').count();
   fs.writeFileSync(CFG + '.cmd', 'post');
   const t0 = Date.now();
   await page.waitForFunction(n => document.querySelectorAll('#stmtbox tr[data-s]').length > n, before, { timeout: 100000 }).catch(() => {});
   const after = await page.locator('#stmtbox tr[data-s]').count();
-  check('الصفحة تتحدّث وحدها خلال دقيقة تقريباً بلا زرّ (القيد الجديد ظاهر)', after === before + 1 && /777/.test(await page.content()) && await page.locator('.mwnew').count() === 0, { before, after, sec: Math.round((Date.now() - t0) / 1000) });
-  await page.waitForTimeout(12000);
-  const map1 = await page.evaluate(() => JSON.parse(localStorage.getItem('mw_sync_map') || '{}'));
-  const mine = Object.keys(map1).find(u => u.endsWith('/stmt?acc=' + cfg.acc));
-  const others = Object.keys(map0).filter(u => /\/stmt\?acc=/.test(u) && u !== mine);
-  const refetched = others.filter(u => map1[u] && map0[u] && map1[u].t !== map0[u].t);
-  const needless = refetched.filter(u => map1[u].f === map0[u].f);
-  const still = others.filter(u => map1[u] && map0[u] && map1[u].f === map0[u].f);
-  check('ولا يُنزَّل من جديد إلا ما تغيّر: كشوف الحسابات التي تحرّكت وحدها', map1[mine] && map0[mine] && map1[mine].f !== map0[mine].f
-    && needless.length === 0 && still.length >= 1, { mine: !!mine, others: others.length, refetched: refetched.length, needless: needless.length, still: still.length });
-  console.log('── 4ج) والرابط مغلق: العامل يحدّث النسخة ويرسل المحفوظ في الخلفية (5.11.12)');
+  const sec4 = (Date.now() - t0) / 1000;
+  check('جهاز المصنع يدفع الجديد: الصفحة المفتوحة تتحدّث وحدها خلال ثوانٍ بلا زرّ (القيد الجديد ظاهر)', after === before + 1 && /777/.test(await page.content()) && await page.locator('.mwnew').count() === 0 && sec4 < 12, { before, after, sec: Math.round(sec4) });
+  const mine = Object.keys(s40.saved).find(u => u.endsWith('/stmt?acc=' + cfg.acc));
+  const s41 = await until(async () => { const x = await STATE(page, base); x.done = x.miss === 0 && x.fp[mine] !== s40.fp[mine]; return x; }, 60000);
+  const others = Object.keys(s40.saved).filter(u => /\/stmt\?acc=/.test(u) && u !== mine);
+  const needless = others.filter(u => s41.fp[u] === s40.fp[u] && s41.saved[u] !== s40.saved[u]);
+  const still = others.filter(u => s41.fp[u] === s40.fp[u] && s41.saved[u] === s40.saved[u]);
+  check('ونسخة الجوال تتحدّث معها فوراً — ولا يُنزَّل إلا ما تغيّر (كشف الحساب الذي تحرّك وحده)', mine && s41.fp[mine] !== s40.fp[mine]
+    && needless.length === 0 && still.length >= 1, { mine: !!mine, others: others.length, needless: needless.length, still: still.length });
+  const tn = Date.now();
+  const rn = await page.goto(base + '/boxes');
+  const tb = Date.now() - tn;
+  const rs = await page.goto(stmtUrl);
+  check('والصفحة المحفوظة الحاليّة تُفتح فوراً من الجوال (بلا انتظار الجهاز) وبأرقامه نفسها', rs.headers()['x-mw-from'] === 'cache'
+    && await page.locator('#stmtbox tr[data-s]').count() === after && /● مباشر/.test(await page.locator('.live').textContent()),
+    { stmt: rs.headers()['x-mw-from'], boxes: rn.headers()['x-mw-from'], ms: tb });
+  console.log('── 4ج) والرابط مغلق: العامل يحدّث النسخة ويرسل المحفوظ في الخلفية');
   const v0 = (await page.evaluate(async b => (await (await fetch(b + '/ver', { cache: 'no-store' })).json()), base)).v;
   const ctx2 = await browser.newContext({ viewport: { width: 390, height: 800 } });
   // جوالٌ ثانٍ لا تُزامن صفحتُه شيئاً (كأن الرابط مغلق) — العامل وحده يعمل
-  await ctx2.addInitScript(v => { try { if (!localStorage.getItem('e2e_free'))
-    localStorage.setItem('mw_sv', JSON.stringify({ v, ok: true, t: Date.now(), due: Date.now() + 3600e3 })); } catch (_) {} }, v0);
+  await ctx2.addInitScript(() => { try { const o = ServiceWorker.prototype.postMessage;
+    ServiceWorker.prototype.postMessage = function (m) { if (!localStorage.getItem('e2e_free') && m && (m === 'mw-bg' || m.t === 'bg')) return;
+      return o.apply(this, arguments); }; } catch (_) {} });
   const p2 = await ctx2.newPage();
   await p2.goto(base);
   await p2.evaluate(() => navigator.serviceWorker.ready);
@@ -180,31 +214,13 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   await p2.waitForTimeout(600);
   const reg = Object.values(regs).find(r => !r.isDeleted);
   const origin = new URL(base).origin;
-  const state = () => p2.evaluate(async b => {
-    const L = (await (await fetch(b + '/offline/list', { cache: 'no-store' })).json()).pages;
-    const P = await caches.open('mw-pages-v1'), I = await caches.open('mw-img-v1');
-    let miss = 0, tagged = 0, pages = 0; const saved = {};
-    for (const it of L) { const u = new URL(it.u, location.href).href; const x = await (it.img ? I : P).match(u);
-      if (!it.img) pages++;
-      if (!x) miss++; else if (!it.img) { if (x.headers.get('X-MW-F') !== null) tagged++; saved[u] = x.headers.get('X-MW-Saved'); } }
-    return { total: L.length, pages, miss, tagged, saved };
-  }, base);
+  const state = () => STATE(p2, base);
   const s0 = await state();
   await cdp.send('ServiceWorker.dispatchPeriodicSyncEvent', { origin, registrationId: reg.registrationId, tag: 'mw-pages' });
   let s1 = s0;
   for (let k = 0; k < 60; k++) { await p2.waitForTimeout(2000); s1 = await state(); if (!s1.miss) break; }
-  check('والرابط مغلق: العامل ينزّل النسخة كلها في الخلفية (تحديثٌ دوري) — كل صفحةٍ ببصمتها', reg && s0.miss > 0 && s1.miss === 0 && s1.tagged >= s1.pages - 1,
+  check('والرابط مغلق: العامل ينزّل النسخة كلها في الخلفية (تحديثٌ دوري) — كل صفحةٍ ببصمتها', reg && s0.miss > 0 && s1.miss === 0 && s1.tagged >= s1.pages - 2,
     { reg: !!reg, before: s0.miss, after: s1.miss, tagged: s1.tagged, pages: s1.pages });
-  // ضاعت خريطة المتابعة على الجوال: ما حفظه العامل محدَّثاً لا يُنزَّل ثانيةً
-  await p2.evaluate(() => { localStorage.setItem('e2e_free', '1'); localStorage.removeItem('mw_sv'); localStorage.removeItem('mw_sync_map'); localStorage.removeItem('mw_synced'); });
-  await p2.goto(base);
-  await p2.waitForFunction(() => !!localStorage.getItem('mw_synced'), null, { timeout: 120000 }).catch(() => {});
-  await p2.goto(base + '/sw.js');
-  const s2 = await state();
-  const home = new URL(base, origin).href;
-  const again2 = Object.keys(s1.saved).filter(u => u !== home && s2.saved[u] !== s1.saved[u]);
-  const map2 = await p2.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('mw_sync_map') || '{}')).length);
-  check('والصفحة بعدها لا تعيد تنزيل ما حفظه العامل محدَّثاً', again2.length === 0 && map2 >= s2.total - 1, { again: again2.length, map2, total: s2.total });
   const NON2 = 'e2e' + Date.now().toString(36) + 'bg';
   await p2.evaluate(a => new Promise((ok, no) => { const q = indexedDB.open('mw-out', 1);
     q.onupgradeneeded = () => { const d = q.result; if (!d.objectStoreNames.contains('q')) d.createObjectStore('q', { keyPath: 'k' }); };

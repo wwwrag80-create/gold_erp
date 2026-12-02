@@ -399,10 +399,13 @@ def panel_locked(conn, key):
 #  لا يُحفظ على الجوال: لوحةٌ قفلها المدير برمز، ولا صفحات التسجيل والرموز.
 # ══════════════════════════════════════════════════════════════════
 
-NO_OFFLINE = ("sec", "taxs", "taxp", "tax", "api", "doc", "vis",
+NO_OFFLINE = ("sec", "taxs", "taxp", "tax", "api", "vis",
               "login", "logout")
 OFFLINE_MAX = 12000                  # أقصى ما يُحفظ على الجوال
 EDIT_OFFLINE = 150                   # آخر المستندات: تعديلها من الجوال بلا جهاز
+# 5.11.13: مستندات آخر العمليات (فاتورة · سند · قيد) تُفتح والجهاز مطفأ
+DOC_OFFLINE = 400
+_DOC_NO_OFFLINE = ("customer_analytics", "panel_photos")
 
 
 def offline_ok(conn, rest, query=None):
@@ -411,6 +414,8 @@ def offline_ok(conn, rest, query=None):
     head = rest[0] if rest else ""
     if head in NO_OFFLINE:
         return False
+    if head == "doc" and (rest[1:2] and rest[1] in _DOC_NO_OFFLINE):
+        return False                 # خلف قفل التحليل إن قُفل
     # 5.11.8: صفحات التسجيل تُحفظ (يُسجَّل منها والجهاز مطفأ فتُرسل حين
     # يعود) — إلا صفحة فتحها برمز، وإلا إن أُوقف التسجيل من البرنامج
     if head == "ops" and (rest[1:2] in (["unlock"], ["lock"])
@@ -438,42 +443,44 @@ def offline_list(conn, base):
     المقفل برمزٍ لا يُدرج."""
     def ok(key):
         return not (key in dict(lockable()) and panel_locked(conn, key))
-    out = [{"u": base, "f": "", "r": 60}]
+    # 5.11.13: أقلّ مدةٍ بين تحديثين صارت ثوانيَ للوحات الأساسية — الجديد
+    # يصل الجوال فور حدوثه (والباقة غير محدودة عند المدير)
+    out = [{"u": base, "f": "", "r": 10}]
 
     def agg(url, every):
         out.append({"u": url, "f": "", "r": every})
     if ok("guide"):
-        agg(_link(base, tab="guide"), 600)
+        agg(_link(base, tab="guide"), 120)
         # 5.11.7: كل عرضٍ للدليل (الكل · المتاح للبيع · المباع) بكل فرز — كما
         # تطلبه أزراره تماماً؛ والفرز الأقلّ استعمالاً أقلّ تحديثاً رفقاً بالباقة
         for v in ("all", "in_stock", "sold"):
             for so in ("az", "za", "most", "least"):
                 agg(_link(base, tab="guide", view=v, sort=so),
-                    1800 if so == "az" else 21600)
-    for key, url, every in (("boxes", _link(base, "/boxes"), 120),
-                            ("moves", _link(base, "/moves"), 300),
-                            ("received", _link(base, tab="received"), 600),
-                            ("customers", _link(base, tab="customers"), 600),
-                            ("pnl", _link(base, tab="pnl"), 600),
-                            ("sets", _link(base, "/sets"), 3600),
-                            ("analytics", _link(base, "/analytics"), 3600),
-                            ("stmt", _link(base, "/stmt"), 3600)):
+                    300 if so == "az" else 1800)
+    for key, url, every in (("boxes", _link(base, "/boxes"), 20),
+                            ("moves", _link(base, "/moves"), 60),
+                            ("received", _link(base, tab="received"), 120),
+                            ("customers", _link(base, tab="customers"), 120),
+                            ("pnl", _link(base, tab="pnl"), 120),
+                            ("sets", _link(base, "/sets"), 600),
+                            ("analytics", _link(base, "/analytics"), 600),
+                            ("stmt", _link(base, "/stmt"), 600)):
         if ok(key):
             agg(url, every)
     if ok("boxes"):
         for b in load_boxes(conn):
-            agg(_link(base, "/boxes", b=b.get("id")), 120)
+            agg(_link(base, "/boxes", b=b.get("id")), 20)
             if b.get("kind") == "scrap":        # كشف كل عيارٍ في صندوق الكسر
                 try:
                     from models import dash_panels as _dp
                     for r in _dp.scrap_rows(conn):
                         agg(_link(base, "/boxes", b=b.get("id"),
-                                  k=r["karat"]), 120)
+                                  k=r["karat"]), 20)
                 except Exception:                # noqa: BLE001
                     pass
     if ok("moves"):
         for k, _t in MOVE_KINDS:
-            agg(_link(base, "/moves", g=k), 300)
+            agg(_link(base, "/moves", g=k), 60)
     fp = {}
     for r in conn.execute(
             "SELECT l.account_id a, COUNT(*) n, MAX(l.id) m,"
@@ -493,16 +500,16 @@ def offline_list(conn, base):
                 " n.entity_type='customer' AND COALESCE(n.is_internal,0)=0"
                 " WHERE i.is_deleted=0 ORDER BY c"):
             out.append({"u": _link(base, "/analytics", c=r["c"]),
-                        "f": fp.get(r["a"], "0"), "r": 1800})
+                        "f": fp.get(r["a"], "0"), "r": 600})
     # 5.11.7: فهرس البحث (أسماء الحسابات والجهات) — يعمل البحث بلا جهاز
-    out.append({"u": base + "/offline/index", "f": "", "r": 300})
+    out.append({"u": base + "/offline/index", "f": "", "r": 60})
     # 5.11.8: التسجيل والجهاز مطفأ — صفحاته، وبيانات كل طقمٍ للبيع والمرتجع،
     # وصفحات تعديل آخر المستندات
     if ok("ops") and ops_enabled(conn):
         agg(base + "/ops", 3600)
         for k, _t, _s in OPS:
             agg(base + "/ops/" + k, 3600)
-        out.append({"u": base + "/offline/wo", "f": "", "r": 120})
+        out.append({"u": base + "/offline/wo", "f": "", "r": 30})
         try:
             recent = [dict(r) for r in conn.execute(
                 "SELECT e.id eid, e.source_table src, e.source_id sid,"
@@ -521,6 +528,24 @@ def offline_list(conn, base):
                                 "f": str(r["m"] or ""), "r": 86400})
         except Exception:                        # noqa: BLE001
             pass
+    # 5.11.13: مستند كل عمليةٍ من آخر DOC_OFFLINE (زرّ «الفاتورة/عرض» في
+    # الكشوف) — بالرابط نفسه، وبصمته آخر سطرٍ في قيده (يتغيّر إن عُدّل)
+    try:
+        from services import print_manager as _pm
+        for r in conn.execute(
+                "SELECT e.id eid, e.source_table src, e.source_id sid,"
+                " (SELECT MAX(l.id) FROM journal_lines l"
+                "  WHERE l.entry_id=e.id) m FROM journal_entries e"
+                " WHERE e.is_deleted=0 ORDER BY e.id DESC LIMIT ?",
+                (DOC_OFFLINE,)):
+            src, sid = r["src"], r["sid"]
+            if src and sid and src in _pm.BUILDERS and src != "manual":
+                u = _link(base, f"/doc/{src}/{sid}")
+            else:
+                u = _link(base, f"/doc/manual/{r['eid']}")
+            out.append({"u": u, "f": str(r["m"] or ""), "r": 86400})
+    except Exception:                            # noqa: BLE001
+        pass
     # وصفحة كل طقمٍ (حركة الطقم برقمه) — بصمته من حالته وحركاته
     if ok("sets"):
         mv = {}
@@ -1077,12 +1102,12 @@ NO_LIVE = ("ops", "sec", "taxs", "taxp", "tax", "sale", "purchase")
 
 LIVE_CSS = ""
 
-# الصفحة نفسها: تسجّل عامل الخدمة، وتسأل جهاز المصنع كل نصف دقيقة «هل تغيّر
+# الصفحة نفسها: تسجّل عامل الخدمة، وتسأل جهاز المصنع (سؤالاً معلّقاً) «هل تغيّر
 # شيء؟» فتتحدّث وحدها حين يسكن المستخدم (لا تقطع قراءته ولا كتابته)،
 # وتحدّث في الخلفية ما حُفظ على الجوال ليبقى آخرَ ما يكون إن انطفأ الجهاز
 LIVE_JS = r"""
 (function(){var de=document.documentElement,base=de.getAttribute('data-base');
- if(!base)return;var P='mw-pages-v1',SK='mw_sync_map';
+ if(!base)return;
  var ok=('serviceWorker' in navigator)&&window.isSecureContext&&!!window.caches;
  if(ok){try{navigator.serviceWorker.register(base+'/sw.js',{scope:base}).catch(function(){});}catch(_){}
   // 5.11.12: النسخة على الجوال لا يمسحها المتصفح حين تضيق مساحته، ويحدّثها
@@ -1093,8 +1118,8 @@ LIVE_JS = r"""
    return navigator.permissions.query({name:'periodic-background-sync'}).then(function(st){
     if(st.state==='granted')return g.periodicSync.register('mw-pages',{minInterval:15*60*1000});});}).catch(function(){});}catch(_){}}
  var ver=de.getAttribute('data-ver')||'',live=document.body.getAttribute('data-live')!=='0';
- var off=!!document.getElementById('mwoff'),last=Date.now(),busy=false,key='mw_y:'+location.pathname+location.search;
- // 5.11.10: صفحةٌ عُرضت من الجوال لبطء الاتصال — يُسأل الجهاز بعد لحظات لا بعد دقيقة
+ var off=!!document.getElementById('mwoff'),last=Date.now(),key='mw_y:'+location.pathname+location.search;
+ // 5.11.10: صفحةٌ عُرضت من الجوال لبطء الاتصال — تتحدّث فور ردّ الجهاز
  var slowp=!!document.getElementById('mwslow');
  ['scroll','touchstart','keydown','mousedown','wheel','input'].forEach(function(ev){
   window.addEventListener(ev,function(){last=Date.now();},{passive:true,capture:true});});
@@ -1107,53 +1132,17 @@ LIVE_JS = r"""
   return el.value!==el.defaultValue;});}
  function dlg(){return !!document.querySelector('.dlg.show,.dlg.on,.dlg.open,dialog[open]');}
  function reload(){try{sessionStorage.setItem(key,String(window.scrollY));}catch(_){}location.reload();}
- function abs(u){return new URL(u,location.href).href;}
- function getMap(){try{return JSON.parse(localStorage.getItem(SK)||'{}')||{};}catch(_){return {};}}
- function putMap(m){try{localStorage.setItem(SK,JSON.stringify(m));}catch(_){}}
- function one(it){return fetch(it.u,{credentials:'same-origin',headers:{'X-MW-Save':'1','Accept':'text/html',
-   'X-MW-F':encodeURIComponent(it.f||''),'X-MW-V':it.v||''}})
-  .then(function(r){return r.ok&&r.headers.get('X-MW')==='1'&&r.headers.get('X-MW-Offline')!=='no';})
-  .catch(function(){return false;});}
- // 5.11.12: ما حُفظ محدَّثاً (بعلامته) — من عامل الخدمة في الخلفية أو قبل أن
- // تُمسح خريطة المتابعة — لا يُنزَّل ثانيةً
- function fresh(q,j,have,m,now){
-  // الصورة رابطها بإصدارها: محفوظةٌ = محدَّثة
-  q.forEach(function(it){if(it.img&&have[it.u]){m[it.u]={f:it.f,v:j.v,t:now};it.skip=1;}});
-  var c=q.filter(function(it){return have[it.u]&&!it.img;});
-  if(!c.length)return Promise.resolve(q.filter(function(it){return !it.skip;}));
-  return caches.open(P).then(function(ca){return Promise.all(c.map(function(it){return ca.match(it.u).then(function(x){
-   if(!x)return;var f=x.headers.get('X-MW-F'),v=x.headers.get('X-MW-V'),t=+(x.headers.get('X-MW-Saved')||0);
-   if(f===null||(it.f&&f!==encodeURIComponent(it.f)))return;
-   if(it.r&&v!==j.v&&now-t>=it.r*1000)return;
-   m[it.u]={f:it.f,v:v||'',t:t};it.skip=1;});}));})
-  .then(function(){return q.filter(function(it){return !it.skip;});},function(){return q;});}
- // لا تُسأل القائمة كلها إلا إذا تغيّرت البيانات منذ آخر حفظٍ كامل، أو حان
- // موعد لوحةٍ مؤجَّلة، أو مضت نصف ساعة — رفقاً بباقة الجوال وبجهاز المصنع
- function need(v){try{var s=JSON.parse(localStorage.getItem('mw_sv')||'{}')||{},n=Date.now();
-  return !(s.ok&&s.v===v&&n<(s.due||0));}catch(_){return true;}}
- // يحفظ في الخلفية ما تغيّر من صفحات الرابط وحده — بلا نقرٍ ولا إشعار
- function sync(){if(!ok||busy||off)return;busy=true;var full=false,vv='',due=Date.now()+1800000;
-  Promise.all([fetch(base+'/offline/list',{cache:'no-store',credentials:'same-origin'}).then(function(r){
-    if(!r.ok||r.headers.get('X-MW')!=='1')throw 0;return r.json();}),
-   Promise.all([P,'mw-img-v1'].map(function(n){return caches.open(n).then(function(c){return c.keys();});}))
-    .then(function(ls){var h={};ls.forEach(function(ks){ks.forEach(function(k){h[k.url]=1;});});return h;})]).then(function(x){
-   var j=x[0],have=x[1],m=getMap(),now=Date.now(),q=[],seen={};vv=j.v||'';
-   (j.pages||[]).forEach(function(it){var u=abs(it.u),s=have[u]?m[u]:null;seen[u]=1;
-    var e={u:u,f:it.f,v:j.v,r:it.r,img:it.img};
-    if(!s||(it.f&&it.f!==s.f))q.push(e);
-    else if(it.r&&s.v!==j.v){if(now-s.t>=it.r*1000)q.push(e);else due=Math.min(due,s.t+it.r*1000);}});
-   Object.keys(m).forEach(function(u){if(!seen[u]||!have[u])delete m[u];});
-   return fresh(q,j,have,m,now).then(function(q){return new Promise(function(done){var i=0,n=0,bad=0;
-    if(!q.length){done(true);return;}
-    function fin(){done(bad<3);}
-    function next(){if(i>=q.length||bad>=3){if(n>=i)fin();return;}var it=q[i++];
-     one(it).then(function(g){n++;if(g){bad=0;m[it.u]={f:it.f,v:j.v,t:Date.now()};
-      if(n%10===0)putMap(m);}else bad++;
-      if(n>=q.length||(bad>=3&&n>=i))fin();else next();});}
-    next();next();});}).then(function(b){full=b;putMap(m);});
-  }).catch(function(){}).then(function(){busy=false;var n=Date.now();
-   try{localStorage.setItem('mw_synced',String(n));
-    if(vv)localStorage.setItem('mw_sv',JSON.stringify({v:vv,ok:full,t:n,due:due}));}catch(_){}});}
+ function sw(m){try{var c=ok&&navigator.serviceWorker.controller;if(c)c.postMessage(m);}catch(_){}}
+ // 5.11.13: الرابط المثبّت على الشاشة: المستندات تُفتح داخله (لا في متصفحٍ
+ // آخر بلا النسخة المحفوظة)
+ if((window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||navigator.standalone){
+  document.addEventListener('click',function(e){var a=e.target&&e.target.closest&&e.target.closest('a[target]');
+   if(!a)return;var h=a.getAttribute('href')||'';if(h.indexOf(base)===0||h.indexOf(location.origin+base)===0)a.removeAttribute('target');},true);}
+ // 5.11.13: نسبة الحفظ على الجوال بجوار «● مباشر» أثناء الحفظ فقط
+ var lv=document.querySelector('.live'),lv0=lv?lv.textContent:'';
+ function prog(d){if(!lv||off)return;if(d.end||!d.total){lv.textContent=lv0;
+   if(d.end){try{localStorage.setItem('mw_synced',String(Date.now()));}catch(_){}}return;}
+  var p=Math.min(99,Math.floor(d.done*100/d.total));lv.textContent=lv0.replace('● مباشر','● مباشر · يحفظ على الجوال '+p+'%');}
  // 5.11.8: ما سُجّل على الجوال والجهاز مطفأ — شريطٌ صغير لا يظهر إلا إن
  // بقي شيءٌ لم يُرسل، ويُرسل وحده حين يعود الجهاز
  function outbox(){return new Promise(function(ok){if(!window.indexedDB){ok([]);return;}
@@ -1177,25 +1166,49 @@ LIVE_JS = r"""
    x.onclick=function(){drop(x.getAttribute('data-k'));};});});}
  function esc(t){return String(t).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
  function kick(){try{var c=navigator.serviceWorker&&navigator.serviceWorker.controller;if(c)c.postMessage('mw-flush');}catch(_){}}
- if(ok){navigator.serviceWorker.addEventListener('message',function(e){var d=e.data||{};if(d.mw!=='out')return;bar();
+ if(ok){navigator.serviceWorker.addEventListener('message',function(e){var d=e.data||{};
+  if(d.mw==='sync'){prog(d);return;}
+  if(d.mw!=='out')return;bar();
   if(d.flushed&&live&&!typing()&&!dlg())setTimeout(reload,1500);});}
  setTimeout(bar,600);
- // كل دقيقة: هل تغيّر شيء على جهاز المصنع؟ فتتحدّث الصفحة وحدها حين يسكن
- // المستخدم — ولا تُعاد صفحةٌ فيها ما كتبه بيده
- function poll(){if(document.hidden)return;
-  fetch(base+'/ver',{cache:'no-store',credentials:'same-origin'}).then(function(r){
+ // 5.11.13: «حدث جديد؟» — سؤالٌ يبقى معلّقاً عند جهاز المصنع حتى يتغيّر شيء
+ // فيصل الجديد خلال ثانية: تُحدَّث النسخة على الجوال، وتتحدّث الصفحة المفتوحة
+ // وحدها بعد 3 ثوانٍ من آخر لمسة — ولا تُعاد صفحةٌ فيها ما كتبه بيده
+ var cur=ver,fails=0,gen=0,pend=false;
+ function tryReload(){if(!pend||document.hidden)return;if(typing()||dlg())return;
+  if(Date.now()-last<((slowp&&last===t0)?0:3000))return;pend=false;reload();}
+ var t0=last;setInterval(tryReload,1000);
+ function got(v){if(!v)return;cur=v;sw({t:'bg',v:v});if(live&&v!==ver){pend=true;tryReload();}}
+ // الجهاز لا يردّ: «● مباشر» يصير «● آخر تحديث» فوراً، وتعود الصفحة حيّةً وحدها حين يعود
+ function goOff(){if(off)return;off=true;pend=false;sw({t:'down'});
+  try{var i=document.createElement('i');i.id='mwoff';i.hidden=true;document.body.insertBefore(i,document.body.firstChild);}catch(_){}
+  if(lv){lv0=lv0.replace('● مباشر','● آخر تحديث');lv.textContent=lv0;}}
+ // مغادرة الصفحة تقطع سؤالها المعلّق — ليس انقطاعاً عن الجهاز
+ var leaving=false;window.addEventListener('pagehide',function(){leaving=true;});
+ window.addEventListener('beforeunload',function(){leaving=true;});
+ function loop(g){if(g!==gen)return;if(document.hidden)return;leaving=false;var to=false;
+  var ac=window.AbortController?new AbortController():null,tm=setTimeout(function(){to=true;if(ac)ac.abort();},40000);
+  var ts=Date.now(),w=cur;
+  fetch(base+'/ver?w='+encodeURIComponent(cur),{cache:'no-store',credentials:'same-origin',signal:ac?ac.signal:undefined})
+  .then(function(r){var ct=r.headers.get('Content-Type')||'';
+   // الجهاز يطلب رمز الدخول، أو أُوقف الرابط/تغيّر: تُفتح الصفحة منه لا من الجوال
+   if(r.headers.get('X-MW')==='1'&&(r.headers.get('X-MW-Gone')==='1'||ct.indexOf('text/html')===0)){sw({t:'auth'});throw 'auth';}
    if(!r.ok||r.headers.get('X-MW')!=='1')throw 0;return r.json();}).then(function(j){
-   kick();
-   if(off){location.reload();return;}
-   if(j.v&&j.v!==ver&&live&&Date.now()-last>=20000&&!typing()&&!dlg()){reload();return;}
-   if(need(j.v))sync();
-  }).catch(function(){});}
- // 5.11.12: كل نصف دقيقة (سؤالٌ صغير)، وفور عودة الشبكة أو الرجوع إلى الصفحة
- setInterval(poll,30000);
- document.addEventListener('visibilitychange',function(){if(!document.hidden)poll();});
- window.addEventListener('online',function(){setTimeout(poll,1500);});
- window.addEventListener('pageshow',function(e){if(e.persisted)poll();});
- setTimeout(function(){if(off||slowp)poll();else{kick();if(need(ver))sync();}},off?4000:(slowp?3000:2500));
+   clearTimeout(tm);if(g!==gen)return;fails=0;kick();
+   if(off){sw({t:'v',v:j.v});location.reload();return;}
+   // ردٌّ سريعٌ بلا جديد (الجهاز مشغولٌ بمنتظرين كثيرين): مهلةٌ قبل السؤال التالي
+   got(j.v);setTimeout(function(){loop(g);},(j.v===w&&Date.now()-ts<2000)?4000:150);
+  }).catch(function(x){clearTimeout(tm);if(g!==gen||leaving)return;
+   if(x&&x.name==='AbortError'&&!to)return;
+   if(x==='auth'){reload();return;}
+   fails++;goOff();setTimeout(function(){loop(g);},Math.min(5000,800*fails));});}
+ function wake(){gen++;loop(gen);}
+ document.addEventListener('visibilitychange',function(){if(!document.hidden)wake();});
+ window.addEventListener('online',function(){setTimeout(wake,500);});
+ window.addEventListener('pageshow',function(e){if(e.persisted)wake();});
+ // كل دقيقتين: تذكير العامل بإكمال الحفظ (لا يعيد ما هو محدَّث)
+ setInterval(function(){if(!document.hidden&&!off)sw({t:'bg',v:cur});},120000);
+ wake();setTimeout(function(){kick();if(!off)sw({t:'bg',v:ver});},300);
 })();
 """
 

@@ -81,7 +81,7 @@ with db() as c:
 check("وتتغيّر مع كل حفظ", json.loads(get("ver")[1])["v"] != v1)
 r, h = get("")
 check("والصفحة تحمل بصمتها وسكربت التحديث وعامل الخدمة",
-      'data-ver="' in h and "/ver'" in h and "serviceWorker.register" in h
+      'data-ver="' in h and "/ver?w='" in h and "serviceWorker.register" in h
       and 'data-live="1"' in h)
 
 print("── 2) علامة الجهاز وما لا يُحفظ")
@@ -144,7 +144,7 @@ check("كشف الحساب الذي تحرّك تتغيّر بصمته (وإلا
       p1[s1]["f"] != p2[s1]["f"] and p2[s1]["r"] == 86400)
 check("وكشف حسابٍ لم يتحرّك تبقى بصمته (فلا يُعاد تنزيله)", p1[s2]["f"] == p2[s2]["f"])
 check("واللوحات المجمّعة بحدٍّ أدنى بين تحديثين (رفقاً بباقة الجوال)",
-      p2[BASE]["r"] >= 60 and all(p["r"] >= 60 for u, p in p2.items()
+      p2[BASE]["r"] >= 10 and all(p["r"] >= 10 for u, p in p2.items()
                                    if "/stmt?acc=" not in u and "/analytics?c=" not in u
                                    and not p.get("img")))
 r, b = get("offline/list")
@@ -267,7 +267,7 @@ check("وصفحةٌ لم تُحفظ: أقرب محفوظ (الصفحة نفسه�
 check("التسجيل والجهاز مطفأ: رسالةٌ قصيرة (503)", "503" in sw and "جهاز المصنع مغلق" in sw)
 check("«خروج» يمسح النسخة", "logout" in sw and "wipe()" in sw)
 check("التحويل بعد رمز الدخول يُقبل من الجهاز (لا «غير متصل»)", "opaqueredirect" in sw)
-check("الاتصال البطيء: المحفوظ فوراً والجديد يُحفظ في الخلفية", "function slow(" in sw and "3500" in sw)
+check("الاتصال البطيء: المحفوظ بعد ثانيتين والجديد يُحفظ في الخلفية", "function slow(" in sw and "},2000);" in sw)
 check("لا صفحة فارغة: أي صفحةٍ محفوظة، وإلا صفحةٌ تتصل وحدها",
       "function anyPage(" in sw and "function wait(" in sw and "location.reload()" in sw)
 check("والرئيسية تُحفظ عند التثبيت", "addEventListener('install'" in sw and "keep(home,res)" in sw)
@@ -292,10 +292,11 @@ check("يُطلب من المتصفح ألا يمسح النسخة حين تضي
       "navigator.storage.persist()" in lj)
 check("التحديث في الخلفية والرابط مغلق (الرابط المثبّت)",
       "periodicSync.register('mw-pages'" in lj)
-check("يسأل الجهاز كل نصف دقيقة، وفور عودة الشبكة أو الرجوع للصفحة",
-      "setInterval(poll,30000)" in lj and "'online'" in lj and "pageshow" in lj)
-check("ولا تُسأل القائمة كلها إلا إذا تغيّرت البيانات (رفقاً بالباقة)",
-      "if(need(j.v))sync();" in lj and "function fresh(" in lj)
+check("سؤالٌ معلّق عند الجهاز (يصل الجديد خلال ثانية)، ويُعاد فور عودة الشبكة أو الرجوع للصفحة",
+      "/ver?w='" in lj and "'online'" in lj and "pageshow" in lj and "visibilitychange" in lj)
+check("الحفظ كله في عامل الخدمة (لا ينقطع بالتنقّل) ولا يُعاد ما هو محدَّث",
+      "sw({t:'bg',v:v})" in lj and "mw_sync_map" not in lj
+      and "if(v&&SY.ok&&SY.v===v&&Date.now()<SY.due)" in sw)
 check("الدخول برمز الرابط يدوم سنة (يبطل وحده إن تغيّر الرمز أو الرابط)",
       mw.COOKIE_DAYS >= 365)
 calls = []
@@ -324,6 +325,71 @@ check("قائمة النسخة تُحسب مرةً لكل بصمة بيانات 
 check("وتُحسب من جديد فور تغيّر البيانات",
       len(calls) == n_same + 1 and json.loads(b3)["v"] != json.loads(b1)["v"],
       len(calls))
+
+print("── 6) مباشرٌ كجهاز المصنع (5.11.13)")
+import threading as _th  # noqa: E402
+import time as _tm  # noqa: E402
+v_now = json.loads(get("ver")[1])["v"]
+t0 = _tm.monotonic()
+_r, b_old = get("ver", {"w": "قديمة"})
+check("بصمةٌ قديمة: الردّ فوراً بالجديدة", json.loads(b_old)["v"] == v_now
+      and _tm.monotonic() - t0 < 1.5)
+box = {}
+
+
+def _wait():
+    box["b"] = get("ver", {"w": v_now})[1]
+    box["t"] = _tm.monotonic()
+
+
+th = _th.Thread(target=_wait)
+th.start()
+_tm.sleep(1.2)
+check("لا جديد: السؤال يبقى معلّقاً عند الجهاز", th.is_alive())
+t_post = _tm.monotonic()
+with db() as c:
+    post_entry(c, D, "دفعٌ فوري", [
+        {"account_id": ACC, "cash_debit": 7},
+        {"account_id": acc_id(c, "1400"), "cash_credit": 7}], username="t")
+th.join(10)
+check("حُفظ شيءٌ في المصنع: يصل الجوالَ خلال ثانية", "b" in box
+      and json.loads(box["b"])["v"] != v_now and box["t"] - t_post < 1.5,
+      round(box.get("t", 0) - t_post, 2))
+r, h = get("")
+check("كل صفحةٍ تحمل بصمة البيانات التي رُسمت عليها (X-MW-V)",
+      r["headers"].get("X-MW-V") == json.loads(get("ver")[1])["v"])
+with db(readonly=True) as c:
+    L = mweb.offline_list(c, BASE)
+docs = [p["u"] for p in L if "/doc/" in p["u"]]
+check("مستندات آخر العمليات (فاتورة · سند · قيد) تُحفظ على الجوال",
+      len(docs) >= 2 and any("/doc/invoices/" in u for u in docs)
+      and all(p["f"] for p in L if "/doc/" in p["u"]), len(docs))
+with db(readonly=True) as c:
+    check("وتُعلَّم صالحةً للحفظ (إلا تقارير التحليل خلف قفلها)",
+          mweb.offline_ok(c, ["doc", "invoices", "1"])
+          and not mweb.offline_ok(c, ["doc", "customer_analytics", "1"]))
+want = [p["u"] for p in L if not p.get("img")][:12] + docs[:3]
+r = mw.handle("POST", [TOK, "offline", "pack"], {}, {},
+              json.dumps({"u": want}).encode())
+pk = json.loads(r["body"])
+same = 0
+for it in pk["p"]:
+    from urllib.parse import parse_qs as _pq, urlsplit as _us  # noqa: E402
+    sp = _us(it["u"])
+    rr = mw.handle("GET", [x for x in sp.path.split("/") if x][1:],
+                   {k: x[-1] for k, x in _pq(sp.query).items()}, {}, None)
+    bb = rr["body"].decode() if isinstance(rr["body"], bytes) else rr["body"]
+    same += int(it.get("s") == rr["code"] and it.get("b") == bb)
+check("حزمة صفحات في طلبٍ واحد: كل صفحةٍ كما يردّها الرابط وحدها تماماً",
+      len(pk["p"]) == len(want) and same == len(want), (len(pk["p"]), same))
+r = mw.handle("POST", [TOK, "offline", "pack"], {}, {},
+              json.dumps({"u": ["/x/y", f"/{mw.PREFIX}/{TOK}/offline/pack"]}).encode())
+check("ولا تُطلب بها إلا صفحات الرابط نفسه",
+      [x["s"] for x in json.loads(r["body"])["p"]] == [404, 404])
+check("الصور بإصدارها تُعرض من الجوال فوراً، والكاملة بلا جهاز: المصغّرة",
+      "if(hit&&fixed)return hit;" in sw and "searchParams.delete('full')" in sw)
+check("الصفحة المحفوظة الحاليّة تُعرض فوراً بلا انتظار الجهاز",
+      "hh.set('X-MW-From','cache')" in sw)
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)
