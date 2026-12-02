@@ -145,5 +145,25 @@ with db(readonly=True) as c:
     check("وأستاذ المجموعة يضمّه ومجموعه = رصيدها", aC in [d["account_id"] for d in dx]
           and (xc, xg) == bal(c, gcode), ((xc, xg), bal(c, gcode)))
 
+# إخفاء الحسابات الصفرية (5.11.16) — في الجدول والطباعة
+with db() as c:
+    Z = entities.add_entity(c, "عميل صفري", "customer", username="t")
+    Y = entities.add_entity(c, "عميل عليه رصيد", "customer", username="t")
+    post_entry(c, D, "رصيد", [
+        {"account_id": entities.get_entity(c, Y)["account_id"], "cash_debit": 75},
+        {"account_id": acc_id(c, "1400"), "cash_credit": 75}], username="t")
+from ui import subledger_screen as sls  # noqa: E402
+scr = sls.SubLedgerScreen({"username": "admin", "role": "admin", "id": 1})
+scr.category.setCurrentIndex(scr.category.findData("customer"))
+scr.hide_zero.setChecked(False)
+scr.refresh()
+allr = [d["name"] for d in scr._visible_rows()]
+scr.hide_zero.setChecked(True)
+nz = [d["name"] for d in scr._visible_rows()]
+check("«إخفاء الحسابات الصفرية»: لا يظهر في الجدول ولا في الطباعة إلا ما عليه رصيد",
+      "عميل صفري" in allr and "عميل صفري" not in nz and nz
+      and scr.table.rowCount() == len(nz), (allr, nz))
+scr.hide_zero.setChecked(False)
+
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

@@ -41,10 +41,23 @@ class SubLedgerScreen(QtWidgets.QWidget):
         self.search.setPlaceholderText("بحث بالاسم داخل الفئة…")
         live_search(self.search, self.render)
 
+        # 5.11.16: إخفاء الحسابات الصفرية — من الجدول والطباعة معاً، ويُحفظ
+        # الاختيار لفتحٍ قادم
+        self.hide_zero = kit.CheckBox("إخفاء الحسابات الصفرية")
+        self.hide_zero.setToolTip("لا يظهر في الجدول ولا في الطباعة إلا ما"
+                                  " عليه رصيد (نقدي أو وزني)")
+        try:
+            self.hide_zero.setChecked(QtCore.QSettings(
+                "Jadeite", "SubLedger").value("hide_zero", False, type=bool))
+        except Exception:
+            pass
+        self.hide_zero.toggled.connect(self._hide_zero_changed)
+
         head = QtWidgets.QHBoxLayout()
         head.addWidget(QtWidgets.QLabel("حساب المراقبة التجميعي:"))
         head.addWidget(self.category)
         head.addWidget(self.search, 1)
+        head.addWidget(self.hide_zero)
 
         self.c_count = Card("عدد الجهات المسجلة", "في هذه الفئة")
         self.c_cash = Card("إجمالي الرصيد النقدي", "ريال — موجب مدين / سالب دائن")
@@ -130,12 +143,28 @@ class SubLedgerScreen(QtWidgets.QWidget):
         if r < len(visible):
             self.on_drill_account(visible[r]["account_id"])
 
+    def _hide_zero_changed(self, on):
+        try:
+            QtCore.QSettings("Jadeite", "SubLedger").setValue(
+                "hide_zero", bool(on))
+        except Exception:
+            pass
+        self.render()
+
+    @staticmethod
+    def _nonzero(d):
+        return any(abs(float(d.get(k) or 0)) >= 0.005
+                   for k in ("cash", "gold", "cap_cash", "cap_gold"))
+
     def _visible_rows(self):
+        rows = self._rows
+        if self.hide_zero.isChecked():
+            rows = [d for d in rows if self._nonzero(d)]
         q = self.search.text().strip()
         if not q:
-            return self._rows
+            return rows
         nq = entities.normalize_name(q)
-        return [d for d in self._rows
+        return [d for d in rows
                 if nq in entities.normalize_name(d["name"])]
 
     def render(self):
