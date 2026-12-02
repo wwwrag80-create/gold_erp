@@ -295,7 +295,7 @@ check("التحديث في الخلفية والرابط مغلق (الرابط 
 check("سؤالٌ معلّق عند الجهاز (يصل الجديد خلال ثانية)، ويُعاد فور عودة الشبكة أو الرجوع للصفحة",
       "/ver?w='" in lj and "'online'" in lj and "pageshow" in lj and "visibilitychange" in lj)
 check("الحفظ كله في عامل الخدمة (لا ينقطع بالتنقّل) ولا يُعاد ما هو محدَّث",
-      "sw({t:'bg',v:v})" in lj and "mw_sync_map" not in lj
+      "sw({t:'bg',v:v})" in lj and "يحفظ... " in lj and "mw_sync_map" not in lj
       and "if(v&&SY.ok&&SY.v===v&&Date.now()<SY.due)" in sw)
 check("الدخول برمز الرابط يدوم سنة (يبطل وحده إن تغيّر الرمز أو الرابط)",
       mw.COOKIE_DAYS >= 365)

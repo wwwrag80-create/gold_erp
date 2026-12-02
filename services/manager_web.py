@@ -1142,7 +1142,7 @@ LIVE_JS = r"""
  var lv=document.querySelector('.live'),lv0=lv?lv.textContent:'';
  function prog(d){if(!lv||off)return;if(d.end||!d.total){lv.textContent=lv0;
    if(d.end){try{localStorage.setItem('mw_synced',String(Date.now()));}catch(_){}}return;}
-  var p=Math.min(99,Math.floor(d.done*100/d.total));lv.textContent=lv0.replace('● مباشر','● مباشر · يحفظ على الجوال '+p+'%');}
+  var p=Math.min(99,Math.floor(d.done*100/d.total));lv.textContent=lv0.replace('● مباشر','● مباشر · يحفظ... '+p+'%');}
  // 5.11.8: ما سُجّل على الجوال والجهاز مطفأ — شريطٌ صغير لا يظهر إلا إن
  // بقي شيءٌ لم يُرسل، ويُرسل وحده حين يعود الجهاز
  function outbox(){return new Promise(function(ok){if(!window.indexedDB){ok([]);return;}
@@ -1209,6 +1209,42 @@ LIVE_JS = r"""
  // كل دقيقتين: تذكير العامل بإكمال الحفظ (لا يعيد ما هو محدَّث)
  setInterval(function(){if(!document.hidden&&!off)sw({t:'bg',v:cur});},120000);
  wake();setTimeout(function(){kick();if(!off)sw({t:'bg',v:ver});},300);
+})();
+// 5.11.14: صفٌّ أخير بالإجمالي في كل كشفٍ وصندوقٍ وجدول — كالبرنامج المكتبي:
+// مجموع كل عمودٍ رقمي (للصفوف الظاهرة وحدها، فيتبع الفترة والفرز)، والرصيد
+// الجاري آخرُ رصيدٍ ظاهر. الجداول التي فيها صف إجماليٍّ من الجهاز تبقى كما هي
+(function(){
+ function num(t){t=String(t||'').replace(/[٠-٩]/g,function(d){return '٠١٢٣٤٥٦٧٨٩'.indexOf(d);})
+  .replace(/[٬,\s]/g,'').replace(/٫/g,'.').replace(/−/g,'-');
+  var m=t.match(/^\(?([-+]?\d*\.?\d+)\)?[^\d]*$/);if(!m)return null;var v=parseFloat(m[1]);
+  if(/^\(.*\)/.test(t))v=-Math.abs(v);return isNaN(v)?null:v;}
+ function build(tb){var rows=[].slice.call(tb.rows),head=rows[0];if(!head||!head.querySelector('th'))return;
+  var hs=[].slice.call(head.cells),n=hs.length,old=tb.querySelector('tr.mwtot');
+  var data=rows.filter(function(r){return r!==head&&!r.classList.contains('tot')&&r.cells.length===n&&!r.querySelector('th');});
+  var ds=data.filter(function(r){return r.hasAttribute('data-s');});if(ds.length)data=ds;
+  data=data.filter(function(r){return getComputedStyle(r).display!=='none';});
+  var useN=hs.some(function(h){return h.classList.contains('n');}),sums=[];
+  hs.forEach(function(h,i){var bal=h.classList.contains('bal'),tx=h.textContent;
+   if(!bal&&!(useN?h.classList.contains('n'):!/رقم|#|التاريخ|تاريخ|كود|العيار|نسبة|%|سعر|الرصيد/.test(tx)))return;
+   if(bal){for(var k=data.length-1;k>=0;k--){if(data[k].cells[i].textContent.trim()){sums[i]={html:data[k].cells[i].innerHTML};break;}}return;}
+   var s=0,c=0,d=0,bad=false;
+   data.forEach(function(r){var t=r.cells[i].textContent.trim();if(!t||t==='—'||t==='-')return;var v=num(t);
+    if(v===null){bad=true;return;}s+=v;c++;var f=(t.replace(/[^\d.]/g,'').split('.')[1]||'');d=Math.max(d,f.length);});
+   if(!bad&&c)sums[i]={v:s,d:d};});
+  if(!data.length||!sums.some(Boolean)){if(old)old.remove();return;}
+  var h='';for(var i=0;i<n;i++){var x=sums[i],cls=(hs[i].className||'').replace(/"/g,'');
+   if(!x){h+='<td>'+(i===0?'الإجمالي':'')+'</td>';continue;}
+   if('html' in x){h+='<td class="'+cls+'">'+x.html+'</td>';continue;}
+   h+='<td class="'+cls+'">'+x.v.toLocaleString('en-US',{minimumFractionDigits:x.d,maximumFractionDigits:x.d})+'</td>';}
+  var tr=old||document.createElement('tr');tr.className='tot mwtot';if(tr.innerHTML!==h)tr.innerHTML=h;
+  if(tr.parentNode!==(tb.tBodies[0]||tb)||tr.nextSibling)(tb.tBodies[0]||tb).appendChild(tr);}
+ function all(){[].forEach.call(document.querySelectorAll('table.tbl'),function(tb){
+  if(tb.id==='lines'||tb.closest('form')||tb.querySelector('tr.tot:not(.mwtot)'))return;
+  try{ob.disconnect();}catch(_){}try{build(tb);}catch(_){}});
+  [].forEach.call(document.querySelectorAll('table.tbl'),function(tb){
+   try{ob.observe(tb,{subtree:true,childList:true,attributes:true,attributeFilter:['style','class','hidden']});}catch(_){}});}
+ var tmr=0,ob=window.MutationObserver?new MutationObserver(function(){clearTimeout(tmr);tmr=setTimeout(all,120);}):{observe:function(){},disconnect:function(){}};
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',all);else all();
 })();
 """
 

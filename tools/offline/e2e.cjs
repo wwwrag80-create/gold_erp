@@ -80,6 +80,9 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   await page.goto(stmtUrl);
   const liveRows = await page.locator('#stmtbox tr[data-s]').count();
   check('والصفحة حيّة: «● مباشر»', /● مباشر/.test(await page.locator('.live').textContent()));
+  const tot = await page.evaluate(() => { const t = document.querySelector('#stmtbox table'); const r = t && t.rows[t.rows.length - 1];
+    return r ? { cls: r.className, first: r.cells[0].textContent, nums: [].filter.call(r.cells, c => /\d/.test(c.textContent)).length } : null; });
+  check('صفٌّ أخير بالإجمالي في الكشف (مجموع كل عمودٍ والرصيد الأخير) — كالبرنامج المكتبي', tot && /mwtot/.test(tot.cls) && tot.first === 'الإجمالي' && tot.nums >= 2, tot);
   // ما يعرضه الجهاز نفسه لكل فترة (بلا حفظ) — يُقارن به ما يعرضه الجوال والجهاز مطفأ
   const PERS = ['&per=today', '&per=yesterday', '&per=week', '&per=month', '&per=prev_month', '&per=year',
     '&from=' + day(45) + '&to=' + day(30), '&from=' + day(7)];
@@ -166,10 +169,13 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
     null, { timeout: 90000, polling: 1000 }).catch(() => {});
   await page.goto(stmtUrl);
   const html = await page.content();
-  const n333 = (html.match(/333\.00/g) || []).length;
+  // أسطر الكشف وحدها (صف الإجمالي قد يحمل المبلغ نفسه)
+  const rows333 = () => page.evaluate(() => [].filter.call(document.querySelectorAll('#stmtbox tr[data-s]'), r => /333\.00/.test(r.textContent)).length);
+  const n333 = await rows333();
   check('عاد الجهاز: سُجّل ما حُفظ على الجوال وحده (السند والبيع) في دفاتر المصنع', n333 >= 1 && /8103|S-/.test(html) && await page.locator('#mwq').count() === 0, { n333 });
   const again = await sendRc();
-  const n333b = ((await (await page.goto(stmtUrl)).text()).match(/333\.00/g) || []).length;
+  await page.goto(stmtUrl);
+  const n333b = await rows333();
   check('ولا يُرحَّل مرتين أبداً (ولو أُعيد الإرسال بعد إعادة تشغيل الجهاز)', again.ok && again.again && n333b === n333, { again, n333, n333b });
   console.log('── 4) تغيّرت البيانات على جهاز المصنع');
   await until(async () => ({ done: (await STATE(page, base)).miss === 0 }), 120000);
