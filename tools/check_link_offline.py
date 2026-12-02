@@ -162,7 +162,7 @@ with db(readonly=True) as c:
 urls = [p["u"] for p in allp]
 check("حركة كل طقمٍ برقمه ببصمته", any(u.endswith("/sets?by=no&q=9101") for u in urls)
       and all(p["f"] for p in allp if "/sets?by=no" in p["u"]), urls)
-check("وكل عرضٍ للدليل بكل فرز", sum("tab=guide&view=" in u for u in urls) == 12)
+check("وكل عرضٍ للدليل (والفرز على الجوال نفسه)", sum("tab=guide&view=" in u for u in urls) == 3)
 check("وفهرس البحث", any(u.endswith("/offline/index") for u in urls))
 r, b = get("offline/index")
 ix = json.loads(b)

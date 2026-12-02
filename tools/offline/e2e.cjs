@@ -75,6 +75,28 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   check('حفظ كل الصفحات وحده بلا نقر (الرئيسية · الصناديق · الكشوف · التحليل · الدليل · الأطقم · الصور · فهرس البحث)', n >= total && total >= 12
     && list.pages.some(p => /\/sets\?by=no&q=8100$/.test(p.u)) && list.pages.some(p => p.img) && list.pages.some(p => /\/offline\/index$/.test(p.u)), { n, total });
   check('الصفحات تصل مضغوطة (أقلّ استهلاكاً لباقة الجوال)', (await gz(base)) === 'gzip');
+  // 5.11.17: صور أخفّ ومعاينةٌ فورية وفرزٌ على الجوال
+  const im5 = await page.evaluate(async b => { const h = await (await fetch(b + '?tab=guide', { cache: 'no-store' })).text();
+    const m = h.match(/<img[^>]+src="([^"]+\/img\/OF2[^"]+)"/); if (!m) return { none: 1 };
+    return { u: new URL(m[1].replace(/&amp;/g, '&'), location.href).href,
+      blur: /class="ph"[^>]*background-image:url\(data:image\/webp;base64,/.test(h) }; }, base);
+  // من جهاز المصنع مباشرةً (لا من نسخة الجوال)
+  const raw = (u, acc) => new Promise(r => require('http').get(u, { headers: { Accept: acc, Cookie: '' } }, res => {
+    let n = 0; res.on('data', d => { n += d.length; }); res.on('end', () => r({ t: res.headers['content-type'], n })); }).on('error', () => r({})));
+  if (im5.u) { const w = await raw(im5.u, 'image/webp,image/*'), j = await raw(im5.u, 'image/jpeg');
+    Object.assign(im5, { webp: w.t, wn: w.n, jpg: j.t, jn: j.n }); }
+  check('صور الدليل بصيغة WebP لمن يعرضها (أخفّ من JPEG)', im5.webp === 'image/webp' && im5.wn > 0 && im5.wn < im5.jn, im5);
+  check('ومعاينةٌ ضبابية صغيرة داخل الصفحة لكل صورة — تظهر فوراً ولو تأخّرت الصورة', im5.blur, im5);
+  await page.goto(base + '?tab=guide');
+  const srt = await page.evaluate(() => { window.__same = 1; const s = document.querySelector('select[name=sort]'); const ks = () => [].map.call(document.querySelectorAll('section.grid article.card'), c => +c.getAttribute('data-k'));
+    if (!s) return null; const a = ks(); s.value = 'za'; s.dispatchEvent(new Event('change')); const b = ks();
+    s.value = 'most'; s.dispatchEvent(new Event('change'));
+    const c = [].map.call(document.querySelectorAll('section.grid article.card'), x => +x.getAttribute('data-c'));
+    return { a, b, c, url: location.search }; });
+  await page.waitForTimeout(600);
+  const same = await page.evaluate(() => window.__same === 1);
+  check('فرز الدليل فوريٌّ على الجوال نفسه (بلا إعادة تحميلٍ ولا طلبٍ من الجهاز)', srt && srt.a.length >= 3 && srt.b[0] === Math.max(...srt.a)
+    && srt.c.every((v, i, a) => !i || a[i - 1] >= v) && /sort=most/.test(srt.url) && same, { srt, same });
   const stmtUrl = base + '/stmt?acc=' + cfg.acc;
   check('كشف كل عميلٍ فيها وبصمةُ حسابه', list.pages.some(p => p.u.endsWith('/stmt?acc=' + cfg.acc) && p.f));
   await page.goto(stmtUrl);
@@ -119,6 +141,11 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   for (const q of QS) { const got = await page.evaluate(async u => (await fetch(u)).json(), base + q);
     if (JSON.stringify(got) !== JSON.stringify(apiTruth[q])) apiDiff.push({ q, got, want: apiTruth[q] }); }
   check('البحث عن حسابٍ أو جهةٍ أو عميلٍ أو موديل يعمل والجهاز مطفأ — بنتائج الجهاز نفسها', apiDiff.length === 0 && apiTruth[QS[0]].length > 0, apiDiff.slice(0, 1));
+  await page.goto(base + '?tab=guide&view=all&sort=most');
+  const offSort = await page.evaluate(() => { const c = [].map.call(document.querySelectorAll('section.grid article.card'), x => +x.getAttribute('data-c'));
+    return { c, sel: (document.querySelector('select[name=sort]') || {}).value, off: !!document.getElementById('mwoff') }; });
+  check('وأي فرزٍ للدليل والجهاز مطفأ (من النسخة الواحدة المحفوظة)', offSort.off && offSort.sel === 'most'
+    && offSort.c.every((v, i, a) => !i || a[i - 1] >= v), offSort);
   await page.goto(base + '/sets?by=no&q=8100');
   check('وحركة أي طقمٍ برقمه', /8100/.test(await page.content()) && await page.locator('#mwoff').count() === 1);
   await page.goto(base + '?tab=guide');

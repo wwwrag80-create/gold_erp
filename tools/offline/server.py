@@ -76,6 +76,24 @@ if fresh:
         im = QtGui.QImage(64, 64, QtGui.QImage.Format_RGB32)
         im.fill(QtGui.QColor(200, 160, 60))
         im.save(str(mc.images_dir() / "OF1.png"), "PNG")
+        # 5.11.17: موديلان آخران بصورةٍ حقيقية الحجم (تُصغَّر JPEG ثم WebP)
+        # ولكلٍّ عددٌ مختلف من القطع — لاختبار الفرز على الجوال
+        inventory.create_work_orders_batch(c, [
+            {"wo_no": f"{8200 + i}", "model_no": m, "gold": 7,
+             "small_stones": 0, "big_stones": 0, "wage_per_gram": 5}
+            for i, m in enumerate(("OF2", "OF3", "OF3"))],
+            (D - datetime.timedelta(days=8)).isoformat(), "t")
+        big = QtGui.QImage(1400, 1050, QtGui.QImage.Format_RGB32)
+        pnt = QtGui.QPainter(big)
+        grad = QtGui.QLinearGradient(0, 0, 1400, 1050)
+        grad.setColorAt(0, QtGui.QColor(250, 240, 210))
+        grad.setColorAt(1, QtGui.QColor(160, 110, 40))
+        pnt.fillRect(0, 0, 1400, 1050, grad)
+        for k in range(60):
+            pnt.setPen(QtGui.QPen(QtGui.QColor(120 + k, 90, 30), 3))
+            pnt.drawEllipse(100 + k * 9, 80 + k * 6, 400 - k * 3, 300 - k * 2)
+        pnt.end()
+        big.save(str(mc.images_dir() / "OF2.jpg"), "JPEG", 92)
 else:
     with db(readonly=True) as c:
         tok = mw._get(c, mw.K_TOKEN)

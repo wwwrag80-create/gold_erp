@@ -453,10 +453,10 @@ def offline_list(conn, base):
         agg(_link(base, tab="guide"), 120)
         # 5.11.7: كل عرضٍ للدليل (الكل · المتاح للبيع · المباع) بكل فرز — كما
         # تطلبه أزراره تماماً؛ والفرز الأقلّ استعمالاً أقلّ تحديثاً رفقاً بالباقة
+        # 5.11.17: نسخةٌ واحدة لكل عرض — الفرز يُعاد على الجوال نفسه (أخفّ
+        # بأربعة أضعاف على الجهاز والباقة)، وأي فرزٍ يفتح منها
         for v in ("all", "in_stock", "sold"):
-            for so in ("az", "za", "most", "least"):
-                agg(_link(base, tab="guide", view=v, sort=so),
-                    300 if so == "az" else 1800)
+            agg(_link(base, tab="guide", view=v, sort="az"), 300)
     for key, url, every in (("boxes", _link(base, "/boxes"), 20),
                             ("moves", _link(base, "/moves"), 60),
                             ("received", _link(base, tab="received"), 120),

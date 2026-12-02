@@ -692,7 +692,7 @@ _SEC = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Content-Security-Policy": (
-        "default-src 'none'; img-src 'self'; style-src 'unsafe-inline';"
+        "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline';"
         " script-src 'unsafe-inline'; connect-src 'self';"
         " manifest-src 'self'; worker-src 'self';"
         " form-action 'self'; base-uri 'none'"),
@@ -942,6 +942,10 @@ function later(){try{if(self.registration.sync)return self.registration.sync.reg
  return Promise.resolve();}
 // 5.11.13: آخر بصمةٍ لبيانات المصنع يعرفها الجوال (من الصفحة المفتوحة كل لحظة)
 var LV='',LVt=0,CUR={v:'',f:{}};
+// 5.11.17: هل يعرض هذا الجوال WebP؟ (فتُنزَّل الصور بها أخفّ بنحو الثلث)
+var WEBP=false;
+try{if(self.createImageBitmap)fetch('data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==')
+ .then(function(r){return r.blob();}).then(function(b){return createImageBitmap(b);}).then(function(){WEBP=true;},function(){});}catch(_){}
 function lastV(v){if(v){LV=String(v);LVt=Date.now();}}
 function known(){return LV&&Date.now()-LVt<60000&&Date.now()-down>=60000?LV:'';}
 // 5.11.13: الحفظ كله في العامل لا في الصفحة — لا ينقطع بالتنقّل بين الصفحات.
@@ -996,7 +1000,7 @@ function doSync(){var b=self.registration.scope.replace(/\/$/,''),due=Date.now()
     .then(pages);}
    var ii=0;
    function imgs(){if(ii>=im.length||bad>=3)return Promise.resolve();var it=im[ii++];
-    return timed(fetch(it.u,{credentials:'same-origin'}),30000).then(function(res){
+    return timed(fetch(it.u,{credentials:'same-origin',headers:{'Accept':WEBP?'image/webp,image/*':'image/*'}}),30000).then(function(res){
      if(ours(res)&&res.ok)return caches.open(I).then(function(c){return c.put(it.u,res);}).catch(function(){});},function(){})
     .then(step).then(imgs);}
    return Promise.all([pages(),pages(),pages(),imgs(),imgs(),imgs(),imgs()]).then(function(){full=bad<3;});});});})
@@ -1545,7 +1549,11 @@ def _image(model_no, full, v=None, headers=None):
     if p is None:
         return _resp(404, b"", "text/plain")
     ver = _ver_of(p)
-    etag = f'"{ver}-{"f" if full else "t"}"'
+    # 5.11.17: WebP لمن يقبلها (كل متصفحٍ حديث) — الصورة نفسها بثلثي الحجم
+    accept = str((headers.get("Accept") if headers is not None else "")
+                 or "")
+    webp = "image/webp" in accept
+    etag = f'"{ver}-{"f" if full else "t"}{"w" if webp else ""}"'
     # برابطٍ يحمل الإصدار الحالي: تُحفظ في الجوال طويلاً (لن تتغيّر تحت
     # هذا الرابط أبداً). وبلا إصدار أو بإصدارٍ قديم: يُسأل الجهاز كل مرة
     cache = ("private, max-age=31536000, immutable" if v and v == ver
@@ -1553,11 +1561,17 @@ def _image(model_no, full, v=None, headers=None):
     inm = (headers.get("If-None-Match") if headers is not None else "") or ""
     if etag in inm:
         return _resp(304, b"", "image/jpeg",
-                     {"Cache-Control": cache, "ETag": etag})
-    data, ctype = thumb(p, FULL_W if full else THUMB_W)
+                     {"Cache-Control": cache, "ETag": etag, "Vary": "Accept"})
+    width = FULL_W if full else THUMB_W
+    data, ctype = thumb(p, width)
     if not data:
         return _resp(404, b"", "text/plain")
-    return _resp(200, data, ctype, {"Cache-Control": cache, "ETag": etag})
+    if webp:
+        w = thumb_webp(p, width)
+        if w:
+            data, ctype = w, "image/webp"
+    return _resp(200, data, ctype, {"Cache-Control": cache, "ETag": etag,
+                                    "Vary": "Accept"})
 
 
 def warm_async():
@@ -1578,6 +1592,14 @@ def warm_async():
             files = sorted((f for f in mc.images_dir().iterdir()
                             if f.suffix.lower() in mc.IMAGE_EXTS),
                            key=lambda f: mc.model_key(f.stem))
+            # 5.11.17: المعاينات الضبابية أولاً (صغيرةٌ سريعة) — فتظهر في كل
+            # بطاقةٍ من أول فتحٍ للدليل
+            try:
+                vers = _img_versions()
+                for f in files:
+                    blur_uri(f.stem, vers.get(f.stem.casefold()))
+            except Exception:
+                pass
             for w in (THUMB_W, PRINT_W):
                 for f in files:
                     with _lock:
@@ -1639,7 +1661,7 @@ def thumb(path, width):
         return _make_thumb(path, width, key)
 
 
-def _disk_path(key):
+def _disk_path(key, ext="jpg"):
     """ملف المصغّرة على القرص (4.79): تُصغَّر الصورة مرةً واحدة لا في كل
     تشغيل — فلا يعود التجهيز الخلفي يزاحم الواجهة بعد أول مرة."""
     try:
@@ -1647,9 +1669,183 @@ def _disk_path(key):
         d = shared_dir() / "cache" / "thumbs"
         d.mkdir(parents=True, exist_ok=True)
         h = hashlib.sha1("|".join(map(str, key)).encode("utf-8")).hexdigest()
-        return d / f"{h}.jpg"
+        return d / f"{h}.{ext}"
     except Exception:
         return None
+
+
+# ── 5.11.17: صورٌ أخفّ (WebP) ومعاينةٌ ضبابية فورية لكل صورة ─────────
+def _reencode(data, fmt, quality, box=None):
+    """يعيد ترميز صورةٍ (مصغّرة JPEG) بصيغةٍ أخرى — وبحجمٍ أصغر إن طُلب
+    `box` (عرض أقصى). Pillow إن وُجدت (خارج قفل بايثون)، وإلا QImage."""
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(data))
+        if box and im.format == "JPEG":
+            im.draft("RGB", (box, box))
+        im.load()
+        im = im.convert("RGB")
+        if box and (im.width > box or im.height > box):
+            im.thumbnail((box, box), Image.BILINEAR)
+        out = io.BytesIO()
+        im.save(out, fmt.upper(), quality=quality, method=4) \
+            if fmt.lower() == "webp" else im.save(out, fmt.upper(),
+                                                   quality=quality)
+        return out.getvalue()
+    except Exception:
+        pass
+    try:
+        from PyQt5.QtCore import QBuffer, QByteArray, Qt
+        from PyQt5.QtGui import QImage
+        img = QImage()
+        if not img.loadFromData(data):
+            return None
+        if box and (img.width() > box or img.height() > box):
+            img = img.scaled(box, box, Qt.KeepAspectRatio,
+                             Qt.SmoothTransformation)
+        ba = QByteArray()
+        buf = QBuffer(ba)
+        buf.open(QBuffer.WriteOnly)
+        ok = img.save(buf, fmt.upper(), quality)
+        buf.close()
+        return bytes(ba) if ok else None
+    except Exception:
+        return None
+
+
+def thumb_webp(path, width):
+    """المصغّرة نفسها بصيغة WebP (أصغر بنحو الثلث) — أو None فتُرسل JPEG.
+    تُحفظ في الذاكرة وعلى القرص كالمصغّرة."""
+    data, ctype = thumb(path, width)
+    if not data or ctype != "image/jpeg":
+        return None
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    from models.models_catalog import file_stamp
+    key = (str(path), file_stamp(st), st.st_size, int(width), "webp")
+    with _lock:
+        hit = _thumbs.get(key)
+        if hit is not None:
+            _thumbs.move_to_end(key)
+            return hit[0] or None
+    disk = _disk_path(key, "webp")
+    w = None
+    try:
+        if disk is not None and disk.is_file():
+            w = disk.read_bytes() or None
+    except OSError:
+        w = None
+    if w is None:
+        w = _reencode(data, "webp", 80)
+        if w and len(w) < len(data):
+            _save_disk(disk, w)
+        else:
+            w = b""                  # لا فائدة (أو لا مُرمِّز): JPEG
+    _keep(key, (w or b"", "image/webp"))
+    return w or None
+
+
+_BLUR = {}                       # "مفتاح|إصدار" ← data:image/webp;base64,…
+_BLUR_STATE = {"loaded": False, "busy": False, "queue": [], "dirty": 0}
+
+
+def _blur_file():
+    try:
+        from services.tenant_db import shared_dir
+        d = shared_dir() / "cache"
+        d.mkdir(parents=True, exist_ok=True)
+        return d / "blur.json"
+    except Exception:
+        return None
+
+
+def _blur_load():
+    if _BLUR_STATE["loaded"]:
+        return
+    _BLUR_STATE["loaded"] = True
+    f = _blur_file()
+    try:
+        if f is not None and f.is_file():
+            _BLUR.update(json.loads(f.read_text(encoding="utf-8")) or {})
+    except Exception:
+        pass
+
+
+def _blur_save():
+    f = _blur_file()
+    if f is None:
+        return
+    try:
+        cur = {f"{k}|{v}" for k, v in _img_versions().items()}
+        with _lock:
+            keep = {k: v for k, v in _BLUR.items() if k in cur}
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(keep), encoding="utf-8")
+        os.replace(tmp, f)
+    except Exception:
+        pass
+
+
+def blur_uri(model, ver):
+    """معاينةٌ ضبابية صغيرة جداً (نحو 200 بايت) تُكتب في الصفحة نفسها —
+    تظهر في بطاقة الموديل فوراً قبل الصورة، وتبقى ظاهرةً إن تعذّرت الصورة
+    (والجهاز مطفأ ولم تُحفظ بعد). ما لم يُجهَّز بعد يُجهَّز في الخلفية."""
+    if not ver:
+        return ""
+    with _lock:
+        _blur_load()
+        k = f"{_vkey(model)}|{ver}"
+        v = _BLUR.get(k)
+        if v is None and k not in _BLUR_STATE["queue"]:
+            _BLUR_STATE["queue"].append(k)
+            q_model = _BLUR_STATE.setdefault("models", {})
+            q_model[k] = model
+    if v is None:
+        _blur_kick()
+    return v or ""
+
+
+def _blur_kick():
+    with _lock:
+        if _BLUR_STATE["busy"] or not _BLUR_STATE["queue"]:
+            return
+        _BLUR_STATE["busy"] = True
+
+    def run():
+        import base64
+        try:
+            from models import models_catalog as mc
+            while True:
+                with _lock:
+                    if not _BLUR_STATE["queue"]:
+                        break
+                    k = _BLUR_STATE["queue"].pop(0)
+                    model = _BLUR_STATE.get("models", {}).pop(k, None)
+                if model is None:
+                    continue
+                try:
+                    p = mc.image_path(model) or _find_ci(model)
+                    data, ctype = thumb(p, THUMB_W) if p else (b"", "")
+                    tiny = _reencode(data, "webp", 40, box=24) if data else None
+                except Exception:
+                    tiny = None
+                with _lock:
+                    _BLUR[k] = ("data:image/webp;base64,"
+                                + base64.b64encode(tiny).decode("ascii")
+                                if tiny and len(tiny) < 1500 else "")
+                    _BLUR_STATE["dirty"] += 1
+                time.sleep(WARM_PAUSE)
+        finally:
+            with _lock:
+                _BLUR_STATE["busy"] = False
+                dirty = _BLUR_STATE["dirty"]
+                _BLUR_STATE["dirty"] = 0
+            if dirty:
+                _blur_save()
+    threading.Thread(target=run, daemon=True, name="models-web-blur").start()
 
 
 def _pil_thumb(raw, width):
@@ -1825,7 +2021,10 @@ padding:9px 12px}
 grid-template-columns:repeat(var(--cols),minmax(0,1fr))}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;
 overflow:hidden;display:flex;flex-direction:column}
-.ph{display:block;background:transparent;aspect-ratio:1/1;padding:6px}
+.ph{display:block;background:transparent;aspect-ratio:1/1;padding:6px;
+background-size:contain;background-repeat:no-repeat;background-position:center;
+background-origin:content-box}
+.card{content-visibility:auto;contain-intrinsic-size:auto 380px}
 .ph img{width:100%;height:100%;object-fit:contain;display:block}
 .noimg{display:flex;align-items:center;justify-content:center;
 color:var(--muted);font-size:13px;aspect-ratio:1/1;background:#f1ece2}
@@ -1934,6 +2133,21 @@ _JS = """
   (document.documentElement.getAttribute('data-cols')||'5'));}
  cb.forEach(function(b){b.addEventListener('click',function(){
   setCols(b.getAttribute('data-c'));});});
+ // 5.11.17: فرز الدليل على الجوال نفسه — فوريٌّ بلا انتظار الجهاز، ويعمل
+ // والجهاز مطفأ (النسخة المحفوظة واحدةٌ لكل عرض تُرتَّب هنا)
+ var grid=document.querySelector('section.grid');
+ function sortCards(so){var cs=[].slice.call(grid.querySelectorAll('article.card[data-k]'));
+  function k(c){return +c.getAttribute('data-k');}function n(c){return +c.getAttribute('data-c');}
+  cs.sort(function(a,b){if(so==='za')return k(b)-k(a);if(so==='most')return n(b)-n(a)||k(a)-k(b);
+   if(so==='least')return n(a)-n(b)||k(a)-k(b);return k(a)-k(b);});
+  var f=document.createDocumentFragment();cs.forEach(function(c){f.appendChild(c);});grid.appendChild(f);}
+ var ss=document.querySelector('select[name=sort][data-auto]');
+ if(ss&&grid&&grid.querySelector('article.card[data-k]')){
+  var want=new URLSearchParams(location.search).get('sort');
+  if(want&&want!==ss.value&&ss.querySelector('option[value="'+want+'"]')){ss.value=want;sortCards(want);}
+  ss.removeAttribute('data-auto');
+  ss.addEventListener('change',function(){sortCards(ss.value);try{var u=new URL(location.href);
+   u.searchParams.set('sort',ss.value);history.replaceState(null,'',u.toString());}catch(e){}});}
  document.querySelectorAll('select[data-auto]').forEach(function(s){
   s.addEventListener('change',function(){s.form.submit();});});
 })();
@@ -1944,6 +2158,12 @@ _IMG_JS = """
 (function(){
  // 4.66: صورةٌ تعثّر تحميلها (انقطاعٌ في الطريق أو استبدالٌ لحظتها)
  // تُعاد تلقائياً بمهلةٍ تتضاعف — بدل أن تبقى مكسورة
+ // 5.11.17: صورةٌ لم تصل بعد لا تُظهر علامة «صورة مكسورة» — تبقى المعاينة
+ // الضبابية تحتها حتى تصل
+ document.addEventListener('load',function(e){var t=e.target;
+  if(t&&t.tagName==='IMG')t.style.opacity='';},true);
+ document.addEventListener('error',function(e){var t=e.target;
+  if(t&&t.tagName==='IMG')t.style.opacity='0';},true);
  document.addEventListener('error',function(e){var t=e.target;
   if(!t||t.tagName!=='IMG')return;var n=+(t.getAttribute('data-r')||0);
   if(n>=5)return;t.setAttribute('data-r',n+1);
@@ -2066,10 +2286,12 @@ def _photo(base, model, ver):
     if not ver:
         return (f'<div class="noimg" data-s="{s}" data-n="{_e(model)}">'
                 'لا توجد صورة</div>')
+    bl = blur_uri(model, ver)
+    st = f' style="background-image:url({bl})"' if bl else ""
     return (f'<a class="ph" href="{_e(_img_url(base, model, ver, True))}"'
-            f' target="_blank" rel="noopener"><img loading="lazy"'
-            f' src="{_e(_img_url(base, model, ver))}" alt="{_e(model)}"'
-            f' data-s="{s}" data-v="{_e(ver)}"></a>')
+            f' target="_blank" rel="noopener"{st}><img loading="lazy"'
+            f' decoding="async" src="{_e(_img_url(base, model, ver))}"'
+            f' alt="{_e(model)}" data-s="{s}" data-v="{_e(ver)}"></a>')
 
 
 def page_html(conn, query, base):
@@ -2651,6 +2873,15 @@ def _guide(conn, base, view, sort, imgs, unit, sort_sel):
         models = [m for m in models if m["out_count"]]
     models = _sorted(models, sort, view)
     full = mc.full_catalog(conn)
+    # 5.11.17: ترتيب الأبجدية وعدد القطع على البطاقة — فيُعاد الفرز على
+    # الجوال نفسه فوراً بلا طلبٍ من الجهاز (ولا تُحفظ نسخةٌ لكل فرز)
+    from models.models_catalog import model_key as _mk
+    rank = {m["model"]: i for i, m in enumerate(
+        sorted(models, key=lambda m: _mk(m["model"])))}
+
+    def _cnt(m):
+        return (m["in_count"] if view == "in_stock" else
+                m["out_count"] if view == "sold" else m["count"])
     cards = []
     for m in models:
         name = m["model"]
@@ -2686,7 +2917,8 @@ def _guide(conn, base, view, sort, imgs, unit, sort_sel):
         n = len(sold) + len(stock)
         cards.append(
             f'<article class="card" data-s="{_e(keys)}"'
-            f' data-m="{_e(str(name).lower())}">'
+            f' data-m="{_e(str(name).lower())}" data-k="{rank.get(name, 0)}"'
+            f' data-c="{int(_cnt(m) or 0)}">'
             f'{_photo(base, name, imgs.get(_vkey(name)))}'
             f'<div class="b"><h2>الموديل {_e(name)}</h2>'
             f'<div class="chips">{"".join(chips)}'
