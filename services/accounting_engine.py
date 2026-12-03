@@ -17,6 +17,42 @@ def _r2(x): return round(float(x or 0), config.CASH_DECIMALS)
 
 
 _AMOUNT_KEYS = ("gold_debit", "gold_credit", "cash_debit", "cash_credit")
+ROUNDING_CODE = "5610"         # فروقات التقريب (الكسور)
+
+
+def _units(lines, key, scale):
+    return sum(int(round(float(l.get(key) or 0) * scale)) for l in lines)
+
+
+def balance_rounding(conn, lines):
+    """5.11.18: قيدٌ فرقُ طرفيه كسرٌ من التقريب (ضمن السماحية) — كان يُرحَّل
+    كما هو فيبقى الفرق بلا حساب، فتزيد الأرصدة أو تنقص بـ0.01–0.03 مع
+    الوقت. الآن يُضاف سطرٌ بالفرق نفسه إلى «فروقات التقريب» فيتزن القيد
+    تماماً (بالمنزلة الأخيرة المخزَّنة)."""
+    try:
+        lines = [dict(l) for l in lines]
+        for l in lines:
+            for k in ("gold_debit", "gold_credit"):
+                l[k] = _r3(l.get(k))
+            for k in ("cash_debit", "cash_credit"):
+                l[k] = _r2(l.get(k))
+        dg = _units(lines, "gold_debit", 1000) - _units(lines, "gold_credit", 1000)
+        dc = _units(lines, "cash_debit", 100) - _units(lines, "cash_credit", 100)
+    except Exception:
+        return lines
+    if (dg == 0 and dc == 0) or abs(dg) > round(GOLD_TOL * 1000) \
+            or abs(dc) > int(CASH_TOL * 100):
+        return lines
+    r = conn.execute("SELECT id FROM accounts WHERE code=? AND is_active=1"
+                     " AND is_postable=1", (ROUNDING_CODE,)).fetchone()
+    if r is None:
+        return lines
+    ln = {"account_id": r["id"], "line_desc": "فروق تقريب",
+          "gold_debit": -dg / 1000 if dg < 0 else 0.0,
+          "gold_credit": dg / 1000 if dg > 0 else 0.0,
+          "cash_debit": -dc / 100 if dc < 0 else 0.0,
+          "cash_credit": dc / 100 if dc > 0 else 0.0}
+    return lines + [ln]
 
 
 def validate_lines(lines):
@@ -60,7 +96,7 @@ _DOC_PREFIX = {
     "wo_adjust": "WOA", "workshop_losses": "WL", "entities": "OB",
     "opening_entry": "OB", "year_close": "YC", "year_open": "YO",
     "depreciation": "DEP", "prepaid": "PRP", "prepaid_amort": "AMR",
-    "accrual": "ACR", "accrual_rev": "ACV",
+    "accrual": "ACR", "accrual_rev": "ACV", "rounding": "RND",
 }
 
 
@@ -100,6 +136,7 @@ def post_entry(conn, entry_date, description, lines,
     `note` هو «البيان» الحقيقي: لا يُملأ إلا بما يكتبه المستخدم صراحةً
     في الشاشة، ويبقى فارغاً فيما عدا ذلك."""
     validate_lines(lines)
+    lines = balance_rounding(conn, lines)
     # توحيد التاريخ قبل أي شيء: التواريخ تُقارَن نصاً، وتاريخ بأرقام
     # عربية يسقط من كل فلتر فيصير القيد موجوداً وغير مرئي. التحويل هنا
     # يغطّي كل مسارات النظام لأن كل قيد يمرّ من هذه الدالة.

@@ -478,8 +478,9 @@ def _rebuild_invoice_entry(conn, invoice_id):
     if not lines:
         raise ValueError("الفاتورة بلا قيمة بعد التعديل — احذفها بدل"
                          " تعديلها")
-    from services.accounting_engine import validate_lines
+    from services.accounting_engine import balance_rounding, validate_lines
     validate_lines(lines)
+    lines = balance_rounding(conn, lines)        # 5.11.18: يتزن تماماً
     conn.execute("DELETE FROM journal_lines WHERE entry_id=?", (entry_id,))
     for l in lines:
         conn.execute(

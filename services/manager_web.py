@@ -2015,9 +2015,43 @@ def _set_photo(base, model):
             f'{_e(model)}" src="{_e(m._img_url(base, model, ver))}"></a>')
 
 
+def _prev_sets(no):
+    """5.11.18: الطقم في السنوات السابقة — جدولٌ لكل سنة (قراءةٌ فقط)."""
+    try:
+        from services import year_db
+        prev = year_db.prev_years_history(no)
+    except Exception:
+        prev = []
+    out = ""
+    for h in prev:
+        trs = "".join(
+            f'<tr><td>{_e(r["kind"])}</td><td class="n">{_e(r["date"] or "")}'
+            f'</td><td>{_e(r["party"])}'
+            + (f' <span class="pill">{_e(r["inv"])}</span>' if r.get("inv") else "")
+            + f'</td><td class="n">{_wv(r["gold"])}</td>'
+            f'<td class="n">{_wv(r["small"])}</td><td class="n">{_wv(r["big"])}</td>'
+            f'<td class="n">{_wv(r["reg"])}</td></tr>'
+            for r in reversed(h["rows"]))
+        out += (f'<div class="panel"><h3>{icon("moves", 19)}حركة الطقم في '
+                f'{_e(h["label"])}<span class="pill">{len(h["rows"])} حركة'
+                f'</span></h3><div class="scroll"><table class="tbl"><tr>'
+                f'<th>نوع الحركة</th><th class="n">التاريخ</th><th>الجهة'
+                f'</th><th class="n">الذهب</th><th class="n">الفصوص</th>'
+                f'<th class="n">الأحجار</th><th class="n">الوزن المقيد</th>'
+                f'</tr>{trs}</table></div></div>')
+    return out
+
+
 def _set_detail(conn, base, no):
     from models import inventory, set_lookup, wo_moves
-    wo, rows = inventory.item_history(conn, no)
+    try:
+        wo, rows = inventory.item_history(conn, no)
+    except ValueError:
+        prev = _prev_sets(no)
+        if not prev:
+            raise
+        return (f'<div class="msg info">الطقم {_e(no)} ليس في سنة العمل '
+                f'هذه — حركته في السنوات السابقة:</div>' + prev)
     det = set_lookup.details(conn, wo)
     keys = wo.keys()
     u = _e(_unit())
@@ -2088,7 +2122,7 @@ def _set_detail(conn, base, no):
              f'<th class="n">الأحجار</th><th class="n">الوزن المقيد</th>'
              f'<th class="n">في الخزنة بعدها</th><th></th></tr>'
              f'{"".join(trs)}</table></div></div>')
-    return head + table
+    return head + table + _prev_sets(no)
 
 
 def _set_near(conn, base, by, v):

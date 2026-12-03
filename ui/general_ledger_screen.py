@@ -169,6 +169,13 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         btn_del = kit.PushButton("↩ عكس بمستندٍ جديد")
         btn_del.setObjectName("danger")
         btn_del.clicked.connect(self.delete_doc)
+        # 5.11.18: رصيدٌ بقي فيه كسر (0.01 لا يُصفَّر بخصم) — يُصفَّر تماماً
+        btn_frac = kit.PushButton("⚖ تصفير الكسور")
+        btn_frac.setToolTip(
+            "يصفّر الكسر الباقي في رصيد هذا الحساب (أقل من عُشر جرام وأقل من"
+            " ريال) بقيدٍ واحد مقابل «فروقات التقريب» — فيصير الرصيد صفراً"
+            " بكل منازله")
+        btn_frac.clicked.connect(self.zero_fractions)
         actions = QtWidgets.QHBoxLayout()
         btn_print = kit.PushButton("👁 معاينة")
         btn_print.clicked.connect(self.print_statement)
@@ -182,6 +189,7 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         actions.addWidget(btn_combo)
         actions.addWidget(btn_resell)
         actions.addWidget(btn_del)
+        actions.addWidget(btn_frac)
         actions.addStretch(1)
         actions.addWidget(btn_print)
         actions.addWidget(btn_direct)
@@ -436,6 +444,37 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
             it.setData(SEARCH_ROLE, k)
             tip = it.toolTip() or ""
             it.setToolTip((tip + "\n" if tip else "") + f"الأطقم: {k}")
+
+    def zero_fractions(self):
+        """يصفّر كسر رصيد الحساب المعروض (5.11.18)."""
+        try:
+            from models import fractions
+            code = self.account.currentData()
+            if code is None:
+                raise ValueError("اختر حساباً أولاً")
+            with db(readonly=True) as conn:
+                row = conn.execute("SELECT id, code, name, is_postable FROM"
+                                   " accounts WHERE code=?", (code,)).fetchone()
+                if not row or not row["is_postable"]:
+                    raise ValueError("تصفير الكسور لحساب حركةٍ واحد — لا"
+                                     " لمجموعة. اختر حساب الجهة نفسه.")
+                g, c = fractions.residual(conn, row["id"])
+            if not g and not c:
+                info(self, "لا كسور في رصيد هذا الحساب — رصيده صفر، أو أكبر"
+                           " من حدّ الكسور (عُشر جرام · ريال واحد).")
+                return
+            if not ask(self, f"تصفير كسور «{row['code']} — {row['name']}»؟\n\n"
+                             f"ذهب: {_nf.f2(kv.g(g), sign=True)} {kv.unit()} · "
+                             f"نقد: {_nf.f2(c, sign=True)} ريال\n\n"
+                             "يُرحَّل قيدٌ واحد مقابل «فروقات التقريب» فيصير "
+                             "الرصيد صفراً تماماً."):
+                return
+            with db() as conn:
+                fractions.zero_account(conn, row["id"], self.user["username"])
+            info(self, "صُفِّرت الكسور — الرصيد الآن صفرٌ تماماً.")
+            self.load()
+        except Exception as e:
+            err(self, e)
 
     def load(self):
         try:

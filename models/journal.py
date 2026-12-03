@@ -57,7 +57,7 @@ OP_LABELS = {
     "tax_sales": "مبيعات ضريبية",
     "set_purchases": "مشتريات ضريبية",
     # 5.2.8: كل مصدرٍ باسم شاشته — لا اسم الجدول بالإنجليزية (رابط المدير وغيره)
-    "workshop_losses": "فواقد الورشة", "mfg_salaries": "رواتب العمال والإدارة",
+    "workshop_losses": "فواقد الورشة", "rounding": "تصفير كسور", "mfg_salaries": "رواتب العمال والإدارة",
     "manual": "قيد يومي", "opening_entry": "رصيد افتتاحي",
     "year_close": "إقفال السنة", "year_open": "افتتاح السنة",
     "depreciation": "إهلاك", "prepaid": "مصروف مقدّم", "prepaid_amort": "إطفاء مصروف مقدّم",

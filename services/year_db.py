@@ -310,3 +310,78 @@ def lookup_prev_wo(wo_no):
         return None
     finally:
         c.close()
+
+
+# ══════════════════ 5.11.18: الطقم عبر السنوات ══════════════════
+
+def earlier_db_paths():
+    """[(السنة أو None للرئيسية، المسار)] — كل ما قبل السنة المفتوحة، الأحدث
+    أولاً. في القاعدة الرئيسية (لا سنة مستقلة مفتوحة): لا شيء."""
+    from services import tenant_db
+    try:
+        y = tenant_db.active_year()
+    except Exception:
+        y = None
+    if not y:
+        return []
+    out = []
+    for f in sorted((f for f in fresh_years() if f < y), reverse=True):
+        p = year_db_path(f)
+        if p.exists():
+            out.append((f, p))
+    mp = main_db_path()
+    if mp.exists():
+        out.append((None, mp))
+    return out
+
+
+def prev_years_history(wo_no):
+    """سجلّ رقم التشغيل في السنوات السابقة — [{year, label, wo, rows}]:
+    حركته كاملةً من قاعدة كل سنة (قراءةٌ فقط) — فبطاقة الطقم في السنة
+    الجديدة تُري تاريخه كله لا حركة هذه السنة وحدها."""
+    no = str(wo_no or "").strip()
+    if not no:
+        return []
+    from models import inventory
+    out = []
+    first = min(fresh_years() or [0]) or None
+    for y, p in earlier_db_paths():
+        try:
+            c = _ro(p)
+        except Exception:
+            continue
+        try:
+            try:
+                wo, rows = inventory.item_history(c, no)
+            except ValueError:
+                continue
+            out.append({"year": y, "wo": dict(wo), "rows": rows,
+                        "label": (f"سنة {y}" if y else
+                                  (f"ما قبل {first}" if first else
+                                   "السنوات السابقة"))})
+        except Exception:
+            continue
+        finally:
+            c.close()
+    return out
+
+
+def prev_in_stock():
+    """أطقم السنة السابقة الباقية في الخزنة (لا تجميعي ولا خدمة) — لاستيرادها
+    أرصدةً افتتاحية بنقرة، ببياناتها كلها. [صفّ work_orders كقاموس]."""
+    p = prev_db_path()
+    if p is None:
+        return []
+    try:
+        c = _ro(p)
+    except Exception:
+        return []
+    try:
+        return [dict(r) for r in c.execute(
+            "SELECT * FROM work_orders WHERE is_deleted=0 AND status='in_stock'"
+            " AND COALESCE(is_bulk,0)=0 AND COALESCE(is_service,0)=0"
+            " ORDER BY work_order_no")]
+    except Exception:
+        return []
+    finally:
+        c.close()

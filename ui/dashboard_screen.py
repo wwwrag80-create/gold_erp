@@ -1322,12 +1322,33 @@ class DashboardScreen(QtWidgets.QWidget):
             except Exception:
                 self.buttons[i].set_value("—")
 
+    def _ask_print_mode(self):
+        """5.11.18: «تفصيلي» (مدين · دائن · رصيد) أو «تقرير» (الرصيد مباشرةً)
+        — أو None إن أُلغي."""
+        box = QtWidgets.QMessageBox(self)
+        box.setWindowTitle("طباعة الجدول")
+        box.setText("كيف تُطبع اللوحة؟")
+        box.setInformativeText("تفصيلي: المدين والدائن والرصيد للذهب والنقد.\n"
+                               "تقرير: الرصيد وحده لكل حساب — نظرةٌ مباشرة.")
+        b_det = box.addButton("📑 تفصيلي", QtWidgets.QMessageBox.AcceptRole)
+        b_sum = box.addButton("📄 تقرير (الرصيد)", QtWidgets.QMessageBox.AcceptRole)
+        box.addButton("إلغاء", QtWidgets.QMessageBox.RejectRole)
+        box.setDefaultButton(b_det)
+        box.exec_()
+        c = box.clickedButton()
+        return "detail" if c is b_det else "summary" if c is b_sum else None
+
     def print_panel(self):
         try:
             from services import print_manager
             p = self.panels[min(self.current, len(self.panels) - 1)]
+            mode = "detail"
+            if (p.get("kind") or "accounts") not in ("scrap", "stock"):
+                mode = self._ask_print_mode()
+                if mode is None:
+                    return
             print_manager.preview_document(
-                self, "dash_panel", 0, title=p["title"],
+                self, "dash_panel", 0, title=p["title"], mode=mode,
                 kind=p.get("kind") or "accounts",
                 codes=list(p.get("accounts") or []),
                 ratios=list(p.get("ratios") or []),

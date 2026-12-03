@@ -2243,7 +2243,7 @@ def _tpl_turnover(conn, _id=0, date_from=None, date_to=None):
                     "—", today, show_meta=False) + body + _footer(""))
 
 
-def _tpl_balances(conn, entity_type, rows):
+def _tpl_balances(conn, entity_type, rows, show="both"):
     """كشف الأرصدة المجمعة.
 
     ترتيب الأعمدة: الجهة · ذهب 18 · الحالة · الأجور · الحالة.
@@ -2255,16 +2255,19 @@ def _tpl_balances(conn, entity_type, rows):
     def _side(v):
         return "مدين" if v >= 0 else "دائن"
 
+    # 5.11.18: الذهب وحده أو النقد وحده أو كلاهما — كما اختار المستخدم
+    sg, sc = show in ("both", "gold"), show in ("both", "cash")
     body_rows = ""
     for r in rows:
         body_rows += (
             f'<tr><td class="r">{r["name"]}</td>'
-            f'<td>{_gw(abs(r["gold"]))}</td>'
-            f'<td>{_side(r["gold"])}</td>'
-            f'<td>{_w(abs(r["cash"]), 2)}</td>'
-            f'<td>{_side(r["cash"])}</td></tr>')
+            + (f'<td>{_gw(abs(r["gold"]))}</td><td>{_side(r["gold"])}</td>'
+               if sg else "")
+            + (f'<td>{_w(abs(r["cash"]), 2)}</td><td>{_side(r["cash"])}</td>'
+               if sc else "") + '</tr>')
+    ncol = 1 + 2 * (int(sg) + int(sc))
     if not body_rows:
-        body_rows = f'<tr><td {TD} colspan="5">لا توجد أرصدة</td></tr>'
+        body_rows = f'<tr><td {TD} colspan="{ncol}">لا توجد أرصدة</td></tr>'
 
     # الإجماليات: مدين · دائن · الصافي لكل بُعد
     dg = round(sum(r["gold"] for r in rows if r["gold"] > 0), 3)
@@ -2283,12 +2286,22 @@ def _tpl_balances(conn, entity_type, rows):
             label = f"{a['code']} — {a['name']}" if a else ""
         except Exception:                        # noqa: BLE001
             label = ""
+    gold_tot = ("<tr>" + cells(f'<td class="r"><b>ذهب ({_kunit()})</b></td>',
+                               f'<td>{_gw(dg)}</td>', f'<td>{_gw(cg)}</td>',
+                               f'<td><b>{_gw(ng)}</b> — {_side(ng)}</td>')
+                + "</tr>")
+    cash_tot = ("<tr>" + cells('<td class="r"><b>الأجور (ريال)</b></td>',
+                               f'<td>{_w(dc, 2)}</td>', f'<td>{_w(cc, 2)}</td>',
+                               f'<td><b>{_w(nc, 2)}</b> — {_side(nc)}</td>')
+                + "</tr>")
     body = f'''
     <div {WIDE}>تاريخ الكشف: <b>{en(today)}</b></div>
     {TBL}
-      <tr>{cells(thw("الجهة", 34), thw(f"ذهب ({_kunit()})", 18),
-                 thw("الحالة", 12), thw("الأجور (ريال)", 24),
-                 thw("الحالة", 12))}</tr>
+      <tr>{cells(*([thw("الجهة", 34 if sg and sc else 52)]
+                  + ([thw(f"ذهب ({_kunit()})", 18 if sc else 30),
+                      thw("الحالة", 12 if sc else 18)] if sg else [])
+                  + ([thw("الأجور (ريال)", 24 if sg else 30),
+                      thw("الحالة", 12 if sg else 18)] if sc else [])))}</tr>
       {body_rows}
     </table>
 
@@ -2296,12 +2309,8 @@ def _tpl_balances(conn, entity_type, rows):
            cellpadding="6" style="margin-top:8px">
       <tr>{cells(thw("الإجمالي", 34), thw("مدين", 18),
                  thw("دائن", 18), thw("الصافي", 30))}</tr>
-      <tr>{cells(f'<td class="r"><b>ذهب ({_kunit()})</b></td>',
-                 f'<td>{_gw(dg)}</td>', f'<td>{_gw(cg)}</td>',
-                 f'<td><b>{_gw(ng)}</b> — {_side(ng)}</td>')}</tr>
-      <tr>{cells('<td class="r"><b>الأجور (ريال)</b></td>',
-                 f'<td>{_w(dc, 2)}</td>', f'<td>{_w(cc, 2)}</td>',
-                 f'<td><b>{_w(nc, 2)}</b> — {_side(nc)}</td>')}</tr>
+      {gold_tot if sg else ""}
+      {cash_tot if sc else ""}
       <tr>{cells('<td class="r">عدد الجهات</td>',
                  f'<td {TD} colspan="3">{en(len(rows))} جهة</td>')}</tr>
     </table>
@@ -2439,7 +2448,8 @@ def build_body(doc_type, doc_id, **kw):
                                      kw.get("op_label") or "",
                                      kw.get("diamonds")))
         if doc_type == "balances":
-            return en(_tpl_balances(conn, doc_id, kw.get("rows") or []))
+            return en(_tpl_balances(conn, doc_id, kw.get("rows") or [],
+                                    kw.get("show") or "both"))
         if doc_type == "customer_analytics":
             return en(_tpl_customer_analytics(
                 conn, doc_id, kw.get("date_from"), kw.get("date_to"),
@@ -2513,7 +2523,7 @@ def build_body(doc_type, doc_id, **kw):
                 kw.get("kind", "accounts"), kw.get("codes"),
                 kw.get("ratios"), kw.get("date_from"),
                 kw.get("date_to"), kw.get("search", ""),
-                kw.get("unit")))
+                kw.get("unit"), kw.get("mode") or "detail"))
         if doc_type == "aging":
             return en(_tpl_aging(conn, doc_id,
                                  kw.get("entity_type", "customer"),
@@ -4538,7 +4548,7 @@ def _tpl_italian(conn, _id=0, date_from=None, date_to=None, **_kw):
 
 def _tpl_dash_panel(conn, _id=0, title="", kind="accounts", codes=None,
                     ratios=None, date_from=None, date_to=None,
-                    search="", unit=None):
+                    search="", unit=None, mode="detail"):
     """قالب لوحة التحكم — مطابق لما يظهر على الشاشة."""
     from models import dash_panels as dp
     from services import karat_view
@@ -4608,29 +4618,49 @@ def _tpl_dash_panel(conn, _id=0, title="", kind="accounts", codes=None,
     pnl = dp.is_pnl({"title": title, "kind": kind})
     if pnl:
         rows = dp.profit_view(rows)
-    body = "".join(
-        "<tr>" + cells(
-            f'<td class="r">{r["name"] if r.get("virtual") else str(r["code"]) + " — " + r["name"]}</td>',
-            f'<td>{_gw(r["gold_debit"])}</td>',
-            f'<td>{_gw(r["gold_credit"])}</td>',
-            f'<td>{_gw(r["gold_balance"])}</td>',
-            f'<td>{_w(r["cash_debit"], 2)}</td>',
-            f'<td>{_w(r["cash_credit"], 2)}</td>',
-            f'<td>{_w(r["cash_balance"], 2)}</td>') + "</tr>"
-        for r in rows)
-    if not body:
-        body = (f'<tr><td {TD} colspan="7">لا توجد حسابات في هذه '
-                f'اللوحة</td></tr>')
     t = dp.totals(rows)
-    head = cells(thw("الاسم", 25), thw("مدين ذهب", 12),
-                 thw("دائن ذهب", 12), thw("رصيد ذهب", 13),
-                 thw("مدين نقد", 12), thw("دائن نقد", 12),
-                 thw("رصيد نقد", 14))
-    foot = cells(thw("الإجمالي"), thw(_gw(t["gold_debit"])),
-                 thw(_gw(t["gold_credit"])), thw(_gw(t["gold_balance"])),
-                 thw(_w(t["cash_debit"], 2)),
-                 thw(_w(t["cash_credit"], 2)),
-                 thw(_w(t["cash_balance"], 2)))
+
+    def _nm(r):
+        return (r["name"] if r.get("virtual")
+                else str(r["code"]) + " — " + r["name"])
+    if mode == "summary":
+        # 5.11.18: «تقرير» — الرصيد وحده (كالشاشة): نظرةٌ مباشرة بلا تفصيل
+        u = karat_view.unit()
+        body = "".join(
+            "<tr>" + cells(f'<td class="r">{_nm(r)}</td>',
+                           f'<td><b>{_gw(r["gold_balance"])}</b></td>',
+                           f'<td><b>{_w(r["cash_balance"], 2)}</b></td>')
+            + "</tr>" for r in rows)
+        if not body:
+            body = (f'<tr><td {TD} colspan="3">لا توجد حسابات في هذه '
+                    f'اللوحة</td></tr>')
+        head = cells(thw("الاسم", 50), thw(f"رصيد الذهب ({u})", 25),
+                     thw("الرصيد النقدي (ريال)", 25))
+        foot = cells(thw("الإجمالي"), thw(_gw(t["gold_balance"])),
+                     thw(_w(t["cash_balance"], 2)))
+    else:
+        body = "".join(
+            "<tr>" + cells(
+                f'<td class="r">{_nm(r)}</td>',
+                f'<td>{_gw(r["gold_debit"])}</td>',
+                f'<td>{_gw(r["gold_credit"])}</td>',
+                f'<td>{_gw(r["gold_balance"])}</td>',
+                f'<td>{_w(r["cash_debit"], 2)}</td>',
+                f'<td>{_w(r["cash_credit"], 2)}</td>',
+                f'<td>{_w(r["cash_balance"], 2)}</td>') + "</tr>"
+            for r in rows)
+        if not body:
+            body = (f'<tr><td {TD} colspan="7">لا توجد حسابات في هذه '
+                    f'اللوحة</td></tr>')
+        head = cells(thw("الاسم", 25), thw("مدين ذهب", 12),
+                     thw("دائن ذهب", 12), thw("رصيد ذهب", 13),
+                     thw("مدين نقد", 12), thw("دائن نقد", 12),
+                     thw("رصيد نقد", 14))
+        foot = cells(thw("الإجمالي"), thw(_gw(t["gold_debit"])),
+                     thw(_gw(t["gold_credit"])), thw(_gw(t["gold_balance"])),
+                     thw(_w(t["cash_debit"], 2)),
+                     thw(_w(t["cash_credit"], 2)),
+                     thw(_w(t["cash_balance"], 2)))
     table = f"{TBL}<tr>{head}</tr>{body}<tr>{foot}</tr></table>"
 
     # أشرطة النسب أسفل الجدول — كما تظهر على الشاشة
@@ -6215,7 +6245,8 @@ def build_html(doc_type, doc_id, **kw):
                                   kw.get("rows"), kw.get("op_label") or "",
                                   kw.get("diamonds"))
         elif doc_type == "balances":
-            html = _tpl_balances(conn, doc_id, kw.get("rows") or [])
+            html = _tpl_balances(conn, doc_id, kw.get("rows") or [],
+                                 kw.get("show") or "both")
         elif doc_type == "customer_analytics":
             html = _tpl_customer_analytics(
                 conn, doc_id, kw.get("date_from"), kw.get("date_to"),

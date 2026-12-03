@@ -165,5 +165,50 @@ check("«إخفاء الحسابات الصفرية»: لا يظهر في الج
       and scr.table.rowCount() == len(nz), (allr, nz))
 scr.hide_zero.setChecked(False)
 
+# الذهب وحده أو النقد وحده أو كلاهما — في الجدول والطباعة (5.11.18)
+def heads():
+    return [scr.table.horizontalHeaderItem(i).text()
+            for i in range(scr.table.columnCount())]
+scr.dims.setCurrentIndex(scr.dims.findData("gold"))
+hg = heads()
+scr.dims.setCurrentIndex(scr.dims.findData("cash"))
+hc = heads()
+scr.dims.setCurrentIndex(scr.dims.findData("both"))
+hb = heads()
+from services import print_manager as pm  # noqa: E402
+pg = pm.build_body("balances", "customer", rows=scr._visible_rows(), show="gold")
+pc = pm.build_body("balances", "customer", rows=scr._visible_rows(), show="cash")
+check("الأستاذ المساعد: «الذهب فقط» و«النقد فقط» و«كلاهما» — في الجدول والطباعة",
+      not any("النقد" in h for h in hg) and any("الذهب" in h for h in hg)
+      and not any("الذهب" in h for h in hc) and any("النقد" in h for h in hc)
+      and len(hb) == len(hg) + 2 and "الأجور (ريال)" not in pg and "ذهب (" not in pc,
+      (hg, hc, hb))
+scr.dims.setCurrentIndex(scr.dims.findData("both"))
+
+# طباعة لوحة التحكم: تفصيلي أو تقرير (5.11.18)
+det = pm.build_body("dash_panel", 0, title="الصناديق", codes=["1400", "1500"],
+                    mode="detail")
+sm = pm.build_body("dash_panel", 0, title="الصناديق", codes=["1400", "1500"],
+                   mode="summary")
+check("طباعة لوحة التحكم: «تفصيلي» مدين ودائن ورصيد، و«تقرير» الرصيد وحده",
+      "مدين ذهب" in det and "دائن نقد" in det and "مدين ذهب" not in sm
+      and "رصيد الذهب" in sm and "الرصيد النقدي" in sm)
+
+# ترتيب العملاء: الأعلى رصيداً أو الأعلى سداداً (5.11.18)
+from ui import customers_screen as cs  # noqa: E402
+cust = cs.CustomersScreen({"username": "admin", "role": "admin", "id": 1}) \
+    if hasattr(cs, "CustomersScreen") else None
+if cust is not None:
+    rows = [{"name": "أ", "gold": {"paid": 1, "remaining": 9, "sales": 1},
+             "cash": {"paid": 0, "remaining": 0, "sales": 0}},
+            {"name": "ب", "gold": {"paid": 8, "remaining": 2, "sales": 5},
+             "cash": {"paid": 0, "remaining": 0, "sales": 0}}]
+    cust.sort_by.setCurrentIndex(cust.sort_by.findData("remaining"))
+    a = [r["name"] for r in cust._sorted(rows, "gold")]
+    cust.sort_by.setCurrentIndex(cust.sort_by.findData("paid"))
+    b = [r["name"] for r in cust._sorted(rows, "gold")]
+    check("العملاء — المبيعات والسداد: الترتيب بالأعلى رصيداً أو الأعلى سداداً",
+          a == ["أ", "ب"] and b == ["ب", "أ"], (a, b))
+
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

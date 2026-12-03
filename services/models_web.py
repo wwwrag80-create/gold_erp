@@ -2678,8 +2678,12 @@ def _board(conn, query, base):
     def srch(r):
         return _e(f'{r["name"]} {r.get("code") or ""}'.lower())
 
+    # 5.11.18: الترتيب باختيار المدير — الأعلى رصيداً (الافتراضي) أو سداداً
+    srt = query.get("sort") if query.get("sort") in (
+        "remaining", "paid", "sales", "name") else "remaining"
     keep = {"from": None if all_ else frm, "to": to,
-            "all": "1" if all_ else None, "f": "1"}
+            "all": "1" if all_ else None, "f": "1",
+            "sort": None if srt == "remaining" else srt}
     seg = "".join(
         f'<a class="{"on" if side == k else ""}" href="'
         f'{_e(_link(base, tab="customers", side=k, **keep))}">{t}</a>'
@@ -2694,6 +2698,12 @@ def _board(conn, query, base):
         f'<label>إلى <input type="date" name="to" value="{_e(to)}"></label>'
         f'<label><input type="checkbox" name="all" value="1"'
         f'{" checked" if all_ else ""}> منذ البداية</label>'
+        '<label>الترتيب <select name="sort" data-auto>' + "".join(
+            f'<option value="{k}"{" selected" if srt == k else ""}>{t}</option>'
+            for k, t in (("remaining", "الأعلى رصيداً"),
+                         ("paid", "الأعلى سداداً"),
+                         ("sales", "الأعلى مبيعات"), ("name", "بالاسم")))
+        + '</select></label>'
         '<button type="submit">عرض</button></form>')
     if side == "aging":
         return _aging(conn, query, base, to, keep, tools, seg)
@@ -2716,10 +2726,13 @@ def _board(conn, query, base):
         f'<div>الباقي<b>{fmt(ps, s["remaining"])}</b>{u} · على '
         f'{owing:,} عميلاً</div>')
 
-    # الأعلى مديونيةً أولاً (4.89): الباقي على العميل تنازلياً
+    # الترتيب المختار — الافتراضي: الأعلى مديونيةً أولاً (4.89)
     other = "cash" if side == "gold" else "gold"
-    rows = sorted(rows, key=lambda r: (-r[side]["remaining"],
-                                       -r[other]["remaining"], r["name"]))
+    if srt == "name":
+        rows = sorted(rows, key=lambda r: r["name"])
+    else:
+        rows = sorted(rows, key=lambda r: (-r[side][srt], -r[other][srt],
+                                           r["name"]))
     # «رصيد سابق» و«حركات أخرى» يُخفيان إن خلَوا — كالشاشة
     show_open = any(abs(r[side]["open"]) > 0.005 for r in rows)
     show_other = any(abs(r[side]["other"]) > 0.005 for r in rows)

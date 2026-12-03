@@ -350,9 +350,21 @@ class ItemHistoryScreen(QtWidgets.QWidget):
         no = self.search.text().strip()
         if not no:
             return
+        # 5.11.18: الطقم في السنوات السابقة — حركته هناك تُلحق بحركته هنا،
+        # وإن لم يكن في هذه السنة تُعرض حركته السابقة وحدها
+        try:
+            from services import year_db
+            prev = year_db.prev_years_history(no)
+        except Exception:
+            prev = []
         try:
             with db(readonly=True) as conn:
-                wo, rows = inventory.item_history(conn, no)
+                try:
+                    wo, rows = inventory.item_history(conn, no)
+                except ValueError:
+                    if not prev:
+                        raise
+                    return self._show_prev_only(no, prev)
                 st = None
                 if not wo["is_bulk"]:
                     from models import wo_moves
@@ -381,6 +393,7 @@ class ItemHistoryScreen(QtWidgets.QWidget):
                      self._w(r["gold"]),
                      self._w(r["small"]), self._w(r["big"]), self._w(r["reg"]),
                      self._w(r.get("left", "")), r["type"]) for r in rows]
+            data = self._prev_rows(prev) + data
             fill(self.table, COLS, data)
             # 5.11.3: التاريخ والأرقام بقدر نصّها، و«الجهة المقابلة» (وفيها
             # فاتورة الوارد ومرجعها) تأخذ الباقي — فلا يُقصّ شيء
@@ -394,6 +407,30 @@ class ItemHistoryScreen(QtWidgets.QWidget):
             self.card.hide()
             self.table.setRowCount(0)
             err(self, e)
+
+    def _prev_rows(self, prev):
+        """صفوف الطقم في السنوات السابقة (الأقدم أولاً) — بعلامة سنتها."""
+        out = []
+        for h in reversed(prev or []):
+            for r in h["rows"]:
+                out.append((f"[{h['label']}] " + r["kind"], r["date"],
+                            r["party"] + (f" · {r['inv']}" if r.get("inv") else ""),
+                            self._w(r["gold"]), self._w(r["small"]),
+                            self._w(r["big"]), self._w(r["reg"]),
+                            self._w(r.get("left", "")), r["type"]))
+        return out
+
+    def _show_prev_only(self, no, prev):
+        """رقمٌ ليس في هذه السنة: حركته في السنوات السابقة وحدها."""
+        last = prev[0]
+        wo = last["wo"]
+        self.card.hide()
+        self.info.setText(
+            f"الطقم {no} — ليس في سنة العمل هذه؛ حركته في {last['label']}"
+            f"  ·  الموديل: {wo.get('model_no') or '—'}  ·  الوزن المقيد: "
+            f"{_nf.f2(kv.g(float(wo.get('registered_weight') or 0)))} {kv.unit()}"
+            "  ·  يُدخل هذه السنة من «الأرصدة الافتتاحية» برقمه فتظهر بياناته")
+        fill(self.table, COLS, self._prev_rows(prev))
 
     def load_near(self):
         """الأطقم الأقرب إلى الوزن المكتوب — الأقرب أولاً. نقرةٌ مزدوجة

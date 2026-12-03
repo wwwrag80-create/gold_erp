@@ -15,7 +15,7 @@ from models import coa, entities
 from PyQt5 import QtCore
 
 
-from ui.widgets.common import (Card, bulk_rows, cell, err, fill, info,
+from ui.widgets.common import (Card, ask, bulk_rows, cell, err, fill, info,
                                make_table, title_label)
 from services import numfmt as _nf
 from ui.widgets.common import guard_click
@@ -53,10 +53,25 @@ class SubLedgerScreen(QtWidgets.QWidget):
             pass
         self.hide_zero.toggled.connect(self._hide_zero_changed)
 
+        # 5.11.18: الذهب وحده أو النقد وحده أو كلاهما — في الجدول والطباعة
+        self.dims = kit.ComboBox()
+        for lbl, key in (("الذهب والنقد", "both"), ("الذهب فقط", "gold"),
+                         ("النقد فقط", "cash")):
+            self.dims.addItem(lbl, key)
+        try:
+            i = self.dims.findData(QtCore.QSettings("Jadeite", "SubLedger")
+                                   .value("dims", "both"))
+            self.dims.setCurrentIndex(max(i, 0))
+        except Exception:
+            pass
+        self.dims.currentIndexChanged.connect(self._dims_changed)
+
         head = QtWidgets.QHBoxLayout()
         head.addWidget(QtWidgets.QLabel("حساب المراقبة التجميعي:"))
         head.addWidget(self.category)
         head.addWidget(self.search, 1)
+        head.addWidget(QtWidgets.QLabel("العرض:"))
+        head.addWidget(self.dims)
         head.addWidget(self.hide_zero)
 
         self.c_count = Card("عدد الجهات المسجلة", "في هذه الفئة")
@@ -76,6 +91,13 @@ class SubLedgerScreen(QtWidgets.QWidget):
         btn_rename.setToolTip("يعدّل اسم الجهة وحسابها معاً")
 
         btn_rename.clicked.connect(self.rename_selected)
+        # 5.11.18: كسور الأرصدة (0.01 · 0.03) — تُصفَّر تماماً بنقرة
+        btn_frac = kit.PushButton("⚖ تصفير الكسور")
+        btn_frac.setToolTip(
+            "يصفّر الكسور الباقية (أقل من عُشر جرام وأقل من ريال) — للحساب"
+            " المحدّد، أو لكل الظاهرة إن لم يُحدَّد شيء — بقيدٍ مقابل"
+            " «فروقات التقريب»")
+        btn_frac.clicked.connect(self.zero_fractions)
         btn_print = kit.PushButton("🖨 معاينة/طباعة قائمة الأرصدة (PDF)")
         btn_print.clicked.connect(self.print_report)
         btn_pdf = kit.PushButton("💾 حفظ القائمة PDF")
@@ -92,6 +114,7 @@ class SubLedgerScreen(QtWidgets.QWidget):
         brow.addWidget(btn)
         brow.addStretch(1)
         brow.addWidget(btn_rename)
+        brow.addWidget(btn_frac)
         brow.addWidget(btn_print)
         brow.addWidget(btn_pdf)
         lay.addLayout(brow)
@@ -143,6 +166,40 @@ class SubLedgerScreen(QtWidgets.QWidget):
         if r < len(visible):
             self.on_drill_account(visible[r]["account_id"])
 
+    def zero_fractions(self):
+        """يصفّر كسور المحدَّد — أو كل الظاهر (5.11.18)."""
+        try:
+            from models import fractions
+            rows = self._visible_rows()
+            sel = sorted({i.row() for i in self.table.selectedIndexes()})
+            pick = [rows[i] for i in sel if 0 <= i < len(rows)] or rows
+            with db(readonly=True) as conn:
+                todo = []
+                for d in pick:
+                    g, c = fractions.residual(conn, d["account_id"])
+                    if g or c:
+                        todo.append((d, g, c))
+            if not todo:
+                info(self, "لا كسور تُصفَّر — كل الأرصدة صفرٌ أو أكبر من حدّ"
+                           " الكسور (عُشر جرام · ريال واحد).")
+                return
+            names = "\n".join(f"• {d['name']}: ذهب {_nf.f2(kv.g(g), sign=True)}"
+                              f" · نقد {_nf.f2(c, sign=True)}"
+                              for d, g, c in todo[:12])
+            more = (f"\n… و{len(todo) - 12} غيرها" if len(todo) > 12 else "")
+            if not ask(self, f"تصفير كسور {len(todo)} حساباً؟\n\n{names}{more}"
+                             "\n\nلكلٍّ قيدٌ مقابل «فروقات التقريب» فيصير "
+                             "رصيده صفراً تماماً."):
+                return
+            with db() as conn:
+                done = fractions.zero_many(conn, [d["account_id"]
+                                                  for d, _g, _c in todo],
+                                           self.user["username"])
+            info(self, f"صُفِّرت كسور {len(done)} حساباً.")
+            self.refresh()
+        except Exception as e:
+            err(self, e)
+
     def _hide_zero_changed(self, on):
         try:
             QtCore.QSettings("Jadeite", "SubLedger").setValue(
@@ -151,10 +208,29 @@ class SubLedgerScreen(QtWidgets.QWidget):
             pass
         self.render()
 
-    @staticmethod
-    def _nonzero(d):
-        return any(abs(float(d.get(k) or 0)) >= 0.005
-                   for k in ("cash", "gold", "cap_cash", "cap_gold"))
+    def _dims_changed(self, *_):
+        try:
+            QtCore.QSettings("Jadeite", "SubLedger").setValue(
+                "dims", self.dims.currentData() or "both")
+        except Exception:
+            pass
+        self._show_cards()
+        self.render()
+
+    def _show(self):
+        d = self.dims.currentData() or "both"
+        return d in ("both", "gold"), d in ("both", "cash")
+
+    def _show_cards(self):
+        sg, sc = self._show()
+        self.c_gold.setVisible(sg)
+        self.c_cash.setVisible(sc)
+
+    def _nonzero(self, d):
+        sg, sc = self._show()
+        keys = (("gold", "cap_gold") if sg else ()) + \
+            (("cash", "cap_cash") if sc else ())
+        return any(abs(float(d.get(k) or 0)) >= 0.005 for k in keys)
 
     def _visible_rows(self):
         rows = self._rows
@@ -170,25 +246,31 @@ class SubLedgerScreen(QtWidgets.QWidget):
     def render(self):
         cat = self.category.currentData()
         vis = self._visible_rows()
+        sg, sc = self._show()
         if cat == "partner":
-            headers = ["الشريك", "الجوال", "جاري — نقد", "جاري — ذهب",
-                      "رأس المال — نقد", "رأس المال — ذهب", "إجراءات"]
-            data = [(d["name"], d["phone"] or "—", f"{_nf.f2(d['cash'])}",
-                     f"{_nf.f2(kv.g(d['gold']))}", f"{_nf.f2(d['cap_cash'])}",
-                     f"{_nf.f2(kv.g(d['cap_gold']))}") for d in vis]
+            cols = ([("جاري — نقد", lambda d: _nf.f2(d["cash"])),
+                     ("رأس المال — نقد", lambda d: _nf.f2(d["cap_cash"]))]
+                    if sc else []) + \
+                   ([("جاري — ذهب", lambda d: _nf.f2(kv.g(d["gold"]))),
+                     ("رأس المال — ذهب", lambda d: _nf.f2(kv.g(d["cap_gold"])))]
+                    if sg else [])
+            headers = ["الشريك", "الجوال"] + [c[0] for c in cols] + ["إجراءات"]
+            data = [tuple([d["name"], d["phone"] or "—"]
+                          + [f(d) for _h, f in cols]) for d in vis]
         else:
-            headers = ["الاسم", "الجوال", "الرصيد النقدي", "الحالة النقدية",
-                      f"رصيد الذهب ({kv.unit()})", "الحالة الوزنية",
-                      "إجراءات"]
+            def st(v):
+                return "مدين" if v > 0 else ("دائن" if v < 0 else "متزن")
+            headers = (["الاسم", "الجوال"]
+                       + (["الرصيد النقدي", "الحالة النقدية"] if sc else [])
+                       + ([f"رصيد الذهب ({kv.unit()})", "الحالة الوزنية"]
+                          if sg else []) + ["إجراءات"])
             data = []
             for d in vis:
-                cs = ("مدين" if d["cash"] > 0 else
-                      ("دائن" if d["cash"] < 0 else "متزن"))
-                gs = ("مدين" if d["gold"] > 0 else
-                      ("دائن" if d["gold"] < 0 else "متزن"))
-                data.append((d["name"], d["phone"] or "—",
-                             f"{_nf.f2(d['cash'])}", cs,
-                             f"{_nf.f2(kv.g(d['gold']))}", gs))
+                data.append(tuple(
+                    [d["name"], d["phone"] or "—"]
+                    + ([f"{_nf.f2(d['cash'])}", st(d["cash"])] if sc else [])
+                    + ([f"{_nf.f2(kv.g(d['gold']))}", st(d["gold"])]
+                       if sg else [])))
         # `bulk_rows` ضرورةٌ لا تحسين: بدونه يُعيد لفُّ النص قياسَ الصف
         # مع كل خلية، فيتجمّد المصنعُ ذو المئات من الجهات عند كل فتح.
         with bulk_rows(self.table, len(data), headers):
@@ -213,7 +295,8 @@ class SubLedgerScreen(QtWidgets.QWidget):
         try:
                         print_manager.preview_document(
                 self, "balances", self.category.currentData(),
-                rows=self._visible_rows())
+                rows=self._visible_rows(),
+                show=self.dims.currentData() or "both")
         except Exception as e:
             err(self, e)
 
@@ -223,7 +306,8 @@ class SubLedgerScreen(QtWidgets.QWidget):
             path = print_manager.export_pdf_dialog(
                 self, "balances", self.category.currentData(),
                 suggested=f"أرصدة {self.category.currentText()}",
-                rows=self._visible_rows())
+                rows=self._visible_rows(),
+                show=self.dims.currentData() or "both")
             if path:
                 info(self, f"تم حفظ التقرير:\n{path}")
         except Exception as e:
@@ -290,6 +374,7 @@ class SubLedgerScreen(QtWidgets.QWidget):
                                  "إجمالي الفئة — ريال")
             self.c_gold.set_value(f"{_nf.f2(kv.g(summary['total_gold']))}",
                                  f"إجمالي الفئة — جم {kv.label()}")
+            self._show_cards()
             self.render()
         except Exception as e:
             err(self, e)

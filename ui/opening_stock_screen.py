@@ -201,6 +201,12 @@ class OpeningStockScreen(QtWidgets.QWidget):
         self.o_state = _sub("اكتب رقم التشغيل ثم Enter — تظهر بياناته المحفوظة "
                             "تلقائياً.")
         v.addWidget(self.o_state)
+        # 5.11.18: كل أطقم الخزنة في السنة السابقة دفعةً واحدة — ببياناتها
+        imp = kit.PushButton("⇩ استيراد أطقم الخزنة من السنة السابقة")
+        imp.setToolTip("يضيف كل طقمٍ بقي في الخزنة آخر السنة السابقة — رقمه"
+                       " وموديله وأوزانه وأجره — فتراجعها ثم «ترحيل»")
+        imp.clicked.connect(self.import_prev_stock)
+        v.addWidget(imp)
         v.addWidget(_sub("أرقام التشغيل تدخل «الذهب المشغول» متاحةً للبيع، "
                          "و0010 · 00010 تدخل «النواعم» ويتكرّران كما تشاء."))
         enter_chain(self, [self.o_no, self.o_model, self.o_gold, self.o_small,
@@ -422,6 +428,44 @@ class OpeningStockScreen(QtWidgets.QWidget):
             self.o_state.setText("أُضيف ✔ — اكتب الرقم التالي.")
             self.o_no.setFocus()
             self.render()
+        except Exception as e:
+            err(self, e)
+
+    def import_prev_stock(self):
+        """أطقم الخزنة في السنة السابقة ← أسطر الدفعة (5.11.18)."""
+        try:
+            from services import year_db
+            prev = year_db.prev_in_stock()
+            if not prev:
+                info(self, "لا أطقم في خزنة السنة السابقة — أو هذه أول سنة"
+                           " (لا سنة سابقة مستقلة).")
+                return
+            have = {w["wo_no"] for w in self.wos}
+            added = 0
+            with db(readonly=True) as c:
+                for r in prev:
+                    no = str(r.get("work_order_no") or "").strip()
+                    if not no or no in have:
+                        continue
+                    if ops.wo_info(c, no)["state"] == "used":
+                        continue
+                    try:
+                        rate = float(r.get("discount_rate"))
+                    except (TypeError, ValueError):
+                        rate = config.STONE_DISCOUNT_RATE
+                    self.wos.append({
+                        "wo_no": no, "model_no": str(r.get("model_no") or ""),
+                        "gold": kv.g(float(r.get("gold_weight") or 0)),
+                        "small_stones": kv.g(float(r.get("small_stones") or 0)),
+                        "big_stones": kv.g(float(r.get("big_stones") or 0)),
+                        "discount_rate": rate,
+                        "wage_per_gram": kv.rate(float(r.get("wage_per_gram") or 0)),
+                        "bulk": False})
+                    have.add(no)
+                    added += 1
+            self.render()
+            info(self, f"أُضيف {added} طقماً من خزنة السنة السابقة ببياناتها —"
+                       " راجعها ثم «💾 ترحيل الأرصدة الافتتاحية».")
         except Exception as e:
             err(self, e)
 

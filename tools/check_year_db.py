@@ -131,6 +131,25 @@ with db(readonly=True) as c:
           and c.execute("SELECT COUNT(*) FROM work_orders").fetchone()[0] == 0)
     check("وسنة العمل فيها هي الجديدة", fy.work_year(c, "t") == NEW)
     check("ولا قفل فيها", fy.closed_through(c) is None)
+# 5.11.18: الطقم عبر السنوات — حركته السابقة واستيراد أطقم الخزنة
+hist = year_db.prev_years_history("77001")
+check("بطاقة الطقم في السنة الجديدة تُري حركته في السنوات السابقة",
+      len(hist) == 1 and hist[0]["wo"]["model_no"] == "MY1"
+      and any(r["kind"] == "توريد" for r in hist[0]["rows"]), hist[:1])
+ins = year_db.prev_in_stock()
+check("أطقم الخزنة في السنة السابقة جاهزةٌ للاستيراد ببياناتها",
+      [r["work_order_no"] for r in ins] == ["77001"]
+      and abs(float(ins[0]["gold_weight"]) - 12.5) < 1e-6, ins[:1])
+from models import opening_stock as _ops  # noqa: E402
+with db(readonly=True) as c:
+    wi = _ops.wo_info(c, "77001")
+check("ورقمه في الأرصدة الافتتاحية يأتي ببياناته من السنة السابقة",
+      wi["state"] == "prev" and wi["row"]["model_no"] == "MY1", wi.get("state"))
+from services import manager_web as _mw  # noqa: E402
+with db(readonly=True) as c:
+    html = _mw._set_detail(c, "/m/x", "77001")
+check("ورابط المدير: الطقم ليس في هذه السنة ← حركته في السنوات السابقة",
+      "حركته في السنوات السابقة" in html and "توريد" in html)
 check("صور الموديلات مشتركة (مجلّد المصنع نفسه)",
       mc.images_dir() == IMG and (mc.images_dir() / "MY1.png").exists(),
       (mc.images_dir(), IMG))

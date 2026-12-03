@@ -105,6 +105,16 @@ class CustomersScreen(QtWidgets.QWidget):
         self.search.setPlaceholderText("🔍 ابحث باسم العميل أو رقم حسابه…")
         self.search.setClearButtonEnabled(True)
         self.hide_idle = kit.CheckBox("إخفاء من لا حركة له")
+        # 5.11.18: الترتيب باختيار المستخدم — الأعلى رصيداً أو الأعلى سداداً
+        self.sort_by = kit.ComboBox()
+        for lbl, key in (("الأعلى سداداً", "paid"),
+                         ("الأعلى رصيداً (الباقي)", "remaining"),
+                         ("الأعلى مبيعات", "sales"), ("بالاسم", "name")):
+            self.sort_by.addItem(lbl, key)
+        self.sort_by.setToolTip("ترتيب العملاء في الجداول والطباعة")
+        i = self.sort_by.findData(load_pref("customers.sort", "paid"))
+        self.sort_by.setCurrentIndex(max(i, 0))
+        self.sort_by.currentIndexChanged.connect(self._sort_changed)
         btn_load = kit.PushButton("↻ تحديث")
         btn_load.clicked.connect(self.refresh)
 
@@ -129,6 +139,8 @@ class CustomersScreen(QtWidgets.QWidget):
         bar.addSpacing(10)
         bar.addWidget(self.search, 1)
         bar.addWidget(self.hide_idle)
+        bar.addWidget(QtWidgets.QLabel("الترتيب:"))
+        bar.addWidget(self.sort_by)
         bar.addWidget(btn_load)
 
         # ── اللوحات ──
@@ -388,9 +400,30 @@ class CustomersScreen(QtWidgets.QWidget):
         if col:
             it.setForeground(QtGui.QBrush(QtGui.QColor(col)))
 
+    def _sort_changed(self, *_):
+        try:
+            save_pref("customers.sort", self.sort_by.currentData() or "paid",
+                      self.user.get("username"))
+        except Exception:
+            pass
+        self._render()
+
+    def _sorted(self, rows, side):
+        """الترتيب المختار (5.11.18) — والتعادل بالجانب الآخر ثم بالاسم."""
+        key = self.sort_by.currentData() or "paid"
+        if key == "paid":
+            return cb.by_paid(rows, side)
+        if key == "name":
+            return sorted(rows, key=lambda r: r["name"])
+        other = "cash" if side == "gold" else "gold"
+        return sorted(rows, key=lambda r: (-r[side][key], -r[other][key],
+                                           r["name"]))
+
+    _SORT_COL = {"paid": 5, "remaining": 7, "sales": 2, "name": -1}
+
     def _fill_side(self, t, rows, side):
-        # الأعلى سداداً أولاً — بمبلغ عمود «السداد» لا بنسبته
-        rows = cb.by_paid(rows, side)
+        # الترتيب المختار — الافتراضي: الأعلى سداداً (بمبلغه لا بنسبته)
+        rows = self._sorted(rows, side)
         data = []
         for r in rows:
             x = r[side]
@@ -446,10 +479,11 @@ class CustomersScreen(QtWidgets.QWidget):
         t.setColumnHidden(C_OTHER, not any(
             abs(r[side]["other"]) > 0.005 for r in rows))
         self._fit(t)
-        self._mark_sorted(t, 5)
+        self._mark_sorted(t, self._SORT_COL.get(
+            self.sort_by.currentData() or "paid", 5))
 
     def _fill_over(self, t, rows):
-        rows = cb.by_paid(rows, "gold")
+        rows = self._sorted(rows, "gold")
         data = []
         for r in rows:
             d = r["days_since_paid"]
