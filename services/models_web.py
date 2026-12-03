@@ -2725,6 +2725,15 @@ def _board(conn, query, base):
         f'{pct(s["paid_pct"])} من المستحق</div>'
         f'<div>الباقي<b>{fmt(ps, s["remaining"])}</b>{u} · على '
         f'{owing:,} عميلاً</div>')
+    # 5.11.19: المتأخرون في السداد — كتنبيه البرنامج
+    try:
+        late = cb.late_payers(conn)
+        if late:
+            summary += (f'<div class="out">⚠ متأخرون في السداد<b>{len(late):,}'
+                        f'</b>لم يسدّدوا منذ أكثر من {cb.late_days(conn)} يوماً'
+                        '</div>')
+    except Exception:                            # noqa: BLE001
+        pass
 
     # الترتيب المختار — الافتراضي: الأعلى مديونيةً أولاً (4.89)
     other = "cash" if side == "gold" else "gold"

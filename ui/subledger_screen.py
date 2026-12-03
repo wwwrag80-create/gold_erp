@@ -66,12 +66,33 @@ class SubLedgerScreen(QtWidgets.QWidget):
             pass
         self.dims.currentIndexChanged.connect(self._dims_changed)
 
+        # 5.11.19: أي حسابٍ رئيسي في الدليل (شركةٌ بفروعها مثلاً) — يُختار من
+        # شجرةٍ بأرصدتها، ويُعرض بفروعه مجمّعةً أو بكل حساباته، ويُفتح الفرع
+        btn_pick = kit.PushButton("📁 حساب رئيسي من الدليل…")
+        btn_pick.setToolTip("اختر أي حسابٍ رئيسي من دليل الحسابات — تظهر"
+                            " حساباته الفرعية وأرصدتها هنا")
+        btn_pick.clicked.connect(self.pick_group)
+        self.by_branch = kit.CheckBox("تجميع بالفروع")
+        self.by_branch.setToolTip("كل فرعٍ (حسابٍ رئيسي تحته) سطرٌ واحد برصيده"
+                                  " المجمّع — انقر عليه مرتين فيُفتح")
+        self.by_branch.toggled.connect(lambda *_: self.refresh())
+        self.btn_up = kit.PushButton("⬆ رجوع")
+        self.btn_up.setToolTip("العودة إلى الحساب الرئيسي السابق")
+        self.btn_up.clicked.connect(self.go_back)
+        self.btn_up.hide()
+        self._back = []
+        self.path = QtWidgets.QLabel("")
+        self.path.setObjectName("cardSub")
+
         head = QtWidgets.QHBoxLayout()
         head.addWidget(QtWidgets.QLabel("حساب المراقبة التجميعي:"))
         head.addWidget(self.category)
+        head.addWidget(btn_pick)
+        head.addWidget(self.btn_up)
         head.addWidget(self.search, 1)
         head.addWidget(QtWidgets.QLabel("العرض:"))
         head.addWidget(self.dims)
+        head.addWidget(self.by_branch)
         head.addWidget(self.hide_zero)
 
         self.c_count = Card("عدد الجهات المسجلة", "في هذه الفئة")
@@ -108,6 +129,7 @@ class SubLedgerScreen(QtWidgets.QWidget):
         lay.addWidget(title_label(
             "كشف الأرصدة المجمعة للجهات — أرصدة نقدية ووزنية"))
         lay.addLayout(head)
+        lay.addWidget(self.path)
         lay.addLayout(cards)
         lay.addWidget(self.table, 1)
         brow = QtWidgets.QHBoxLayout()
@@ -141,6 +163,9 @@ class SubLedgerScreen(QtWidgets.QWidget):
                 cats += entities.extra_ledger_groups(conn)
         except Exception:
             pass
+        if cur and str(cur).startswith(entities.GROUP_PREFIX) and \
+                cur not in [v for _l, v in cats]:
+            cats.append((self.category.currentText(), cur))   # ما فُتح يبقى
         self.category.blockSignals(True)
         try:
             self.category.clear()
@@ -160,11 +185,52 @@ class SubLedgerScreen(QtWidgets.QWidget):
 
     def open_ledger(self):
         r = self.table.currentRow()
-        if r < 0 or not self.on_drill_account:
+        if r < 0:
             return
         visible = self._visible_rows()
         if r < len(visible):
-            self.on_drill_account(visible[r]["account_id"])
+            self._open_row(visible[r])
+
+    def _open_row(self, d):
+        """فرعٌ (حسابٌ رئيسي) يُفتح هنا بحساباته — وحساب الحركة إلى كشفه."""
+        if d.get("branch"):
+            return self.open_group(d["account_id"], push=True)
+        if self.on_drill_account:
+            self.on_drill_account(d["account_id"])
+
+    def open_group(self, account_id, push=False):
+        """يعرض حساباً رئيسياً (acc:<id>) — ويُضيفه إلى القائمة إن لم يكن."""
+        key = f"{entities.GROUP_PREFIX}{int(account_id)}"
+        cur = self.category.currentData()
+        if push and cur and cur != key:
+            self._back.append(cur)
+        i = self.category.findData(key)
+        if i < 0:
+            with db(readonly=True) as conn:
+                r = conn.execute("SELECT code, name FROM accounts WHERE id=?",
+                                 (int(account_id),)).fetchone()
+            self.category.addItem(f"📁 {r['code']} — {r['name']}" if r
+                                  else key, key)
+            i = self.category.findData(key)
+        self.category.setCurrentIndex(i)
+        self.btn_up.setVisible(bool(self._back))
+
+    def go_back(self):
+        if not self._back:
+            return
+        prev = self._back.pop()
+        i = self.category.findData(prev)
+        if i >= 0:
+            self.category.setCurrentIndex(i)
+        self.btn_up.setVisible(bool(self._back))
+
+    def pick_group(self):
+        try:
+            dlg = GroupPickerDialog(self)
+            if dlg.exec_() and dlg.chosen:
+                self.open_group(dlg.chosen, push=True)
+        except Exception as e:
+            err(self, e)
 
     def zero_fractions(self):
         """يصفّر كسور المحدَّد — أو كل الظاهر (5.11.18)."""
@@ -173,6 +239,7 @@ class SubLedgerScreen(QtWidgets.QWidget):
             rows = self._visible_rows()
             sel = sorted({i.row() for i in self.table.selectedIndexes()})
             pick = [rows[i] for i in sel if 0 <= i < len(rows)] or rows
+            pick = [d for d in pick if not d.get("branch")]
             with db(readonly=True) as conn:
                 todo = []
                 for d in pick:
@@ -283,11 +350,9 @@ class SubLedgerScreen(QtWidgets.QWidget):
                                         self._ledger_btn(vis[i]))
 
     def _ledger_btn(self, d):
-        """زر «كشف حساب» داخل كل صف — تعمّق فوري لحركات الجهة."""
-        b = kit.CellButton("📄 كشف حساب")
-        b.clicked.connect(
-            lambda _, acc=d["account_id"]: self.on_drill_account(acc)
-            if self.on_drill_account else None)
+        """زر «كشف حساب» داخل كل صف — والفرع: «فتح الفرع» بحساباته."""
+        b = kit.CellButton("📂 فتح الفرع" if d.get("branch") else "📄 كشف حساب")
+        b.clicked.connect(lambda _, row=d: self._open_row(row))
         return b
 
     def print_report(self):
@@ -366,7 +431,16 @@ class SubLedgerScreen(QtWidgets.QWidget):
         try:
             cat = self.category.currentData()
             with db(readonly=True) as conn:
-                summary, details = entities.subledger_summary(conn, cat)
+                root = entities.ledger_root(conn, cat)
+                if root is not None and self.by_branch.isChecked():
+                    summary, details = entities.branch_ledger(
+                        conn, root, self.category.currentText())
+                else:
+                    summary, details = entities.subledger_summary(conn, cat)
+                path = entities.account_path(conn, root) if root else []
+            self.path.setText(("المسار: " + "  ◄  ".join(
+                f"{c} {n}" for _i, c, n in path)) if path else "")
+            self.btn_up.setVisible(bool(self._back))
             self._rows = details
             self.c_count.set_value(str(summary["count"]),
                                   f"فئة: {self.category.currentText()}")
@@ -378,3 +452,78 @@ class SubLedgerScreen(QtWidgets.QWidget):
             self.render()
         except Exception as e:
             err(self, e)
+
+
+class GroupPickerDialog(QtWidgets.QDialog):
+    """شجرة الحسابات الرئيسية بأرصدتها (5.11.19) — يُختار منها ما يُعرض في
+    الأستاذ المساعد: شركةٌ وفروعها، أو أي مجموعةٍ أنشأتها في الدليل."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.chosen = None
+        self.setWindowTitle("اختر حساباً رئيسياً من الدليل")
+        self.setLayoutDirection(QtCore.Qt.RightToLeft)
+        self.resize(760, 560)
+        self.q = kit.LineEdit()
+        self.q.setPlaceholderText("ابحث بالاسم أو الرقم…")
+        self.q.textChanged.connect(self._filter)
+        self.tree = QtWidgets.QTreeWidget()
+        self.tree.setHeaderLabels(["الحساب", "حسابات تحته",
+                                   f"الذهب ({kv.unit()})", "النقد (ريال)"])
+        self.tree.itemDoubleClicked.connect(lambda *_: self._ok())
+        ok = kit.PushButton("عرض في الأستاذ المساعد")
+        ok.clicked.connect(self._ok)
+        cancel = kit.PushButton("إلغاء")
+        cancel.setObjectName("ghost")
+        cancel.clicked.connect(self.reject)
+        btns = QtWidgets.QHBoxLayout()
+        btns.addStretch(1)
+        btns.addWidget(ok)
+        btns.addWidget(cancel)
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.addWidget(self.q)
+        lay.addWidget(self.tree, 1)
+        lay.addLayout(btns)
+        with db(readonly=True) as conn:
+            rows = entities.group_tree(conn)
+        items = {}
+        for r in rows:
+            it = QtWidgets.QTreeWidgetItem([
+                f"{r['code']} — {r['name']}", f"{r['n']:,}",
+                _nf.f2(kv.g(r["gold"])), _nf.f2(r["cash"])])
+            it.setData(0, QtCore.Qt.UserRole, r["id"])
+            items[r["id"]] = (it, r)
+        for i, (it, r) in items.items():
+            par = items.get(r["parent_id"])
+            if par:
+                par[0].addChild(it)
+            else:
+                self.tree.addTopLevelItem(it)
+        self.tree.expandToDepth(1)
+        try:
+            self.tree.header().setSectionResizeMode(
+                0, QtWidgets.QHeaderView.Stretch)
+        except Exception:
+            pass
+
+    def _filter(self, text):
+        t = entities.normalize_name(text or "")
+
+        def walk(it):
+            own = (not t) or t in entities.normalize_name(it.text(0))
+            kid = False
+            for k in range(it.childCount()):
+                kid = walk(it.child(k)) or kid
+            it.setHidden(not (own or kid))
+            if t and kid:
+                it.setExpanded(True)
+            return own or kid
+        for k in range(self.tree.topLevelItemCount()):
+            walk(self.tree.topLevelItem(k))
+
+    def _ok(self):
+        it = self.tree.currentItem()
+        if it is None:
+            return
+        self.chosen = it.data(0, QtCore.Qt.UserRole)
+        self.accept()

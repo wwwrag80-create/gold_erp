@@ -518,3 +518,64 @@ def _why(cat, v):
         "other": ("قيدٌ يومي: صُرف له من الصندوق" if debit
                   else "قيدٌ يومي مقابل حسابٍ لا يُصنَّف"),
     }.get(cat, "")
+
+
+# ══════════════════════════════════════════════════════════════════
+#  5.11.19: تنبيه المتأخرين في السداد
+# ------------------------------------------------------------------
+#  عميلٌ عليه رصيد (ذهبٌ أو نقد) ولم يسدّد منذ مدةٍ يحددها المدير (30 يوماً
+#  افتراضاً) — أو لم يسدّد أبداً وآخر بيعٍ له أقدم منها. يظهر شريطٌ في
+#  شاشة العملاء وتنبيهٌ عند الدخول، وقائمةٌ بأسمائهم وأيامهم وما عليهم.
+# ══════════════════════════════════════════════════════════════════
+
+LATE_KEY = "late_pay_days"
+LATE_DEFAULT = 30
+
+
+def late_days(conn):
+    from models import fiscal
+    try:
+        d = int(float(fiscal.get_setting(conn, LATE_KEY, str(LATE_DEFAULT))))
+    except (TypeError, ValueError):
+        d = LATE_DEFAULT
+    return max(1, d)
+
+
+def set_late_days(conn, days, username=None):
+    from models import fiscal
+    d = max(1, int(days))
+    fiscal.set_setting(conn, LATE_KEY, str(d), username)
+    return d
+
+
+def late_payers(conn, days=None, today=None):
+    """[{name, account_id, code, gold, cash, last_paid, last_sale, days, never}]
+    — الأطول تأخراً أولاً. `gold`/`cash` ما على العميل الآن (موجب)."""
+    days = int(days or late_days(conn))
+    to = today or date.today().isoformat()
+    try:
+        end = date.fromisoformat(to)
+    except Exception:
+        end = date.today()
+    out = []
+    for r in board(conn, None, to)["rows"]:
+        g, c = r["gold"]["remaining"], r["cash"]["remaining"]
+        if g <= 0.005 and c <= 0.005:
+            continue
+        d, never = r["days_since_paid"], False
+        if d is None:
+            never = True
+            try:
+                d = (end - date.fromisoformat(r["last_sale"])).days \
+                    if r["last_sale"] else None
+            except Exception:
+                d = None
+        if d is None or d < days:
+            continue
+        out.append({"name": r["name"], "account_id": r["account_id"],
+                    "code": r.get("code"), "gold": round(max(g, 0), 3),
+                    "cash": round(max(c, 0), 2), "last_paid": r["last_paid"],
+                    "last_sale": r["last_sale"], "days": int(d),
+                    "never": never, "phone": r.get("phone") or ""})
+    out.sort(key=lambda x: (-x["days"], x["name"]))
+    return out

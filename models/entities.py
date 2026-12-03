@@ -197,6 +197,91 @@ def _tree_ledger(conn, root_id, label):
              "total_gold": tot_gold, "label": label}, details)
 
 
+def group_tree(conn):
+    """5.11.19: كل الحسابات الرئيسية (المجموعات) في الدليل — بأرصدتها
+    المجمّعة وعدد حسابات الحركة تحتها، للاختيار في الأستاذ المساعد.
+    [{id, code, name, parent_id, gold, cash, n}] بترتيب الكود."""
+    accs = {r["id"]: dict(r) for r in conn.execute(
+        "SELECT id, code, name, parent_id, is_postable FROM accounts"
+        " WHERE is_active=1 ORDER BY code")}
+    bal = {r["a"]: (r["g"] or 0.0, r["c"] or 0.0) for r in conn.execute(
+        "SELECT l.account_id a, SUM(l.gold_debit-l.gold_credit) g,"
+        " SUM(l.cash_debit-l.cash_credit) c FROM journal_lines l JOIN"
+        " journal_entries e ON e.id=l.entry_id AND e.is_deleted=0"
+        " GROUP BY l.account_id")}
+    has_kids = {a["parent_id"] for a in accs.values() if a["parent_id"]}
+    agg = {i: [0.0, 0.0, 0] for i in accs}
+    for i, a in accs.items():
+        g, c = bal.get(i, (0.0, 0.0))
+        cur, guard = i, 0
+        while cur in accs and guard < 40:
+            x = agg[cur]
+            x[0] += g
+            x[1] += c
+            if a["is_postable"] and cur != i:
+                x[2] += 1
+            cur = accs[cur]["parent_id"]
+            guard += 1
+    out = []
+    for i, a in accs.items():
+        if i not in has_kids:
+            continue
+        g, c, n = agg[i]
+        out.append({"id": i, "code": a["code"], "name": a["name"],
+                    "parent_id": a["parent_id"], "gold": round(g, 3),
+                    "cash": round(c, 2), "n": n})
+    return out
+
+
+def account_path(conn, account_id):
+    """[(id, code, name)] من الجذر حتى الحساب — لمسار الأستاذ المساعد."""
+    out, cur, guard = [], account_id, 0
+    while cur and guard < 40:
+        r = conn.execute("SELECT id, code, name, parent_id FROM accounts"
+                         " WHERE id=?", (cur,)).fetchone()
+        if r is None:
+            break
+        out.append((r["id"], r["code"], r["name"]))
+        cur, guard = r["parent_id"], guard + 1
+    return list(reversed(out))
+
+
+def branch_ledger(conn, root_id, label=""):
+    """5.11.19: الأستاذ المساعد «بالفروع» — الأبناء المباشرون للحساب الرئيسي:
+    الفرعُ (مجموعة) برصيده المجمّع وعدد حساباته، وحساب الحركة برصيده.
+    مجموعه = رصيد الحساب الرئيسي نفسه. يُفتح الفرع فيظهر ما تحته."""
+    from models.accounts import subtree_ids
+    details, tot_c, tot_g = [], 0.0, 0.0
+    for k in conn.execute("SELECT id, code, name, is_postable FROM accounts"
+                          " WHERE parent_id=? ORDER BY code", (root_id,)):
+        ids = subtree_ids(conn, k["id"])
+        q = ",".join("?" * len(ids))
+        r = conn.execute(
+            "SELECT COALESCE(SUM(l.gold_debit-l.gold_credit),0) g,"
+            " COALESCE(SUM(l.cash_debit-l.cash_credit),0) c FROM journal_lines"
+            " l JOIN journal_entries e ON e.id=l.entry_id AND e.is_deleted=0"
+            f" WHERE l.account_id IN ({q})", ids).fetchone()
+        g, c = round(r["g"] or 0, 3), round(r["c"] or 0, 2)
+        group = (not k["is_postable"]) or len(ids) > 1
+        e = None if group else conn.execute(
+            "SELECT id, name, phone FROM entities WHERE account_id=? AND"
+            " is_deleted=0", (k["id"],)).fetchone()
+        n = 0
+        if group:
+            n = conn.execute(f"SELECT COUNT(*) FROM accounts WHERE id IN ({q})"
+                             " AND is_postable=1", ids).fetchone()[0]
+        details.append({
+            "id": e["id"] if e else None,
+            "name": (("📁 " + k["name"]) if group else
+                     (e["name"] if e else k["name"])),
+            "phone": (f"{n} حساباً" if group else (e["phone"] if e else "")),
+            "gold": g, "cash": c, "cap_gold": 0.0, "cap_cash": 0.0,
+            "account_id": k["id"], "code": k["code"], "branch": group})
+        tot_c, tot_g = round(tot_c + c, 2), round(tot_g + g, 3)
+    return ({"count": len(details), "total_cash": tot_c, "total_gold": tot_g,
+             "label": label}, details)
+
+
 def subledger_summary(conn, entity_type):
     """أرصدة الأستاذ المساعد لفئة كاملة (حساب مراقبة تجميعي):
     يعيد (ملخص الفئة، تفاصيل كل جهة).

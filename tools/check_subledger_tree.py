@@ -194,6 +194,49 @@ check("طباعة لوحة التحكم: «تفصيلي» مدين ودائن و
       "مدين ذهب" in det and "دائن نقد" in det and "مدين ذهب" not in sm
       and "رصيد الذهب" in sm and "الرصيد النقدي" in sm)
 
+# أي حسابٍ رئيسي في الدليل — شركةٌ وفروعها (5.11.19)
+with db() as c:
+    p1650 = acc_id(c, "1650")
+    def sub(parent, name):
+        r = coa.add_sub_account(c, parent, name, "t")
+        return r if isinstance(r, int) else r["id"]
+    CO = sub(p1650, "شركة الأمل")
+    BR1, BR2 = sub(CO, "فرع الرياض"), sub(CO, "فرع جدة")
+    leaves = [sub(BR1, "الرياض — نقدي"), sub(BR1, "الرياض — ذهب"), sub(BR2, "جدة — عام")]
+    for i, L in enumerate(leaves):
+        post_entry(c, D, "فرع", [
+            {"account_id": L, "cash_debit": 100 * (i + 1), "gold_debit": i + 1},
+            {"account_id": acc_id(c, "1400"), "cash_credit": 100 * (i + 1)},
+            {"account_id": acc_id(c, "1100"), "gold_credit": i + 1}], username="t")
+with db(readonly=True) as c:
+    gt = {r["id"]: r for r in entities.group_tree(c)}
+    co_code = c.execute("SELECT code FROM accounts WHERE id=?", (CO,)).fetchone()[0]
+    co_bal = bal(c, co_code)
+    check("شجرة الحسابات الرئيسية بأرصدتها: الشركة وفرعاها وعدد حساباتها",
+          CO in gt and BR1 in gt and BR2 in gt and gt[CO]["n"] == 3
+          and (gt[CO]["cash"], gt[CO]["gold"]) == co_bal, (gt.get(CO), co_bal))
+    s1, d1 = entities.branch_ledger(c, CO)
+    check("«تجميع بالفروع»: كل فرعٍ سطرٌ برصيده المجمّع، ومجموعها = رصيد الشركة",
+          [d["account_id"] for d in d1] == [BR1, BR2] and all(d["branch"] for d in d1)
+          and (s1["total_cash"], s1["total_gold"]) == co_bal
+          and d1[0]["cash"] == 300 and d1[1]["cash"] == 300, (d1, co_bal))
+    s2, d2 = entities.subledger_summary(c, f"acc:{CO}")
+    check("وبلا تجميع: كل حسابات الشركة في كل فروعها، ومجموعها = رصيدها",
+          sorted(d["account_id"] for d in d2) == sorted(leaves)
+          and (s2["total_cash"], s2["total_gold"]) == co_bal, (len(d2), co_bal))
+scr.open_group(CO, push=True)
+scr.by_branch.setChecked(True)
+rows_b = [d["name"] for d in scr._visible_rows()]
+scr._open_row(scr._visible_rows()[0])
+inside = [d["account_id"] for d in scr._visible_rows()]
+path_txt = scr.path.text()
+scr.go_back()
+back = scr.category.currentData()
+scr.by_branch.setChecked(False)
+check("في الشاشة: الشركة بفروعها، والفرع يُفتح بحساباته، و«⬆ رجوع» يعود",
+      rows_b == ["📁 فرع الرياض", "📁 فرع جدة"] and sorted(inside) == sorted(leaves[:2])
+      and "فرع الرياض" in path_txt and back == f"acc:{CO}", (rows_b, inside, path_txt, back))
+
 # ترتيب العملاء: الأعلى رصيداً أو الأعلى سداداً (5.11.18)
 from ui import customers_screen as cs  # noqa: E402
 cust = cs.CustomersScreen({"username": "admin", "role": "admin", "id": 1}) \

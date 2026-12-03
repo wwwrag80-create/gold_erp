@@ -224,6 +224,15 @@ class CustomersScreen(QtWidgets.QWidget):
         intro.setWordWrap(True)
         lay.addWidget(intro)
         lay.addLayout(bar)
+        # 5.11.19: شريط المتأخرين في السداد — لا يظهر إلا إن وُجدوا
+        self.late_bar = kit.PushButton("")
+        self.late_bar.setObjectName("danger")
+        self.late_bar.setToolTip("العملاء الذين عليهم رصيد ولم يسدّدوا منذ مدةٍ"
+                                 " تحددها — انقر للقائمة")
+        self.late_bar.clicked.connect(self.show_late)
+        self.late_bar.hide()
+        self._late = []
+        lay.addWidget(self.late_bar)
         lay.addLayout(cards)
         lay.addWidget(self.tabs, 1)
         lay.addWidget(self.detail)
@@ -346,6 +355,7 @@ class CustomersScreen(QtWidgets.QWidget):
             d_from = None if self.since_start.isChecked() else dstr(self.d_from)
             with db(readonly=True) as conn:
                 self.res = cb.board(conn, d_from, dstr(self.d_to))
+            self._update_late()
             self._render()
         except Exception as e:
             err(self, e)
@@ -366,6 +376,36 @@ class CustomersScreen(QtWidgets.QWidget):
         return rows
 
     # ══════════ العرض ══════════
+    def _update_late(self):
+        try:
+            with db(readonly=True) as c:
+                self._late_days = cb.late_days(c)
+                self._late = cb.late_payers(c, self._late_days)
+        except Exception:
+            self._late = []
+        n = len(self._late)
+        self.late_bar.setVisible(bool(n))
+        if n:
+            self.late_bar.setText(
+                f"⚠ {n} عميلاً عليهم رصيد ولم يسدّدوا منذ أكثر من "
+                f"{self._late_days} يوماً — عرض القائمة")
+
+    def show_late(self):
+        try:
+            dlg = LatePayersDialog(self, self.user, self.open_ledger_account)
+            dlg.exec_()
+            self._update_late()
+            self._render()
+        except Exception as e:
+            err(self, e)
+
+    def open_ledger_account(self, account_id):
+        try:
+            if getattr(self, "on_drill_account", None):
+                self.on_drill_account(account_id)
+        except Exception as e:
+            err(self, e)
+
     def _render(self):
         rows = self._visible()
         self._fill_side(self.t_gold, rows, "gold")
@@ -387,6 +427,13 @@ class CustomersScreen(QtWidgets.QWidget):
         it.setData(ACC_ROLE, r["account_id"])
         it.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
         tip = f"رقم الحساب: {r['code']}"
+        # 5.11.19: المتأخر في السداد باسمه أحمر وتلميحٍ بأيامه
+        late = {x["account_id"]: x for x in getattr(self, "_late", [])}
+        lt = late.get(r["account_id"])
+        if lt:
+            it.setForeground(QtGui.QBrush(QtGui.QColor(_pal()["redText"])))
+            tip += (f"\n⚠ لم يسدّد منذ {lt['days']} يوماً" if not lt["never"]
+                    else f"\n⚠ لم يسدّد أبداً — آخر بيعٍ منذ {lt['days']} يوماً")
         if r["added"]:
             it.setForeground(QtGui.QBrush(QtGui.QColor(_pal()["goldDim"])))
             tip += "\nمضافٌ من الشجرة — يُخرَج بزرّ «إخراج الحساب المضاف»"
@@ -739,6 +786,99 @@ class CustomersScreen(QtWidgets.QWidget):
                            else dstr(self.d_from)),
                 date_to=dstr(self.d_to), side=side,
                 account_ids=self._shown_ids(t))
+        except Exception as e:
+            err(self, e)
+
+
+class LatePayersDialog(QtWidgets.QDialog):
+    """العملاء المتأخرون في السداد (5.11.19) — المدة يحددها المدير."""
+    COLS = ["العميل", "الجوال", "آخر سداد", "الأيام", "عليه ذهب", "عليه نقد"]
+
+    def __init__(self, parent, user, on_ledger=None):
+        super().__init__(parent)
+        self.user, self.on_ledger = user, on_ledger
+        self.setWindowTitle("العملاء المتأخرون في السداد")
+        self.setLayoutDirection(QtCore.Qt.RightToLeft)
+        self.resize(900, 560)
+        with db(readonly=True) as c:
+            d0 = cb.late_days(c)
+        self.days = kit.SpinBox() if hasattr(kit, "SpinBox") else \
+            QtWidgets.QSpinBox()
+        self.days.setRange(1, 3650)
+        self.days.setValue(d0)
+        self.days.setSuffix(" يوماً")
+        self.days.setToolTip("من لم يسدّد منذ هذه المدة وعليه رصيد — تُحفظ")
+        self.days.valueChanged.connect(self._days_changed)
+        self.note = QtWidgets.QLabel("")
+        self.note.setObjectName("cardSub")
+        top = QtWidgets.QHBoxLayout()
+        top.addWidget(QtWidgets.QLabel("لم يسدّد منذ أكثر من:"))
+        top.addWidget(self.days)
+        top.addStretch(1)
+        top.addWidget(self.note)
+        self.table = make_table()
+        self.table.doubleClicked.connect(self._ledger)
+        b_led = kit.PushButton("📄 كشف حساب العميل")
+        b_led.clicked.connect(self._ledger)
+        b_print = kit.PushButton("🖨 طباعة القائمة")
+        b_print.clicked.connect(self._print)
+        b_close = kit.PushButton("إغلاق")
+        b_close.setObjectName("ghost")
+        b_close.clicked.connect(self.accept)
+        btns = QtWidgets.QHBoxLayout()
+        btns.addWidget(b_led)
+        btns.addWidget(b_print)
+        btns.addStretch(1)
+        btns.addWidget(b_close)
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.addLayout(top)
+        lay.addWidget(self.table, 1)
+        lay.addLayout(btns)
+        self._rows = []
+        self.load()
+
+    def _days_changed(self, v):
+        try:
+            with db() as c:
+                cb.set_late_days(c, int(v), self.user.get("username"))
+        except Exception:
+            pass
+        self.load()
+
+    def load(self):
+        with db(readonly=True) as c:
+            self._rows = cb.late_payers(c, self.days.value())
+        data = [(r["name"], r["phone"] or "—",
+                 r["last_paid"] or "لم يسدّد أبداً",
+                 f"{r['days']:,}" + (" (منذ آخر بيع)" if r["never"] else ""),
+                 _nf.f2(kv.g(r["gold"])) if r["gold"] > 0.005 else "—",
+                 _nf.f2(r["cash"]) if r["cash"] > 0.005 else "—")
+                for r in self._rows]
+        fill(self.table, self.COLS, data)
+        g = sum(r["gold"] for r in self._rows)
+        c = sum(r["cash"] for r in self._rows)
+        self.note.setText(f"{len(self._rows)} عميلاً · عليهم {_nf.f2(kv.g(g))} "
+                          f"{kv.unit()} و{_nf.f2(c)} ريال")
+
+    def _ledger(self, *_):
+        i = self.table.currentRow()
+        if 0 <= i < len(self._rows) and self.on_ledger:
+            self.accept()
+            self.on_ledger(self._rows[i]["account_id"])
+
+    def _print(self):
+        try:
+            from services import print_manager
+            print_manager.preview_document(
+                self, "screen_view", 0,
+                view={"headers": self.COLS,
+                      "rows": [{"cells": [self.table.item(i, j).text()
+                                          if self.table.item(i, j) else ""
+                                          for j in range(len(self.COLS))],
+                                "num": [False, True, True, True, True, True]}
+                               for i in range(self.table.rowCount())]},
+                title=f"العملاء المتأخرون في السداد — أكثر من {self.days.value()} يوماً",
+                note=self.note.text())
         except Exception as e:
             err(self, e)
 

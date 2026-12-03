@@ -410,6 +410,8 @@ class MainWindow(QtWidgets.QMainWindow):
         QtCore.QTimer.singleShot(2500, self._announce_version)
         # 5.7.1: إن كانت حماية المخزون موقوفةً مؤقتاً — تنبيهٌ واضح عند الدخول
         QtCore.QTimer.singleShot(2200, self._warn_guard_off)
+        # 5.11.19: العملاء المتأخرون في السداد — تنبيهٌ مرةً في اليوم
+        QtCore.QTimer.singleShot(6000, self._warn_late_payers)
 
         # ── عيار المصنع ──
         # وحدة القراءة والكتابة في النظام كله. التخزين يبقى بمكافئ 18
@@ -1717,6 +1719,27 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             import code_overlay
             code_overlay.boot_ok()
+        except Exception:
+            pass
+
+    def _warn_late_payers(self):
+        """تنبيهٌ صغير مرةً في اليوم: عملاء تجاوزوا مدة السداد (5.11.19)."""
+        try:
+            import datetime as _dt
+            from models import customer_board as _cb, fiscal
+            today = _dt.date.today().isoformat()
+            key = f"late_pay_seen:{self.user.get('username')}"
+            with db(readonly=True) as c:
+                if str(fiscal.get_setting(c, key, "") or "") == today:
+                    return
+                days = _cb.late_days(c)
+                late = _cb.late_payers(c, days)
+            with db() as c:
+                fiscal.set_setting(c, key, today, self.user.get("username"))
+            if late:
+                self.toast(f"⚠ {len(late)} عميلاً لم يسدّدوا منذ أكثر من {days}"
+                           " يوماً — القائمة في «العملاء — المبيعات والسداد»",
+                           7000)
         except Exception:
             pass
 
