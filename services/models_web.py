@@ -825,7 +825,12 @@ self.addEventListener('install',function(e){self.skipWaiting();
  e.waitUntil(timed(fetch(home,{credentials:'same-origin'}).then(function(res){
   if(res.ok&&ours(res)&&html(res)&&res.headers.get('X-MW-Offline')!=='no')return keep(home,res);}),15000)
   .catch(function(){}));});
-self.addEventListener('activate',function(e){e.waitUntil(self.clients.claim());});
+// 5.11.22: عاملٌ جديد (تحديث البرنامج على الجهاز) — يُبلَّغ كل صفحةٍ مفتوحة
+// فتتجدّد وحدها، ولا يبقى الجوال على شكل الإصدار السابق
+self.addEventListener('activate',function(e){e.waitUntil(self.clients.claim().then(function(){
+ return self.clients.matchAll({includeUncontrolled:true});}).then(function(cs){
+ cs.forEach(function(c){c.postMessage({mw:'sw-new'});});}).catch(function(){}).then(function(){
+ return waiting().then(function(w){return w?flush():null;}).catch(function(){});}));});
 // ردٌّ من الجهاز: بعلامته، أو تحويلٌ (بعد رمز الدخول) لا تُقرأ رؤوسه
 function ours(r){return !!(r&&(r.type==='opaqueredirect'||(r.headers&&r.headers.get('X-MW')==='1')));}
 function html(r){return (r.headers.get('Content-Type')||'').indexOf('text/html')===0;}
@@ -921,7 +926,10 @@ function queue(rc,u){return rc.text().then(function(b){var j={};try{j=JSON.parse
    msg:lbl(u.pathname)+' محفوظة على الجوال — تُسجَّل في دفاتر المصنع وحدها حين يعود جهاز المصنع'});});});}
 function tell(m){self.clients.matchAll({includeUncontrolled:true}).then(function(cs){
  cs.forEach(function(c){c.postMessage(Object.assign({mw:'out'},m));});});}
-var flushing=false;
+var flushing=false,AL=0;
+// 5.11.22: كل ردٍّ من الجهاز يُرسل ما حُفظ على الجوال — مهما كان سبب الرد
+function alive(){down=0;var n=Date.now();if(flushing||n-AL<3000)return Promise.resolve();AL=n;
+ return waiting().then(function(w){return w?flush():null;}).catch(function(){});}
 function flush(){if(flushing)return Promise.resolve();flushing=true;var sent=0,bad=0,stop=false;
  return qall().then(function(L){L=(L||[]).filter(function(x){return x.st==='wait';}).sort(function(a,b){return a.t-b.t;});
   return L.reduce(function(pr,x){return pr.then(function(){if(stop)return;
@@ -965,7 +973,7 @@ function doSync(){var b=self.registration.scope.replace(/\/$/,''),due=Date.now()
  return timed(fetch(b+'/offline/list',{cache:'no-store',credentials:'same-origin'}),30000).then(function(r){
   if(r.headers.get('X-MW-Gone')==='1')return wipe().then(function(){throw 0;});
   if(!r.ok||!ours(r)||(r.headers.get('Content-Type')||'').indexOf('json')<0)throw 0;return r.json();})
- .then(function(j){lastV(j.v);jv=j.v||'';return Promise.all([caches.open(P),caches.open(I)]).then(function(cs){var now=Date.now(),q=[],im=[];
+ .then(function(j){lastV(j.v);jv=j.v||'';AL=0;var fl=alive();return Promise.all([caches.open(P),caches.open(I),fl]).then(function(cs){var now=Date.now(),q=[],im=[];
   var L=j.pages||[],cf={};
   L.forEach(function(it){if(it.f&&!it.img)cf[abs(it.u)]=encodeURIComponent(it.f);});CUR={v:j.v,f:cf};
   return Promise.all(L.map(function(it,k){var u=abs(it.u);
@@ -1009,7 +1017,7 @@ function doSync(){var b=self.registration.scope.replace(/\/$/,''),due=Date.now()
 self.addEventListener('message',function(e){var d=e.data;
  if(d==='mw-flush')e.waitUntil(flush());
  else if(d==='mw-bg')e.waitUntil(flush().then(function(){return bgSync('');}));
- else if(d&&d.t==='v'){lastV(d.v);down=0;}
+ else if(d&&d.t==='v'){lastV(d.v);e.waitUntil(alive());}
  else if(d&&d.t==='bg'){lastV(d.v);down=0;e.waitUntil(flush().then(function(){return bgSync(d.v);}));}
  // الجهاز لا يردّ — أو يطلب رمز الدخول / تغيّر الرابط: لا عرض فوري من الجوال
  else if(d&&d.t==='down'){down=Date.now();LV='';}
@@ -1032,15 +1040,34 @@ function anyPage(){return caches.open(P).then(function(c){return c.keys().then(f
  return c.match(home).then(function(h){return h||(k?c.match(k):null);});});});}
 // لا شيء محفوظ بعد: صفحةٌ تتصل وحدها كل بضع ثوانٍ وتُفتح حين يرد الجهاز
 function wait(){var b=self.registration.scope.replace(/\/$/,'');
+ // 5.11.22: صفحة الانتظار تقول السبب الحقيقي، وتُصلح نفسها: إن ردّ الجهاز
+ // ولم تُفتح الصفحة عبر العامل مرتين — يُزال العامل وتُفتح مباشرةً من الجهاز
  return new Response('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
  '<meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:'+
  'system-ui,Tahoma,sans-serif;text-align:center;padding:48px 20px;color:#5a4a36;background:#FBF8F1">'+
  '<div style="font-size:34px">⏳</div><h3 style="margin:12px 0 6px">جارٍ الاتصال بجهاز المصنع…</h3>'+
- '<p style="color:#8a7a66;margin:0">تُفتح الصفحة وحدها حين يتصل</p><script>(function(){'+
- 'function t(){fetch("'+b+'/ver",{cache:"no-store",credentials:"same-origin"}).then(function(r){'+
- 'if(r.ok&&r.headers.get("X-MW")==="1")location.reload();}).catch(function(){});}'+
- 'setInterval(t,5000);document.addEventListener("visibilitychange",function(){if(!document.hidden)t();});})();'+
- '</script></body></html>',{status:200,headers:{'Content-Type':'text/html; charset=utf-8'}});}
+ '<p style="color:#8a7a66;margin:0">تُفتح الصفحة وحدها حين يتصل</p>'+
+ '<p id="why" style="color:#8a5a2a;margin:14px auto 0;max-width:420px;font-size:14px;line-height:1.7"></p>'+
+ '<p style="margin-top:18px"><button id="again" style="padding:9px 16px;border:0;border-radius:10px;'+
+ 'background:#c9a24a;font-weight:700;font-size:15px">↻ إعادة المحاولة الآن</button> '+
+ '<button id="direct" style="padding:9px 16px;border:1px solid #c9a24a;border-radius:10px;'+
+ 'background:#fff;font-size:15px">فتح مباشرةً من الجهاز</button></p><script>(function(){'+
+ 'var B="'+b+'",n=0,why=document.getElementById("why");'+
+ 'function say(t){why.textContent=t;}'+
+ 'function direct(){try{sessionStorage.removeItem("mw_wait_n");}catch(e){}'+
+ 'var go=function(){location.replace(B+(B.indexOf("?")<0?"?":"&")+"mwfresh="+Date.now());};'+
+ 'if(navigator.serviceWorker&&navigator.serviceWorker.getRegistrations){navigator.serviceWorker.getRegistrations()'+
+ '.then(function(rs){return Promise.all(rs.map(function(r){return r.unregister();}));}).then(go,go);}else go();}'+
+ 'function t(){n++;fetch(B+"/ver",{cache:"no-store",credentials:"same-origin"}).then(function(r){'+
+ 'if(r.headers.get("X-MW-Wait")==="1"){say("جهاز المصنع يردّ، لكن البرنامج عليه لم يجهّز الرابط بعد — افتح البرنامج على الجهاز (أو انتظر اكتمال فتحه).");return;}'+
+ 'if(r.headers.get("X-MW-Gone")==="1"){say("هذا الرابط أُوقف أو تغيّر من البرنامج — اطلب الرابط الجديد من «رابط المدير» على الجهاز.");return;}'+
+ 'if(r.headers.get("X-MW")!=="1"){say("الطريق إلى جهاز المصنع لا يصل (الوسيط يردّ بدل الجهاز) — تأكّد أن البرنامج يعمل وأن «رابط المدير» مفعّل، وأن Tailscale متصلٌ على الجهاز"+(location.hostname.indexOf(".ts.net")>0?" وعلى الجوال.":"."));return;}'+
+ 'var k=0;try{k=+(sessionStorage.getItem("mw_wait_n")||0)+1;sessionStorage.setItem("mw_wait_n",k);}catch(e){}'+
+ 'if(k>=3){say("الجهاز يردّ — تُفتح الصفحة مباشرةً منه…");direct();return;}location.reload();'+
+ '}).catch(function(){say("لا يصل الجوال إلى جهاز المصنع الآن (محاولة "+n+") — تأكّد من إنترنت الجهاز والجوال"+(location.hostname.indexOf(".ts.net")>0?"، ومن أن Tailscale متصلٌ على الجهاز وعلى الجوال":"")+". يعيد المحاولة وحده.");});}'+
+ 'document.getElementById("again").onclick=t;document.getElementById("direct").onclick=direct;'+
+ 't();setInterval(t,5000);document.addEventListener("visibilitychange",function(){if(!document.hidden)t();});})();'+
+ '</script></body></html>',{status:200,headers:{'Content-Type':'text/html; charset=utf-8','X-MW-Page':'wait'}});}
 function none(){return new Response('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
  '<meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:'+
  'system-ui,Tahoma,sans-serif;text-align:center;padding:40px;color:#555">جهاز المصنع غير متصل الآن</body></html>',
@@ -1093,10 +1120,12 @@ self.addEventListener('fetch',function(e){
   if(!ours(res))throw new Error('relay');      // صفحة خطأٍ من الوسيط: الجهاز مطفأ
   down=0;
   if(res.headers.get('X-MW-Gone')==='1'){e.waitUntil(wipe());return res;}
-  if(res.status===200&&(html(res)||/\/offline\/(index|wo)$/.test(p))&&res.headers.get('X-MW-Offline')!=='no')
+  if(res.status===200&&(html(res)||/\/offline\/(index|wo)$/.test(p))&&res.headers.get('X-MW-Offline')!=='no'){
    var rv=res.headers.get('X-MW-V'),kf=save?r.headers.get('X-MW-F'):(CUR.v&&CUR.v===rv?(CUR.f[r.url]||null):null);
-   e.waitUntil(keep(r.url,res.clone(),kf,save?r.headers.get('X-MW-V'):null));
+   e.waitUntil(keep(r.url,res.clone(),kf,save?r.headers.get('X-MW-V'):null));}
   if(res.headers.get('X-MW-V'))lastV(res.headers.get('X-MW-V'));
+  // 5.11.22: الجهاز ردّ — تُرسل العمليات المحفوظة على الجوال فوراً (لا تنتظر الصفحة)
+  if(res.status===200)e.waitUntil(alive());
   return res;});}
  function fall(){down=Date.now();
   // صفحة تعديلٍ لم تُحفظ بعينها: لا «أقرب صفحة» (قد تكون نموذج تسجيلٍ جديد)
@@ -1123,7 +1152,11 @@ self.addEventListener('fetch',function(e){
 
 
 def _sw(base):
-    return _resp(200, _SW_JS, "text/javascript; charset=utf-8",
+    # 5.11.22: رقم الإصدار في نصّ العامل — كل تحديثٍ للبرنامج يُثبَّت على الجوال
+    # وحده (المتصفح يقارن نصّ العامل فيرى الجديد)
+    import config
+    body = _SW_JS + f"\n// jadeite {getattr(config, 'APP_VERSION', '')}\n"
+    return _resp(200, body, "text/javascript; charset=utf-8",
                  {"Cache-Control": "no-cache",
                   "Service-Worker-Allowed": base})
 
@@ -1232,7 +1265,8 @@ def data_version():
     from pathlib import Path
     p = Path(str(config.DB_PATH))
     # 5.11.13: واليوم نفسه — صفحات «اليوم» و«الشهر» تتجدّد بعد منتصف الليل
-    parts = [time.strftime("%Y-%m-%d")]
+    # 5.11.22: وإصدار البرنامج — تحديث الجهاز يجدّد نسخة الجوال كلها
+    parts = [time.strftime("%Y-%m-%d"), str(getattr(config, "APP_VERSION", ""))]
     for f in (p, Path(str(p) + "-wal")):
         try:
             st = os.stat(f)
@@ -1327,8 +1361,69 @@ def _pack(want, base, token, headers):
     return json.dumps({"v": v0, "p": out}, ensure_ascii=False)
 
 
+_LOCATED = {}                     # رمز الرابط ← المصنع (ذاكرة دقيقة)
+
+
+def _locate_tenant(token):
+    """5.11.22: الرابط يجد مصنعه بنفسه — أي قاعدة مصنعٍ على هذا الجهاز فيها
+    رمزه (وإن لم يكن آخرَ من دخل، أو ضاع ملفّ «آخر مصنع»). يعيد معرّفه."""
+    import sqlite3
+    import config
+    from services import tenant_db
+    tok = str(token or "").strip()
+    if len(tok) < 8:
+        return None
+    hit = _LOCATED.get(tok)
+    if hit and time.monotonic() - hit[1] < 60:
+        return hit[0]
+    found = None
+    try:
+        dbs = tenant_db.list_tenant_dbs(config.BASE_DIR)
+    except Exception:
+        dbs = []
+    for t in dbs:
+        try:
+            c = sqlite3.connect(f"file:{t['path']}?mode=ro", uri=True,
+                                timeout=3)
+            try:
+                r = c.execute("SELECT value FROM app_settings WHERE key=?",
+                              (K_TOKEN,)).fetchone()
+            finally:
+                c.close()
+            if r and r[0] and hmac.compare_digest(str(r[0]).strip(), tok):
+                found = t["tenant_id"]
+                break
+        except Exception:
+            continue
+    _LOCATED[tok] = (found, time.monotonic())
+    return found
+
+
 def handle(method, parts, query, headers, body):
     """معالج `/m/<رمز>/…` — يستدعيه `photo_server` في خيط الطلب.
+
+    5.11.22: لم يجد الرابط رمزه في القاعدة المفتوحة (مصنعٌ آخر دخل · ضاع ملفّ
+    آخر مصنع · قاعدةٌ لم تُعرف بعد)؟ يبحث عنه في قواعد المصانع على الجهاز
+    ويعمل عليها — بدل «جارٍ الاتصال…» بلا نهاية والجهاز يعمل."""
+    r = _handle_v(method, parts, query, headers, body)
+    try:
+        h = r.get("headers") or {}
+        if parts and (h.get("X-MW-Wait") == "1" or h.get("X-MW-Gone") == "1"):
+            from services import tenant_db, year_db
+            tid = _locate_tenant(parts[0])
+            if tid and tid != tenant_db.active_tenant():
+                tenant_db.pin_thread_tenant(tid)
+                tenant_db.unpin_thread_year()
+                tenant_db.pin_thread_year(year_db.link_year())
+                tenant_db.remember_link_tenant(tid)
+                r = _handle_v(method, parts, query, headers, body)
+    except Exception:                            # noqa: BLE001
+        pass
+    return r
+
+
+def _handle_v(method, parts, query, headers, body):
+    """المعالج مع بصمة البيانات على كل صفحة.
 
     5.11.13: كل صفحةٍ تحمل بصمة البيانات التي رُسمت عليها (X-MW-V) — فيعرف
     الجوال أن نسخته المحفوظة هي آخر ما في المصنع فيعرضها فوراً."""
@@ -1356,7 +1451,8 @@ def _handle(method, parts, query, headers, body):
         # 5.11.10: لا رابط في هذه القاعدة (لم تُعرف قاعدة المصنع بعد) — ليس
         # «أُلغي»: ردٌّ بلا علامة الجهاز، فيعرض الجوال نسخته المحفوظة ولا يمسحها
         return {"code": 503, "body": _WAIT, "ctype": "text/html; charset=utf-8",
-                "headers": {"Cache-Control": "no-store", "Retry-After": "30"}}
+                "headers": {"Cache-Control": "no-store", "Retry-After": "30",
+                            "X-MW-Wait": "1"}}
     if not (enabled and hmac.compare_digest(str(parts[0]), token)):
         # 5.11.5: الرابط موقوفٌ أو تغيّر — تُمسح نسخته من جوال المدير
         return _resp(404, _GONE, headers={"X-MW-Gone": "1"})

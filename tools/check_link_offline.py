@@ -394,5 +394,49 @@ check("الصور بإصدارها تُعرض من الجوال فوراً، و�
 check("الصفحة المحفوظة الحاليّة تُعرض فوراً بلا انتظار الجهاز",
       "hh.set('X-MW-From','cache')" in sw)
 
+print("── 7) متصلٌ مهما حدث (5.11.22)")
+import config as _cfg  # noqa: E402
+from services import tenant_db as _td  # noqa: E402
+v_a = mw.data_version()
+_old_ver = _cfg.APP_VERSION
+_cfg.APP_VERSION = _old_ver + ".test"
+v_b = mw.data_version()
+with db(readonly=True) as c:
+    f_b = [p["f"] for p in mweb.offline_list(c, BASE) if "/stmt?acc=" in p["u"]][:1]
+_cfg.APP_VERSION = _old_ver
+check("تحديث البرنامج يجدّد بصمة البيانات وبصمة كل كشف (فتتجدّد نسخة الجوال)",
+      v_a != v_b and f_b and f_b[0].startswith(_old_ver + ".test|"), (v_a, v_b, f_b))
+swb = mw.handle("GET", [TOK, "sw.js"], {}, {}, None)["body"]
+swb = swb if isinstance(swb, str) else swb.decode()
+check("نصّ العامل يحمل إصدار البرنامج (يُثبَّت الجديد على الجوال وحده)",
+      swb.rstrip().endswith(f"jadeite {_cfg.APP_VERSION}")
+      and "postMessage({mw:'sw-new'})" in swb)
+check("صفحة الانتظار تقول السبب وتُصلح نفسها (تُزيل العامل العالق وتفتح مباشرةً)",
+      "X-MW-Wait" in swb and "unregister()" in swb and "فتح مباشرةً من الجهاز" in swb)
+# الرابط يجد مصنعه بنفسه: الرمز ليس في القاعدة المفتوحة بل في قاعدة مصنعٍ آخر
+src_db = pathlib.Path(str(_cfg.DB_PATH))
+tdir = pathlib.Path(str(_cfg.BASE_DIR)) / "data" / "tenants" / "factoryB"
+tdir.mkdir(parents=True, exist_ok=True)
+import sqlite3 as _sq  # noqa: E402
+_s, _d = _sq.connect(str(src_db)), _sq.connect(str(tdir / _td.LEGACY_NAME))
+_s.backup(_d)                           # نسخةٌ متّسقة ولو كانت القاعدة مفتوحة
+_d.close()
+_s.close()
+with db() as c:
+    c.execute("UPDATE app_settings SET value=? WHERE key=?", ("other-token-xyz", mw.K_TOKEN))
+mw._LOCATED.clear()
+r_loc = mw.handle("GET", [TOK, "ver"], {}, {}, None)
+loc_ok = r_loc["code"] == 200 and r_loc["headers"].get("X-MW") == "1" \
+    and not r_loc["headers"].get("X-MW-Gone")
+check("الرمز ليس في القاعدة المفتوحة: يجد الرابط مصنعه في قواعد الجهاز ويعمل عليها",
+      loc_ok and mw._locate_tenant(TOK) == "factoryB", (r_loc["code"], r_loc["headers"]))
+_td.unpin_thread_tenant()
+_td.unpin_thread_year()
+with db() as c:
+    c.execute("UPDATE app_settings SET value=? WHERE key=?", (TOK, mw.K_TOKEN))
+r_bad = mw.handle("GET", ["no-such-token-123"], {}, {}, None)
+check("ورمزٌ لا يوجد في أي قاعدة: «أُوقف» كما كان (لا يُفتح شيء)",
+      r_bad["code"] == 404 and r_bad["headers"].get("X-MW-Gone") == "1")
+
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

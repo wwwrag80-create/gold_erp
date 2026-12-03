@@ -592,9 +592,15 @@ def offline_list(conn, base):
         except Exception:                        # noqa: BLE001
             pass
     seen, uniq = set(), []
+    # 5.11.22: بصمة كل صفحةٍ تحمل إصدار البرنامج — تحديث الجهاز يجدّد كشوف
+    # الجوال المحفوظة (بشكلها الجديد) وإن لم تتحرّك أرقامها
+    import config as _cfg
+    av = str(getattr(_cfg, "APP_VERSION", ""))
     for it in out:
         if it["u"] not in seen:
             seen.add(it["u"])
+            if it.get("f") and not it.get("img"):
+                it["f"] = f"{av}|{it['f']}"
             uniq.append(it)
     return uniq[:OFFLINE_MAX]
 
@@ -1119,6 +1125,7 @@ LIVE_JS = r"""
     if(st.state==='granted')return g.periodicSync.register('mw-pages',{minInterval:15*60*1000});});}).catch(function(){});}catch(_){}}
  var ver=de.getAttribute('data-ver')||'',live=document.body.getAttribute('data-live')!=='0';
  var off=!!document.getElementById('mwoff'),last=Date.now(),key='mw_y:'+location.pathname+location.search;
+ if(!off){try{sessionStorage.removeItem('mw_wait_n');}catch(_){}}   // 5.11.22: وصلت صفحةٌ حقيقية
  // 5.11.10: صفحةٌ عُرضت من الجوال لبطء الاتصال — تتحدّث فور ردّ الجهاز
  var slowp=!!document.getElementById('mwslow');
  ['scroll','touchstart','keydown','mousedown','wheel','input'].forEach(function(ev){
@@ -1168,8 +1175,13 @@ LIVE_JS = r"""
  function kick(){try{var c=navigator.serviceWorker&&navigator.serviceWorker.controller;if(c)c.postMessage('mw-flush');}catch(_){}}
  if(ok){navigator.serviceWorker.addEventListener('message',function(e){var d=e.data||{};
   if(d.mw==='sync'){prog(d);return;}
+  if(d.mw==='sw-new'){if(live){pend=true;}return;}   // 5.11.22: تحديثٌ للبرنامج
   if(d.mw!=='out')return;bar();
-  if(d.flushed&&live&&!typing()&&!dlg())setTimeout(reload,1500);});}
+  if(d.flushed&&live&&!typing()&&!dlg())setTimeout(reload,1500);});
+  // 5.11.22: عاملٌ جديد تسلّم الصفحة (بعد تحديث البرنامج أو إعادة التثبيت) — يُكمل
+  // الإرسال والحفظ فوراً بلا انتظار
+  navigator.serviceWorker.addEventListener('controllerchange',function(){
+   setTimeout(function(){kick();if(!off)sw({t:'bg',v:cur});},300);});}
  setTimeout(bar,600);
  // 5.11.13: «حدث جديد؟» — سؤالٌ يبقى معلّقاً عند جهاز المصنع حتى يتغيّر شيء
  // فيصل الجديد خلال ثانية: تُحدَّث النسخة على الجوال، وتتحدّث الصفحة المفتوحة

@@ -198,10 +198,17 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   await page.goto(stmtUrl);
   await page.waitForTimeout(900);
   check('شريطٌ صغير يذكر ما ينتظر الإرسال', /2 عملية محفوظة على الجوال/.test(await page.locator('#mwq').textContent().catch(() => '')));
+  // 5.11.22: جوالٌ بلا نسخةٍ محفوظة والجهاز لا يصل — صفحة الانتظار تقول السبب
+  await page.evaluate(async () => { for (const k of await caches.keys()) await caches.delete(k); });
+  await page.goto(stmtUrl);
+  await page.waitForFunction(() => { const w = document.getElementById('why'); return w && w.textContent.length > 5; }, null, { timeout: 15000 }).catch(() => {});
+  const why = await page.evaluate(() => (document.getElementById('why') || {}).textContent || '');
+  check('بلا نسخةٍ والجهاز لا يصل: صفحة الانتظار تقول السبب وتعيد المحاولة وحدها', /لا يصل الجوال إلى جهاز المصنع/.test(why)
+    && await page.locator('#again').count() === 1 && await page.locator('#direct').count() === 1, why);
   console.log('── 3) عاد جهاز المصنع');
   srv = await start(cfg.port);
-  await page.waitForFunction(() => !document.getElementById('mwoff'), null, { timeout: 90000 }).catch(() => {});
-  check('الرابط يعود حيّاً وحده («● مباشر»)', await page.locator('#mwoff').count() === 0 && /● مباشر/.test(await page.locator('.live').textContent()));
+  await page.waitForFunction(() => !document.getElementById('mwoff') && !!document.querySelector('.live'), null, { timeout: 90000 }).catch(() => {});
+  check('الرابط يعود حيّاً وحده («● مباشر») — ومن صفحة الانتظار تُفتح الصفحة وحدها', await page.locator('#mwoff').count() === 0 && /● مباشر/.test(await page.locator('.live').textContent().catch(() => '')));
   await page.waitForFunction(() => new Promise(ok => { const q = indexedDB.open('mw-out', 1); q.onsuccess = () => {
     const g = q.result.transaction('q', 'readonly').objectStore('q').getAll(); g.onsuccess = () => ok(g.result.length === 0); }; q.onerror = () => ok(false); }),
     null, { timeout: 90000, polling: 1000 }).catch(() => {});
