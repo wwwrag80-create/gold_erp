@@ -161,10 +161,13 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
             " شيءٌ في الكشف")
         btn_combo.clicked.connect(self.combined_preview)
         # 4.96: مرتجعٌ من جهة يُباع لجهةٍ أخرى بالبنود نفسها
-        btn_resell = kit.PushButton("↗ مبيعات من المرتجع")
+        # 5.11.20: «عكس نوع الفاتورة» — مبيعاتٌ ← مرتجع، ومرتجعٌ ← مبيعات
+        btn_resell = kit.PushButton("⇄ عكس نوع الفاتورة")
         btn_resell.setToolTip(
-            "يُصدر فاتورة مبيعات جديدة لجهةٍ تختارها بنفس أطقم فاتورة المرتجع"
-            " المحددة وأوزانها وأجورها — والمرتجع يبقى كما هو")
+            "حدّد فاتورة مبيعات أو مرتجع: يعرف النظام نوعها وجهتها ويُصدر"
+            " الفاتورة المعاكسة (مرتجع للمبيعات، ومبيعات للمرتجع) بالأطقم"
+            " نفسها وأوزانها وأجورها — للجهة نفسها أو لغيرها — فتتبعها حركة"
+            " الأطقم كأي عملية. والفاتورة الأصلية تبقى كما هي")
         btn_resell.clicked.connect(self.resell_doc)
         btn_del = kit.PushButton("↩ عكس بمستندٍ جديد")
         btn_del.setObjectName("danger")
@@ -894,63 +897,72 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
             err(self, e)
 
     def resell_doc(self):
-        """فاتورة مبيعات جديدة لجهةٍ أخرى بنفس بنود المرتجع المحدد (4.96).
+        """عكس نوع الفاتورة المحددة (5.11.20 — كان «مبيعات من المرتجع»).
 
-        مثال: خالد أرجع فاتورة مرتجع ثم بيعت أطقمها لمحمد ⇒ تُحدَّد فاتورة
-        المرتجع في الكشف وتُختار «محمد»، فتصدر له مبيعاتٌ بأطقمها وأوزانها
-        وأجورها (`operations.resell_return`). المرتجع يبقى كما هو، وحركة
-        كل طقمٍ تستقيم: مرتجعٌ من خالد ثم بيعٌ لمحمد — كأنه خرج طبيعياً.
-        """
+        يعرف النظام نوع الفاتورة وجهتها ويعرضهما، وتحتهما النوع المعاكس:
+        مبيعاتٌ ← مرتجع، ومرتجعٌ ← مبيعات. والجهة نفسها افتراضاً أو غيرها
+        (مرتجعٌ من خالد ثم بيعٌ لمحمد). تصدر فاتورةٌ حقيقية بالأطقم نفسها
+        (`operations.flip_invoice`) فتتبعها حركة كل طقم والأرصدة."""
         try:
             r = self._selected()
             sid = r.get("sid") if r else None
-            inv = None
-            if r and r.get("src") == "invoices" and sid:
-                with db(readonly=True) as conn:
-                    inv = conn.execute(
-                        "SELECT i.*, e.name party,"
-                        " (SELECT COUNT(*) FROM invoice_items it"
-                        "  WHERE it.invoice_id=i.id) n FROM invoices i"
-                        " JOIN entities e ON e.id=i.customer_id"
-                        " WHERE i.id=? AND i.is_deleted=0", (sid,)).fetchone()
-            if inv is None or inv["kind"] != "sale_return":
-                raise ValueError("حدّد فاتورة مرتجع من الكشف أولاً")
+            if not (r and r.get("src") == "invoices" and sid):
+                raise ValueError("حدّد فاتورة مبيعات أو مرتجع من الكشف أولاً")
             with db(readonly=True) as conn:
+                pv = operations.flip_preview(conn, int(sid))
                 ents = conn.execute(
                     "SELECT id, name, entity_type FROM entities"
                     " WHERE is_deleted=0 AND entity_type<>'internal'"
-                    " AND id<>? ORDER BY name",
-                    (inv["customer_id"],)).fetchall()
+                    " ORDER BY name").fetchall()
             dlg = QtWidgets.QDialog(self)
-            dlg.setWindowTitle("مبيعات من فاتورة مرتجع")
-            dlg.setMinimumWidth(460)
+            dlg.setWindowTitle("عكس نوع الفاتورة")
+            dlg.setLayoutDirection(QtCore.Qt.RightToLeft)
+            dlg.setMinimumWidth(520)
+            u = kv.unit()
+            head = QtWidgets.QLabel(
+                f"<b>العملية:</b> {pv['label']} — رقم {pv['no']} بتاريخ "
+                f"{pv['date']}<br><b>الجهة:</b> {pv['party']}<br>"
+                f"<b>البنود:</b> {pv['items']} · الوزن "
+                f"{_nf.f2(kv.g(pv['weight']))} {u} · الأجور "
+                f"{_nf.f2(pv['wages'])} ريال")
+            head.setWordWrap(True)
+            arrow = QtWidgets.QLabel(
+                f"⇩ تصبح: <b style='font-size:15pt'>{pv['to_label']}</b>")
+            arrow.setAlignment(QtCore.Qt.AlignCenter)
+            arrow.setStyleSheet("padding:8px;border:1px solid #c9a24a;"
+                                "border-radius:8px")
             cb = search_combo("اكتب اسم الجهة…")
             for e in ents:
-                cb.addItem(
-                    f"[{entities.TYPE_LABELS.get(e['entity_type'], '')}] "
-                    f"{e['name']}", e["id"])
-            cb.setCurrentIndex(-1)
+                tag = " (نفس الجهة)" if e["id"] == pv["party_id"] else ""
+                cb.addItem(f"[{entities.TYPE_LABELS.get(e['entity_type'], '')}]"
+                           f" {e['name']}{tag}", e["id"])
+            cb.setCurrentIndex(cb.findData(pv["party_id"]))
             day = date_edit()
             reason = kit.LineEdit()
             reason.setPlaceholderText("ملاحظة تُضاف لبيان الفاتورة (اختياري)")
+            what = ("ترجع الأطقم إلى الخزنة وينقص ما على الجهة"
+                    if pv["to_kind"] == "sale_return" else
+                    "تخرج الأطقم بالبيع ويزيد ما على الجهة")
             note = QtWidgets.QLabel(
-                f"المرتجع: {inv['invoice_no']} بتاريخ {inv['invoice_date']}"
-                f"\nمن: {inv['party']} · {inv['n']} بنداً\n\n"
-                "تصدر فاتورة مبيعات جديدة للجهة المختارة بالأطقم نفسها"
-                " وأوزانها وأجورها، وبيانها «مرتجع من … — فاتورة المرتجع"
-                " رقم …». المرتجع يبقى كما هو، والأطقم تخرج بالبيع كأي"
-                " بيعٍ طبيعي (تاريخه لا يسبق تاريخ المرتجع).")
+                f"تصدر فاتورة {pv['to_label']} جديدة بالأطقم نفسها وأوزانها "
+                f"وأجورها — {what}، وتتبعها حركة كل طقم كأي عملية. والفاتورة "
+                f"الأصلية تبقى كما هي، ولا تُعكس مرتين.")
             note.setWordWrap(True)
+            note.setObjectName("cardSub")
             box = QtWidgets.QDialogButtonBox(
                 QtWidgets.QDialogButtonBox.Ok
                 | QtWidgets.QDialogButtonBox.Cancel)
+            box.button(QtWidgets.QDialogButtonBox.Ok).setText(
+                f"إصدار {pv['to_label']}")
             box.accepted.connect(dlg.accept)
             box.rejected.connect(dlg.reject)
             f = QtWidgets.QFormLayout()
-            f.addRow(note)
-            f.addRow("إلى الجهة:", cb)
-            f.addRow("تاريخ المبيعات:", day)
+            f.addRow(head)
+            f.addRow(arrow)
+            f.addRow("الجهة:", cb)
+            f.addRow("التاريخ:", day)
             f.addRow("ملاحظة:", reason)
+            f.addRow(note)
             lay = QtWidgets.QVBoxLayout(dlg)
             lay.addLayout(f)
             lay.addWidget(box)
@@ -958,15 +970,15 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                 return
             new_id = cb.currentData()
             if new_id is None:
-                raise ValueError("اختر الجهة التي تُصدَر لها المبيعات")
+                raise ValueError("اختر الجهة")
             with db() as conn:
-                res = operations.resell_return(
-                    conn, inv["id"], new_id, self.user["username"],
+                res = operations.flip_invoice(
+                    conn, pv["id"], new_id, self.user["username"],
                     dstr(day), reason.text().strip())
             self.load()
-            if ask(self, f"صدرت فاتورة المبيعات {res['new_no']} لـ"
-                         f"«{res['to']}» ({res['items']} بنداً).\n\n"
-                         "معاينتها وطباعتها؟"):
+            if ask(self, f"صدرت فاتورة {res['label']} {res['new_no']} لـ"
+                         f"«{res['to']}» ({res['items']} بنداً) — عكسَ "
+                         f"{pv['label']} {res['from_no']}.\n\nمعاينتها وطباعتها؟"):
                 from services import print_manager
                 print_manager.preview_document(self, "invoice",
                                                res["new_id"])

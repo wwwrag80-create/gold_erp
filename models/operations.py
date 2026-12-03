@@ -216,6 +216,105 @@ def resell_return(conn, return_id, new_entity_id, username,
             "items": len(cart), "description": desc}
 
 
+KIND_LABEL = {"sale": "مبيعات", "sale_return": "مرتجع"}
+OPPOSITE = {"sale": "sale_return", "sale_return": "sale"}
+
+
+def flip_marker(inv, party_name):
+    """بيان الفاتورة المعاكسة — يُكتب فيها ويُبحث به (فلا تُعكس مرتين)."""
+    if inv["kind"] == "sale_return":
+        return resale_marker(inv, party_name)          # كما كانت (4.96)
+    return f"عكس مبيعات {party_name} — فاتورة المبيعات رقم {inv['invoice_no']}"
+
+
+def flip_preview(conn, invoice_id):
+    """ما يُعرض قبل العكس: نوع الفاتورة وجهتها وبنودها والنوع المعاكس."""
+    inv = conn.execute(
+        "SELECT i.*, e.name party, (SELECT COUNT(*) FROM invoice_items it"
+        " WHERE it.invoice_id=i.id) n, (SELECT COALESCE(SUM(it.registered_weight),0)"
+        " FROM invoice_items it WHERE it.invoice_id=i.id) w FROM invoices i"
+        " JOIN entities e ON e.id=i.customer_id WHERE i.id=? AND i.is_deleted=0",
+        (invoice_id,)).fetchone()
+    if inv is None:
+        raise ValueError("الفاتورة غير موجودة أو محذوفة")
+    if inv["kind"] not in OPPOSITE:
+        raise ValueError("عكس النوع لفواتير المبيعات والمرتجع")
+    return {"id": inv["id"], "no": inv["invoice_no"], "date": inv["invoice_date"],
+            "kind": inv["kind"], "label": KIND_LABEL[inv["kind"]],
+            "to_kind": OPPOSITE[inv["kind"]],
+            "to_label": KIND_LABEL[OPPOSITE[inv["kind"]]],
+            "party_id": inv["customer_id"], "party": inv["party"],
+            "items": inv["n"], "weight": round(float(inv["w"] or 0), 3),
+            "wages": round(float(inv["total_wages"] or 0), 2)}
+
+
+def flip_invoice(conn, invoice_id, entity_id, username, invoice_date=None,
+                 notes=""):
+    """5.11.20: **عكس نوع الفاتورة** — مبيعاتٌ تصدر لها فاتورة مرتجع، ومرتجعٌ
+    تصدر له فاتورة مبيعات: بالأطقم نفسها وأوزانها وأجورها، للجهة نفسها أو
+    لجهةٍ أخرى. عمليةٌ حقيقية كأي فاتورة: حركة كل طقمٍ تتبعها (المرتجع يعيده
+    إلى الخزنة، والمبيعات تُخرجه)، وتمرّ بكل ضوابطها (لا يُرتجع إلا ما عند
+    الجهة، ولا يُباع إلا ما في الخزنة). والفاتورة الأصلية تبقى كما هي.
+    ولا تُعكس الفاتورة نفسها مرتين."""
+    pv = flip_preview(conn, invoice_id)
+    inv = conn.execute("SELECT * FROM invoices WHERE id=?",
+                       (invoice_id,)).fetchone()
+    try:
+        from models import tax_invoices as _txg
+        _txg.guard(conn, invoice_id, "عكس النوع")
+    except ValueError:
+        raise ValueError("الفاتورة الضريبية تُعكس بمستندها الضريبي (إشعارٌ دائن"
+                         " أو مرتجعٌ ضريبي) — لا بعكس النوع")
+    if not entity_id:
+        raise ValueError("اختر الجهة")
+    cart = _invoice_cart(conn, invoice_id)
+    if not cart:
+        raise ValueError("الفاتورة بلا بنود")
+    old_name = pv["party"]
+    new_name = _entity_name(conn, entity_id)
+    marker = flip_marker(inv, old_name)
+    dup = conn.execute(
+        "SELECT invoice_no FROM invoices WHERE kind=? AND is_deleted=0"
+        " AND description LIKE ?", (pv["to_kind"], f"%{marker}%")).fetchone()
+    if dup:
+        raise ValueError(f"عُكست هذه الفاتورة من قبل: {pv['to_label']} "
+                         f"{dup['invoice_no']}")
+    if pv["to_kind"] == "sale_return":
+        # لا يُرتجع طقمٌ إلا ممّن هو عنده الآن: آخر حركته بيعٌ لهذه الجهة
+        for it in cart:
+            if it.get("wage_only"):
+                continue
+            last = conn.execute(
+                "SELECT i.kind, i.customer_id, e.name, w.work_order_no"
+                " FROM invoice_items x JOIN invoices i ON i.id=x.invoice_id"
+                " JOIN entities e ON e.id=i.customer_id JOIN work_orders w"
+                " ON w.id=x.work_order_id WHERE x.work_order_id=? AND"
+                " i.is_deleted=0 AND i.kind IN ('sale','sale_return')"
+                " ORDER BY i.invoice_date DESC, i.id DESC LIMIT 1",
+                (it["work_order_id"],)).fetchone()
+            if last is None or last["kind"] != "sale" \
+                    or int(last["customer_id"]) != int(entity_id):
+                where = ("في الخزنة" if last is None or last["kind"] != "sale"
+                         else f"عند «{last['name']}»")
+                no = last["work_order_no"] if last else it["work_order_id"]
+                raise ValueError(f"الطقم {no} ليس عند «{new_name}» الآن ({where})"
+                                 " — لا يُرتجع منه")
+    desc = marker + (f" — {notes}" if notes else "")
+    make = (invoices.create_sale if pv["to_kind"] == "sale"
+            else invoices.create_sale_return)
+    res = make(conn, entity_id, cart, invoice_date or inv["invoice_date"],
+               username, bool(inv["vat_applied"]), desc,
+               **_invoice_source(conn, inv))
+    log_action(conn, username, "flip", "invoices", invoice_id,
+               f"{pv['label']} {inv['invoice_no']} ({old_name}) ⇒ "
+               f"{pv['to_label']} {res['invoice_no']} ({new_name})"
+               + (f" | {notes}" if notes else ""))
+    return {"from_no": inv["invoice_no"], "new_no": res["invoice_no"],
+            "new_id": res["id"], "from": old_name, "to": new_name,
+            "kind": pv["to_kind"], "label": pv["to_label"],
+            "items": len(cart), "description": desc}
+
+
 # ══════════════════════════════════════════════════════════════════
 # 2) تعديل بنود فاتورة (إضافة/حذف أرقام تشغيل)
 # ══════════════════════════════════════════════════════════════════
