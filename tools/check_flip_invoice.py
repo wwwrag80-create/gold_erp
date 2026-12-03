@@ -91,5 +91,57 @@ with db() as c:
         wrong = True
 check("ولا يُرتجع من جهةٍ لا تملك الأطقم (خالد لم يعد يحملها)", wrong)
 
+# 5.11.21: النواعم والإيطالي (0010 · 00010) يتكرّران لكل عميل — يُرتجعان
+# بالعكس من كل جهةٍ مرةً بعد مرة
+with db() as c:
+    inventory.create_work_orders_batch(c, [
+        {"wo_no": "00010", "gold": 30.0, "wage_per_gram": 8.0}], D, "t")
+    w10 = c.execute("SELECT id FROM work_orders WHERE work_order_no='00010'"
+                    " AND is_deleted=0").fetchone()[0]
+    sa = invoices.create_sale(c, A, [{"work_order_id": w10, "weight": 5.0}],
+                              D, "t", apply_vat=False)
+    sb = invoices.create_sale(c, B, [{"work_order_id": w10, "weight": 3.0}],
+                              D, "t", apply_vat=False)
+    sa2 = invoices.create_sale(c, A, [{"work_order_id": w10, "weight": 2.0}],
+                               D, "t", apply_vat=False)
+with db() as c:
+    ok_bulk = True
+    try:
+        for sid, who in ((sa["id"], A), (sb["id"], B), (sa2["id"], A)):
+            operations.flip_invoice(c, sid, who, "t", D)
+    except ValueError as e:
+        ok_bulk = str(e)
+check("00010 (تجميعي): مبيعات ← مرتجع لكل عميلٍ ومرةً بعد مرة بلا رفض",
+      ok_bulk is True, ok_bulk)
+
+# 5.11.21: عكس نوع السند — قبضٌ ← صرف، وصرفٌ ← قبض
+from models import vouchers  # noqa: E402
+from models.accounts import acc_id  # noqa: E402
+with db() as c:
+    box = acc_id(c, "1400")
+    before_a, before_box = account_balance(c, aA), account_balance(c, box)
+    rv = vouchers.create_voucher(c, "receipt", D, "t", entity_id=A, rows=[
+        {"kind": "cash", "amount": 250}, {"kind": "gold", "weight": 3, "karat": 21}])
+    pvv = operations.flip_voucher_preview(c, rv["id"])
+    check("يعرف النظام نوع السند وجهته ونوعه المعاكس",
+          pvv["label"] == "سند قبض" and pvv["to_label"] == "سند صرف"
+          and pvv["party"] == "خالد" and pvv["cash"] == 250, pvv)
+    fv = operations.flip_voucher(c, rv["id"], A, "t", D)
+    kind = c.execute("SELECT kind FROM vouchers WHERE id=?", (fv["new_id"],)).fetchone()[0]
+    check("قبض ← صرف: سند صرفٍ حقيقي بالأسطر نفسها (النقد والذهب بعياره)",
+          kind == "payment" and fv["label"] == "سند صرف", fv)
+    check("فعاد رصيد الجهة والصندوق كما كانا قبل القبض",
+          account_balance(c, aA) == before_a and account_balance(c, box) == before_box,
+          (account_balance(c, aA), before_a, account_balance(c, box), before_box))
+    try:
+        operations.flip_voucher(c, rv["id"], A, "t", D)
+        tw = False
+    except ValueError as e:
+        tw = "من قبل" in str(e)
+    check("ولا يُعكس السند نفسه مرتين", tw)
+    fv2 = operations.flip_voucher(c, fv["new_id"], A, "t", D)
+    k2 = c.execute("SELECT kind FROM vouchers WHERE id=?", (fv2["new_id"],)).fetchone()[0]
+    check("وصرف ← قبض كذلك", k2 == "receipt")
+
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

@@ -12,7 +12,7 @@
 """
 import contextlib
 
-from models import invoices, vouchers
+from models import inventory, invoices, vouchers
 from services.audit import log_action
 
 
@@ -284,6 +284,13 @@ def flip_invoice(conn, invoice_id, entity_id, username, invoice_date=None,
         for it in cart:
             if it.get("wage_only"):
                 continue
+            # 0010 و00010 (النواعم والإيطالي) رقمان تجميعيان يتكرّران لكل
+            # عميل — لا «صاحب» لهما، فيُرتجعان من أي جهةٍ كأي مرتجع
+            wo = conn.execute("SELECT is_bulk, work_order_no FROM work_orders"
+                              " WHERE id=?", (it["work_order_id"],)).fetchone()
+            if wo is None or wo["is_bulk"] or inventory.is_bulk_no(
+                    wo["work_order_no"]):
+                continue
             last = conn.execute(
                 "SELECT i.kind, i.customer_id, e.name, w.work_order_no"
                 " FROM invoice_items x JOIN invoices i ON i.id=x.invoice_id"
@@ -313,6 +320,93 @@ def flip_invoice(conn, invoice_id, entity_id, username, invoice_date=None,
             "new_id": res["id"], "from": old_name, "to": new_name,
             "kind": pv["to_kind"], "label": pv["to_label"],
             "items": len(cart), "description": desc}
+
+
+# ── 5.11.21: عكس نوع السند: قبضٌ ← صرف، وصرفٌ ← قبض ──
+V_LABEL = {"receipt": "سند قبض", "payment": "سند صرف"}
+V_OPP = {"receipt": "payment", "payment": "receipt"}
+
+
+def flip_voucher_marker(v, party_name):
+    return f"عكس {V_LABEL[v['kind']]} {party_name} — رقم {v['voucher_no']}"
+
+
+def flip_voucher_preview(conn, voucher_id):
+    v = conn.execute("SELECT * FROM vouchers WHERE id=? AND is_deleted=0",
+                     (voucher_id,)).fetchone()
+    if v is None:
+        raise ValueError("السند غير موجود أو محذوف")
+    if v["kind"] not in V_OPP:
+        raise ValueError("عكس النوع لسندات القبض والصرف")
+    if v["customer_id"]:
+        party = _entity_name(conn, v["customer_id"])
+    else:
+        a = conn.execute("SELECT code, name FROM accounts WHERE id=?",
+                         (v["target_account_id"],)).fetchone()
+        party = f"{a['code']} — {a['name']}" if a else "—"
+    lines = [dict(r) for r in conn.execute(
+        "SELECT * FROM voucher_lines WHERE voucher_id=? ORDER BY id",
+        (voucher_id,))]
+    gold = [(float(r["gold_weight"] or 0), int(r["gold_karat"] or 18))
+            for r in lines if r["line_kind"] == "gold"]
+    cash = round(sum(float(r["cash_amount"] or 0) for r in lines
+                     if r["line_kind"] == "cash"), 2)
+    return {"id": v["id"], "no": v["voucher_no"], "date": v["voucher_date"],
+            "kind": v["kind"], "label": V_LABEL[v["kind"]],
+            "to_kind": V_OPP[v["kind"]], "to_label": V_LABEL[V_OPP[v["kind"]]],
+            "party_id": v["customer_id"], "account_id": v["target_account_id"],
+            "party": party, "gold": gold, "cash": cash, "lines": lines,
+            "disc_cash": float(v["disc_cash"] or 0),
+            "disc_gold": float(v["disc_gold"] or 0)}
+
+
+def flip_voucher(conn, voucher_id, entity_id, username, voucher_date=None,
+                 notes=""):
+    """5.11.21: **عكس نوع السند** — سند قبضٍ يصدر له سند صرفٍ بأسطره نفسها
+    (الأعيرة والأوزان والنقد والصندوق والخصم)، وسند صرفٍ يصدر له سند قبض —
+    للجهة نفسها (أو لجهةٍ أخرى إن اختيرت). عمليةٌ حقيقية: يتحرّك الصندوق
+    وصندوق الكسر بعياره ورصيد الجهة كأي سند. والأصل يبقى، ولا يُعكس مرتين."""
+    pv = flip_voucher_preview(conn, voucher_id)
+    v = conn.execute("SELECT * FROM vouchers WHERE id=?",
+                     (voucher_id,)).fetchone()
+    marker = flip_voucher_marker(v, pv["party"])
+    dup = conn.execute(
+        "SELECT voucher_no FROM vouchers WHERE kind=? AND is_deleted=0 AND"
+        " notes LIKE ?", (pv["to_kind"], f"%{marker}%")).fetchone()
+    if dup:
+        raise ValueError(f"عُكس هذا السند من قبل: {pv['to_label']} "
+                         f"{dup['voucher_no']}")
+    rows = []
+    for r in pv["lines"]:
+        if r["line_kind"] == "gold" and float(r["gold_weight"] or 0) > 0:
+            rows.append({"kind": "gold", "weight": float(r["gold_weight"]),
+                         "karat": int(r["gold_karat"] or 18),
+                         "notes": r.get("line_notes") or ""})
+        elif r["line_kind"] == "cash" and float(r["cash_amount"] or 0) > 0:
+            rows.append({"kind": "cash", "amount": float(r["cash_amount"]),
+                         "notes": r.get("line_notes") or ""})
+    if not rows and not (pv["disc_cash"] or pv["disc_gold"]):
+        raise ValueError("السند بلا أسطر")
+    same_party = entity_id in (None, pv["party_id"])
+    kw = {"entity_id": entity_id or pv["party_id"]}
+    if same_party and not pv["party_id"]:
+        kw = {"account_id": pv["account_id"]}
+    desc = marker + (f" — {notes}" if notes else "")
+    res = vouchers.create_voucher(
+        conn, pv["to_kind"], voucher_date or v["voucher_date"], username,
+        rows=rows, cash_account_code=v["cash_account_code"] or "1400",
+        net_diff=float(v["net_diff"] or 0), disc_cash=pv["disc_cash"],
+        disc_gold=pv["disc_gold"], notes=desc, expense_account_id=0, **kw)
+    to_name = (_entity_name(conn, kw["entity_id"]) if kw.get("entity_id")
+               else pv["party"])
+    log_action(conn, username, "flip", "vouchers", voucher_id,
+               f"{pv['label']} {v['voucher_no']} ({pv['party']}) ⇒ "
+               f"{pv['to_label']} {res.get('voucher_no', '')} ({to_name})"
+               + (f" | {notes}" if notes else ""))
+    return {"from_no": v["voucher_no"], "new_no": res.get("voucher_no", ""),
+            "new_id": res.get("id"), "from": pv["party"], "to": to_name,
+            "label": pv["to_label"], "kind": pv["to_kind"],
+            "items": len(rows)}
 
 
 # ══════════════════════════════════════════════════════════════════
