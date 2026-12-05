@@ -12,11 +12,11 @@ function check(name, cond, info) {
   if (cond) { ok++; console.log('  ✔ ' + name); }
   else { bad++; console.log('  ✘ ' + name + (info !== undefined ? '  [' + JSON.stringify(info) + ']' : '')); }
 }
-function start(port) {
+function start(port, extra) {
   return new Promise((res, rej) => {
     const args = [path.join(ROOT, 'tools/offline/server.py'), CFG];
     if (port) args.push(String(port));
-    const p = spawn('python3', args, { cwd: ROOT, env: Object.assign({}, process.env, { QT_QPA_PLATFORM: 'offscreen' }) });
+    const p = spawn('python3', args, { cwd: ROOT, env: Object.assign({}, process.env, { QT_QPA_PLATFORM: 'offscreen' }, extra || {}) });
     let out = '';
     p.stdout.on('data', d => { out += d; if (/ready /.test(out)) res(p); });
     p.stderr.on('data', () => {});
@@ -298,6 +298,19 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   await page.waitForTimeout(800);
   const afterPin = await page.content();
   check('الدخول برمز الرابط يمرّ (لا رسالة «غير متصل»)', askPin === 1 && /● مباشر/.test(afterPin) && !/غير متصل/.test(afterPin), { askPin });
+  console.log('── 4د) تحديث البرنامج على الجهاز يصل الجوال وحده (5.12.2)');
+  await page.goto(stmtUrl);
+  await page.waitForTimeout(1500);
+  const appBefore = await page.evaluate(() => document.documentElement.getAttribute('data-app'));
+  await stop(srv);
+  srv = await start(cfg.port, { MW_FAKE_VERSION: '99.9.9' });
+  const switched = await page.waitForFunction(() => document.documentElement.getAttribute('data-app') === '99.9.9'
+    && !document.getElementById('mwoff'), null, { timeout: 60000, polling: 500 }).then(() => true).catch(() => false);
+  const foot = await page.locator('.mfoot').textContent().catch(() => '');
+  const swv = await page.evaluate(async () => { const r = await navigator.serviceWorker.getRegistration(document.documentElement.getAttribute('data-base'));
+    const w = r && (r.active || r.waiting); if (!w) return ''; return (await (await fetch(w.scriptURL, { cache: 'no-store' })).text()).match(/jadeite ([\d.]+)/) ? 'ok' : ''; });
+  check('الجهاز تحدّث ⇒ الصفحة المفتوحة على الجوال تتجدّد وحدها بالإصدار الجديد (بلا نقر)',
+    switched && /99\.9\.9/.test(foot) && appBefore !== '99.9.9', { appBefore, foot, swv });
   console.log('── 5) الخروج يمسح النسخة');
   await page.goto(base + '/logout');
   await page.waitForTimeout(500);

@@ -520,6 +520,20 @@ def diagnose():
 
     add("version", None, f"الإصدار الذي يعرض الرابط: "
                          f"{getattr(config, 'APP_VERSION', '?')}")
+    # 5.12.2: حارس الرابط (يفحص لحظةً بلحظة ويُصلح وحده) — حاله وآخر أحداثه
+    try:
+        from services import link_keeper as _lk
+        gs = _lk.route_state()
+        if gs:
+            add("guard", None, "حارس الرابط: " + str(gs.get("title") or ""),
+                gs.get("detail") or "")
+        evs = _lk.guard_log()[:12]
+        if evs:
+            add("guard_log", None, "آخر أحداث الحارس", "\n".join(
+                time.strftime("%Y-%m-%d %H:%M ", time.localtime(e["at"]))
+                + e["text"] for e in evs))
+    except Exception:                               # noqa: BLE001
+        pass
     with db(readonly=True) as conn:
         st = settings(conn)
     if not (st["enabled"] and st["token"]):
@@ -1071,7 +1085,7 @@ function wait(){var b=self.registration.scope.replace(/\/$/,'');
  'if(k>=3){say("الجهاز يردّ — تُفتح الصفحة مباشرةً منه…");direct();return;}location.reload();'+
  '}).catch(function(){say("لا يصل الجوال إلى جهاز المصنع الآن (محاولة "+n+") — تأكّد من إنترنت الجهاز والجوال"+(location.hostname.indexOf(".ts.net")>0?"، ومن أن Tailscale متصلٌ على الجهاز وعلى الجوال":"")+". يعيد المحاولة وحده.");});}'+
  'document.getElementById("again").onclick=t;document.getElementById("direct").onclick=direct;'+
- 't();setInterval(t,5000);document.addEventListener("visibilitychange",function(){if(!document.hidden)t();});})();'+
+ 't();setInterval(t,3000);document.addEventListener("visibilitychange",function(){if(!document.hidden)t();});window.addEventListener("online",t);})();'+
  '</script></body></html>',{status:200,headers:{'Content-Type':'text/html; charset=utf-8','X-MW-Page':'wait'}});}
 function none(){return new Response('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
  '<meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:'+
@@ -1512,7 +1526,7 @@ def _handle(method, parts, query, headers, body):
     # 5.11.5: «هل تغيّر شيء؟» — يسأل جوال المدير كل دقيقة (بصمةٌ صغيرة)
     if rest == ["ver"] and method == "GET":
         v = _wait_change(str(query.get("w") or ""))
-        return _resp(200, json.dumps({"v": v,
+        return _resp(200, json.dumps({"v": v, "a": _version(),
                                       "t": time.strftime("%Y-%m-%d %H:%M")}),
                      "application/json", {"Cache-Control": "no-store"})
     if rest == ["offline", "pack"] and method == "POST":
@@ -2483,7 +2497,7 @@ def page_html(conn, query, base):
              _link(base, tab=tab, view=view, sort=sort,
                    day=query.get('day')))
     return f"""<!DOCTYPE html>
-<html dir="rtl" lang="ar" data-cols="{DEFAULT_COLS}" data-base="{_e(base)}" data-ver="{_e(data_version())}"><head>
+<html dir="rtl" lang="ar" data-cols="{DEFAULT_COLS}" data-base="{_e(base)}" data-ver="{_e(data_version())}" data-app="{_e(_version())}"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width={DESKTOP_W}">
 <meta name="robots" content="noindex,nofollow">{_install_head(base)}{refresh}

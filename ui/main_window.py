@@ -2116,9 +2116,18 @@ class MainWindow(QtWidgets.QMainWindow):
                           % ("#0F5A24" if ok else "#9A1414"))
         import datetime as _dt
         at = _dt.datetime.fromtimestamp(st.get("at") or 0).strftime("%H:%M")
+        try:
+            evs = link_keeper.guard_log()[:4]
+        except Exception:
+            evs = []
+        hist = "\n".join(
+            _dt.datetime.fromtimestamp(e["at"]).strftime("%H:%M ") + e["text"]
+            for e in evs)
         btn.setToolTip(f"{st.get('title', '')}\n{st.get('detail', '')}\n"
-                       f"آخر فحص {at} — يُفحص الطريق كل دقيقتين ويُصلح وحده."
-                       "\nانقر لفتح «رابط المدير».")
+                       f"آخر فحص {at} — الحارس يفحص الطريق لحظةً بلحظة "
+                       "ويُصلحه وحده."
+                       + (f"\n\nآخر الأحداث:\n{hist}" if hist else "")
+                       + "\n\nانقر لفتح «رابط المدير».")
         btn.show()
 
     def _open_link_dialog(self):
@@ -3203,7 +3212,7 @@ class MainWindow(QtWidgets.QMainWindow):
             sb.addWidget(self._sb_link)
             self._link_timer = QtCore.QTimer(self)
             self._link_timer.timeout.connect(self._tick_link)
-            self._link_timer.start(30_000)
+            self._link_timer.start(5_000)      # الحارس يفحص كل 5 ثوانٍ
             QtCore.QTimer.singleShot(1500, self._tick_link)
             # مُرسِل الفواتير الإلكترونية في الخلفية — لا يفعل شيئاً ما لم
             # يُفعَّل الربط، ويُرسل المعلّق فور عودة الإنترنت

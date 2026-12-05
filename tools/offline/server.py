@@ -29,6 +29,9 @@ os.environ["JADEITE_DATA_DIR"] = T
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import config  # noqa: E402
 
+# 5.12.2: «تحديث البرنامج على الجهاز» في الفحص — إصدارٌ آخر بلا بناء حزمة
+if os.environ.get("MW_FAKE_VERSION"):
+    config.APP_VERSION = os.environ["MW_FAKE_VERSION"]
 config.DB_PATH = pathlib.Path(T) / "t.db"
 fresh = not config.DB_PATH.exists()
 import main  # noqa: E402

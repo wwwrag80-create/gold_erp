@@ -438,5 +438,25 @@ r_bad = mw.handle("GET", ["no-such-token-123"], {}, {}, None)
 check("ورمزٌ لا يوجد في أي قاعدة: «أُوقف» كما كان (لا يُفتح شيء)",
       r_bad["code"] == 404 and r_bad["headers"].get("X-MW-Gone") == "1")
 
+print("── 8) تحديث الجهاز يصل الجوال فوراً (5.12.2)")
+r_ver = mw.handle("GET", [TOK, "ver"], {}, {}, None)
+try:
+    jv = json.loads(r_ver["body"])
+except Exception:                                    # noqa: BLE001
+    jv = {}
+check("«هل تغيّر شيء؟» يحمل إصدار البرنامج على الجهاز",
+      jv.get("a") == _cfg.APP_VERSION, jv)
+r_home = mw.handle("GET", [TOK], {}, {}, None)
+hb = r_home["body"] if isinstance(r_home["body"], str) else \
+    r_home["body"].decode("utf-8", "replace")
+check("وكل صفحةٍ تعرف الإصدار الذي بُنيت به (data-app)",
+      f'data-app="{_cfg.APP_VERSION}"' in hb)
+from services import manager_web as _mweb  # noqa: E402
+check("إصدارٌ أحدث على الجهاز ⇒ الجوال يثبّت العامل الجديد ويتجدّد وحده",
+      "newApp(j.a)" in _mweb.LIVE_JS and "r.update()" in _mweb.LIVE_JS
+      and "pend=true;tryReload()" in _mweb.LIVE_JS)
+check("وصفحة الانتظار تعيد المحاولة كل 3 ثوانٍ وعند عودة الإنترنت",
+      "setInterval(t,3000)" in swb and 'addEventListener("online",t)' in swb)
+
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

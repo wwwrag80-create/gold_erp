@@ -1075,7 +1075,7 @@ def frame(base, active, title, inner, csrf="", css="", js="", sub=""):
                 f'title="اضغط لقفل التعديل والحذف في الرابط كله بالرمز">'
                 f'🔓 قفل التعديل والحذف</button>')
     return f"""<!DOCTYPE html>
-<html dir="rtl" lang="ar" data-base="{_e(base)}" data-csrf="{_e(csrf)}" data-ver="{_e(_mw().data_version())}"><head>
+<html dir="rtl" lang="ar" data-base="{_e(base)}" data-csrf="{_e(csrf)}" data-ver="{_e(_mw().data_version())}" data-app="{_e(_mw()._version())}"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">{_mw()._install_head(base)}
@@ -1114,6 +1114,13 @@ LIVE_CSS = ""
 LIVE_JS = r"""
 (function(){var de=document.documentElement,base=de.getAttribute('data-base');
  if(!base)return;
+ // 5.12.2: إصدار البرنامج الذي بُنيت به الصفحة — إن تحدّث الجهاز يُثبَّت الجديد
+ // على الجوال فوراً (عامله وصفحاته) وتتجدّد الصفحة وحدها
+ var app=de.getAttribute('data-app')||'',appDone='';
+ function newApp(a){if(appDone===a)return;appDone=a;
+  var go=function(){pend=true;tryReload();};
+  try{navigator.serviceWorker.getRegistration(base).then(function(r){return r&&r.update();})
+   .then(go,go);}catch(_){go();}}
  var ok=('serviceWorker' in navigator)&&window.isSecureContext&&!!window.caches;
  if(ok){try{navigator.serviceWorker.register(base+'/sw.js',{scope:base}).catch(function(){});}catch(_){}
   // 5.11.12: النسخة على الجوال لا يمسحها المتصفح حين تضيق مساحته، ويحدّثها
@@ -1207,6 +1214,7 @@ LIVE_JS = r"""
    if(r.headers.get('X-MW')==='1'&&(r.headers.get('X-MW-Gone')==='1'||ct.indexOf('text/html')===0)){sw({t:'auth'});throw 'auth';}
    if(!r.ok||r.headers.get('X-MW')!=='1')throw 0;return r.json();}).then(function(j){
    clearTimeout(tm);if(g!==gen)return;fails=0;kick();
+   if(j.a&&app&&j.a!==app)newApp(j.a);      // 5.12.2: البرنامج تحدّث على الجهاز
    if(off){sw({t:'v',v:j.v});location.reload();return;}
    // ردٌّ سريعٌ بلا جديد (الجهاز مشغولٌ بمنتظرين كثيرين): مهلةٌ قبل السؤال التالي
    got(j.v);setTimeout(function(){loop(g);},(j.v===w&&Date.now()-ts<2000)?4000:150);
