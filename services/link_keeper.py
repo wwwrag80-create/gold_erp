@@ -38,7 +38,11 @@ ES_SYSTEM_REQUIRED = 0x00000001
 ES_AWAYMODE_REQUIRED = 0x00000040
 
 _STATE = {"thread": None, "awake": False, "stop": None, "poke": None,
-          "last": 0.0, "restarts": 0, "lid": False}
+          "last": 0.0, "restarts": 0, "lid": False,
+          # 5.12.1: حارس الطريق (آخر فحصٍ ونتيجته)
+          "route_at": 0.0, "route": {}, "routing": False, "reapplied": 0.0}
+ROUTE_EVERY = 120                      # فحص الطريق كاملاً كل دقيقتين
+REAPPLY_GAP = 300                      # إعادة توجيه Tailscale مرةً كل 5 دقائق على الأكثر
 _LOCK = threading.Lock()
 
 
@@ -272,10 +276,154 @@ def tick(now=None):
         if last and now - last > WAKE_GAP:
             did.append("wake")           # استيقظ الجهاز — يعود الرابط
             _restart_link("wake")
+            _STATE["route_at"] = now - ROUTE_EVERY + 45   # ويُفحص الطريق بعدها
         elif not _server_alive():
             did.append("server")
             _restart_link("server")
+        elif now - _STATE["route_at"] >= ROUTE_EVERY and \
+                not _STATE.get("restarting"):
+            did.append("route")
+            _STATE["route_at"] = now
+            _route_async()
     return did
+
+
+# ══════════════════════════ 5) حارس الطريق (5.12.1) ══════════════════════════
+# «الطريق إلى جهاز المصنع لا يصل (الوسيط يردّ بدل الجهاز)»: Tailscale على
+# الجهاز متصلٌ ويستقبل الجوال — لكنه يوجّه إلى منفذٍ لم يعد البرنامج عليه
+# (تغيّر بعد إعادة تشغيل أو تحديث)، أو مُسح توجيهه، أو اتصل Tailscale بعد
+# أن توقّفت محاولات الإقلاع. كان لا يُصلح هذا إلا «تفعيل الرابط» باليد.
+# الآن يُجرَّب الطريق كله من الجهاز نفسه كل دقيقتين: الخادم ← مسار الرابط ←
+# توجيه Tailscale ← الاسم الثابت نفسه — ويُصلح ما انقطع وحده.
+
+def _probe(url, timeout=10):
+    """(رمز HTTP أو None, رؤوس الرد, نصّ الخطأ) — بلا وكيل."""
+    import urllib.error
+    import urllib.request
+    op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(url, headers={"User-Agent": "LinkGuard"})
+    try:
+        with op.open(req, timeout=timeout) as r:
+            return r.status, {k: v for k, v in r.headers.items()}, ""
+    except urllib.error.HTTPError as e:
+        return e.code, {k: v for k, v in (e.headers or {}).items()}, ""
+    except Exception as e:                             # noqa: BLE001
+        return None, {}, f"{type(e).__name__}: {e}"
+
+
+def _ours(h):
+    return str((h or {}).get("X-MW") or "") == "1"
+
+
+def check_route(fix=True):
+    """يفحص طريق الرابط كاملاً ويُصلح ما انقطع — ويعيد النتيجة.
+
+    {"ok": True/False/None, "step", "title", "detail", "fixed": [...], "at"}
+    """
+    from services import models_web as mw, photo_server
+    res = {"ok": None, "step": "", "title": "", "detail": "", "fixed": [],
+           "at": time.time()}
+
+    def done(ok, step, title, detail=""):
+        res.update(ok=ok, step=step, title=title, detail=detail)
+        _STATE["route"] = dict(res)
+        return res
+    try:
+        from database.database import db
+        with db(readonly=True) as conn:
+            st = mw.settings(conn)
+    except Exception as e:                             # noqa: BLE001
+        return done(None, "db", "تعذّر قراءة إعداد الرابط", str(e))
+    if not (st["enabled"] and st["token"]):
+        return done(None, "off", "رابط المدير موقوف")
+    addr = photo_server.current()
+    if not addr:
+        if fix:
+            _restart_link("route")
+            res["fixed"].append("restart")
+        return done(False, "server", "خادم الرابط متوقف — يُعاد تشغيله الآن")
+    # مسار الرابط على الخادم (كان يغيب إن بدأ الخادم قبل تفعيل الرابط)
+    if fix and mw.PREFIX not in getattr(photo_server, "_routes", {}):
+        mw.register()
+        res["fixed"].append("register")
+    port, tok = addr[1], st["token"]
+    path = f"/{mw.PREFIX}/{tok}/manifest.webmanifest"
+    code, h, err = _probe(f"http://127.0.0.1:{port}{path}", 8)
+    if not _ours(h):
+        if fix:
+            _restart_link("local")
+            res["fixed"].append("restart")
+        return done(False, "local", "البرنامج لا يردّ على الرابط على هذا "
+                    "الجهاز — يُعاد تشغيل الرابط",
+                    err or f"HTTP {code}")
+    if st["mode"] not in ("funnel", "serve"):
+        return done(True, "lan", "رابط المدير يعمل على شبكة المصنع")
+    ts = mw.ts_status()
+    if not ts.get("installed"):
+        return done(False, "no_ts", "Tailscale غير مثبّت على هذا الجهاز",
+                    "الرابط يعمل على شبكة المصنع وحدها")
+    if not (ts.get("running") and ts.get("dns")):
+        return done(False, "ts_off", "Tailscale على هذا الجهاز غير متصل",
+                    "افتح Tailscale وسجّل الدخول — والبرنامج يوجّه الرابط "
+                    "وحده فور اتصاله")
+
+    def reroute(why):
+        r = mw.ts_apply(st["mode"], port)
+        _STATE["reapplied"] = time.time()
+        if r.get("ok"):
+            mw._remember_ts(st["mode"], ts["dns"])
+            res["fixed"].append(why)
+        return r
+    targets, funnel_on = mw.ts_targets()
+    if port not in targets:
+        if not fix:
+            return done(False, "ts_route", "Tailscale موجَّهٌ إلى منفذٍ آخر",
+                        f"البرنامج على {port} — والتوجيه إلى "
+                        f"{', '.join(map(str, sorted(targets))) or 'لا شيء'}")
+        r = reroute("ts_route")
+        if not r.get("ok"):
+            return done(False, "ts_route", "تعذّر توجيه Tailscale إلى البرنامج",
+                        r.get("message") or "")
+    # الاسم الثابت نفسه من هذا الجهاز: ردٌّ بلا علامة البرنامج = Tailscale
+    # يستقبل ولا يجد البرنامج ⇒ يُعاد التوجيه (مرةً كل بضع دقائق)
+    url = f"https://{ts['dns']}{path}"
+    code, h, err = _probe(url, 15)
+    if code is not None and not _ours(h) and fix and             time.time() - _STATE["reapplied"] >= REAPPLY_GAP:
+        reroute("ts_reroute")
+        code, h, err = _probe(url, 15)
+    warn = ""
+    if st["mode"] == "funnel" and not funnel_on:
+        warn = ("ميزة Funnel قد تكون غير مفعّلة في حساب Tailscale — بدونها "
+                "لا يُفتح الرابط إلا على جوالٍ عليه Tailscale")
+    if code is not None and not _ours(h):
+        return done(False, "ts_proxy", "Tailscale يستقبل الجوال لكنه لا "
+                    "يجد البرنامج", f"HTTP {code} — يُعاد التوجيه وحده")
+    if code is None:
+        # الاسم لا يُفتح من الجهاز نفسه (DNS أو شهادة) — لا يُحكم به
+        return done(True, "ok_local", "رابط المدير يعمل (البرنامج ← Tailscale)",
+                    warn)
+    return done(True, "ok", "رابط المدير يعمل ✔", warn)
+
+
+def _route_async():
+    if _STATE.get("routing"):
+        return False
+
+    def work():
+        try:
+            check_route(True)
+        except Exception:                              # noqa: BLE001
+            pass
+        finally:
+            _STATE["routing"] = False
+    _STATE["routing"] = True
+    threading.Thread(target=work, daemon=True, name="link-route").start()
+    return True
+
+
+def route_state():
+    """آخر نتيجةٍ لحارس الطريق (لشريط الحالة) — {} قبل أول فحص."""
+    return dict(_STATE.get("route") or {})
 
 
 def _loop(stop, poke):
@@ -283,6 +431,8 @@ def _loop(stop, poke):
     # وحده؛ ومن خارجه «نكزة» (`apply_now`) توقظه ليفحص الآن
     try:
         _STATE["last"] = time.time()
+        # أول فحصٍ للطريق بعد دقيقةٍ ونصف — بعد أن يُكمل الإقلاع توجيهه
+        _STATE["route_at"] = time.time() - ROUTE_EVERY + 90
         if link_on():
             _restart_link("start")           # الرابط يعود مع البرنامج
     except Exception:                                  # noqa: BLE001

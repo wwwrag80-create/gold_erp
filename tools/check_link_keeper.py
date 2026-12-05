@@ -7,6 +7,7 @@
 الخادم يعيد الرابط مرةً واحدة، وقراءة إعداد الغطاء من ناتج powercfg بأي
 لغة، والبدء مع ويندوز يتبع الرابط.
 """
+import json
 import os
 import pathlib
 import sys
@@ -43,6 +44,9 @@ alive = {"v": True}
 lk._server_alive = lambda: alive["v"]
 _apply_now = lk.apply_now
 lk.apply_now = lambda: None          # الفحص يقود الحارس بيده — بلا خيط
+routes = []
+_route_async = lk._route_async
+lk._route_async = lambda: routes.append(1) or True    # حارس الطريق: يُعدّ فقط
 
 
 def set_link(on):
@@ -90,6 +94,129 @@ alive["v"] = True
 restarts.clear()
 did = lk.tick(lk._STATE["last"] + 30)
 check("وفي الحال العادية لا إعادة", restarts == [] and "wake" not in did, did)
+
+print("── حارس الطريق (5.12.1): يُفحص الطريق كله كل دقيقتين")
+routes.clear()
+lk._STATE["route_at"] = 0.0
+t0 = lk._STATE["last"] + 30
+did = lk.tick(t0)
+check("أول فحصٍ للطريق في موعده", "route" in did and routes == [1], did)
+did = lk.tick(t0 + 30)
+check("ولا يتكرّر قبل دقيقتين", "route" not in did and routes == [1], did)
+did = lk.tick(t0 + lk.ROUTE_EVERY + 1)
+check("ثم يعود بعد دقيقتين", "route" in did and routes == [1, 1], did)
+lk._STATE["restarting"] = True
+lk._STATE["route_at"] = 0.0
+did = lk.tick(lk._STATE["last"] + 30)
+check("ولا يُفحص الطريق أثناء إعادة تشغيل الرابط", "route" not in did, did)
+lk._STATE["restarting"] = False
+
+from services import photo_server as ps  # noqa: E402
+PORT = 8733
+cur = {"addr": ("192.168.1.5", PORT)}
+ps.current = lambda: cur["addr"]
+TS = {"targets": [8740], "funnel": True, "running": True}
+ts_calls = []
+
+
+def fake_ts(args, timeout=25):
+    ts_calls.append(list(args))
+    if args[:2] == ["status", "--json"]:
+        return 0, json.dumps({"BackendState": "Running" if TS["running"]
+                              else "Stopped",
+                              "Self": {"DNSName": "pc.tail1.ts.net."}})
+    if args[:1] in (["funnel"], ["serve"]) and "status" in args:
+        tg = ",".join(f'"https://pc.tail1.ts.net:443/": {{"Proxy": '
+                      f'"http://127.0.0.1:{p}"}}' for p in TS["targets"])
+        return 0, ('{"Web": {' + tg + '}, "AllowFunnel": {"pc:443": '
+                   + ("true" if TS["funnel"] else "false") + '}}')
+    if args[:2] == ["serve", "reset"]:
+        TS["targets"] = []
+        return 0, ""
+    if args[:1] in (["funnel"], ["serve"]) and "--bg" in args:
+        TS["targets"] = [int(args[-1])]
+        return 0, ""
+    return 0, ""
+
+
+mw.RUNNER = fake_ts
+NET = {"local": (200, {"X-MW": "1"}), "name": [(200, {"X-MW": "1"})]}
+probes = []
+
+
+def fake_probe(url, timeout=10):
+    probes.append(url)
+    if url.startswith("http://127.0.0.1"):
+        c, h = NET["local"]
+        return c, h, ""
+    seq = NET["name"]
+    c, h = seq.pop(0) if len(seq) > 1 else seq[0]
+    return c, h, ""
+
+
+lk._probe = fake_probe
+set_link(False)
+r = lk.check_route()
+check("الرابط موقوف: لا فحص ولا إصلاح", r["ok"] is None and r["step"] == "off")
+set_link(True)
+with db() as c:
+    mw.ensure_token(c)
+    mw.set_mode(c, "funnel")
+restarts.clear()
+cur["addr"] = None
+r = lk.check_route()
+check("الخادم متوقف ⇒ يُعاد تشغيل الرابط", r["ok"] is False
+      and r["step"] == "server" and restarts == ["route"], (r, restarts))
+cur["addr"] = ("192.168.1.5", PORT)
+ps._routes.pop(mw.PREFIX, None)
+r = lk.check_route()
+check("مسار الرابط غائبٌ عن الخادم ⇒ يُسجَّل", mw.PREFIX in ps._routes
+      and "register" in r["fixed"], r)
+check("Tailscale موجّهٌ إلى منفذٍ قديم ⇒ يُعاد توجيهه إلى منفذ البرنامج",
+      ["funnel", "--bg", str(PORT)] in ts_calls and TS["targets"] == [PORT]
+      and "ts_route" in r["fixed"] and r["ok"] is True, (r, ts_calls[-3:]))
+check("والاسم الثابت يُجرَّب من الجهاز نفسه",
+      any(u.startswith("https://pc.tail1.ts.net/m/") for u in probes), probes)
+ts_calls.clear()
+r = lk.check_route()
+check("والطريق سليم ⇒ لا يُمسّ شيء", r["ok"] is True and r["fixed"] == []
+      and not any("--bg" in c or "reset" in c for c in ts_calls), ts_calls)
+lk._STATE["reapplied"] = 0.0
+NET["name"] = [(502, {}), (200, {"X-MW": "1"})]
+r = lk.check_route()
+check("Tailscale يردّ 502 (لا يجد البرنامج) ⇒ يُعاد التوجيه فيعمل",
+      r["ok"] is True and "ts_reroute" in r["fixed"], r)
+NET["name"] = [(502, {})]
+ts_calls.clear()
+r = lk.check_route()
+check("ولا يُعاد التوجيه مرةً أخرى قبل 5 دقائق (بلا تذبذب)",
+      r["ok"] is False and r["step"] == "ts_proxy"
+      and not any("--bg" in c for c in ts_calls), (r, ts_calls))
+NET["name"] = [(None, {})]
+r = lk.check_route()
+check("الاسم لا يُفتح من الجهاز نفسه (DNS) ⇒ لا يُحكم بانقطاع",
+      r["ok"] is True and r["step"] == "ok_local", r)
+NET["name"] = [(200, {"X-MW": "1"})]
+NET["local"] = (None, {})
+restarts.clear()
+r = lk.check_route()
+check("البرنامج لا يردّ على الجهاز نفسه ⇒ يُعاد تشغيل الرابط",
+      r["ok"] is False and r["step"] == "local" and restarts == ["local"], r)
+NET["local"] = (200, {"X-MW": "1"})
+TS["running"] = False
+r = lk.check_route()
+check("Tailscale غير متصل ⇒ يُقال ذلك بوضوح", r["ok"] is False
+      and r["step"] == "ts_off" and "Tailscale" in r["title"], r)
+TS["running"] = True
+check("آخر نتيجةٍ محفوظة لشريط الحالة", lk.route_state().get("step")
+      == "ts_off")
+src = (ROOT / "ui" / "main_window.py").read_text(encoding="utf-8")
+check("مؤشّر الرابط في شريط الحالة (والنقر يفتح نافذته)",
+      "_tick_link" in src and "route_state()" in src
+      and "_open_link_dialog" in src)
+ps_src = (ROOT / "services" / "photo_server.py").read_text(encoding="utf-8")
+check("الخادم يسجّل مسار الرابط وحده إن غاب", "models_web.register()"
+      in ps_src)
 
 print("── إعداد الغطاء من ناتج powercfg (بأي لغة)")
 EN = """Power Setting GUID: 5ca83367-6e45-459f-a27b-476b1d01c936  (Lid close action)

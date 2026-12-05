@@ -2011,12 +2011,7 @@ class MainWindow(QtWidgets.QMainWindow):
         elif key == "backup":
             self.open_backups()
         elif key == "link":
-            try:
-                from ui.models_link_dialog import ModelsLinkDialog
-                if ModelsLinkDialog.allowed(self, self.user):
-                    ModelsLinkDialog(self, self.user).exec_()
-            except Exception as e:
-                err(self, e)
+            self._open_link_dialog()
         else:
             title = {"opening": "تهيئة أرصدة أول المدة (تاريخ القطع)",
                      "first_doc": "مبيعات/مرتجعات"}.get(key)
@@ -2098,6 +2093,42 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception as e:
             err(self, e)
         self._tick_fatoora()
+
+    def _tick_link(self):
+        """مؤشّر رابط المدير: آخر فحصٍ للطريق كاملاً (الحارس) بكلمتين ولونه."""
+        btn = getattr(self, "_sb_link", None)
+        if btn is None:
+            return
+        try:
+            from services import link_keeper
+            st = link_keeper.route_state()
+        except Exception:
+            st = {}
+        if not st or st.get("ok") is None:
+            btn.hide()
+            return
+        ok = bool(st.get("ok"))
+        fixed = st.get("fixed") or []
+        text = ("🔗 رابط المدير يعمل" + (" (أُصلح الآن)" if fixed else "")
+                if ok else "🔗 رابط المدير منقطع")
+        btn.setText(text)
+        btn.setStyleSheet("color:%s; font-weight:bold;"
+                          % ("#0F5A24" if ok else "#9A1414"))
+        import datetime as _dt
+        at = _dt.datetime.fromtimestamp(st.get("at") or 0).strftime("%H:%M")
+        btn.setToolTip(f"{st.get('title', '')}\n{st.get('detail', '')}\n"
+                       f"آخر فحص {at} — يُفحص الطريق كل دقيقتين ويُصلح وحده."
+                       "\nانقر لفتح «رابط المدير».")
+        btn.show()
+
+    def _open_link_dialog(self):
+        try:
+            from ui.models_link_dialog import ModelsLinkDialog
+            if ModelsLinkDialog.allowed(self, self.user):
+                ModelsLinkDialog(self, self.user).exec_()
+        except Exception as e:
+            err(self, e)
+        self._tick_link()
 
     def _tick_fatoora(self):
         """مؤشّر الربط في شريط الحالة: الحكم نفسه بكلمتين ولونه."""
@@ -3161,6 +3192,19 @@ class MainWindow(QtWidgets.QMainWindow):
             self._sb_zatca.clicked.connect(self.open_fatoora)
             sb.addWidget(self._sb_zatca)
             QtCore.QTimer.singleShot(400, self._tick_fatoora)
+            # 5.12.1: حال رابط المدير كما يفحصه الحارس كل دقيقتين — والنقر
+            # يفتح نافذة الرابط
+            self._sb_link = kit.PushButton("")
+            self._sb_link.setObjectName("statusLink")
+            self._sb_link.setFlat(True)
+            self._sb_link.setCursor(QtCore.Qt.PointingHandCursor)
+            self._sb_link.clicked.connect(self._open_link_dialog)
+            self._sb_link.hide()
+            sb.addWidget(self._sb_link)
+            self._link_timer = QtCore.QTimer(self)
+            self._link_timer.timeout.connect(self._tick_link)
+            self._link_timer.start(30_000)
+            QtCore.QTimer.singleShot(1500, self._tick_link)
             # مُرسِل الفواتير الإلكترونية في الخلفية — لا يفعل شيئاً ما لم
             # يُفعَّل الربط، ويُرسل المعلّق فور عودة الإنترنت
             try:

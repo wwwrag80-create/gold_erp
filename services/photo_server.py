@@ -224,6 +224,15 @@ class _Handler(BaseHTTPRequestHandler):
         sp = urlsplit(self.path)
         parts = [unquote(p) for p in sp.path.split("/") if p]
         fn = _routes.get(parts[0]) if parts else None
+        if fn is None and parts and parts[0] == "m":
+            # 5.12.1: الخادم بدأ قبل تفعيل الرابط (فاتورةٌ نُشرت مثلاً) —
+            # كان الجوال يُجاب «غير موجود» بلا علامة البرنامج فيظنّه الوسيط
+            try:
+                from services import models_web
+                models_web.register()
+                fn = _routes.get(parts[0])
+            except Exception:
+                fn = None
         if fn is None:
             return False
         query = {k: v[-1] for k, v in parse_qs(sp.query).items()}
