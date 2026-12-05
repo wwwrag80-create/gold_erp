@@ -599,6 +599,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # مكانها شاشةُ أرقامٍ حيّة فلم تُرَد — والشعار أوضح وأسرع،
         # والأرقام لها شاشاتها (الإغلاق اليومي · لوحة التحكم).
         self.welcome = WelcomeScreen(user)
+        self.welcome.on_step = self._start_step     # 5.12: قائمة الانطلاق
 
         # أبٌ منذ اللحظة الأولى: widget بلا أبٍ يصير **نافذةً مستقلة**
         # بمجرّد إظهاره، فيومض على الشاشة قبل أن يُضمّ إلى مكانه.
@@ -2003,6 +2004,34 @@ class MainWindow(QtWidgets.QMainWindow):
                 pass
 
     # ══════════ الربط مع الهيئة ══════════
+    def _start_step(self, key):
+        """زرّ خطوةٍ في قائمة الانطلاق (شاشة الترحيب) — يفتح مكانها."""
+        if key == "identity":
+            self.open_identity()
+        elif key == "backup":
+            self.open_backups()
+        elif key == "link":
+            try:
+                from ui.models_link_dialog import ModelsLinkDialog
+                if ModelsLinkDialog.allowed(self, self.user):
+                    ModelsLinkDialog(self, self.user).exec_()
+            except Exception as e:
+                err(self, e)
+        else:
+            title = {"opening": "تهيئة أرصدة أول المدة (تاريخ القطع)",
+                     "first_doc": "مبيعات/مرتجعات"}.get(key)
+            scr = self._find_screen(title) if title else None
+            if scr is not None:
+                self._goto(scr)
+            else:
+                info(self, "هذه الشاشة غير متاحة في خطة حسابك.")
+
+    def make_shortcut(self):
+        """اختصارٌ جديد على سطح المكتب بأيقونة البرنامج (5.12)."""
+        from services import app_icon
+        ok, msg = app_icon.make_desktop_shortcut()
+        (info if ok else warn)(self, msg)
+
     def open_identity(self):
         """حوار هوية المصنع — وبعد الاعتماد تتبدّل الواجهة فوراً."""
         try:
@@ -2595,6 +2624,9 @@ class MainWindow(QtWidgets.QMainWindow):
         a_id.triggered.connect(self.open_identity)
         a_bk = menu.addAction("♻ النسخ الاحتياطية والاسترجاع (آخر 20)…")
         a_bk.triggered.connect(self.open_backups)
+        # 5.12: أيقونة البرنامج الجديدة على سطح المكتب (اختصارٌ جديد)
+        a_lnk = menu.addAction("🖥 اختصار على سطح المكتب بالأيقونة الجديدة")
+        a_lnk.triggered.connect(self.make_shortcut)
         # ══ الربط مع الهيئة ══
         a_zatca = menu.addAction("🧾 الربط مع هيئة الزكاة والضريبة "
                                  "(الفوترة الإلكترونية)…")

@@ -54,6 +54,50 @@ _ORIG["LOGO_GOLD_PATH"] = getattr(config, "LOGO_GOLD_PATH", None)
 
 _current = {}
 
+# 5.12: شعار البرنامج محايد (خاتمٌ وماسة) — يُباع لأكثر من شركة. وشعار المصنع
+# الأول الذي سُلّم مع النظام قبلها نُقل إلى `assets/identity_seed`: يُطبع على
+# أوراق ذلك المصنع وحده (هويته التي لم يُرفع لها شعارٌ خاص) — فلا يتغيّر شيءٌ
+# في أوراقه، ولا يُطبع شعار شركةٍ على أوراق شركةٍ أخرى.
+def _asset(*parts):
+    """أول ملفٍ موجود في أصول البرنامج: مجلد التحديث المثبَّت أو الحزمة
+    (`BUNDLE_DIR`)، ثم مجلد المشروع (التشغيل من المصدر)، ثم مجلد البيانات."""
+    roots = [Path(str(getattr(config, "BUNDLE_DIR", "") or "")),
+             Path(__file__).resolve().parent.parent,
+             Path(str(config.BASE_DIR))]
+    for r in roots:
+        p = r.joinpath("assets", *parts)
+        try:
+            if str(r) and p.exists():
+                return p
+        except OSError:
+            continue
+    return None
+
+
+def is_original(d):
+    """هل هذه هوية المصنع الأول المسلَّمة مع النظام (اسمه أو سجله)؟"""
+    d = d or {}
+    name = " ".join(str(d.get("name") or "").split())
+    cr = str(d.get("cr") or "").replace(" ", "")
+    o_name = " ".join(str(_ORIG.get("COMPANY_NAME") or "").split())
+    o_cr = str(_ORIG.get("COMPANY_CR") or "").replace(" ", "")
+    return bool((name and name == o_name) or (cr and cr == o_cr))
+
+
+def seed_logos(d):
+    """(شعار الطباعة، الشعار الذهبي) لهويةٍ بلا شعارٍ مرفوع: شعار المصنع
+    الأول لمصنعه وحده — وغيره بلا شعار (لا يُطبع شعار شركةٍ أخرى)."""
+    if not is_original(d):
+        return None, None
+    logo = _asset("identity_seed", "logo.png")
+    gold = _asset("identity_seed", "logo_gold.png") or logo
+    return logo, gold
+
+
+def product_logo():
+    """شعار البرنامج نفسه (لا شعار مصنع) — للبوابة والواجهة حين لا شعار للمصنع."""
+    return _asset("logo_gold.png") or _asset("logo.png")
+
 
 def _dir():
     return Path(str(config.BASE_DIR)) / "branding"
@@ -293,8 +337,8 @@ def apply(data, custom=True):
         config.LOGO_PATH = logo
         config.LOGO_GOLD_PATH = logo     # البوابة والرئيسية بالشعار نفسه
     else:
-        config.LOGO_PATH = _ORIG["LOGO_PATH"]
-        config.LOGO_GOLD_PATH = _ORIG["LOGO_GOLD_PATH"]
+        # 5.12: بلا شعارٍ مرفوع — شعار المصنع الأول لمصنعه وحده، وإلا بلا شعار
+        config.LOGO_PATH, config.LOGO_GOLD_PATH = seed_logos(d)
         if custom and not d["logo_b64"]:
             for old in _dir().glob("logo_*"):
                 try:
@@ -381,7 +425,7 @@ def preview_html(data):
         elif logo:
             config.LOGO_PATH = logo
         else:
-            config.LOGO_PATH = _ORIG["LOGO_PATH"]
+            config.LOGO_PATH = seed_logos(d)[0]
         config.STAMP_PATH = _write_image(d["stamp_b64"], "preview_stamp")
         config.HEADER_LAYOUT = d["layout"]
         config.LOGO_HEIGHT = d["logo_h"]

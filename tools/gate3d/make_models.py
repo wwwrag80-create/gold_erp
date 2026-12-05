@@ -3,10 +3,10 @@
 
 يبني بالهندسة الحقيقية — لا صوراً:
   · سبيكة صبٍّ (كيلو): منشورٌ مخروطي بحوافّ مشطوفة، وحقلٌ غائر في وجهها
-    العلوي (ساتان) عليه ختمٌ بارز مصقول: شعار JADEITE ونقش «FINE GOLD ·
+    العلوي (ساتان) عليه ختمٌ بارز مصقول: شعار البرنامج ونقش «FINE GOLD ·
     999.9 · 1 KILO» ورقمٌ تسلسلي.
   · سبيكة سكّ (100 غرام): لوحٌ مستدير الأركان بإطارٍ بارز وختمٍ مثله.
-  · شعار JADEITE نفسه مجسّماً: يُتتبَّع من `assets/logo_gold.png` (الحدود
+  · شعار البرنامج نفسه مجسّماً (5.12: خاتمٌ وماسة — لا شعار شركةٍ بعينها): يُتتبَّع من `assets/logo_gold.png` (الحدود
     الخارجية والفتحات) ثم يُبثق بسماكة ويُشطف — فتلتقط حوافّه الضوء كقطعة
     ذهبٍ مصبوبة. ثلاثة أجزاء منفصلة (الرمز · الاسم · السطر العربي) لتتحرّك
     كلٌّ وحدها في المشهد.
@@ -154,20 +154,15 @@ def _logo_part(name, rows, width_units, depth, bevel, cx, cy, ppu):
 
 def build_logo():
     _cs, w, h = _trace()
-    # كل الشعار بعرض وحدتين ونصف: الرمز فوق، والاسم، والسطر العربي
-    ppu = w / 2.5
-    cx, cy = w / 2.0, h * 0.47
-    parts = [
-        _logo_part("LogoEmblem", (0, 288), 2.5, 0.09, 0.012, cx, cy, ppu),
-        _logo_part("LogoName", (288, 530), 2.5, 0.07, 0.009, cx, cy, ppu),
-        _logo_part("LogoTagline", (530, h), 2.5, 0.05, 0.006, cx, cy, ppu),
-    ]
-    return parts
+    # الشعار كلّه بعرض وحدتين وربع — قطعةٌ واحدة
+    ppu = w / 2.25
+    cx, cy = w / 2.0, h / 2.0
+    return [_logo_part("LogoEmblem", None, 2.25, 0.10, 0.010, cx, cy, ppu)]
 
 
 def stamp_emblem(size, z, name="StampEmblem", depth=0.008, bevel=0.0025):
     """الرمز وحده صغيراً مسطّحاً — ختمٌ على وجه السبيكة."""
-    cs, w, h = _trace((0, 288))
+    cs, w, h = _trace()
     ppu = w / size
     cu = bpy.data.curves.new(name + "_src", "CURVE")
     cu.dimensions = "2D"
@@ -179,7 +174,7 @@ def stamp_emblem(size, z, name="StampEmblem", depth=0.008, bevel=0.0025):
         sp = cu.splines.new("POLY")
         sp.points.add(len(pts) - 1)
         for i, (x, y) in enumerate(pts):
-            sp.points[i].co = ((x - w / 2) / ppu, -(y - 144) / ppu, 0, 1)
+            sp.points[i].co = ((x - w / 2) / ppu, -(y - h / 2) / ppu, 0, 1)
         sp.use_cyclic_u = True
     ob = _link(bpy.data.objects.new(name + "_src", cu))
     ob.location = (0, 0, z + depth)
@@ -231,7 +226,7 @@ def cast_bar(name="BarCast"):
     zf = H - 0.022
     parts = [ob,
              stamp_emblem(0.36, zf, "BarEmblem"),
-             _text("JADEITE", 0.15, 0.009, 0.0025, 0, -0.30, zf,
+             _text("ASSAYER", 0.12, 0.009, 0.0025, 0, -0.30, zf,
                    "BarName", spacing=1.18),
              _text("FINE GOLD", 0.085, 0.007, 0.002, 0.52, 0.17, zf,
                    "BarFine", spacing=1.1),
@@ -239,7 +234,7 @@ def cast_bar(name="BarCast"):
                    "BarPurity"),
              _text("1 KILO", 0.085, 0.007, 0.002, 0.52, -0.17, zf,
                    "BarWeight", spacing=1.1),
-             _text("JD 260114", 0.065, 0.006, 0.0015, -0.55, 0.0, zf,
+             _text("AU 260114", 0.065, 0.006, 0.0015, -0.55, 0.0, zf,
                    "BarSerial", spacing=1.05)]
     for p in parts[2:]:
         if p.name.startswith("BarSerial"):
@@ -287,8 +282,8 @@ def mint_bar(name="BarMint"):
     zf = T - 0.010
     parts = [ob,
              stamp_emblem(0.20, zf, "MintEmblem", 0.006, 0.0018),
-             _text("JADEITE", 0.075, 0.006, 0.0016, 0, -0.03, zf,
-                   "MintName", spacing=1.18),
+             _text("FINE GOLD", 0.062, 0.006, 0.0016, 0, -0.03, zf,
+                   "MintName", spacing=1.12),
              _text("100 g · 999.9", 0.05, 0.005, 0.0012, 0, -0.15, zf,
                    "MintFine", spacing=1.05)]
     parts[1].location = (0, 0.13, zf)

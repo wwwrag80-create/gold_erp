@@ -22,7 +22,7 @@
 
 **ومنذ 5.3 المشهد حيٌّ ثلاثيّ الأبعاد** (`ui.widgets.gate3d_stage`): سبائكُ
 مجسّمة بختمها المحفور على أرضٍ سوداء لامعة تعكسها، وغبارُ ذهب، وكاميرا تدور،
-وشعار JADEITE مجسّماً مكان صورته — يرسمه كرت الشاشة الآن من ملفّاتٍ محلّية.
+وشعار البرنامج (الخاتم والماسة) مجسّماً مكان صورته — يرسمه كرت الشاشة الآن من ملفّاتٍ محلّية.
 والمقطع المصوَّر بديله في كل جهازٍ لا يقدر عليه (انظر `make_stage`).
 
 **والتجهيز على خيط الواجهة بقصد**: لمسُ SQLite من خيطٍ ثانٍ يفتح
@@ -541,8 +541,9 @@ class GateWindow(QtWidgets.QDialog):
         self.logo = QtWidgets.QLabel()
         self.logo.setAlignment(QtCore.Qt.AlignCenter)
         pix = None
-        for path in (getattr(config, "LOGO_GOLD_PATH", None),
-                     getattr(config, "LOGO_PATH", None)):
+        # 5.12: البوابة بشعار البرنامج نفسه (خاتمٌ وماسة) — لا شعار شركةٍ
+        # بعينها: البرنامج يُباع لأكثر من شركة، واسم المصنع يظهر تحت اللوحة
+        for path in (self._product_logo(),):
             if path and Path(str(path)).exists():
                 cand = QtGui.QPixmap(str(path))
                 if not cand.isNull():
@@ -556,16 +557,16 @@ class GateWindow(QtWidgets.QDialog):
         # لأن أصلاً لم يُنسخ بجوار الملف التنفيذي.
         self._logo_pix2d = pix if pix is not None else _emblem(118)
         self.logo.setPixmap(self._logo_pix2d)
-        # 5.3: شعار JADEITE الأصلي يُرسم مجسّماً في المشهد — والصورة تُترك
+        # 5.3: شعار البرنامج يُرسم مجسّماً في المشهد — والصورة تُترك
         # مكانها فارغةً بمقاسه (فلا يتغيّر ترتيب ما حوله). شعار مصنعٍ خاص
         # يبقى صورته هو كما هي.
         # 5.3.2: الصورة تبقى ظاهرةً (بمقاس المجسّم) حتى يُرسم المشهد، ثم
         # تذوب والمجسّم يستدير مكانها — فلا انتظار ولا فراغ عند الفتح
-        if self._3d and self._is_jadeite_logo():
+        if self._3d and self._is_product_logo():
             self._logo3d = True
             if pix is not None:
                 dpr = _screen_dpr()
-                big = QtGui.QPixmap(str(config.LOGO_GOLD_PATH)).scaledToWidth(
+                big = QtGui.QPixmap(str(self._product_logo())).scaledToWidth(
                     int(LOGO_W_3D * dpr), QtCore.Qt.SmoothTransformation)
                 if not big.isNull():
                     big.setDevicePixelRatio(dpr)
@@ -691,9 +692,9 @@ class GateWindow(QtWidgets.QDialog):
         quit_.clicked.connect(self.reject)
         lay.addWidget(quit_, alignment=QtCore.Qt.AlignCenter)
 
-        self.stamp = QtWidgets.QLabel(
-            f"{config.COMPANY_NAME}  ·  الإصدار {config.APP_VERSION}"
-            f"  ·  {config.BUILD_STAMP}")
+        self.stamp = QtWidgets.QLabel("  ·  ".join(x for x in (
+            (getattr(config, "COMPANY_NAME", "") or "").strip(),
+            f"الإصدار {config.APP_VERSION}", config.BUILD_STAMP) if x))
         self.stamp.setObjectName("gateNote")
         self.stamp.setAlignment(QtCore.Qt.AlignCenter)
         lay.addWidget(self.stamp)
@@ -884,20 +885,25 @@ class GateWindow(QtWidgets.QDialog):
 
     # ─────────────────────────────── المشهد ثلاثي الأبعاد (5.3)
     @staticmethod
-    def _is_jadeite_logo():
-        """هل شعار البوابة هو شعار JADEITE الأصلي (لا شعار مصنعٍ خاص)؟"""
-        path = getattr(config, "LOGO_GOLD_PATH", None)
-        if not path:
-            return False
-        p = Path(str(path))
-        return p.name == "logo_gold.png" and p.parent.name == "assets" \
-            and p.exists()
+    def _product_logo():
+        """شعار البرنامج (assets/logo_gold.png) — أو None إن غاب الملف."""
+        try:
+            from services import branding
+            return branding.product_logo()
+        except Exception:
+            return None
+
+    @staticmethod
+    def _is_product_logo():
+        """هل للبرنامج شعاره (فيُرسم مجسّماً في المشهد ثلاثي الأبعاد)؟"""
+        p = GateWindow._product_logo()
+        return bool(p and Path(str(p)).name == "logo_gold.png" and p.exists())
 
     @staticmethod
     def _blank_like(pix, width):
         """صورةٌ فارغة بمقاس الشعار المجسّم — تحفظ مكانه في الترتيب."""
         dpr = _screen_dpr()
-        aspect = 603.0 / 520.0
+        aspect = 1.0                     # الشعار مربّع (الخاتم والماسة)
         if pix is not None and not pix.isNull() and pix.width() > 0:
             aspect = pix.height() / float(pix.width())
         out = QtGui.QPixmap(int(width * dpr), int(round(width * aspect * dpr)))

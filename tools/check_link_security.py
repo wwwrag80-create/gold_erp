@@ -127,6 +127,9 @@ JAR.pop(mweb.OPS_COOKIE, None)
 code, h = call("GET", "stmt", {"code": A_CODE})
 check("كشف الحساب (مقفل) يطلب الرمز", 'name="pin"' in h
       and "لوحة مقفلة" in h)
+check("النص: «هذه اللوحة مقفلة، يرجى إدخال الرمز» — لا «قفلها المدير»",
+      "هذه اللوحة مقفلة، يرجى إدخال الرمز" in h and "قفلها المدير" not in h
+      and "المدير" not in h.split("<main")[-1].split("</form>")[0])
 code, h = call("GET", "", {"tab": "pnl"})
 check("والأرباح والخسائر (مقفلة) كذلك", 'name="pin"' in h)
 code, h = call("GET", "boxes")

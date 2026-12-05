@@ -27,6 +27,8 @@ SKIP_DIRS = {
     "mobile",
     # أدوات بناء مشهد الدخول (npm) — الحزمة تحمل ناتجها في assets/gate3d
     "node_modules",
+    # مرآة هوية المصنع في مجلد البيانات — بيانات مصنعٍ لا كود (5.12)
+    "branding",
 }
 SKIP_SUFFIX = {".pyc", ".pyo", ".db", ".db-wal", ".db-shm", ".bak",
                ".spec", ".log", ".jup"}

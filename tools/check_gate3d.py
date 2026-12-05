@@ -56,7 +56,7 @@ def main():
         meta = json.loads(blob[20:20 + js_len]) if js_len else {}
         names = {n.get("name", "") for n in meta.get("nodes", [])}
         want = {"bars": ("BarCast", "BarMint"),
-                "logo": ("LogoEmblem", "LogoName", "LogoTagline")}[key]
+                "logo": ("LogoEmblem",)}[key]
         check(f"  عُقد {key}: {' · '.join(want)}",
               all(any(n.startswith(w) for n in names) for w in want),
               ", ".join(sorted(names))[:120])
@@ -122,13 +122,14 @@ def main():
     import config
     keep = getattr(config, "LOGO_GOLD_PATH", None)
     try:
-        config.LOGO_GOLD_PATH = ROOT / "assets" / "logo_gold.png"
-        check("شعار JADEITE الأصلي يُرسم مجسّماً",
-              GateWindow._is_jadeite_logo())
+        # 5.12: البوابة بشعار البرنامج (الخاتم والماسة) أيّاً كان شعار المصنع
+        check("شعار البرنامج يُرسم مجسّماً", GateWindow._is_product_logo())
         config.LOGO_GOLD_PATH = ROOT / "data" / "branding" / "logo_abc.png"
-        check("شعار مصنعٍ خاص يبقى صورته", not GateWindow._is_jadeite_logo())
+        check("ولو كان للمصنع شعارٌ خاص: البوابة بشعار البرنامج",
+              GateWindow._is_product_logo()
+              and GateWindow._product_logo().name == "logo_gold.png")
         config.LOGO_GOLD_PATH = None
-        check("بلا شعار: لا مجسّم", not GateWindow._is_jadeite_logo())
+        check("والمصنع بلا شعار: كذلك", GateWindow._is_product_logo())
     finally:
         config.LOGO_GOLD_PATH = keep
     gate = GateWindow()

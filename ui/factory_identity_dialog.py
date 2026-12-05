@@ -337,9 +337,8 @@ class FactoryIdentityDialog(QtWidgets.QDialog):
     def _show_images(self):
         pix = _pix_from_b64(self._logo_b64)
         if pix.isNull():
-            import config
-            p = branding._ORIG.get("LOGO_PATH") or \
-                getattr(config, "LOGO_PATH", None)
+            # 5.12: بلا شعارٍ مرفوع — شعار المصنع الأول لمصنعه وحده، وإلا لا شعار
+            p = branding.seed_logos(self.data())[0]
             pix = QtGui.QPixmap(str(p)) if p else QtGui.QPixmap()
         if self.hide_logo.isChecked() or pix.isNull():
             self.logo_view.setPixmap(QtGui.QPixmap())

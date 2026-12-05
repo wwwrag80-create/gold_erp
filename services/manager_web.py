@@ -1326,7 +1326,7 @@ def _here(base, rest, query):
 
 def _locked_json(base):
     return _json({"ok": False, "locked": True, "unlock": base + "/ops/unlock",
-                  "error": "هذه اللوحة مقفلة برمز — أدخل رمز اللوحات أولاً"})
+                  "error": "هذه اللوحة مقفلة، يرجى إدخال الرمز"})
 
 
 def route(method, rest, query, headers, body, base, csrf, pin_set=False):
@@ -3620,17 +3620,18 @@ def unlock_page(base, csrf, nxt, error=""):
             'name="pin" type="password" inputmode="numeric" maxlength="12" '
             'autocomplete="off" autofocus required></label><button class="btn">'
             f'{icon("lock", 16)}فتح الرموز</button></form></div>'), csrf)
-    return frame(base, "sec", "رمز اللوحات المقفلة", (
-        f'<div class="ptitle"><h2>{icon("lock", 22)}لوحة مقفلة'
+    # 5.12: نصٌّ محايد — «هذه اللوحة مقفلة، يرجى إدخال الرمز» (لا «قفلها المدير»)
+    return frame(base, "sec", "لوحة مقفلة", (
+        f'<div class="ptitle"><h2>{icon("lock", 22)}هذه اللوحة مقفلة'
         f'</h2></div><div class="panel" style="max-width:460px;margin:20px '
-        f'auto"><p class="note" style="margin-top:0">هذه اللوحة قفلها المدير '
-        f'برمز اللوحات (من «الرموز والأقفال» في الرابط). أدخله لفتح اللوحات '
-        f'المقفلة على هذا الجهاز {OPS_HOURS} ساعة.</p>'
+        f'auto"><p style="margin-top:0;font-size:17px;font-weight:700">'
+        f'هذه اللوحة مقفلة، يرجى إدخال الرمز</p><p class="note">تبقى '
+        f'اللوحات مفتوحة على هذا الجهاز {OPS_HOURS} ساعة.</p>'
         + (f'<div class="msg bad">{_e(error)}</div>' if error else "")
         + f'<form method="post" action="{_e(base + "/ops/unlock")}" '
         f'class="fl" style="margin:0"><input type="hidden" name="csrf" '
         f'value="{_e(csrf)}"><input type="hidden" name="next" value="'
-        f'{_e(nxt)}"><label style="flex:1 1 200px">رمز اللوحة<input '
+        f'{_e(nxt)}"><label style="flex:1 1 200px">الرمز<input '
         f'name="pin" type="password" inputmode="numeric" maxlength="12" '
         f'autocomplete="off" autofocus required></label><button class="btn">'
         f'{icon("lock", 16)}فتح اللوحة</button></form></div>'), csrf)

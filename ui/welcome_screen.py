@@ -36,6 +36,71 @@ class _Glow(QtWidgets.QWidget):
         p.end()
 
 
+class StartCard(QtWidgets.QFrame):
+    """قائمة الانطلاق لشركةٍ جديدة (5.12): خطواتٌ قليلة بترتيبها، كلٌّ بعلامة
+    ✔ حين تتمّ وزرٍّ يفتح مكانها. تختفي وحدها حين تكتمل (أو بزر «إخفاء»)."""
+
+    step = QtCore.pyqtSignal(str)
+    dismissed = QtCore.pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("startCard")
+        self.setMaximumWidth(620)
+        self._lay = QtWidgets.QVBoxLayout(self)
+        self._lay.setContentsMargins(18, 12, 18, 12)
+        self._lay.setSpacing(6)
+        head = QtWidgets.QHBoxLayout()
+        self.title = QtWidgets.QLabel("🚀 خطوات البدء لشركتك")
+        self.title.setObjectName("startTitle")
+        head.addWidget(self.title, 1)
+        self.count = QtWidgets.QLabel()
+        self.count.setObjectName("startCount")
+        head.addWidget(self.count)
+        hide = QtWidgets.QPushButton("إخفاء")
+        hide.setObjectName("startHide")
+        hide.setCursor(QtCore.Qt.PointingHandCursor)
+        hide.setToolTip("إخفاء القائمة نهائياً")
+        hide.clicked.connect(self.dismissed.emit)
+        head.addWidget(hide)
+        self._lay.addLayout(head)
+        self._rows = QtWidgets.QVBoxLayout()
+        self._rows.setSpacing(4)
+        self._lay.addLayout(self._rows)
+
+    def set_steps(self, steps):
+        while self._rows.count():
+            it = self._rows.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.deleteLater()
+        done = sum(1 for s in steps if s["done"])
+        self.count.setText(f"{done} / {len(steps)}")
+        nxt = next((s["key"] for s in steps if not s["done"]), None)
+        for s in steps:
+            row = QtWidgets.QWidget()
+            h = QtWidgets.QHBoxLayout(row)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(8)
+            mark = QtWidgets.QLabel("✔" if s["done"] else "○")
+            mark.setObjectName("startDone" if s["done"] else "startTodo")
+            mark.setFixedWidth(22)
+            h.addWidget(mark)
+            txt = QtWidgets.QLabel(f"<b>{s['title']}</b> — {s['hint']}")
+            txt.setObjectName("startText")
+            txt.setWordWrap(True)
+            h.addWidget(txt, 1)
+            if not s["done"]:
+                b = QtWidgets.QPushButton("ابدأ" if s["key"] == nxt
+                                          else "افتح")
+                b.setObjectName("startGo" if s["key"] == nxt else "startOpen")
+                b.setCursor(QtCore.Qt.PointingHandCursor)
+                b.clicked.connect(lambda _c=False, k=s["key"]:
+                                  self.step.emit(k))
+                h.addWidget(b)
+            self._rows.addWidget(row)
+
+
 class WelcomeScreen(QtWidgets.QWidget):
     def __init__(self, user):
         super().__init__()
@@ -65,6 +130,15 @@ class WelcomeScreen(QtWidgets.QWidget):
         lay.addWidget(self.sub)
         self.refresh_identity()
 
+        # 5.12: قائمة الانطلاق — لشركةٍ جديدة لم تكتمل خطواتها (للإدارة وحدها)
+        self.on_step = None          # تضبطها النافذة الرئيسية: فتح مكان الخطوة
+        self.start = StartCard()
+        self.start.hide()
+        self.start.step.connect(self._step)
+        self.start.dismissed.connect(self._hide_start)
+        lay.addSpacing(10)
+        lay.addWidget(self.start, 0, QtCore.Qt.AlignHCenter)
+
         hint = QtWidgets.QLabel(
             "اختر شاشة من القائمة على اليمين للبدء  ·  أو اضغط Ctrl+K "
             "للبحث الموحّد (اسم · رقم تشغيل · رقم فاتورة · اسم شاشة)")
@@ -83,6 +157,13 @@ class WelcomeScreen(QtWidgets.QWidget):
         """الشعار والاسم من «هوية المصنع» — يُعاد بعد اعتمادها."""
         path = getattr(config, "LOGO_GOLD_PATH", None) or \
             getattr(config, "LOGO_PATH", None)
+        if not (path and Path(str(path)).exists()):
+            # 5.12: مصنعٌ بلا شعار — شعار البرنامج (الخاتم والماسة) لا فراغ
+            try:
+                from services import branding
+                path = branding.product_logo()
+            except Exception:
+                path = None
         pix = QtGui.QPixmap(str(path)) if path and Path(str(path)).exists() \
             else QtGui.QPixmap()
         if pix.isNull():
@@ -140,4 +221,44 @@ class WelcomeScreen(QtWidgets.QWidget):
         QtCore.QTimer.singleShot(160, anim.start)
 
     def refresh(self):
-        pass
+        self.refresh_start()
+
+    def _can_manage(self):
+        """البائع لا يراها — هي لمن يجهّز الشركة (المدير والمحاسب)."""
+        return (self.user or {}).get("role") != "sales"
+
+    def refresh_start(self):
+        """قائمة الانطلاق: تظهر ما دامت خطوةٌ لم تتمّ ولم يخفها المدير."""
+        try:
+            if not self._can_manage():
+                self.start.hide()
+                return
+            from database.database import db
+            from services import onboarding
+            with db(readonly=True) as conn:
+                show = onboarding.should_show(conn)
+                steps = onboarding.status(conn) if show else []
+            if show:
+                self.start.set_steps(steps)
+            self.start.setVisible(show)
+        except Exception:
+            self.start.hide()
+
+    def _step(self, key):
+        if callable(self.on_step):
+            self.on_step(key)
+        QtCore.QTimer.singleShot(400, self.refresh_start)
+
+    def _hide_start(self):
+        try:
+            from database.database import db
+            from services import onboarding
+            with db() as conn:
+                onboarding.hide(conn, (self.user or {}).get("username"))
+        except Exception:
+            pass
+        self.start.hide()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        QtCore.QTimer.singleShot(0, self.refresh_start)

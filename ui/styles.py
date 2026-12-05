@@ -267,6 +267,16 @@ QLabel#welcomeName { font-size: 23pt; font-weight: bold; color: @goldHi;
   padding-top: 14px; }
 QLabel#welcomeSub { font-size: 12pt; color: @muted; }
 QLabel#welcomeHint { font-size: 11.5pt; color: @disFg; }
+QFrame#startCard { background: @surface; border: 1px solid @line;
+  border-right: 4px solid @goldBright; border-radius: @rCard; }
+QLabel#startTitle { font-size: 13pt; font-weight: bold; color: @ink; }
+QLabel#startCount { font-size: 11pt; font-weight: bold; color: @goldHi; padding: 0 8px; }
+QLabel#startText { font-size: 10.5pt; color: @ink; }
+QLabel#startDone { font-size: 13pt; font-weight: bold; color: @green; }
+QLabel#startTodo { font-size: 13pt; color: @muted; }
+QPushButton#startGo { padding: 3px 14px; font-weight: bold; }
+QPushButton#startOpen, QPushButton#startHide { padding: 3px 12px;
+  background: transparent; border: 1px solid @line; color: @muted; }
 QFrame#tile { background: @surface; border: 1px solid @line;
   border-radius: @rCard; }
 QFrame#tile:hover { border: 1px solid @goldBright; background: @focusBg; }
