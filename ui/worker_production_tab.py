@@ -138,7 +138,8 @@ class WorkerProductionTab(QtWidgets.QWidget):
         bar.addWidget(self.rate1)
         bar.addWidget(QtWidgets.QLabel("الثاني:"))
         bar.addWidget(self.rate2)
-        bar.addWidget(QtWidgets.QLabel("عيار الفحص:"))
+        # عيار المرجع: به يُحسب «المرجع» واسم عموده يتبعه (5.12.13)
+        bar.addWidget(QtWidgets.QLabel("عيار المرجع:"))
         bar.addWidget(self.karat)
         bar.addStretch(1)
         bar.addWidget(self.state)
@@ -155,8 +156,23 @@ class WorkerProductionTab(QtWidgets.QWidget):
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 4, 0, 0)
         lay.setSpacing(4)
+        # خياس القسم تحت الجدول: ذهب باقي − المرجع − الخياس الموجب
+        self.sec_loss = QtWidgets.QLabel("")
+        self.sec_loss.setAlignment(QtCore.Qt.AlignCenter)
+        try:
+            from ui import theme
+            _k = float(theme.current_scale() or 1.0)
+            _gold = theme.palette(theme.current_theme()).get("gold", "#9A7B22")
+        except Exception:
+            _k, _gold = 1.0, "#9A7B22"
+        self.sec_loss.setStyleSheet(
+            f"QLabel {{ font-size: {14 * _k:.1f}pt; font-weight: bold;"
+            f" padding: 8px; border: 1.5px solid {_gold};"
+            " border-radius: 8px; }")
+
         lay.addLayout(bar)
         lay.addWidget(self.table, 1)
+        lay.addWidget(self.sec_loss)
         self.load()
 
     # ══ أدوات ══
@@ -209,7 +225,7 @@ class WorkerProductionTab(QtWidgets.QWidget):
     # عناوين على سطرين — فتتسع الأعمدة الستة عشر بلا تمرير أفقي
     TWO = {"remaining": "ذهب\nباقي", "net": "ذهب\nصافي",
            "wire": "السلك\nالراجع", "karat": "عيار\nالفحص",
-           "ref750": "المرجع\n750"}
+           "ref750": "المرجع"}
 
     def _headers(self):
         r1, r2 = self.rate1.value(), self.rate2.value()
@@ -219,10 +235,16 @@ class WorkerProductionTab(QtWidgets.QWidget):
                 title = f"{title}\n{r1:g}%"
             elif k in ("work2", "allow2"):
                 title = f"{title}\n{r2:g}%"
+            elif k == "ref750":
+                title = f"المرجع\n{self._ref_k():g}"
             else:
                 title = self.TWO.get(k, title)
             labels.append(title)
         self.table.setHorizontalHeaderLabels(labels)
+
+    def _ref_k(self):
+        """عيار المرجع (فوق الجدول) — بالألف."""
+        return wp.fineness(self.karat.value()) or wp.REF
 
     @staticmethod
     def _known_names():
@@ -305,7 +327,8 @@ class WorkerProductionTab(QtWidgets.QWidget):
         pal = self._palette()
         calc_bg = QtGui.QColor(pal.get("goldSoft2", "#F7EFD9"))
         vals = dict(r)
-        vals.update(wp.compute(vals, self.rate1.value(), self.rate2.value()))
+        vals.update(wp.compute(vals, self.rate1.value(), self.rate2.value(),
+                               self.karat.value()))
         for c, (k, _t, calc) in enumerate(COLS):
             if k == "name":
                 txt = str(vals.get("name") or "")
@@ -319,8 +342,9 @@ class WorkerProductionTab(QtWidgets.QWidget):
             if k == "loss":
                 v = float(vals.get("loss") or 0)
                 it.setForeground(QtGui.QBrush(QtGui.QColor(
-                    pal.get("red", "#A33131") if v > 0.0049 else
-                    pal.get("green", "#0F5A24") if v < -0.0049 else
+                    # الخياس = المرجع − ذهب باقي: السالب نقصٌ (أحمر)
+                    pal.get("red", "#A33131") if v < -0.0049 else
+                    pal.get("green", "#0F5A24") if v > 0.0049 else
                     pal.get("ink", "#0B0907"))))
             if k == "name":
                 f = it.font()
@@ -344,6 +368,19 @@ class WorkerProductionTab(QtWidgets.QWidget):
             f = it.font()
             f.setBold(True)
             it.setFont(f)
+        self._show_section_loss(tot)
+
+    def _show_section_loss(self, tot):
+        """خياس القسم = ذهب باقي − المرجع − الخياس الموجب (5.12.13)."""
+        lbl = getattr(self, "sec_loss", None)
+        if lbl is None:
+            return
+        sec = wp.SECTIONS.get(self.section, "")
+        lbl.setText(
+            f"خياس {sec}:  {_fmt(tot['section_loss'])}      "
+            f"(ذهب باقي {_fmt(tot['remaining'])}  −  المرجع "
+            f"{self._ref_k():g} {_fmt(tot['ref750'])}  −  الخياس الموجب "
+            f"{_fmt(tot['loss_pos'])})")
 
     def read(self):
         """أسطر الجدول (بلا صفّ الإجمالي) كما هي الآن — مع المحسوب."""
@@ -356,7 +393,8 @@ class WorkerProductionTab(QtWidgets.QWidget):
                 txt = it.text() if it is not None else ""
                 r[k] = (" ".join(txt.split()) if k == "name"
                         else _parse(txt))
-            r.update(wp.compute(r, self.rate1.value(), self.rate2.value()))
+            r.update(wp.compute(r, self.rate1.value(), self.rate2.value(),
+                                self.karat.value()))
             out.append(r)
         return out
 
@@ -409,6 +447,7 @@ class WorkerProductionTab(QtWidgets.QWidget):
         old, self._karat_prev = self._karat_prev, float(v)
         if self._loading:
             return
+        self._headers()             # «المرجع 750» يتبع العيار
         data = self.read()
         for r in data:
             k = float(r.get("karat") or 0)
@@ -477,6 +516,6 @@ class WorkerProductionTab(QtWidgets.QWidget):
                 self, "worker_production", 0, period=self.period(),
                 period_label=self._label_fn(), section=self.section,
                 rows=self.read(), rate1=self.rate1.value(),
-                rate2=self.rate2.value())
+                rate2=self.rate2.value(), ref_karat=self.karat.value())
         except Exception as e:
             err(self, e)

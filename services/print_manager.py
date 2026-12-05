@@ -2198,21 +2198,23 @@ def _tpl_mfg(conn, _id=0, period=None, targets=None, salaries=None,
 
 def _tpl_worker_production(conn, _id=0, period="", period_label="",
                            section="maker", rows=None, rate1=None,
-                           rate2=None):
+                           rate2=None, ref_karat=None):
     """إنتاج العمال (5.12.12) — المصنّعون أو المركّبون لشهر: الجدول كما
     على الشاشة بأعمدته المحسوبة وصفّ الإجمالي العام، على ورقةٍ عرضية."""
     from models import worker_production as wp
     today = _qd(QtCore.QDate.currentDate())
-    if rows is None or rate1 is None or rate2 is None:
+    if rows is None or rate1 is None or rate2 is None or ref_karat is None:
         st = wp.settings(conn, period, section)
         rate1 = st["rate1"] if rate1 is None else rate1
         rate2 = st["rate2"] if rate2 is None else rate2
+        ref_karat = st["karat"] if ref_karat is None else ref_karat
         if rows is None:
             rows, _c = wp.rows(conn, period, section)
+    refk = wp.fineness(ref_karat) or wp.REF
     data = []
     for r in rows:
         d = dict(r)
-        d.update(wp.compute(d, rate1, rate2))
+        d.update(wp.compute(d, rate1, rate2, ref_karat))
         data.append(d)
     keys = ["name", "issued", "received", "laser", "polish", "work1",
             "work2", "remaining", "allow1", "allow2", "net", "wire",
@@ -2220,7 +2222,8 @@ def _tpl_worker_production(conn, _id=0, period="", period_label="",
     hdr = ["الاسم", "الصرف", "القبض", "الليز", "البوليش",
            f"شغل {rate1:g}%", f"شغل {rate2:g}%", "ذهب باقي",
            f"مسموح {rate1:g}%", f"مسموح {rate2:g}%", "ذهب صافي",
-           "السلك الراجع", "عيار الفحص", "المرجع 750", "الإنتاج", "الخياس"]
+           "السلك الراجع", "عيار الفحص", f"المرجع {refk:g}", "الإنتاج",
+           "الخياس"]
 
     def _cell(d, k):
         if k == "name":
@@ -2244,6 +2247,12 @@ def _tpl_worker_production(conn, _id=0, period="", period_label="",
              f'<tr>{cells(*[thw(h) for h in hdr])}</tr>{body}'
              f'<tr>{cells(*[thw(en(str(c))) for c in tot])}</tr></table>')
     sec = wp.SECTIONS.get(section, section)
+    # خياس القسم تحت الجدول: ذهب باقي − المرجع − الخياس الموجب (5.12.13)
+    table += (f'<div {WIDE} style="margin-top:3mm;font-size:11pt">'
+              f'<b>خياس {sec}: {en(_w(t["section_loss"], 2))}</b> &nbsp;'
+              f'(ذهب باقي {en(_w(t["remaining"], 2))} − المرجع {en(f"{refk:g}")}'
+              f' {en(_w(t["ref750"], 2))} − الخياس الموجب'
+              f' {en(_w(t["loss_pos"], 2))})</div>')
     meta = f'''{TBL}
       <tr>{cells(thw("القسم"), f'<td>{sec}</td>',
                  thw("الشهر"), f'<td>{en(period_label or period)}</td>',

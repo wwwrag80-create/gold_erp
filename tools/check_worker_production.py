@@ -47,7 +47,17 @@ check("مسموح 8% من شغل 50 = 4 · مسموح 4% من شغل 10 = 0.4",
 check("ذهب صافي = 17 − 4 − 0.4 = 12.6", c["net"] == 12.6, c["net"])
 check("المرجع 750 = 12 × 740 ÷ 750 = 11.84", c["ref750"] == 11.84, c["ref750"])
 check("الإنتاج = 50 + 10 = 60", c["production"] == 60)
-check("الخياس = 12.6 − 11.84 = 0.76", abs(c["loss"] - 0.76) < 1e-9, c["loss"])
+check("الخياس = المرجع − ذهب باقي = 11.84 − 17 = −5.16",
+      abs(c["loss"] + 5.16) < 1e-9, c["loss"])
+c2 = wp.compute(dict(row, karat=875), 8, 4, 875)
+check("المرجع بعيار المرجع فوق الجدول: سلك 12 بعيار 875 ÷ 875 = 12",
+      c2["ref750"] == 12, c2["ref750"])
+_t = wp.totals([dict(row, **wp.compute(row, 8, 4)),
+                dict(row, **wp.compute(dict(row, wire=20), 8, 4))])
+# الأول: خياس −5.16 · الثاني: مرجع 19.733 − 17 = +2.733 (موجب)
+check("خياس القسم = Σ ذهب باقي − Σ المرجع − Σ الخياس الموجب",
+      abs(_t["section_loss"] - (34 - (11.84 + 19.733) - 2.733)) < 0.002
+      and abs(_t["loss_pos"] - 2.733) < 0.002, _t)
 check("العيار بالقيراط: 18 = 750 (المرجع = السلك نفسه)",
       wp.compute(dict(row, karat=18), 8, 4)["ref750"] == 12)
 
@@ -69,6 +79,8 @@ check("الأعمدة بالترتيب، و«مفنش» صار «شغل» بنس
               "شغل 4%", "ذهب باقي", "مسموح 8%", "مسموح 4%", "ذهب صافي",
               "السلك الراجع", "عيار الفحص", "المرجع 750", "الإنتاج",
               "الخياس"], hdr)
+check("عيار المرجع فوق الجدول", any(
+    w.text() == "عيار المرجع:" for w in p.findChildren(QtWidgets.QLabel)))
 check("أزرار التارجت والرواتب مخفيّة هنا",
       not any(b.isVisibleTo(scr) for b in scr._head2))
 
@@ -89,7 +101,7 @@ for k, v in (("name", "أحمد"), ("issued", 100), ("received", 20),
 check("الأعمدة المحسوبة تتحدّث مع الإدخال",
       (cell(0, "remaining"), cell(0, "allow1"), cell(0, "net"),
        cell(0, "ref750"), cell(0, "production"), cell(0, "loss"))
-      == ("17.00", "4.00", "12.60", "11.84", "60.00", "0.76"),
+      == ("17.00", "4.00", "12.60", "11.84", "60.00", "(5.16)"),
       [cell(0, k) for k in ("remaining", "allow1", "net", "ref750",
                             "production", "loss")])
 check("والمحسوب لا يُكتب فيه", not (p.table.item(0, wpt.COL["net"]).flags()
@@ -109,10 +121,17 @@ check("تغيير نسبة المسموح: العنوان والحساب",
       p.table.horizontalHeaderItem(wpt.COL["allow1"]).text()
       .replace("\n", " ") == "مسموح 10%"
       and cell(0, "allow1") == "5.00", cell(0, "allow1"))
+check("خياس القسم تحت الجدول بأجزائه", "خياس المصنعين" in p.sec_loss.text()
+      and "الخياس الموجب" in p.sec_loss.text(), p.sec_loss.text())
 p.karat.setValue(760)
-check("عيار الفحص فوق الجدول يتبعه ما كان على الافتراضي — لا ما عُدّل",
+check("عيار المرجع فوق الجدول يتبعه ما كان على الافتراضي — لا ما عُدّل",
       cell(1, "karat") == "760" and cell(0, "karat") == "740",
       (cell(0, "karat"), cell(1, "karat")))
+check("واسم عمود المرجع يتبع العيار: «المرجع 760»",
+      p.table.horizontalHeaderItem(wpt.COL["ref750"]).text()
+      .replace("\n", " ") == "المرجع 760")
+check("والمرجع يُحسب به: أحمد 12 × 740 ÷ 760 = 11.68",
+      cell(0, "ref750") == "11.68", cell(0, "ref750"))
 p.move(-1) if False else None
 p.table.setCurrentCell(1, 0)
 p.move(-1)
@@ -151,7 +170,8 @@ html = pm.build_body("worker_production", 0, period=per,
 check("ورقة إنتاج العمال: الأعمدة والأسطر والإجمالي العام",
       "إنتاج العمال — المصنعين" in html and "شغل 10%" in html
       and "سالم" in html and "الإجمالي العام" in html
-      and "11.60" in html, html[:200])
+      and "11.60" in html and "المرجع 760" in html
+      and "خياس المصنعين" in html, html[:200])
 from services import browser_print  # noqa: E402
 check("وعلى ورقةٍ عرضية", "landscape" in
       browser_print._page_setup("worker_production")["size"])

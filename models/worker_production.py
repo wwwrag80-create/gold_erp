@@ -8,9 +8,11 @@
   مسموح (٢)  = شغل ٢ × نسبة المسموح الثانية ٪  (٤٪ افتراضاً)
   ذهب صافي   = ذهب باقي − مسموح ١ − مسموح ٢
   السلك الراجع · عيار الفحص — تُدخل (العيار بالألف: 750، أو بالقيراط: 18)
-  المرجع 750 = السلك الراجع × عيار الفحص ÷ 750
+  المرجع ع   = السلك الراجع × عيار الفحص ÷ ع — «ع» عيار المرجع فوق الجدول
+               (750 افتراضاً) واسم العمود يتبعه («المرجع 875»…)
   الإنتاج    = شغل ١ + شغل ٢
-  الخياس     = ذهب صافي − المرجع 750
+  الخياس     = المرجع − ذهب باقي                                   (5.12.13)
+  وتحت الجدول خياس القسم = Σ ذهب باقي − Σ المرجع − Σ الخياس الموجب
 
 ونسبتا المسموح والعيار الافتراضي محفوظةٌ لكل شهرٍ وقسم — فتغييرها في
 شهرٍ لا يغيّر حساب شهرٍ مضى، والشهر الجديد يبدأ بآخر ما استُعمل.
@@ -76,20 +78,23 @@ def fineness(karat):
     return k
 
 
-def compute(row, rate1, rate2):
-    """الأعمدة المحسوبة لسطرٍ واحد — دالةٌ واحدة للشاشة والطباعة."""
+def compute(row, rate1, rate2, ref_karat=REF):
+    """الأعمدة المحسوبة لسطرٍ واحد — دالةٌ واحدة للشاشة والطباعة.
+    `ref_karat` عيار المرجع (فوق الجدول)."""
     f = {k: float(row.get(k) or 0) for k in INPUTS}
     remaining = (f["issued"] - f["received"] - f["laser"] - f["polish"]
                  - f["work1"] - f["work2"])
     allow1 = f["work1"] * float(rate1 or 0) / 100.0
     allow2 = f["work2"] * float(rate2 or 0) / 100.0
     net = remaining - allow1 - allow2
-    ref = f["wire"] * fineness(f["karat"]) / REF
+    base = fineness(ref_karat) or REF
+    ref = f["wire"] * fineness(f["karat"]) / base
     return {"remaining": round(remaining, 3), "allow1": round(allow1, 3),
             "allow2": round(allow2, 3), "net": round(net, 3),
             "ref750": round(ref, 3),
             "production": round(f["work1"] + f["work2"], 3),
-            "loss": round(net - ref, 3)}
+            # 5.12.13: الخياس = المرجع − ذهب باقي
+            "loss": round(ref - remaining, 3)}
 
 
 SUM_KEYS = ("issued", "received", "laser", "polish", "work1", "work2",
@@ -98,8 +103,13 @@ SUM_KEYS = ("issued", "received", "laser", "polish", "work1", "work2",
 
 
 def totals(rows):
-    return {k: round(sum(float(r.get(k) or 0) for r in rows), 3)
-            for k in SUM_KEYS}
+    out = {k: round(sum(float(r.get(k) or 0) for r in rows), 3)
+           for k in SUM_KEYS}
+    # خياس القسم: ذهب باقي − المرجع − الخياس الموجب وحده (5.12.13)
+    pos = round(sum(max(float(r.get("loss") or 0), 0.0) for r in rows), 3)
+    out["loss_pos"] = pos
+    out["section_loss"] = round(out["remaining"] - out["ref750"] - pos, 3)
+    return out
 
 
 def settings(conn, period, section):
