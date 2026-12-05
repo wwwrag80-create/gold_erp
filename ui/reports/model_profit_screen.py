@@ -22,7 +22,16 @@ from ui.widgets.common import (Card, big_label, date_edit, dstr, err,
                                fill, make_table, run_bg, tab_widget,
                                title_label)
 from ui.widgets.table_tools import enhance as _enhance
+from ui.widgets.model_pic import TopModel, fill_table_pics
 from services import numfmt as _nf
+
+
+def by_net(rows):
+    """5.12.9: الأكثر مبيعاً بالصافي أولاً — العدد الصافي (مباع − مرتجع)
+    ثم وزنه الصافي — فأوّل صفٍّ هو أكثر ما يخرج فعلاً ويبقى عند المشتري."""
+    return sorted(rows, key=lambda r: (-int(r["net_count"]),
+                                       -float(r["net_weight"]),
+                                       str(r["model"])))
 
 
 def _cols():
@@ -31,11 +40,11 @@ def _cols():
     حُذفت ثلاثة أعمدة (صافي الأجور · متوسط أجرة الجرام · حصته من
     الأجور): الجدول صار يقرأ **الحركة** — كم خرج وكم رجع وكم بقي
     وزناً وحجراً. وإجماليات الأجور للمصنع كله باقيةٌ في اللوحات
-    أعلاه، والترتيب ما زال بالأعلى أجوراً فأوّل صفٍّ هو الأكسب.
+    أعلاه. 5.12.9: الترتيب بالأكثر مبيعاً صافياً، وصورة الموديل بجانبه.
     """
     u = kv.unit()
-    return ["الموديل", "مباع", "مرتجع", "الصافي", f"الوزن الصافي ({u})",
-            "فصوص", "أحجار"]
+    return ["الصورة", "الموديل", "مباع", "مرتجع", "الصافي",
+            f"الوزن الصافي ({u})", "فصوص", "أحجار"]
 
 
 def _cols_unsold():
@@ -71,13 +80,15 @@ class ModelProfitScreen(QtWidgets.QWidget):
         self.c_models = Card("موديلات بِيع منها", "خلال الفترة")
         self.c_wages = Card("صافي الأجور", "بعد طرح المرتجع")
         self.c_avg = Card("متوسط أجرة الجرام", "للمصنع كله")
-        self.c_top = Card("أعلى موديل", "بصافي أجوره")
+        # 5.12.9: الأعلى مبيعاً بالصافي — بصورته بجانب اسمه
+        self.c_top = TopModel("الأكثر مبيعاً — بالصافي الفعلي")
         tiles = QtWidgets.QHBoxLayout()
-        for c in (self.c_models, self.c_wages, self.c_avg, self.c_top):
+        for c in (self.c_models, self.c_wages, self.c_avg):
             tiles.addWidget(c)
+        tiles.addWidget(self.c_top, 2)
 
         self.table = make_table()
-        _enhance(self.table, key="model_profit")
+        _enhance(self.table, key="model_profit_v2")
         self.table_unsold = make_table()
         _enhance(self.table_unsold, key="model_unsold")
         self.state = big_label("اختر الفترة ثم «إعداد التقرير».")
@@ -137,18 +148,20 @@ class ModelProfitScreen(QtWidgets.QWidget):
                 "تأخّر الحساب أكثر من دقيقتين — ضيّق الفترة وأعد المحاولة.")
             return
         self.rows, unsold = out
+        self.rows = by_net(self.rows)
         t = mp.totals(self.rows)
-        data = [(r["model"], r["sold"], r["returned"], r["net_count"],
+        data = [("", r["model"], r["sold"], r["returned"], r["net_count"],
                  f"{_nf.f2(kv.g(r['net_weight']))}",
                  f"{_nf.f2(kv.g(r['small_stones']))}",
                  f"{_nf.f2(kv.g(r['big_stones']))}") for r in self.rows]
         if data:
-            data.append(("الإجمالي", "", "", t["net_count"],
+            data.append(("", "الإجمالي", "", "", t["net_count"],
                          f"{_nf.f2(kv.g(t['net_weight']))}",
                          f"{_nf.f2(kv.g(t['small_stones']))}",
                          f"{_nf.f2(kv.g(t['big_stones']))}"))
         fill(self.table, _cols(), data)
         self._bold_last(self.table, len(data))
+        fill_table_pics(self.table, 0, [r["model"] for r in self.rows] + [""])
 
         fill(self.table_unsold, _cols_unsold(),
              [(u["model"], u["count"], f"{_nf.f2(kv.g(u['weight']))}",
@@ -161,9 +174,12 @@ class ModelProfitScreen(QtWidgets.QWidget):
         self.c_avg.set_value(f"{_nf.f2(t['avg_wage'])}",
                              f"ريال لكل {kv.unit()}")
         best = self.rows[0] if self.rows else None
-        self.c_top.set_value(best["model"] if best else "—",
-                             f"{_nf.f2(best['wages'])} ريال · "
-                             f"{best['share']:,.1f}%" if best else "")
+        self.c_top.set_model(
+            best["model"] if best else "",
+            (f"صافي {best['net_count']:,} طقماً (مباع {best['sold']:,} · "
+             f"مرتجع {best['returned']:,}) · {_nf.f2(kv.g(best['net_weight']))}"
+             f" {kv.unit()} · أجوره {_nf.f2(best['wages'])} ريال")
+            if best else "")
         idle = sum(u["potential"] for u in unsold)
         self.state.setText(
             f"{t['models']:,} موديلاً بِيع منه خلال الفترة · صافي أجوره "
@@ -191,7 +207,7 @@ class ModelProfitScreen(QtWidgets.QWidget):
         """ينسخ الجدول نصّاً مفصولاً بجدولات — يُلصق في أي جدول بيانات."""
         if not self.rows:
             return
-        out = ["\t".join(_cols())]
+        out = ["\t".join(_cols()[1:])]
         for r in self.rows:
             out.append("\t".join(str(x) for x in (
                 r["model"], r["sold"], r["returned"], r["net_count"],

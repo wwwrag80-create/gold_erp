@@ -83,7 +83,10 @@ def _top_models(conn, entity_id, date_from=None, date_to=None, limit=8):
         " JOIN invoices i ON i.id=it.invoice_id"
         " LEFT JOIN work_orders w ON w.id=it.work_order_id"
         " WHERE i.is_deleted=0 AND i.customer_id=?" + c +
-        " GROUP BY m ORDER BY net_wt DESC LIMIT ?", p + [limit]).fetchall()
+        # 5.12.9: الأكثر أخذاً بالصافي أولاً — العدد الصافي ثم وزنه
+        " GROUP BY m ORDER BY (SUM(CASE WHEN i.kind='sale' THEN 1 ELSE 0"
+        " END) - SUM(CASE WHEN i.kind<>'sale' THEN 1 ELSE 0 END)) DESC,"
+        " net_wt DESC, m LIMIT ?", p + [limit]).fetchall()
     return [{"model": r["m"], "sold": int(r["sold"] or 0),
              "returned": int(r["ret"] or 0),
              "net_count": int(r["sold"] or 0) - int(r["ret"] or 0),

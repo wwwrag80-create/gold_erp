@@ -635,9 +635,14 @@ class MainWindow(QtWidgets.QMainWindow):
         # الرقمي يتغيّر مع كل إضافة شاشة، فحفظ الترتيب به يفتح شاشةً
         # غير المقصودة بعد أي تحديث. الاسم الافتراضي لا يتغيّر.
         self._screen_keys = {}
+        # 5.12.9: المكان الأصلي لكل بند (مجموعته وترتيبه) — «مكانها الأصلي»
+        self._nav_default = {}
+        _order = 0
         for group_name, items in groups:
             parent = None
             if group_name:
+                _order += 1
+                self._nav_default[f"::group::{group_name}"] = (None, _order)
                 parent = QtWidgets.QTreeWidgetItem(self.sidebar, [group_name])
                 parent.setData(0, QtCore.Qt.UserRole, -1)
                 parent.setData(0, NAV_KEY_ROLE, f"::group::{group_name}")
@@ -646,6 +651,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 f.setBold(True)
                 parent.setFont(0, f)
             for name, w in items:
+                _order += 1
+                self._nav_default[name] = (group_name or None, _order)
                 idx = len(self.screens)
                 node = (QtWidgets.QTreeWidgetItem(parent, [name]) if parent
                         else QtWidgets.QTreeWidgetItem(self.sidebar, [name]))
@@ -659,6 +666,9 @@ class MainWindow(QtWidgets.QMainWindow):
             if parent:
                 parent.setExpanded(False)
         self.sidebar.itemClicked.connect(self._nav_clicked)
+        # 5.12.9: النافذة الجانبية تعيد البند إلى مكانه الأصلي بهذه
+        self.sidebar._nav_home = self._nav_restore_place
+        self.sidebar._nav_is_home = self._nav_at_home
         # 5.6.0: النقر الأيمن على بندٍ يرتّبه بأوامر صريحة (أعلى · أسفل ·
         # داخل التي فوقها · إخراجها · إعادة تسمية) — السحب وحده كان يلتبس
         self.sidebar.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
@@ -1020,9 +1030,70 @@ class MainWindow(QtWidgets.QMainWindow):
             ("⇱ إخراجها مستوى",
              run(lambda: nav_tools.outdent(self.sidebar, it)),
              it.parent() is not None),
+            ("⇄ نقل إلى…", lambda: self._nav_move_menu(it)),
+            ("↺ مكانها الأصلي", run(lambda: self._nav_restore_place(it)),
+             self._nav_home_target(it) is not None
+             and not self._nav_at_home(it)),
             None,
             ("✎ إعادة تسمية…", run(rename)),
             ("⟲ الاسم الأصلي", run(original), not group)])
+
+    def _nav_move_menu(self, item):
+        """«⇄ نقل إلى…»: قائمة المجموعات والشاشات — النقر ينقل البند داخلها."""
+        from ui.widgets import nav_tools
+        m = QtWidgets.QMenu(self)
+        m.setLayoutDirection(QtCore.Qt.RightToLeft)
+        nav_tools.add_move_menu(m, self.sidebar, item,
+                                after=self._schedule_nav_save)
+        sub = m.actions()[0].menu() if m.actions() else None
+        (sub or m).exec_(QtGui.QCursor.pos())
+
+    def _nav_home_target(self, item):
+        """(المجموعة الأصلية أو None، ترتيبه الأصلي) — أو None لبندٍ بلا
+        مكانٍ معروف (أقسام الشاشة)."""
+        key = item.data(0, NAV_KEY_ROLE) or ""
+        d = getattr(self, "_nav_default", {}).get(key)
+        if d is None:
+            return None
+        gname, order = d
+        if not gname:
+            return None, order
+        want = f"::group::{gname}"
+        for it, _p in self._iter_nav():
+            if it.data(0, NAV_KEY_ROLE) == want:
+                return it, order
+        return None, order
+
+    def _nav_at_home(self, item):
+        t = self._nav_home_target(item)
+        return t is not None and item.parent() is t[0]
+
+    def _nav_restore_place(self, item):
+        """↺ يعيد البند إلى مجموعته الأصلية بترتيبه بين أخواته (5.12.9)."""
+        from ui.widgets import nav_tools
+        t = self._nav_home_target(item)
+        if t is None:
+            return False
+        target, order = t
+        n = (self.sidebar.topLevelItemCount() if target is None
+             else target.childCount())
+        pos = n
+        defaults = getattr(self, "_nav_default", {})
+        for i in range(n):
+            sib = (self.sidebar.topLevelItem(i) if target is None
+                   else target.child(i))
+            if sib is item:
+                continue
+            o = defaults.get(sib.data(0, NAV_KEY_ROLE) or "")
+            if o is not None and o[1] > order:
+                pos = i
+                break
+        if item.parent() is target:
+            return False
+        ok = nav_tools.move_to(self.sidebar, item, target, pos)
+        if ok:
+            self._schedule_nav_save()
+        return ok
 
     def reset_nav_layout(self):
         """يعيد القائمة لترتيبها الافتراضي (يُحذف ملف التخصيص)."""

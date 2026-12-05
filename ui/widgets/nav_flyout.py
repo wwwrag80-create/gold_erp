@@ -10,6 +10,8 @@
   * النقر خارجها أو Esc يغلقها.
 * الزر الأيمن على شاشةٍ فيها (أو على عنوانها) يعيد تسميتها أو يرجعها
   لاسمها الأصلي — ويُحفظ في ترتيب القائمة كما لو سُمّيت في القائمة.
+* ومنه أيضاً (5.12.9): ▲ أعلى · ▼ أسفل · «⇄ نقل إلى…» أي مجموعةٍ أو شاشة
+  (أو القائمة الرئيسية) · «↺ مكانها الأصلي».
 والقائمة نفسها لا تنفتح أسفل البند بعد اليوم.
 """
 from PyQt5 import QtCore, QtGui, QtWidgets
@@ -163,6 +165,8 @@ class NavFlyout(QtWidgets.QFrame):
 
     # ── إعادة التسمية ──
     def _menu(self, item):
+        from ui.widgets import nav_tools
+        tree = self._tree
         m = QtWidgets.QMenu(self)
         m.setLayoutDirection(self.layoutDirection())
         a1 = m.addAction("✎ إعادة تسمية…")
@@ -170,11 +174,57 @@ class NavFlyout(QtWidgets.QFrame):
         a2 = m.addAction("⟲ الاسم الأصلي")
         a2.setEnabled(bool(orig) and not is_group(item)
                       and item.text(0) != orig)
+        m.addSeparator()
+        up = m.addAction("▲ أعلى")
+        dn = m.addAction("▼ أسفل")
+        nav_tools.add_move_menu(m, tree, item,
+                                after=lambda: self._after_move(item))
+        home_fn = getattr(tree, "_nav_home", None)
+        is_home = getattr(tree, "_nav_is_home", None)
+        home = m.addAction("↺ مكانها الأصلي")
+        try:
+            home.setEnabled(callable(home_fn) and not (
+                callable(is_home) and is_home(item)))
+        except Exception:
+            home.setEnabled(False)
         got = m.exec_(QtGui.QCursor.pos())
         if got is a1:
             self.rename(item)
         elif got is a2:
             self.rename(item, to=orig)
+        elif got in (up, dn):
+            cur = tree.currentItem()
+            moved = nav_tools.move(tree, item, -1 if got is up else 1,
+                                   lambda x: renamable(x))
+            if cur is not None:
+                tree.setCurrentItem(cur)
+            if moved:
+                self._after_move(item)
+        elif got is home and callable(home_fn):
+            if home_fn(item):
+                self._after_move(item)
+
+    def _after_move(self, item):
+        """بعد النقل: تُعاد النافذة مفتوحةً حيث يُرى البند في مكانه الجديد
+        (مجموعته في القائمة) — أو تُغلق إن صار في القائمة الرئيسية."""
+        tree = self._tree
+        top = self
+        while top._owner is not None:
+            top = top._owner
+        anchor = top._item
+        self.close_all()
+        try:
+            tree.viewport().update()
+            dest = item
+            while dest is not None and dest.parent() is not None:
+                dest = dest.parent()
+            target = dest if (dest is not None and dest is not item) else (
+                anchor if anchor.parent() is None
+                and visible_children(anchor) else None)
+            if target is not None:
+                QtCore.QTimer.singleShot(0, lambda: open_for(tree, target))
+        except RuntimeError:
+            pass
 
     def rename(self, item, to=None):
         """يعيد تسمية البند في القائمة نفسها (فيُحفظ في ترتيبها) ثم يعيد

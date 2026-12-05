@@ -197,6 +197,59 @@ if alive(f5):
           f5.title.contextMenuPolicy() == QtCore.Qt.CustomContextMenu)
     f5.close_all()
 
+# ── 5.12.9: نقل شاشةٍ من النافذة إلى مجموعةٍ أخرى — ثم مكانها الأصلي ──
+from ui.main_window import NAV_KEY_ROLE  # noqa: E402
+tops = [sb.topLevelItem(i) for i in range(sb.topLevelItemCount())]
+grp_items = [t for t in tops if (t.data(0, QtCore.Qt.UserRole) or -1) < 0
+             and nav_flyout.visible_children(t)]
+src, dst = grp_items[0], grp_items[1]
+mv = next(c for c in nav_flyout.visible_children(src) if not c.childCount())
+key = mv.data(0, NAV_KEY_ROLE)
+pos0 = src.indexOfChild(mv)
+cur0 = sb.currentItem()
+check("نقل إلى…: الشاشة تصير داخل المجموعة المختارة",
+      nav_tools.move_to(sb, mv, dst) and mv.parent() is dst)
+check("ولا تتغيّر الشاشة المفتوحة", sb.currentItem() is cur0)
+check("وتظهر في نافذة المجموعة الجديدة", mv in nav_flyout.visible_children(dst))
+check("ولا تُنقل شاشةٌ داخل نفسها", not nav_tools.move_to(sb, dst, dst))
+for _ in range(10):
+    app.processEvents()
+    QtTest.QTest.qWait(40)
+win._save_nav_layout()
+lay = json.loads(win._nav_layout_path().read_text("utf-8"))
+
+
+def _parent_of(nodes, k, par=None):
+    for n in nodes:
+        if n.get("key") == k:
+            return par
+        r = _parent_of(n.get("children") or [], k, n.get("key"))
+        if r is not None:
+            return r
+    return None
+
+
+check("ويُحفظ مكانها الجديد في ترتيب القائمة",
+      _parent_of(lay["nodes"], key) == dst.data(0, NAV_KEY_ROLE),
+      _parent_of(lay["nodes"], key))
+check("و«مكانها الأصلي» متاحٌ لها", not win._nav_at_home(mv))
+check("«↺ مكانها الأصلي» يعيدها إلى مجموعتها وترتيبها",
+      win._nav_restore_place(mv) and mv.parent() is src
+      and src.indexOfChild(mv) == pos0, (src.indexOfChild(mv), pos0))
+check("وفي مكانها الأصلي لا يُعرض الخيار", win._nav_at_home(mv))
+# نقلها إلى القائمة الرئيسية ثم إعادتها
+nav_tools.move_to(sb, mv, None)
+check("ونقلها إلى القائمة الرئيسية (خارج أي مجموعة)", mv.parent() is None)
+win._nav_restore_place(mv)
+check("ثم إعادتها", mv.parent() is src)
+# القائمة الفرعية للنقل في النافذة
+m = QtWidgets.QMenu()
+subm = nav_tools.add_move_menu(m, sb, mv)
+labels = [a.text() for a in subm.actions()]
+check("قائمة «نقل إلى…» فيها القائمة الرئيسية والمجموعات",
+      any("القائمة الرئيسية" in x for x in labels)
+      and any(dst.text(0) in x for x in labels), labels[:6])
+
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 win.close()
 sys.exit(1 if BAD else 0)

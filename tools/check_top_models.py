@@ -1,0 +1,121 @@
+"""الأكثر مبيعاً بالصافي — بصورته (5.12.9).
+
+    python3 tools/check_top_models.py
+
+* «ربحية الموديل» ← «ما كسب»: الترتيب بالأكثر مبيعاً صافياً (مباع −
+  مرتجع، ثم الوزن)، وصورة كل موديلٍ بجانبه، وبطاقة «الأكثر مبيعاً» بصورته.
+* «ملف الجهة» ← «موديلاته»: أكثر ما أخذته الجهة بالصافي أولاً، بصورته،
+  وبطاقته في رأس القسم.
+"""
+import datetime
+import os
+import pathlib
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+os.chdir(ROOT)
+T = tempfile.mkdtemp(prefix="topmodels_")
+os.environ["JADEITE_DATA_DIR"] = T
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import main  # noqa: E402
+
+for _l, f in main.prepare_steps():
+    f()
+from PyQt5 import QtCore, QtGui, QtWidgets  # noqa: E402
+
+app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+from database.database import db  # noqa: E402
+from models import dossier, inventory, invoices  # noqa: E402
+from models import models_catalog as mc  # noqa: E402
+from models.entities import add_entity  # noqa: E402
+
+OK, BAD = [], []
+
+
+def check(name, cond, info=""):
+    (OK if cond else BAD).append(name)
+    print(("  ✔ " if cond else "  ✘ ") + name + ("" if cond else f"  [{info}]"))
+
+
+D = datetime.date.today()
+D0 = (D - datetime.timedelta(days=20)).isoformat()
+D1 = (D - datetime.timedelta(days=10)).isoformat()
+D2 = (D - datetime.timedelta(days=5)).isoformat()
+# TA: بِيع ٥ ورجع ٣ ← صافي ٢ · TB: بِيع ٣ ← صافي ٣ (الأعلى) · TC: بِيع ١
+plan = {"TA": 5, "TB": 3, "TC": 1}
+with db() as c:
+    A = add_entity(c, "عميل الموديلات", "customer", username="t")
+    n = 70000
+    rows = []
+    for m, k in plan.items():
+        for _ in range(k):
+            n += 1
+            rows.append({"wo_no": str(n), "model_no": m, "gold": 10,
+                         "small_stones": 0, "big_stones": 0,
+                         "wage_per_gram": 5})
+    inventory.create_work_orders_batch(c, rows, D0, "t")
+    W = {}
+    for r in c.execute("SELECT id, model_no FROM work_orders WHERE"
+                       " work_order_no LIKE '700%' ORDER BY id"):
+        W.setdefault(r["model_no"], []).append(r["id"])
+    invoices.create_sale(c, A, [{"work_order_id": i} for m in W
+                                for i in W[m]], D1, "t", apply_vat=False)
+    invoices.create_sale_return(c, A, [{"work_order_id": i}
+                                       for i in W["TA"][:3]], D2, "t",
+                                apply_vat=False)
+for m, col in (("TA", "#c08020"), ("TB", "#2080c0")):
+    im = QtGui.QImage(60, 60, QtGui.QImage.Format_RGB32)
+    im.fill(QtGui.QColor(col))
+    p = pathlib.Path(T) / f"{m}.png"
+    im.save(str(p))
+    mc.set_image(m, p)
+
+print("── ربحية الموديل")
+from ui.reports.model_profit_screen import ModelProfitScreen  # noqa: E402
+s = ModelProfitScreen({"username": "t"})
+s.d_from.setDate(QtCore.QDate.fromString(D0, "yyyy-MM-dd"))
+s.d_to.setDate(QtCore.QDate.fromString(D.isoformat(), "yyyy-MM-dd"))
+s.load()
+for _ in range(10):
+    app.processEvents()
+order = [s.table.item(i, 1).text() for i in range(s.table.rowCount())]
+check("الأكثر مبيعاً بالصافي أولاً: TB (٣) ثم TA (٥−٣=٢) ثم TC (١)",
+      order[:3] == ["TB", "TA", "TC"] and order[-1] == "الإجمالي", order)
+check("عمود الصورة أولاً، وفيه صورة الموديل",
+      s.table.horizontalHeaderItem(0).text() == "الصورة"
+      and not s.table.item(0, 0).icon().isNull()
+      and s.table.item(2, 0).text() == "—", s.table.item(2, 0).text())
+check("وبطاقة «الأكثر مبيعاً» باسمه وصورته",
+      s.c_top.name.text().strip("\u200f") == "TB" and s.c_top.pic.pixmap() is not None
+      and not s.c_top.pic.pixmap().isNull() and "صافي 3" in s.c_top.sub.text(),
+      (s.c_top.name.text(), s.c_top.sub.text()))
+check("وصفّ الإجمالي بلا صورة", s.table.item(s.table.rowCount() - 1, 0)
+      .icon().isNull())
+
+print("── ملف الجهة ← موديلاته")
+with db(readonly=True) as c:
+    top = dossier._top_models(c, A, D0, D.isoformat(), limit=10)
+check("أكثر ما أخذته الجهة بالصافي أولاً",
+      [x["model"] for x in top] == ["TB", "TA", "TC"],
+      [(x["model"], x["net_count"]) for x in top])
+from ui.reports.dossier_screen import DossierScreen  # noqa: E402
+ds = DossierScreen({"username": "t"})
+ds.party.currentData = lambda *a: A
+ds.d_from.setDate(QtCore.QDate.fromString(D0, "yyyy-MM-dd"))
+ds.d_to.setDate(QtCore.QDate.fromString(D.isoformat(), "yyyy-MM-dd"))
+ds.load()
+for _ in range(10):
+    app.processEvents()
+mo = [ds.t_models.item(i, 1).text() for i in range(ds.t_models.rowCount())]
+check("جدول «موديلاته» بالترتيب نفسه وبعمود الصورة",
+      mo[:3] == ["TB", "TA", "TC"]
+      and ds.t_models.horizontalHeaderItem(0).text() == "الصورة"
+      and not ds.t_models.item(0, 0).icon().isNull(), mo)
+check("وبطاقة «أكثر موديلٍ أخذه» باسمه وصورته",
+      ds.top_model.name.text().strip("\u200f") == "TB"
+      and not ds.top_model.pic.pixmap().isNull())
+
+print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
+sys.exit(1 if BAD else 0)

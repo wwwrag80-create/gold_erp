@@ -108,3 +108,118 @@ class ModelPic(QtWidgets.QLabel):
         if e.button() == QtCore.Qt.LeftButton:
             self.clicked.emit()
         super().mousePressEvent(e)
+
+
+# ══ 5.12.9: صور الموديلات في عمودٍ من جدول ══
+def fill_table_pics(table, col, models, size=54, batch=40):
+    """يضع صورة كل موديلٍ مصغّرةً في عمود `col` من الجدول — بجانب رقمه.
+
+    `models[i]` رقم موديل الصف i (أو "" لصفٍّ بلا صورة كالإجمالي). تُملأ
+    على دفعات عبر حلقة الأحداث: مئات الموديلات لا تُجمّد الشاشة، والصفوف
+    الأولى (الأعلى مبيعاً) تظهر صورها فوراً. والنقر على الصورة يكبّرها.
+    """
+    table.setIconSize(QtCore.QSize(size, size))
+    vh = table.verticalHeader()
+    vh.setMinimumSectionSize(size + 6)
+    vh.setDefaultSectionSize(max(vh.defaultSectionSize(), size + 6))
+    for r in range(table.rowCount()):
+        table.setRowHeight(r, max(table.rowHeight(r), size + 6))
+    try:
+        table.setColumnWidth(col, size + 18)
+    except Exception:
+        pass
+    gen = object()
+    table._pic_gen = gen
+    todo = list(enumerate(models))
+
+    def step():
+        if getattr(table, "_pic_gen", None) is not gen:
+            return                       # جدولٌ أُعيد ملؤه — دفعةٌ قديمة
+        for _ in range(batch):
+            if not todo:
+                return
+            r, m = todo.pop(0)
+            m = str(m or "").strip()
+            if not m or m.startswith("—") or r >= table.rowCount():
+                continue
+            it = table.item(r, col)
+            if it is None:
+                it = QtWidgets.QTableWidgetItem("")
+                table.setItem(r, col, it)
+            pm = thumb(m, size)
+            if pm is not None:
+                it.setIcon(QtGui.QIcon(pm))
+                it.setText("")
+                it.setToolTip(f"الموديل {m} — انقر لتكبير الصورة")
+            else:
+                it.setText("—")
+                it.setToolTip(f"لا صورة للموديل {m}")
+            it.setData(QtCore.Qt.UserRole + 7, m)
+        if todo:
+            QtCore.QTimer.singleShot(0, step)
+    step()
+
+    if not getattr(table, "_pic_click", False):
+        table._pic_click = True
+
+        def _clicked(r, c):
+            it = table.item(r, c)
+            m = it.data(QtCore.Qt.UserRole + 7) if it is not None else None
+            if not m or c != getattr(table, "_pic_col", col):
+                return
+            try:
+                from ui.widgets.common import show_model_image
+                show_model_image(table.window(), m)
+            except Exception:
+                pass
+        table.cellClicked.connect(_clicked)
+    table._pic_col = col
+
+
+class TopModel(QtWidgets.QFrame):
+    """بطاقة «الأعلى مبيعاً»: صورة الموديل كبيرةً بجانب اسمه وأرقامه —
+    ونقرة الصورة تكبّرها (5.12.9)."""
+
+    def __init__(self, title="الأعلى مبيعاً — بالصافي", parent=None):
+        super().__init__(parent)
+        self.setObjectName("topModel")
+        self.setStyleSheet("QFrame#topModel{border:1.5px solid #C9A227;"
+                           "border-radius:8px}")
+        h = QtWidgets.QHBoxLayout(self)
+        h.setContentsMargins(8, 6, 8, 6)
+        self.pic = ModelPic(size=(120, 90))
+        self.pic.clicked.connect(self._big)
+        v = QtWidgets.QVBoxLayout()
+        self.title = QtWidgets.QLabel(title)
+        self.title.setObjectName("cardSub")
+        self.name = QtWidgets.QLabel("—")
+        f = self.name.font()
+        f.setBold(True)
+        f.setPointSizeF(f.pointSizeF() * 1.35)
+        self.name.setFont(f)
+        self.sub = QtWidgets.QLabel("")
+        self.sub.setObjectName("cardSub")
+        self.sub.setWordWrap(True)
+        v.addWidget(self.title)
+        v.addWidget(self.name)
+        v.addWidget(self.sub)
+        v.addStretch(1)
+        h.addWidget(self.pic)
+        h.addLayout(v, 1)
+        self._model = ""
+
+    def set_model(self, model, sub=""):
+        self._model = str(model or "")
+        # علامة الاتجاه: رقم الموديل اللاتيني يُحاذى مع النص العربي لا ضدّه
+        self.name.setText("\u200f" + (self._model or "—"))
+        self.sub.setText(sub)
+        self.pic.show_model(self._model if self._model[:1] != "—" else "")
+
+    def _big(self):
+        if not self._model:
+            return
+        try:
+            from ui.widgets.common import show_model_image
+            show_model_image(self.window(), self._model)
+        except Exception:
+            pass

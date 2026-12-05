@@ -87,7 +87,7 @@ class DossierScreen(QtWidgets.QWidget):
         self.t_aging = make_table()
         _enhance(self.t_aging, key="dossier_aging")
         self.t_models = make_table()
-        _enhance(self.t_models, key="dossier_models")
+        _enhance(self.t_models, key="dossier_models_v2")
         self.t_wage = make_table()
         _enhance(self.t_wage, key="dossier_wage")
 
@@ -111,6 +111,10 @@ class DossierScreen(QtWidgets.QWidget):
         mrow.addWidget(self.models_span, 1)
         mrow.addWidget(self.btn_photos, 0)
         mp.addLayout(mrow)
+        # 5.12.9: أكثر موديلٍ أخذته الجهة بالصافي — بصورته بجانبه
+        from ui.widgets.model_pic import TopModel
+        self.top_model = TopModel("أكثر موديلٍ أخذه — بالصافي")
+        mp.addWidget(self.top_model, 0)
         mp.addWidget(self.t_models, 1)
         self.tabs.addTab(models_page, "موديلاته")
         self.tabs.addTab(self.t_wage, "حركته")
@@ -262,15 +266,24 @@ class DossierScreen(QtWidgets.QWidget):
         self._mark(self.t_aging, marks)
 
     def _fill_models(self, d, u, w, m):
-        """موديلات الفترة وحدها — والصور من زرّ «عرض صور الموديلات»."""
-        rows = [(x["model"], f"{x['sold']:,}", f"{x['returned']:,}",
+        """موديلات الفترة وحدها — الأكثر أخذاً بالصافي أولاً، وصورة كل
+        موديلٍ بجانبه (5.12.9)؛ وورقة الصور من «عرض صور الموديلات»."""
+        from ui.widgets.model_pic import fill_table_pics
+        rows = [("", x["model"], f"{x['sold']:,}", f"{x['returned']:,}",
                  f"{x['net_count']:,}", w(x["weight"]), m(x["wages"]))
                 for x in d["models"]]
         fill(self.t_models,
-             ["الموديل", "خرج", "رجع", "الصافي",
+             ["الصورة", "الموديل", "خرج", "رجع", "الصافي",
               f"الوزن الصافي ({u})", "الأجور (ريال)"], rows)
-        fit_columns(self.t_models, [30, 11, 11, 12, 18, 18])
-        ledger_rows(self.t_models, wrap_cols=(0,))
+        fit_columns(self.t_models, [10, 24, 10, 10, 11, 17, 18])
+        ledger_rows(self.t_models, wrap_cols=(1,))
+        fill_table_pics(self.t_models, 0, [x["model"] for x in d["models"]])
+        top = d["models"][0] if d["models"] else None
+        self.top_model.set_model(
+            top["model"] if top else "",
+            (f"صافي {top['net_count']:,} طقماً (أخذ {top['sold']:,} · رجع "
+             f"{top['returned']:,}) · {w(top['weight'])} {u} · أجوره "
+             f"{m(top['wages'])} ريال") if top else "لا موديلات في الفترة")
         self.models_span.setText(
             f"الفترة: {dstr(self.d_from)} ← {dstr(self.d_to)}  ·  "
             f"{len(d['models'])} موديل")
