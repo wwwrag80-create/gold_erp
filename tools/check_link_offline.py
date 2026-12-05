@@ -406,8 +406,13 @@ v_b = mw.data_version()
 with db(readonly=True) as c:
     f_b = [p["f"] for p in mweb.offline_list(c, BASE) if "/stmt?acc=" in p["u"]][:1]
 _cfg.APP_VERSION = _old_ver
-check("تحديث البرنامج يجدّد بصمة البيانات وبصمة كل كشف (فتتجدّد نسخة الجوال)",
-      v_a != v_b and f_b and f_b[0].startswith(_old_ver + ".test|"), (v_a, v_b, f_b))
+check("تحديث البرنامج يجدّد بصمة البيانات (فتتجدّد الصفحات المفتوحة)", v_a != v_b,
+      (v_a, v_b))
+# 5.12.5: بصمة كل صفحةٍ تحمل «إصدار شكل الصفحات» لا إصدار البرنامج — كل تحديثٍ
+# كان يُعيد تنزيل كل ما على الجوال فلا يكتمل الحفظ أبداً
+check("ولا يُعيد كل تحديثٍ تنزيل كل صفحات الجوال (بصمتها إصدار شكلها وحده)",
+      f_b and f_b[0].startswith(mweb.OFFLINE_LAYOUT + "|")
+      and ".test" not in f_b[0], f_b)
 swb = mw.handle("GET", [TOK, "sw.js"], {}, {}, None)["body"]
 swb = swb if isinstance(swb, str) else swb.decode()
 check("نصّ العامل يحمل إصدار البرنامج (يُثبَّت الجديد على الجوال وحده)",
@@ -575,6 +580,37 @@ check("والرقم التجميعي (0010) لا يُحجز على الجوال 
       "(ix.bulk||[]).indexOf(no)<0" in swj)
 check("وصفحةٌ محفوظة فُتحت في يومٍ لاحق: تاريخها اليوم لا يوم حفظها",
       "data-today" in _mweb.LIVE_JS and "i.value===t0" in _mweb.LIVE_JS)
+
+print("── 10) حفظٌ يكتمل: صفحاتٌ خفيفة وتقدّمٌ يصل 100% (5.12.5)")
+with db(readonly=True) as c:
+    rows_doc = [p for p in mweb.offline_list(c, BASE, True) if "/doc/" in p["u"]]
+    font_items = [p for p in mweb.offline_list(c, BASE, True) if "/font/" in p["u"]]
+if rows_doc:
+    from urllib.parse import parse_qsl, urlsplit  # noqa: E402
+    sp = urlsplit(rows_doc[0]["u"])
+    rd = mw.handle("GET", [p for p in sp.path.split("/") if p][1:],
+                   dict(parse_qsl(sp.query)), {}, None)
+    bd = rd["body"] if isinstance(rd["body"], str) else rd["body"].decode()
+    check("المستند المحفوظ خفيف: الخطّ برابطٍ لا مضمَّنٌ فيه (كان ~600 ك.ب)",
+          "data:font/ttf" not in bd and "/font/IBMPlexSansArabic" in bd
+          and len(bd) < 120_000, len(bd))
+check("وملفّا الخطّ في قائمة الحفظ مرةً واحدة", len(font_items) == 2, font_items)
+rf = mw.handle("GET", [TOK, "font", "IBMPlexSansArabic-Regular.ttf"], {}, {}, None)
+check("ويُقدَّم الخطّ ملفّاً ثابتاً يُحفظ على الجوال طويلاً",
+      rf["code"] == 200 and len(rf["body"]) > 50_000
+      and "immutable" in rf["headers"].get("Cache-Control", ""))
+rx = mw.handle("GET", [TOK, "font", "..%2Fsecret.ttf"], {}, {}, None)
+check("ولا يُقدَّم غير ملفّي الخطّ", rx["code"] == 404)
+check("حركة الطقم لآخر الأطقم وحدها (لا آلاف الصفحات)",
+      mweb.SETS_OFFLINE <= 1000 and "LIMIT ?\", (SETS_OFFLINE,)" in pathlib.Path(
+          mweb.__file__).read_text(encoding="utf-8"))
+sw5 = mw._SW_JS
+check("التقدّم من القائمة كلها (ما حُفظ من قبل محسوب) — يصل 100%",
+      "all=L.length;have=all-total;" in sw5 and "done:have+done,total:all" in sw5)
+check("والصفحة تستأنف الحفظ وحده إن توقّف العامل، ولا تبقى النسبة معلّقة",
+      "sw('mw-bg')" in _mweb.LIVE_JS and "if(pKick>=3)" in _mweb.LIVE_JS)
+check("وخطّ المستندات من الجوال بعد أول تنزيل (والجهاز مطفأ كذلك)",
+      "\\/font\\/" in sw5)
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

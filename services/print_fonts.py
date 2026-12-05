@@ -64,6 +64,34 @@ def face_css():
     return _css
 
 
+def font_names():
+    """أسماء ملفّات الخطّ المسموح تقديمها (للرابط)."""
+    return tuple(n for n, _w in _WEIGHTS)
+
+
+def font_bytes(name):
+    """بايتات ملف خطٍّ من الخطّين وحدهما — أو None."""
+    if name not in font_names():
+        return None
+    try:
+        return (_font_dir() / name).read_bytes()
+    except OSError:
+        return None
+
+
+def face_css_urls(prefix):
+    """قواعد `@font-face` نفسها لكن **برابط** الخطّ لا بمحتواه (5.12.5):
+    صفحات المستندات في رابط المدير — يُنزَّل الخطّ مرةً ويُحفظ على الجوال،
+    بدل نحو 600 ك.ب داخل كل فاتورةٍ وسند."""
+    d = _font_dir()
+    return "\n".join(
+        "@font-face { font-family: '%s'; font-style: normal; "
+        "font-weight: %d; font-display: swap; "
+        "src: local('%s'), url(%s%s) format('truetype'); }"
+        % (FAMILY, weight, FAMILY, prefix, name)
+        for name, weight in _WEIGHTS if (d / name).exists())
+
+
 def family_css():
     """قيمة `font-family` للورقة — الحديث أولاً إن كان مختاراً."""
     if modern() and face_css():

@@ -72,6 +72,15 @@ function sql(q) {
   check('الجوال المفتوح يحفظ لوحة التسجيل والضريبية وبياناتهما — ومعها متى ينتهي فتحها',
     saved && hdr && hdr.lock === 'ops' && hdr.until > Date.now() + 11 * 3600e3, { saved, hdr });
 
+  // 5.12.5: جولة الحفظ تكتمل (100%) — والخطّ محفوظٌ على الجوال مرةً
+  const endMsg = await page.evaluate(() => new Promise(res => {
+    const t = setTimeout(() => res(null), 90000);
+    navigator.serviceWorker.addEventListener('message', e => { const d = e.data || {};
+      if (d.mw === 'sync' && d.end) { clearTimeout(t); res(d); } });
+    navigator.serviceWorker.controller.postMessage('mw-bg'); }));
+  const fontSaved = await page.evaluate(async b => !!(await (await caches.open('mw-img-v1')).match(b + '/font/IBMPlexSansArabic-Regular.ttf')), base);
+  check('جولة الحفظ تكتمل 100% (لا تبقى معلّقة)', endMsg && endMsg.ok === true, endMsg);
+  check('وخطّ المستندات محفوظٌ على الجوال مرةً (لا داخل كل مستند)', fontSaved);
   console.log('── 2) جهاز المصنع مطفأ — التسجيل يعمل');
   await stop(srv);
   await page.goto(base + '/taxp?tab=cash');
@@ -122,6 +131,14 @@ function sql(q) {
   const regResp = await page.goto(base + '/taxp?tab=reg');
   const regTxt = await regResp.text();
   check('ويظهر في سجلّ المشتريات الضريبية (برقمه وقيمته)', /P-\d+/.test(regTxt) && /210\.00/.test(regTxt));
+  await stop(srv);
+  const docs = await page.evaluate(async () => (await (await caches.open('mw-pages-v1')).keys()).map(k => k.url).filter(u => /\/doc\//.test(u)));
+  if (docs.length) {
+    await page.goto(docs[0]);
+    const fam = await page.evaluate(() => document.fonts && [...document.fonts].some(f => /IBM Plex Sans Arabic/.test(f.family) && f.status === 'loaded'));
+    check('مستندٌ محفوظ يُفتح والجهاز مطفأ — بخطّه من نسخة الجوال', /<table|<div/.test(await page.content()) && fam !== false, { fam });
+  }
+  srv = await start(cfg.port);
   await browser.close();
   await stop(srv);
   console.log(`\nالنتيجة: ${ok} ✔   ${bad} ✘`);

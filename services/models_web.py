@@ -993,7 +993,11 @@ function bgSync(v){if(SY.run){if(v&&v!==SY.rv)SY.again=true;return SY.run;}   //
  SY.run=doSync().catch(function(){}).then(function(){SY.run=null;if(SY.again){SY.again=false;return bgSync('');}});
  return SY.run;}
 function doSync(){var b=self.registration.scope.replace(/\/$/,''),due=Date.now()+1800000,full=true,done=0,total=0,shown=0,jv='',g0=WG;
- function step(){done++;var n=Date.now();if(total>=20&&(n-shown>800||done>=total)){shown=n;say({done:done,total:total});}}
+ // 5.12.5: التقدّم من القائمة كلها — ما حُفظ من قبل محسوبٌ منها، فتبدأ النسبة
+ // مما على الجوال فعلاً وتصل 100% (لا تعود من الصفر مع كل جولة)
+ var all=0,have=0;
+ function step(){done++;var n=Date.now();if(total>=20&&(n-shown>800||done>=total)){shown=n;
+  say({done:have+done,total:all,left:total-done});}}
  return timed(fetch(b+'/offline/list',{cache:'no-store',credentials:'same-origin'}),30000).then(function(r){
   if(r.headers.get('X-MW-Gone')==='1')return wipe().then(function(){throw 0;});
   if(!r.ok||!ours(r)||(r.headers.get('Content-Type')||'').indexOf('json')<0)throw 0;return r.json();})
@@ -1005,7 +1009,7 @@ function doSync(){var b=self.registration.scope.replace(/\/$/,''),due=Date.now()
     var f=x&&x.headers.get('X-MW-F'),v=x&&x.headers.get('X-MW-V'),t=+((x&&x.headers.get('X-MW-Saved'))||0),ef=encodeURIComponent(it.f||'');
     if(!x||(it.f&&f!==ef))q.push({k:k,u:u,f:ef});
     else if(it.r&&v!==j.v){if(now-t>=it.r*1000)q.push({k:k,u:u,f:ef});else due=Math.min(due,t+it.r*1000);}});}))
-  .then(function(){q.sort(function(a,b){return a.k-b.k;});im.sort(function(a,b){return a.k-b.k;});total=q.length+im.length;
+  .then(function(){q.sort(function(a,b){return a.k-b.k;});im.sort(function(a,b){return a.k-b.k;});total=q.length+im.length;all=L.length;have=all-total;
    var bad=0,packOK=true;
    function save(it,x,v){if(WG!==g0||!x||x.s!==200||(x.h&&x.h['X-MW-Offline']==='no'))return Promise.resolve();
     if(x.h&&x.h['X-MW-Gone']==='1')return wipe();
@@ -1035,7 +1039,7 @@ function doSync(){var b=self.registration.scope.replace(/\/$/,''),due=Date.now()
     return timed(fetch(it.u,{credentials:'same-origin',headers:{'Accept':WEBP?'image/webp,image/*':'image/*'}}),30000).then(function(res){
      if(ours(res)&&res.ok&&WG===g0)return caches.open(I).then(function(c){return c.put(it.u,res);}).catch(function(){});},function(){})
     .then(step).then(imgs);}
-   return Promise.all([pages(),pages(),pages(),imgs(),imgs(),imgs(),imgs()]).then(function(){full=bad<3;});});});})
+   return Promise.all([pages(),pages(),pages(),pages(),imgs(),imgs(),imgs(),imgs(),imgs(),imgs()]).then(function(){full=bad<3;});});});})
  .catch(function(){full=false;}).then(function(){SY.v=jv;SY.ok=full&&!!jv;SY.due=due;
   say({end:1,ok:full,done:done,total:total});});}
 self.addEventListener('message',function(e){var d=e.data;
@@ -1148,6 +1152,10 @@ self.addEventListener('fetch',function(e){
   e.respondWith(Date.now()-down<60000?offl():timed(fetch(r),6000).then(function(res){
    if(!ours(res))throw 0;down=0;return res;}).catch(function(){down=Date.now();return offl();}));return;}
  if(/\/(sw\.js|ver|imgver)$/.test(p)||/\/offline\/list$/.test(p)||/\/(api|vis)\//.test(p))return;
+ // 5.12.5: خطّ المستندات — ملفٌّ ثابت: من الجوال دائماً بعد أول تنزيل
+ if(/\/font\/[\w.\-]+\.ttf$/.test(p)){e.respondWith(caches.open(I).then(function(x){return x.match(u.href).then(function(hit){
+   return hit||fetch(r).then(function(res){if(ours(res)&&res.ok){var c=res.clone();e.waitUntil(x.put(u.href,c).catch(function(){}));}return res;});});})
+   .catch(function(){return new Response('',{status:504});}));return;}
  if(/\/img\//.test(p)){
   // 5.11.13: الصورة برابط إصدارها (v=) لا تتغيّر أبداً — تُعرض من الجوال فوراً
   // بلا انتظار الجهاز؛ والكاملة والجهاز مطفأ: المصغّرة المحفوظة بدلها
@@ -1551,6 +1559,14 @@ def _handle(method, parts, query, headers, body):
         return _mobileconfig(base, headers)
     if rest == ["sw.js"]:
         return _sw(base)
+    if len(rest) == 2 and rest[0] == "font":
+        # 5.12.5: خطّ المستندات — ملفٌّ ثابت يُحفظ على الجوال مرةً
+        from services import print_fonts as _pf
+        fb = _pf.font_bytes(rest[1])
+        if fb is None:
+            return _resp(404, b"", "text/plain")
+        return _resp(200, fb, "font/ttf",
+                     {"Cache-Control": "public, max-age=31536000, immutable"})
     if rest == ["shortcut.url"]:
         return _shortcut(base, headers)
     authed = (not pin_hash) or hmac.compare_digest(

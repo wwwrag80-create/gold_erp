@@ -434,6 +434,10 @@ def panel_locked(conn, key):
 # 5.12.4: المبيعات والمشتريات الضريبية تُحفظ كذلك (يُسجَّل منها والجهاز مطفأ)
 NO_OFFLINE = ("sec", "tax", "api", "vis", "login", "logout")
 OFFLINE_MAX = 12000                  # أقصى ما يُحفظ على الجوال
+# 5.12.5: حركة الطقم لآخر الأطقم وحدها (كانت لكل طقمٍ منذ البداية — آلاف
+# الصفحات)، وإصدار شكل الصفحات المحفوظة (يُرفع حين يتغيّر شكلها وحده)
+SETS_OFFLINE = 600
+OFFLINE_LAYOUT = "5.12.5"
 EDIT_OFFLINE = 150                   # آخر المستندات: تعديلها من الجوال بلا جهاز
 # 5.11.13: مستندات آخر العمليات (فاتورة · سند · قيد) تُفتح والجهاز مطفأ
 DOC_OFFLINE = 400
@@ -641,12 +645,21 @@ def offline_list(conn, base, unlocked=False):
                     "SELECT w.id, w.work_order_no no, w.status st,"
                     " w.remaining_weight rw, w.registered_weight rg,"
                     " w.model_no m FROM work_orders w WHERE w.is_deleted=0"
-                    " AND COALESCE(w.is_service,0)=0 ORDER BY w.id DESC"):
+                    " AND COALESCE(w.is_service,0)=0 ORDER BY w.id DESC"
+                    " LIMIT ?", (SETS_OFFLINE,)):
                 out.append({"u": _link(base, "/sets", by="no", q=r["no"]),
                             "f": f'{r["st"]}.{r["rw"]}.{r["rg"]}.{r["m"]}.'
                                  f'{mv.get(r["id"], "")}', "r": 86400})
         except Exception:                        # noqa: BLE001
             pass
+    # 5.12.5: خطّ المستندات — يُحفظ مرةً (ملفّان ثابتان)
+    try:
+        from services import print_fonts as _pf
+        for n in _pf.font_names():
+            out.append({"u": base + "/font/" + n, "f": "1", "r": 0,
+                        "img": 1})
+    except Exception:                            # noqa: BLE001
+        pass
     # وصور الدليل (المصغّرة) — بصمتها إصدار الصورة نفسه
     if ok("guide"):
         try:
@@ -661,10 +674,10 @@ def offline_list(conn, base, unlocked=False):
         except Exception:                        # noqa: BLE001
             pass
     seen, uniq = set(), []
-    # 5.11.22: بصمة كل صفحةٍ تحمل إصدار البرنامج — تحديث الجهاز يجدّد كشوف
-    # الجوال المحفوظة (بشكلها الجديد) وإن لم تتحرّك أرقامها
-    import config as _cfg
-    av = str(getattr(_cfg, "APP_VERSION", ""))
+    # 5.11.22: بصمة كل صفحةٍ تحمل «إصدار شكل الصفحات» — 5.12.5: لا إصدار
+    # البرنامج نفسه: كل تحديثٍ كان يُعيد تنزيل كل ما على الجوال (آلاف
+    # الصفحات) فلا يكتمل الحفظ أبداً. يُرفع OFFLINE_LAYOUT حين يتغيّر شكلها
+    av = OFFLINE_LAYOUT
     for it in out:
         if it["u"] not in seen:
             seen.add(it["u"])
@@ -1230,9 +1243,17 @@ LIVE_JS = r"""
    if(!a)return;var h=a.getAttribute('href')||'';if(h.indexOf(base)===0||h.indexOf(location.origin+base)===0)a.removeAttribute('target');},true);}
  // 5.11.13: نسبة الحفظ على الجوال بجوار «● مباشر» أثناء الحفظ فقط
  var lv=document.querySelector('.live'),lv0=lv?lv.textContent:'';
- function prog(d){if(!lv||off)return;if(d.end||!d.total){lv.textContent=lv0;
+ // 5.12.5: نسبة الحفظ من كل ما يُحفظ (ومعها ما حُفظ من قبل). وإن توقّف العامل
+ // في منتصفه (يُغلقه المتصفح أحياناً) — يُستأنف وحده من حيث وقف، ولا تبقى
+ // النسبة معلّقةً على الشاشة
+ var pAt=0,pKick=0;
+ function prog(d){if(!lv||off)return;if(d.end||!d.total){pAt=0;pKick=0;lv.textContent=lv0;
    if(d.end){try{localStorage.setItem('mw_synced',String(Date.now()));}catch(_){}}return;}
+  pAt=Date.now();
   var p=Math.min(99,Math.floor(d.done*100/d.total));lv.textContent=lv0.replace('● مباشر','● مباشر · يحفظ... '+p+'%');}
+ setInterval(function(){if(!pAt||off||document.hidden)return;if(Date.now()-pAt<20000)return;
+  if(pKick>=3){pAt=0;pKick=0;if(lv)lv.textContent=lv0;return;}   // يُكمل في الجولة التالية
+  pKick++;pAt=Date.now();sw('mw-bg');},5000);
  // 5.11.8: ما سُجّل على الجوال والجهاز مطفأ — شريطٌ صغير لا يظهر إلا إن
  // بقي شيءٌ لم يُرسل، ويُرسل وحده حين يعود الجهاز
  function outbox(){return new Promise(function(ok){if(!window.indexedDB){ok([]);return;}
@@ -3587,8 +3608,8 @@ DOC_TYPES = ("invoices", "vouchers", "manual", "work_orders", "set_purchases",
              "set_purchase_models", "supply_models", "customer_analytics",
              "panel_photos")
 _DOC_CSP = ("default-src 'none'; img-src 'self' data:; style-src "
-            "'unsafe-inline'; font-src data:; script-src 'unsafe-inline';"
-            " base-uri 'none'; form-action 'none'")
+            "'unsafe-inline'; font-src 'self' data:; script-src "
+            "'unsafe-inline'; base-uri 'none'; form-action 'none'")
 
 
 def _an_print_kw(query):
@@ -3654,6 +3675,15 @@ def doc_page(rest, base, query=None):
     html = html.replace("<body dir='rtl'>", "<body dir='rtl'>" + bar, 1)
     html = html.replace("<head>", "<head><meta name='viewport' content="
                                   "'width=device-width,initial-scale=1'>", 1)
+    # 5.12.5: الخطّ برابطٍ واحد يُحفظ على الجوال — لا مضمَّناً في كل مستند
+    # (كان نحو 600 ك.ب لكل فاتورة: مئات المستندات تُبطئ حفظ الجوال حتى لا يكتمل)
+    try:
+        from services import print_fonts as _pf
+        full = _pf.face_css()
+        if full and full in html:
+            html = html.replace(full, _pf.face_css_urls(base + "/font/"))
+    except Exception:                            # noqa: BLE001
+        pass
     return _resp(200, html, headers={"Content-Security-Policy": _DOC_CSP})
 
 

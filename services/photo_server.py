@@ -155,7 +155,7 @@ _PAGE = """<!DOCTYPE html>
 </body></html>"""
 
 
-_ZIP_TYPES = {"text/html", "text/plain", "text/css", "text/javascript",
+_ZIP_TYPES = {"text/html", "text/plain", "text/css", "text/javascript", "font/ttf",
               "application/javascript", "application/json",
               "application/manifest+json", "image/svg+xml"}
 
