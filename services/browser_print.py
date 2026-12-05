@@ -186,11 +186,13 @@ def _page_setup(doc_type):
                         "turnover", "balance_tree",
                         "dash_panel", "aging", "day_close", "customer_board",
                         "mfg_target", "mfg_salary", "tax_sales_register",
+                        "worker_production",
                         "purchases_register", "trial_balance",
                         "equity_changes", "doc_edits", "scrap_karat")
     if wide:
         # تقارير التصنيع عريضة الأعمدة — هوامش أضيق لتتسع الصفحة
-        margin = "5mm" if doc_type in ("mfg_target", "mfg_salary") else "8mm"
+        margin = ("5mm" if doc_type in ("mfg_target", "mfg_salary",
+                                        "worker_production") else "8mm")
         return {"size": "A4 landscape", "margin": margin,
                 "minheight": "180mm",
                 "paper": "287mm" if margin == "5mm" else "281mm"}
@@ -225,6 +227,7 @@ if(window.matchMedia){var m=window.matchMedia('print');
 
 
 _TITLES = {"panel_photos": "صور اللوحة",
+           "worker_production": "إنتاج العمال",
            "invoice": "فاتورة", "invoices": "فاتورة", "voucher": "سند",
            "vouchers": "سند", "statement": "كشف حساب",
            "income_statement": "قائمة الدخل", "customer_board":

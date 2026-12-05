@@ -338,6 +338,11 @@ class MfgCostsScreen(QtWidgets.QWidget):
         self.tabs.addTab(self._target_tab(), "التارجت")
         self.tabs.addTab(self._salary_tab(), "الرواتب")
         self.tabs.addTab(self._summary_tab(), "الملخص")
+        # 5.12.12: إنتاج العمال — المصنعين والمركبين (جدولٌ يدوي)
+        from ui.worker_production_tab import WorkerProductionTab
+        self.prod = WorkerProductionTab(user, self.period, self.period_label)
+        self.tabs.addTab(self.prod, "إنتاج العمال")
+        self._head2 = [btn_add, btn_drop, btn_up, btn_dn]
         self._tab_now = 0
         self.tabs.currentChanged.connect(self._tab_changed)
 
@@ -747,6 +752,12 @@ class MfgCostsScreen(QtWidgets.QWidget):
 
     def _tab_changed(self, i):
         prev, self._tab_now = self._tab_now, i
+        # أزرار إضافة العامل وإزالته وترتيبه لجدولَي التارجت والرواتب —
+        # ولإنتاج العمال أزراره في تبويبه
+        for b in getattr(self, "_head2", []):
+            b.setVisible(i in (0, 1))
+        if prev == 3 and i != 3:
+            self.prod.autosave()
         if prev != i and (self._dirty["t"] or self._dirty["s"]):
             # التارجت يغذّي الرواتب: بعد حفظه يُعاد التحميل فيظهر أثره
             self.reload()
@@ -758,18 +769,27 @@ class MfgCostsScreen(QtWidgets.QWidget):
         except Exception:
             pass
         self.reload()
+        if getattr(self, "prod", None) is not None:
+            self.prod.period_changed()
 
     def _reload_saving(self):
         self.reload()
+        if getattr(self, "prod", None) is not None:
+            self.prod.autosave()
+            self.prod.load()
 
     def on_close(self):
         """يُستدعى عند مغادرة الشاشة (`LazyScreen.release`)."""
         self.autosave()
+        if getattr(self, "prod", None) is not None:
+            self.prod.autosave()
 
     def hideEvent(self, e):
         # الخروج من الشاشة إلى غيرها يُخفيها — فيُحفظ ما كُتب
         try:
             self.autosave()
+            if getattr(self, "prod", None) is not None:
+                self.prod.autosave()
         except Exception:
             pass
         super().hideEvent(e)
@@ -1230,6 +1250,8 @@ class MfgCostsScreen(QtWidgets.QWidget):
 
     def print_current(self):
         """يطبع التبويب المعروض حالياً بقالبه الخاص."""
+        if self.tabs.currentIndex() == 3:
+            return self.prod.print()
         try:
             from services import print_manager
             kinds = {0: "mfg_target", 1: "mfg_salary", 2: "mfg_summary"}

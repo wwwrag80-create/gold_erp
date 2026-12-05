@@ -2196,6 +2196,63 @@ def _tpl_mfg(conn, _id=0, period=None, targets=None, salaries=None,
             + meta + body + _footer(""))
 
 
+def _tpl_worker_production(conn, _id=0, period="", period_label="",
+                           section="maker", rows=None, rate1=None,
+                           rate2=None):
+    """إنتاج العمال (5.12.12) — المصنّعون أو المركّبون لشهر: الجدول كما
+    على الشاشة بأعمدته المحسوبة وصفّ الإجمالي العام، على ورقةٍ عرضية."""
+    from models import worker_production as wp
+    today = _qd(QtCore.QDate.currentDate())
+    if rows is None or rate1 is None or rate2 is None:
+        st = wp.settings(conn, period, section)
+        rate1 = st["rate1"] if rate1 is None else rate1
+        rate2 = st["rate2"] if rate2 is None else rate2
+        if rows is None:
+            rows, _c = wp.rows(conn, period, section)
+    data = []
+    for r in rows:
+        d = dict(r)
+        d.update(wp.compute(d, rate1, rate2))
+        data.append(d)
+    keys = ["name", "issued", "received", "laser", "polish", "work1",
+            "work2", "remaining", "allow1", "allow2", "net", "wire",
+            "karat", "ref750", "production", "loss"]
+    hdr = ["الاسم", "الصرف", "القبض", "الليز", "البوليش",
+           f"شغل {rate1:g}%", f"شغل {rate2:g}%", "ذهب باقي",
+           f"مسموح {rate1:g}%", f"مسموح {rate2:g}%", "ذهب صافي",
+           "السلك الراجع", "عيار الفحص", "المرجع 750", "الإنتاج", "الخياس"]
+
+    def _cell(d, k):
+        if k == "name":
+            return _esc(d.get("name") or "")
+        if k == "karat":
+            return f"{float(d.get('karat') or 0):g}"
+        return _w(d.get(k, 0), 2)
+    body = "".join(
+        "<tr>" + cells(*[f"<td>{en(_cell(d, k))}</td>" for k in keys])
+        + "</tr>" for d in data)
+    n = len(keys)
+    if not body:
+        body = f'<tr><td {TD} colspan="{n}">لا بيانات</td></tr>'
+    t = wp.totals(data)
+    tot = ["الإجمالي العام"] + [("—" if k == "karat" else _w(t.get(k, 0), 2))
+                                for k in keys[1:]]
+    cg = "".join(f'<col style="width:{12 if i == 0 else 5.86}%"/>'
+                 for i in range(n))
+    table = (f'<table class="items compact" width="100%" cellspacing="0"'
+             f' cellpadding="1" style="font-size:8pt">{cg}'
+             f'<tr>{cells(*[thw(h) for h in hdr])}</tr>{body}'
+             f'<tr>{cells(*[thw(en(str(c))) for c in tot])}</tr></table>')
+    sec = wp.SECTIONS.get(section, section)
+    meta = f'''{TBL}
+      <tr>{cells(thw("القسم"), f'<td>{sec}</td>',
+                 thw("الشهر"), f'<td>{en(period_label or period)}</td>',
+                 thw("تاريخ الطباعة"), f'<td>{en(today)}</td>')}</tr>
+    </table><br/>'''
+    return (_header(f"إنتاج العمال — {sec}", "—", today, show_meta=False)
+            + meta + table + _footer(""))
+
+
 def _tpl_turnover(conn, _id=0, date_from=None, date_to=None):
     """تقرير دوران المخزون: أربع لوحات، كل واحدة في جدول مستقل بترويسة
     باسمها وإجمالَي الوزن المقيد والقائم في نهايته."""
@@ -6368,6 +6425,8 @@ BUILDERS = {
     # 5.2.5: فواتير مختارة من الكشف في فاتورةٍ واحدة — عرضٌ فقط
     "invoices_combined": _tpl_invoices_combined,
     "invoices_models_combined": _tpl_invoices_models_combined,
+    # 5.12.12: إنتاج العمال — المصنّعون والمركّبون
+    "worker_production": _tpl_worker_production,
 }
 
 DOC_LABELS = {
