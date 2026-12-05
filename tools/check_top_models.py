@@ -80,6 +80,15 @@ with db() as c:
                          apply_vat=False)
     invoices.create_sale(c, B, [{"work_order_id": W["TA"][0]}], D2, "t",
                          apply_vat=False)
+    # 5.12.11: طقم TC رجع ثم بِيع ثم رجع ثانيةً — مرتجعان لقطعةٍ واحدة
+    d = lambda n: (D - datetime.timedelta(days=n)).isoformat()  # noqa: E731
+    tc = W["TC"][0]
+    invoices.create_sale_return(c, A, [{"work_order_id": tc}], d(4), "t",
+                                apply_vat=False)
+    invoices.create_sale(c, B, [{"work_order_id": tc}], d(3), "t",
+                         apply_vat=False)
+    invoices.create_sale_return(c, B, [{"work_order_id": tc}], d(2), "t",
+                                apply_vat=False)
 for m, col in (("TA", "#c08020"), ("TB", "#2080c0")):
     im = QtGui.QImage(60, 60, QtGui.QImage.Format_RGB32)
     im.fill(QtGui.QColor(col))
@@ -119,6 +128,22 @@ check("TA: بِيع ٦ (طقمٌ بِيع مرتين) ورجع ٣ ← عند ا�
 check("و«المرتجع الآن»: ٢ بالخزنة · ١ بِيع ثانيةً",
       cell("TA", "المرتجع الآن") == "2 بالخزنة · 1 بِيع ثانيةً",
       cell("TA", "المرتجع الآن"))
+check("TC رجع مرتين (رجع · بِيع · رجع): «المرتجع الآن» ١ بالخزنة · ١ بِيع"
+      " ثانيةً — مجموعه ٢ = عمود «مرتجع»",
+      cell("TC", "مرتجع") == "2"
+      and cell("TC", "المرتجع الآن") == "1 بالخزنة · 1 بِيع ثانيةً"
+      and cell("TC", "بالمخزن الآن") == "1",
+      [cell("TC", h) for h in hdr[2:7]])
+import re as _re  # noqa: E402
+_bad = []
+for mname, i in row.items():
+    if mname == "الإجمالي":
+        continue
+    r_ = int(cell(mname, "مرتجع") or 0)
+    nums = [int(x) for x in _re.findall(r"\d+", cell(mname, "المرتجع الآن"))]
+    if r_ and sum(nums) != r_:
+        _bad.append((mname, r_, nums))
+check("وفي كل الموديلات: «المرتجع الآن» يطابق «مرتجع» عدداً", not _bad, _bad)
 check("وTB: ما لم يُبَع منه (« TB ») بالمخزن الآن ١",
       cell("TB", "بالمخزن الآن") == "1", cell("TB", "بالمخزن الآن"))
 uns = [s.table_unsold.item(i, 0).text()

@@ -115,23 +115,61 @@ def _in_stock_now(conn):
 
 
 def _returned_now(conn, date_from=None, date_to=None):
-    """{مفتاح الموديل: (رجع وهو بالخزنة الآن، رجع ثم خرج ثانيةً)} — لأطقم
-    مرتجع الفترة، كلُّ طقمٍ مرةً واحدة ولو رجع مرتين."""
+    """{مفتاح الموديل: (مرتجعاتٌ بقيت قطعتها في الخزنة، مرتجعاتٌ بِيعت
+    قطعتها بعدها ثانيةً)} — **لكل عملية مرتجع** في الفترة لا لكل قطعة.
+
+    5.12.11: كانت تُعدّ القطع: فطقمٌ رجع ثم بِيع ثم رجع ثانيةً يُعدّ في
+    «مرتجع» مرتين وفي «المرتجع الآن» مرة — فلا يطابق المجموعُ المرتجع.
+    الآن يُقرأ تسلسل حركة كل طقم بترتيبه الحقيقي (`wo_moves.order`):
+    مرتجعٌ تلته فاتورة بيعٍ للطقم نفسه = «بِيع ثانيةً»، وإلا فالقطعة
+    عادت إلى الخزنة وبقيت. فمجموع الاثنين = عدد المرتجع دائماً."""
     from models import models_catalog as mc
+    from models import wo_moves as wm
     p = []
     clause = _clause(date_from, date_to, p)
+    rets = conn.execute(
+        "SELECT COALESCE(NULLIF(TRIM(w.model_no),''),'— بلا موديل —') m,"
+        " it.work_order_id wid, i.id iid FROM invoice_items it"
+        " JOIN invoices i ON i.id=it.invoice_id"
+        " JOIN work_orders w ON w.id=it.work_order_id"
+        " WHERE i.is_deleted=0 AND i.kind<>'sale'"
+        # الرقم التجميعي رصيدٌ وزني لا قطعة — لا «بِيع ثانيةً» له
+        " AND COALESCE(w.is_service,0)=0 AND COALESCE(w.is_bulk,0)=0"
+        + clause, p).fetchall()
+    if not rets:
+        return {}
+    wids = sorted({r["wid"] for r in rets})
+    later = {}                       # (الطقم، فاتورة المرتجع) ← بِيع بعدها؟
+    for k in range(0, len(wids), 400):
+        chunk = wids[k:k + 400]
+        q = ",".join("?" * len(chunk))
+        wos = {r["id"]: r for r in conn.execute(
+            f"SELECT * FROM work_orders WHERE is_deleted=0 AND id IN ({q})",
+            chunk)}
+        mv = {}
+        for r in conn.execute(wm._MOVES_SQL + f" AND it.work_order_id IN"
+                              f" ({q})" + wm._MOVES_GROUP, chunk):
+            mv.setdefault(r["wid"], []).append(dict(r))
+        adj = wm.adj_moves(conn, chunk)
+        for wid in chunk:
+            moves = mv.get(wid, []) + adj.get(wid, [])
+            wo = wos.get(wid)
+            try:
+                seq = wm.order(moves, wm._born(wo, moves), wm._full(wo))
+            except Exception:
+                seq = sorted(moves, key=lambda m: (m["date"] or "", m["id"]))
+            seen_sale_after = False
+            for m in reversed(seq):
+                if m["kind"] == wm.SALE:
+                    seen_sale_after = True
+                elif m["kind"] == wm.RETURN:
+                    later[(wid, m["id"])] = seen_sale_after
     out = {}
-    for r in conn.execute(
-            "SELECT COALESCE(NULLIF(TRIM(w.model_no),''),'— بلا موديل —') m,"
-            " w.id, w.status FROM invoice_items it"
-            " JOIN invoices i ON i.id=it.invoice_id"
-            " JOIN work_orders w ON w.id=it.work_order_id"
-            " WHERE i.is_deleted=0 AND i.kind<>'sale'"
-            " AND COALESCE(w.is_service,0)=0 AND COALESCE(w.is_bulk,0)=0"
-            + clause + " GROUP BY w.id", p):
+    for r in rets:
         k = mc.canon_model(r["m"])
         a, b = out.get(k, (0, 0))
-        out[k] = (a + 1, b) if r["status"] == "in_stock" else (a, b + 1)
+        out[k] = ((a, b + 1) if later.get((r["wid"], r["iid"]))
+                  else (a + 1, b))
     return out
 
 

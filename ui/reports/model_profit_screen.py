@@ -51,8 +51,12 @@ def _cols():
 
 
 def _ret_now(r):
+    """أين صار كل مرتجعٍ في الفترة — بعدد عمليات المرتجع نفسه (5.12.11)،
+    فمجموع الجزأين = عمود «مرتجع»."""
     if not r.get("returned"):
         return ""
+    if not (r.get("ret_in_stock") or r.get("ret_resold")):
+        return "رصيدٌ وزني"          # الرقم التجميعي (ايطالي) لا قطع
     parts = []
     if r.get("ret_in_stock"):
         parts.append(f"{r['ret_in_stock']:,} بالخزنة")
@@ -130,7 +134,8 @@ class ModelProfitScreen(QtWidgets.QWidget):
             "«الصافي» = المباع − المرتجع: ما بقي عند المشترين، لا ما في "
             "المخزن. والمرتجع يعود إلى الخزنة، فإن بِيع ثانيةً خرج منها "
             "وعُدّ في «مباع» مرةً أخرى — فما في الخزنة فعلاً اليوم هو عمود "
-            "«بالمخزن الآن»، و«المرتجع الآن» يقول أين صار مرتجع الفترة.\n"
+            "«بالمخزن الآن»، و«المرتجع الآن» يقول أين صار كل مرتجعٍ في الفترة"
+            " (بعدد المرتجع نفسه: قطعةٌ رجعت مرتين تُعدّ مرتين).\n"
             "«ما لم يُبَع بعد» أجرةٌ متوقَّعة لا محقَّقة: هي ما كان المصنع "
             "سيكسبه لو بِيع ما في المخزن بأجرته المسجّلة — تُقرأ لقياس "
             "الركود، ولا تدخل في أي قائمة دخل.")
@@ -182,6 +187,14 @@ class ModelProfitScreen(QtWidgets.QWidget):
         fill(self.table, _cols(), data)
         self._bold_last(self.table, len(data))
         fill_table_pics(self.table, 0, [r["model"] for r in self.rows] + [""])
+        # «المرتجع الآن» يُقرأ كاملاً لا مقصوصاً («2 بالخزنة · 45 بِيع ثانيةً»)
+        try:
+            fm = self.table.fontMetrics()
+            need = max([fm.horizontalAdvance(str(d[6])) for d in data] + [0])
+            self.table.setColumnWidth(6, max(self.table.columnWidth(6),
+                                             need + 24))
+        except Exception:
+            pass
 
         fill(self.table_unsold, _cols_unsold(),
              [(u["model"], u["count"], f"{_nf.f2(kv.g(u['weight']))}",
