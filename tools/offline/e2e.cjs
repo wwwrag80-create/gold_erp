@@ -312,7 +312,7 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   check('الجهاز تحدّث ⇒ الصفحة المفتوحة على الجوال تتجدّد وحدها بالإصدار الجديد (بلا نقر)',
     switched && /99\.9\.9/.test(foot) && appBefore !== '99.9.9', { appBefore, foot, swv });
   console.log('── 5) الخروج يمسح النسخة');
-  await page.goto(base + '/logout');
+  await page.goto(base + '/logout').catch(async () => { await page.waitForTimeout(1500); await page.goto(base + '/logout'); });
   await page.waitForTimeout(500);
   const left = await page.evaluate(async u => { const c = await caches.open('mw-pages-v1');
     return { n: (await c.keys()).length, stmt: !!(await c.match(u)) }; }, stmtUrl);

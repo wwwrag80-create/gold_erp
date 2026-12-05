@@ -283,7 +283,9 @@ check("الرابط مغلق: يُرسل المحفوظ وحده حين يعود
       and "addEventListener('periodicsync'" in sw and "function bgSync(" in sw)
 check("امتلأت مساحة الجوال: تُخلى المستندات وتُحفظ الصفحة — والصور لا تُمسّ",
       "trim().then(function(){return put(P,url,mk);})" in sw
-      and sw.count("caches.delete(I)") == 1 and "function wipe(){return Promise.all([caches.delete(P),caches.delete(I)])" in sw)
+      and sw.count("caches.delete(I)") == 1 and "function wipe(){WG++;return Promise.all([caches.delete(P),caches.delete(I)])" in sw)
+check("الخروج يوقف أي حفظٍ جارٍ في الخلفية (لا يعود شيءٌ إلى الجوال بعده)",
+      "var WG=0;" in sw and "g0=WG" in sw and "if(WG!==g0||qi>=q.length" in sw)
 check("صورة الدليل بإعادة المحاولة («r=») تُعرض من المحفوظة، وإلا أي نسخةٍ منها",
       "key.searchParams.delete('r')" in sw and "function anyVer(" in sw)
 check("كل صفحةٍ محفوظة تحمل بصمتها فلا تُنزَّل ثانيةً",
@@ -306,9 +308,9 @@ calls = []
 _orig = mweb.offline_list
 
 
-def _count(conn, base):
+def _count(conn, base, *a, **k):
     calls.append(1)
-    return _orig(conn, base)
+    return _orig(conn, base, *a, **k)
 
 
 mweb.offline_list = _count
@@ -410,7 +412,7 @@ swb = mw.handle("GET", [TOK, "sw.js"], {}, {}, None)["body"]
 swb = swb if isinstance(swb, str) else swb.decode()
 check("نصّ العامل يحمل إصدار البرنامج (يُثبَّت الجديد على الجوال وحده)",
       swb.rstrip().endswith(f"jadeite {_cfg.APP_VERSION}")
-      and "postMessage({mw:'sw-new'})" in swb)
+      and "postMessage({mw:'sw-new',v:" in swb and "var SWV='" in swb)
 check("صفحة الانتظار تقول السبب وتُصلح نفسها (تُزيل العامل العالق وتفتح مباشرةً)",
       "X-MW-Wait" in swb and "unregister()" in swb and "فتح مباشرةً من الجهاز" in swb)
 # الرابط يجد مصنعه بنفسه: الرمز ليس في القاعدة المفتوحة بل في قاعدة مصنعٍ آخر
@@ -457,6 +459,122 @@ check("إصدارٌ أحدث على الجهاز ⇒ الجوال يثبّت ا�
       and "pend=true;tryReload()" in _mweb.LIVE_JS)
 check("وصفحة الانتظار تعيد المحاولة كل 3 ثوانٍ وعند عودة الإنترنت",
       "setInterval(t,3000)" in swb and 'addEventListener("online",t)' in swb)
+
+print("── 9) التسجيل والجهاز مطفأ ولو كانت اللوحات مقفلة (5.12.4)")
+import time as _time  # noqa: E402
+from services import tax_web as _tw  # noqa: E402
+with db() as c:
+    _mweb.set_ops_pin(c, "4321")          # رمز اللوحات ⇒ «التسجيل» و«الضريبية» مقفلتان
+    _mweb._set(c, _mweb.K_LOCKED, json.dumps(["ops", "tax"]))
+    _mweb.set_ops_enabled(c, True)
+    SECRET = mw._get(c, mw.K_SECRET)
+CSRF = mw._csrf(TOK, SECRET)
+
+
+def hget(path, query=None, cookie=""):
+    parts = [TOK] + [p for p in path.split("/") if p]
+    r = mw.handle("GET", parts, query or {}, {"Cookie": cookie} if cookie
+                  else {}, None)
+    b = r["body"]
+    return r, (b.decode("utf-8", "replace") if isinstance(b, bytes) else b)
+
+
+r0, b0 = hget("ops/receipt")
+check("جوالٌ لم يُدخل الرمز: «هذه اللوحة مقفلة» ولا يُحفظ منها شيء",
+      "يرجى إدخال الرمز" in b0 and r0["headers"].get("X-MW-Offline") == "no"
+      and not r0["headers"].get("X-MW-Lock"), r0["headers"])
+form = f"csrf={CSRF}&pin=4321&next={BASE}/ops"
+ru = mw.handle("POST", [TOK, "ops", "unlock"], {}, {}, form.encode())
+ck = str(ru["headers"].get("Set-Cookie") or "")
+val = ck.split(";", 1)[0].split("=", 1)[-1]
+check("إدخال الرمز ⇒ ملف فتحٍ يحمل وقته (يُعرف متى ينتهي)",
+      ru["code"] == 303 and "." in val and val.split(".")[0].isdigit(), ck)
+COOK = f"{_mweb.OPS_COOKIE}={val}"
+r1, b1 = hget("ops/receipt", cookie=COOK)
+until = int(r1["headers"].get("X-MW-Until") or 0)
+check("والجوال المفتوح: اللوحة تُحفظ عليه ومعها متى ينتهي فتحها (12 ساعة)",
+      "يرجى إدخال الرمز" not in b1 and r1["headers"].get("X-MW-Lock") == "ops"
+      and r1["headers"].get("X-MW-Offline") != "no"
+      and abs(until / 1000 - (_time.time() + 12 * 3600)) < 120, r1["headers"])
+r2, b2 = hget("taxp", {"tab": "cash"}, cookie=COOK)
+check("والمشتريات النقدية الضريبية كذلك (تُحفظ وتُفتح والجهاز مطفأ)",
+      r2["headers"].get("X-MW-Lock") == "tax" and 'id="post"' in b2,
+      r2["headers"])
+r3, _b3 = hget("taxs", {"tab": "reg"})
+check("وسجلّ المبيعات الضريبية مفتوحٌ يُحفظ بلا رمز", r3["code"] == 200
+      and r3["headers"].get("X-MW-Offline") != "no"
+      and not r3["headers"].get("X-MW-Lock"), r3["headers"])
+_rl0, bl0 = hget("offline/list")
+_rl1, bl1 = hget("offline/list", cookie=COOK)
+u0 = [x["u"] for x in json.loads(bl0)["pages"]]
+u1 = [x["u"] for x in json.loads(bl1)["pages"]]
+need = [BASE + "/ops", BASE + "/ops/receipt", BASE + "/taxs?tab=inv",
+        BASE + "/taxs?tab=ret", BASE + "/taxp?tab=inv", BASE + "/taxp?tab=cash",
+        BASE + "/offline/tax", BASE + "/offline/wo"]
+check("قائمة الحفظ لجوالٍ مفتوح: لوحة التسجيل والضريبية وبياناتها",
+      all(n in u1 for n in need), [n for n in need if n not in u1])
+check("ولجوالٍ لم يُدخل الرمز: السجلّان وحدهما (لا نماذج مقفلة)",
+      not any(n in u0 for n in need[:6]) and BASE + "/taxs?tab=reg" in u0
+      and BASE + "/taxp?tab=reg" in u0)
+_rt0, bt0 = hget("offline/tax")
+_rt1, bt1 = hget("offline/tax", cookie=COOK)
+jt = json.loads(bt1)
+check("بيانات النماذج الضريبية: للجوال المفتوح وحده",
+      json.loads(bt0) == {} and jt.get("party") and "bal" in jt
+      and "sret" in jt and "pret" in jt, list(jt)[:5])
+check("والحسابات برقمها الضريبي (للفاتورة الضريبية) كما يردّها الجهاز",
+      all({"id", "label", "sub", "vat", "std"} <= set(x) for x in jt["party"]))
+old_ts = int(_time.time()) - 13 * 3600
+with db(readonly=True) as c:
+    hh = mw._get(c, _mweb.K_OPS_PIN)
+    stale_v = _mweb._ops_cookie_value(CSRF, hh, old_ts)
+    legacy_v = _mweb._ops_cookie_value(CSRF, hh)
+    exp_ok = _mweb.ops_unlocked(c, {"Cookie": f"{_mweb.OPS_COOKIE}={stale_v}"},
+                                CSRF)
+    leg_ok = _mweb.ops_unlocked(c, {"Cookie": f"{_mweb.OPS_COOKIE}={legacy_v}"},
+                                CSRF)
+check("فتحٌ مضى عليه أكثر من 12 ساعة: مقفلٌ من جديد (يتحقّق الجهاز نفسه)",
+      not exp_ok)
+check("وملف الفتح القديم (قبل التحديث) يبقى يعمل", leg_ok)
+# عمليةٌ ضريبية من الجوال تُرسل مرتين (انقطع الرد) ⇒ تُرحَّل مرةً واحدة
+with db(readonly=True) as c:
+    sup = c.execute("SELECT id FROM entities WHERE entity_type='customer'"
+                    " AND is_deleted=0 LIMIT 1").fetchone()[0]
+    nj0 = c.execute("SELECT COUNT(*) FROM journal_entries WHERE is_deleted=0"
+                    ).fetchone()[0]
+pay = {"csrf": CSRF, "nonce": "offline-tax-123456", "op": "buy", "party": sup,
+       "supinv": "S-1", "date": str(__import__("datetime").date.today()),
+       "itype": "standard", "pay": "credit", "kind": "expense",
+       "treat": "unregistered", "life": 0, "notes": "قرطاسية من الجوال",
+       "lines": [{"acc": "5500", "qty": 1, "price": 100, "disc": 0}]}
+hdr = {"Cookie": COOK, "X-MW-Replay": "1"}
+pa = mw.handle("POST", [TOK, "tax", "post", "cash_pur"], {}, hdr,
+               json.dumps(pay).encode())
+pb = mw.handle("POST", [TOK, "tax", "post", "cash_pur"], {}, hdr,
+               json.dumps(pay).encode())
+ja, jb = json.loads(pa["body"]), json.loads(pb["body"])
+with db(readonly=True) as c:
+    nj1 = c.execute("SELECT COUNT(*) FROM journal_entries WHERE is_deleted=0"
+                    ).fetchone()[0]
+check("مشتريات نقدية أُرسلت مرتين ⇒ تُرحَّل مرةً واحدة (الرقم الفريد)",
+      ja.get("ok") and jb.get("ok") and jb.get("again") and nj1 == nj0 + 1,
+      (ja, jb, nj0, nj1))
+pc_ = mw.handle("POST", [TOK, "tax", "post", "cash_pur"], {}, {},
+                json.dumps(dict(pay, nonce="offline-tax-999999")).encode())
+check("ووصلت بعد انتهاء فتح اللوحة ⇒ تنتظر الرمز (لا تُرحَّل ولا تُرفض)",
+      json.loads(pc_["body"]).get("locked") is True)
+swj = mw._SW_JS
+check("الجوال يحفظ تسجيل الضريبية حين الجهاز مطفأ ويرسله وحده",
+      "\\/tax\\/post\\/[a-z_]+$" in swj and "cash_pur:'مشتريات نقدية'" in swj)
+check("والبحث والمرتجع والأرصدة في النماذج الضريبية من نسخة الجوال",
+      "taxLook(" in swj and "/offline/tax" in swj)
+check("ولوحةٌ انتهى فتحها على الجوال ⇒ «هذه اللوحة مقفلة، يرجى إدخال الرمز»",
+      "function expired(" in swj and "هذه اللوحة مقفلة، يرجى إدخال الرمز" in swj
+      and "if(expired(hit))hit=null" in swj)
+check("والرقم التجميعي (0010) لا يُحجز على الجوال (يُباع مراراً)",
+      "(ix.bulk||[]).indexOf(no)<0" in swj)
+check("وصفحةٌ محفوظة فُتحت في يومٍ لاحق: تاريخها اليوم لا يوم حفظها",
+      "data-today" in _mweb.LIVE_JS and "i.value===t0" in _mweb.LIVE_JS)
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

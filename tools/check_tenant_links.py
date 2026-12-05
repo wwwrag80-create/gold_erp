@@ -98,19 +98,22 @@ tenant_db.set_active_tenant("factory-B-2222")          # المفتوح الآن
 code, h = get([], B["tok"], {"tab": "guide"})
 check("رابط ب (والمفتوح ب): موديلاته وحده", code == 200 and "MB1" in h and "MA1" not in h)
 code, h = get([], A["tok"], {"tab": "guide"})
-check("رابط أ والمفتوح ب: «الرابط غير صالح» — لا يُرى شيءٌ من ب",
-      code == 404 and "MB1" not in h and "غير صالح" in h, code)
+# 5.11.22: الرابط يجد مصنعه وحده — رابط أ والمفتوح ب يعرض بيانات أ نفسها
+# (لا «جارٍ الاتصال» بلا نهاية) — ولا يُرى شيءٌ من ب أبداً
+check("رابط أ والمفتوح ب: يجد مصنعه أ ويعرض بياناته — ولا شيء من ب",
+      code == 200 and "MA1" in h and "MB1" not in h, code)
 code, _ = get(["img", "MB1"], A["tok"])
 check("ولا صور ب برمز أ", code == 404)
-code, _ = get(["vis"], A["tok"])
-check("ولا البحث بالصورة لـ ب برمز أ", code == 404)
+code, h = get(["vis"], A["tok"])
+check("ولا البحث بالصورة لـ ب برمز أ", "MB1" not in str(h))
 tenant_db.set_active_tenant("factory-A-1111")
 code, h = get([], A["tok"], {"tab": "guide"})
 check("رابط أ (والمفتوح أ): موديلاته وحده", code == 200 and "MA1" in h and "MB1" not in h)
 code, h = get(["img", "MA1"], A["tok"])
 check("وصورته", code == 200)
 code, h = get([], B["tok"], {"tab": "guide"})
-check("ورابط ب والمفتوح أ: غير صالح", code == 404 and "MA1" not in h)
+check("ورابط ب والمفتوح أ: يجد مصنعه ب — ولا شيء من أ", "MA1" not in h
+      and (code == 404 or "MB1" in h), code)
 code, h = get(["stmt"], A["tok"], {"q": "جهة"})
 check("وجهات أ وحدها في رابطه", B["party"] not in h)
 

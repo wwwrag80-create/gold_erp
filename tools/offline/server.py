@@ -126,6 +126,14 @@ while True:
                             {"account_id": acc_id(c, "1400"),
                              "cash_credit": 777}], username="t")
             print("posted", flush=True)
+        elif what == "panel":
+            # 5.12.4: رمز اللوحات — «التسجيل» و«الضريبية» مقفلتان (كجهاز المدير)
+            from services import manager_web as _mweb
+            with db() as c:
+                _mweb.set_ops_pin(c, "4321")
+                _mweb._set(c, _mweb.K_LOCKED, json.dumps(["ops", "tax"]))
+                _mweb.set_ops_enabled(c, True)
+            print("panel", flush=True)
         elif what == "pin":
             with db() as c:
                 if hasattr(mw, "set_pin"):

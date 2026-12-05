@@ -131,6 +131,45 @@ def api(conn, rest, query):
     return {"ok": False, "error": "غير موجود"}
 
 
+OFFLINE_DOCS = 200          # الفواتير المفتوحة للمرتجع والجهاز مطفأ
+
+
+def offline_data(conn):
+    """بيانات نماذج المبيعات والمشتريات الضريبية على جوال المدير (5.12.4) —
+    فتعمل والجهاز مطفأ بالصيغة نفسها التي تردّ بها `/tax/api/…`:
+    الحسابات (برقمها الضريبي) · رصيد كل حساب مخزون · تفاصيل المرتجع لآخر
+    الفواتير المفتوحة. والحكم الأخير للجهاز عند وصول العملية."""
+    from models import set_purchases as sp
+    from models import tax_free
+    from models import tax_invoices as tx
+    from services.fatoora import profile as pf
+    parties = []
+    for r in conn.execute(
+            "SELECT id, name, entity_type, vat_number FROM entities WHERE"
+            " is_deleted=0 AND entity_type<>'internal' ORDER BY name"):
+        vat = (r["vat_number"] or "").strip()
+        parties.append({"id": r["id"], "label": r["name"],
+                        "sub": M._type_label(r["entity_type"])
+                        + (f" · {vat}" if vat else ""),
+                        "vat": vat, "type": r["entity_type"],
+                        "std": 1 if pf.valid_vat(vat) else 0})
+    bal = {}
+    for a in _acc_opts(tax_free.stock_accounts(conn)):
+        bal[str(a["id"])] = _stock_balance(conn, a["id"])
+    sret, pret = {}, {}
+    for r in list(tx.open_invoices(conn))[:OFFLINE_DOCS]:
+        try:
+            sret[str(r["id"])] = _sale_returnable(conn, r["id"])
+        except Exception:                              # noqa: BLE001
+            pass
+    for r in list(sp.open_purchases(conn))[:OFFLINE_DOCS]:
+        try:
+            pret[str(r["id"])] = _pur_returnable(conn, r["id"])
+        except Exception:                              # noqa: BLE001
+            pass
+    return {"party": parties, "bal": bal, "sret": sret, "pret": pret}
+
+
 def _stock_balance(conn, aid):
     from models import tax_free
     from services import karat_view as kv

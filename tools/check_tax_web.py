@@ -282,10 +282,10 @@ code, h = call("GET", "taxp", {"tab": "reg", "all": "1"})
 check("وسجل المشتريات يُقرأ بلا رمز", "ضريبة المدخلات" in h
       and "رمز اللوحة" not in h)
 code, h = call("GET", "taxs", {"tab": "inv"})
-check("وفاتورة البيع تطلب رمز اللوحات", "رمز اللوحة" in h
-      and "طريقة التسعير" not in h)
+check("وفاتورة البيع تطلب رمز اللوحات", "يرجى إدخال الرمز" in h
+      and 'name="pin"' in h and "طريقة التسعير" not in h)
 code, h = call("GET", "taxp", {"tab": "cash"})
-check("والمشتريات النقدية كذلك", "رمز اللوحة" in h)
+check("والمشتريات النقدية كذلك", "يرجى إدخال الرمز" in h and 'name="pin"' in h)
 r = post("tax_sale", {"party": SHOP})
 check("والترحيل بلا الرمز مقفل", r.get("locked") is True, r)
 OPS["cookie"] = True

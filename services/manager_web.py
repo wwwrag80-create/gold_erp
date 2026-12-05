@@ -138,19 +138,51 @@ def set_ops_pin(conn, pin, username=None):
                  else "إلغاء رمز لوحة تسجيل العمليات")
 
 
-def _ops_cookie_value(csrf, h):
+def _ops_cookie_value(csrf, h, ts=None):
+    """قيمة ملف فتح اللوحات. 5.12.4: تحمل وقت الفتح (`<ثانية>.<توقيع>`) —
+    فيعرف الجهاز (والجوال والجهاز مطفأ) متى ينتهي الفتح بلا تخمين.
+    بلا `ts`: الصيغة القديمة (تُقبل حتى تنتهي في متصفحها)."""
     import hashlib
-    return hmac.new(str(csrf).encode("utf-8"), f"ops|{h}".encode("utf-8"),
-                    hashlib.sha256).hexdigest()[:40]
+    if ts is None:
+        return hmac.new(str(csrf).encode("utf-8"), f"ops|{h}".encode("utf-8"),
+                        hashlib.sha256).hexdigest()[:40]
+    ts = int(ts)
+    mac = hmac.new(str(csrf).encode("utf-8"), f"ops|{h}|{ts}".encode("utf-8"),
+                   hashlib.sha256).hexdigest()[:40]
+    return f"{ts}.{mac}"
+
+
+def ops_unlock_until(conn, headers, csrf):
+    """متى ينتهي فتح اللوحات المقفلة على هذا الجهاز (ثوانٍ منذ 1970) —
+    0 إن لم تُفتح (أو لا رمز للوحات أصلاً)."""
+    import time as _t
+    h = _get(conn, K_OPS_PIN, "").strip()
+    if not h:
+        return 0
+    got = _mw()._cookies(headers).get(OPS_COOKIE, "")
+    if not got:
+        return 0
+    now = int(_t.time())
+    if "." in got:
+        ts_s = got.split(".", 1)[0]
+        if not ts_s.isdigit():
+            return 0
+        ts = int(ts_s)
+        if hmac.compare_digest(got, _ops_cookie_value(csrf, h, ts)) and \
+                -300 <= now - ts <= OPS_HOURS * 3600:
+            return ts + OPS_HOURS * 3600
+        return 0
+    if hmac.compare_digest(got, _ops_cookie_value(csrf, h)):
+        return now + 3600                # الصيغة القديمة: ساعةٌ احتياطاً
+    return 0
 
 
 def ops_unlocked(conn, headers, csrf):
-    """اللوحة مفتوحة: لا رمز لها، أو معه ملف تعريفها الموقَّع."""
+    """اللوحة مفتوحة: لا رمز لها، أو معه ملف تعريفها الموقَّع (لم تنتهِ مدّته)."""
     h = _get(conn, K_OPS_PIN, "").strip()
     if not h:
         return True
-    got = _mw()._cookies(headers).get(OPS_COOKIE, "")
-    return bool(got) and hmac.compare_digest(got, _ops_cookie_value(csrf, h))
+    return ops_unlock_until(conn, headers, csrf) > 0
 
 
 # 5.7.6: «قفل التعديل والحذف» — زرٌّ في أعلى كل صفحة من الرابط يقفل
@@ -399,8 +431,8 @@ def panel_locked(conn, key):
 #  لا يُحفظ على الجوال: لوحةٌ قفلها المدير برمز، ولا صفحات التسجيل والرموز.
 # ══════════════════════════════════════════════════════════════════
 
-NO_OFFLINE = ("sec", "taxs", "taxp", "tax", "api", "vis",
-              "login", "logout")
+# 5.12.4: المبيعات والمشتريات الضريبية تُحفظ كذلك (يُسجَّل منها والجهاز مطفأ)
+NO_OFFLINE = ("sec", "tax", "api", "vis", "login", "logout")
 OFFLINE_MAX = 12000                  # أقصى ما يُحفظ على الجوال
 EDIT_OFFLINE = 150                   # آخر المستندات: تعديلها من الجوال بلا جهاز
 # 5.11.13: مستندات آخر العمليات (فاتورة · سند · قيد) تُفتح والجهاز مطفأ
@@ -409,28 +441,44 @@ _DOC_NO_OFFLINE = ("customer_analytics", "panel_photos")
 
 
 def offline_ok(conn, rest, query=None):
-    """هل تُحفظ هذه الصفحة على جوال المدير؟"""
+    """هل تُحفظ هذه الصفحة على جوال المدير (لجوالٍ لم يفتح اللوحات)؟"""
+    return offline_rule(conn, rest, query)[0]
+
+
+def offline_rule(conn, rest, query=None, unlocked=False):
+    """(تُحفظ؟، مفتاح قفلها) — المفتاح لوحةٌ مقفلة فُتحت على هذا الجوال.
+
+    5.12.4: اللوحة المقفلة **تُحفظ** على جوالٍ فتحها برمزها (`unlocked`) —
+    فتُفتح والجهاز مطفأ ما دام فتحها سارياً (12 ساعة) ثم تُقفل على الجوال
+    نفسه؛ وجوالٌ لم يفتحها لا يُحفظ عليه منها شيء."""
+    query = query or {}
     rest = [p for p in (rest or []) if p]
     head = rest[0] if rest else ""
     if head in NO_OFFLINE:
-        return False
+        return False, ""
     if head == "doc" and (rest[1:2] and rest[1] in _DOC_NO_OFFLINE):
-        return False                 # خلف قفل التحليل إن قُفل
+        return False, ""             # خلف قفل التحليل إن قُفل
     # 5.11.8: صفحات التسجيل تُحفظ (يُسجَّل منها والجهاز مطفأ فتُرسل حين
     # يعود) — إلا صفحة فتحها برمز، وإلا إن أُوقف التسجيل من البرنامج
     if head == "ops" and (rest[1:2] in (["unlock"], ["lock"])
                           or not ops_enabled(conn)):
-        return False
+        return False, ""
+    key = head
+    if head in ("taxs", "taxp"):
+        if str(query.get("tab") or "") == "reg":
+            return True, ""          # السجلّ مفتوحٌ دائماً
+        if not ops_enabled(conn):
+            return False, ""
+        key = "tax"
     if not head:
-        tab = str((query or {}).get("tab") or "")
-        head = tab if tab else ("home" if handles([], query or {}) else
-                                "guide")
-    if head in dict(lockable()) and panel_locked(conn, head):
-        return False
-    return True
+        tab = str(query.get("tab") or "")
+        key = tab if tab else ("home" if handles([], query) else "guide")
+    if key in dict(lockable()) and panel_locked(conn, key):
+        return (True, key) if unlocked else (False, "")
+    return True, ""
 
 
-def offline_list(conn, base):
+def offline_list(conn, base, unlocked=False):
     """صفحات الرابط التي يحفظها جوال المدير وحده في الخلفية (5.11.6) —
     [{"u": الرابط، "f": بصمتها، "r": أقلّ مدّةٍ بين تحديثين بالثواني}].
 
@@ -442,7 +490,9 @@ def offline_list(conn, base):
       تغيّرت البيانات، وبحدٍّ أدنى بين تحديثين — يرفق بباقة الجوال.
     المقفل برمزٍ لا يُدرج."""
     def ok(key):
-        return not (key in dict(lockable()) and panel_locked(conn, key))
+        # 5.12.4: جوالٌ فتح اللوحات برمزها يحفظ المقفلة كذلك
+        return unlocked or not (key in dict(lockable())
+                                and panel_locked(conn, key))
     # 5.11.13: أقلّ مدةٍ بين تحديثين صارت ثوانيَ للوحات الأساسية — الجديد
     # يصل الجوال فور حدوثه (والباقة غير محدودة عند المدير)
     out = [{"u": base, "f": "", "r": 10}]
@@ -528,6 +578,25 @@ def offline_list(conn, base):
                                 "f": str(r["m"] or ""), "r": 86400})
         except Exception:                        # noqa: BLE001
             pass
+    # 5.12.4: المبيعات والمشتريات الضريبية — سجلّاهما (مفتوحان دائماً)، وكل
+    # أقسام التسجيل فيهما وبياناتها للبحث والمرتجع (الحسابات · أرصدة المخزون
+    # · الفواتير المفتوحة) — فيُسجَّل منهما والجهاز مطفأ كتسجيل العمليات
+    try:
+        from services import tax_web as _tw
+        tax_ops = ok("tax") and ops_enabled(conn)
+        for hd in ("taxs", "taxp"):
+            agg(_link(base, "/" + hd, tab="reg"), 600)
+            if tax_ops:
+                agg(base + "/" + hd, 3600)
+                for k, _t, _i in _tw.TABS[hd]:
+                    if k != "reg":
+                        agg(_link(base, "/" + hd, tab=k), 3600)
+        if tax_ops:
+            out.append({"u": base + "/offline/tax", "f": "", "r": 60})
+            if not any(x["u"] == base + "/offline/wo" for x in out):
+                out.append({"u": base + "/offline/wo", "f": "", "r": 30})
+    except Exception:                            # noqa: BLE001
+        pass
     # 5.11.13: مستند كل عمليةٍ من آخر DOC_OFFLINE (زرّ «الفاتورة/عرض» في
     # الكشوف) — بالرابط نفسه، وبصمته آخر سطرٍ في قيده (يتغيّر إن عُدّل)
     try:
@@ -1075,7 +1144,7 @@ def frame(base, active, title, inner, csrf="", css="", js="", sub=""):
                 f'title="اضغط لقفل التعديل والحذف في الرابط كله بالرمز">'
                 f'🔓 قفل التعديل والحذف</button>')
     return f"""<!DOCTYPE html>
-<html dir="rtl" lang="ar" data-base="{_e(base)}" data-csrf="{_e(csrf)}" data-ver="{_e(_mw().data_version())}" data-app="{_e(_mw()._version())}"><head>
+<html dir="rtl" lang="ar" data-base="{_e(base)}" data-csrf="{_e(csrf)}" data-ver="{_e(_mw().data_version())}" data-app="{_e(_mw()._version())}" data-today="{_e(_today().isoformat())}"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">{_mw()._install_head(base)}
@@ -1117,6 +1186,13 @@ LIVE_JS = r"""
  // 5.12.2: إصدار البرنامج الذي بُنيت به الصفحة — إن تحدّث الجهاز يُثبَّت الجديد
  // على الجوال فوراً (عامله وصفحاته) وتتجدّد الصفحة وحدها
  var app=de.getAttribute('data-app')||'',appDone='';
+ // 5.12.4: صفحة تسجيلٍ من نسخة الجوال حُفظت في يومٍ سابق (والجهاز مطفأ): تاريخها
+ // الافتراضي اليوم على الجوال — لا يوم حفظها (فلا تُرحَّل العملية بتاريخٍ قديم)
+ (function(){var t0=de.getAttribute('data-today');
+  if(!t0||!(document.getElementById('mwoff')||document.getElementById('mwslow')))return;
+  var d=new Date(),z=function(n){return (n<10?'0':'')+n;},
+   t=d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate());if(t<=t0)return;
+  [].forEach.call(document.querySelectorAll('input[type=date]'),function(i){if(i.value===t0)i.value=t;});})();
  function newApp(a){if(appDone===a)return;appDone=a;
   var go=function(){pend=true;tryReload();};
   try{navigator.serviceWorker.getRegistration(base).then(function(r){return r&&r.update();})
@@ -1182,7 +1258,9 @@ LIVE_JS = r"""
  function kick(){try{var c=navigator.serviceWorker&&navigator.serviceWorker.controller;if(c)c.postMessage('mw-flush');}catch(_){}}
  if(ok){navigator.serviceWorker.addEventListener('message',function(e){var d=e.data||{};
   if(d.mw==='sync'){prog(d);return;}
-  if(d.mw==='sw-new'){if(live){pend=true;}return;}   // 5.11.22: تحديثٌ للبرنامج
+  // 5.11.22: تحديثٌ للبرنامج — 5.12.4: إلا إن كانت الصفحة بالإصدار الجديد أصلاً
+  // (تجدّدت له) فلا تُعاد ثانيةً فتقطع ما ضغطه المستخدم
+  if(d.mw==='sw-new'){if(live&&!(d.v&&d.v===app)){pend=true;}return;}
   if(d.mw!=='out')return;bar();
   if(d.flushed&&live&&!typing()&&!dlg())setTimeout(reload,1500);});
   // 5.11.22: عاملٌ جديد تسلّم الصفحة (بعد تحديث البرنامج أو إعادة التثبيت) — يُكمل
@@ -3674,8 +3752,10 @@ def _unlock(data, base, csrf):
     if not m._pin_ok(h, str(data.get("pin") or "").strip()):
         m._fail()
         return _resp(401, unlock_page(base, csrf, nxt, "الرمز غير صحيح"))
-    ck = (f"{OPS_COOKIE}={_ops_cookie_value(csrf, h)}; Path={base}; "
-          f"Max-Age={OPS_HOURS * 3600}; HttpOnly; SameSite=Strict")
+    import time as _t
+    ck = (f"{OPS_COOKIE}={_ops_cookie_value(csrf, h, int(_t.time()))}; "
+          f"Path={base}; Max-Age={OPS_HOURS * 3600}; HttpOnly; "
+          "SameSite=Strict")
     return _resp(303, "", headers={"Location": nxt, "Set-Cookie": ck})
 
 
