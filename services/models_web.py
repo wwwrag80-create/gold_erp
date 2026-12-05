@@ -268,13 +268,15 @@ def ts_status():
             "login_url": d.get("AuthURL") or (m.group(0) if m else "")}
 
 
-def ts_apply(mode, port):
+def ts_apply(mode, port, reset=True):
     """يوجّه عنوان الجهاز الثابت إلى خادم البرنامج (أو يلغي التوجيه).
 
     `tailscale serve reset` قبل كل توجيه: فلا يبقى «funnel» عاماً حين
-    يختار المستخدم «الخاص» أو «شبكة المصنع».
+    يختار المستخدم «الخاص» أو «شبكة المصنع». (`reset=False` لحارس الرابط:
+    النوع نفسه، فيُستبدل التوجيه في مكانه بلا لحظة انقطاع.)
     """
-    RUNNER(["serve", "reset"], 15)
+    if reset or mode not in ("funnel", "serve"):
+        RUNNER(["serve", "reset"], 15)
     if mode not in ("funnel", "serve"):
         return {"ok": True, "message": "", "enable_url": ""}
     res = RUNNER([mode, "--bg", str(int(port))], 30)

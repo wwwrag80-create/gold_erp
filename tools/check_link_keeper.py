@@ -47,6 +47,7 @@ lk.apply_now = lambda: None          # الفحص يقود الحارس بيده
 routes = []
 _route_async = lk._route_async
 lk._route_async = lambda: routes.append(1) or True    # حارس الطريق: يُعدّ فقط
+_real_probe = lk._probe
 
 
 def set_link(on):
@@ -197,12 +198,34 @@ check("الفحص التالي بعد ثوانٍ: البرنامج وحده (ل�
 r = lk.check_route(full=True)
 check("والطريق سليم ⇒ لا يُمسّ شيء", r["ok"] is True and r["fixed"] == []
       and not any("--bg" in c or "reset" in c for c in ts_calls), ts_calls)
+# 5.12.3: Tailscale يمرّر ردّ البرنامج باسم رأسٍ آخر الحالة («X-Mw»)
+NET["name"] = [(200, {"X-Mw": "1"})]
+ts_calls.clear()
 lk._STATE["reapplied"] = 0.0
-NET["name"] = [(502, {}), (200, {"X-MW": "1"})]
 r = lk.check_route(full=True)
-check("Tailscale يردّ 502 (لا يجد البرنامج) ⇒ يُعاد التوجيه فيعمل",
-      r["ok"] is True and "ts_reroute" in r["fixed"], r)
+r = lk.check_route(full=True)
+check("ردّ البرنامج عبر Tailscale باسم «X-Mw» = سليم (لا إعادة توجيهٍ تقطعه)",
+      r["ok"] is True and r["step"] == "ok" and r["fixed"] == []
+      and not any("--bg" in c or "reset" in c for c in ts_calls),
+      (r, ts_calls))
+check("والعلامة تُقرأ بأي حالة حروف", lk._ours({"x-mw": "1"})
+      and lk._ours({"X-Mw": "1"}) and lk._ours({"X-MW": "1"})
+      and not lk._ours({"X-Mw": "0"}) and not lk._ours({}))
+lk._STATE["reapplied"] = 0.0
 NET["name"] = [(502, {})]
+r = lk.check_route(full=True)
+check("ردٌّ خاطئٌ واحد ⇒ لا يُحكم بانقطاع، ويُعاد التأكد بعد 5 ثوانٍ",
+      r["ok"] is True and r["fixed"] == [] and lk._STATE["ts_at"] == 0.0, r)
+NET["name"] = [(502, {}), (200, {"X-MW": "1"})]
+ts_calls.clear()
+r = lk.check_route(full=True)
+check("ردّان خاطئان (502) ⇒ يُعاد التوجيه فيعمل",
+      r["ok"] is True and "ts_reroute" in r["fixed"], r)
+check("وإعادة التوجيه في مكانه بلا «serve reset» (بلا لحظة انقطاع)",
+      ["funnel", "--bg", str(PORT)] in ts_calls
+      and ["serve", "reset"] not in ts_calls, ts_calls)
+NET["name"] = [(502, {})]
+lk.check_route(full=True)
 ts_calls.clear()
 r = lk.check_route(full=True)
 check("ولا يُعاد التوجيه مرةً أخرى قبل دقيقة (بلا تذبذب)",
@@ -260,6 +283,32 @@ src = (ROOT / "ui" / "main_window.py").read_text(encoding="utf-8")
 check("مؤشّر الرابط في شريط الحالة يتجدّد كل 5 ثوانٍ (والنقر يفتح نافذته)",
       "_tick_link" in src and "route_state()" in src
       and "_open_link_dialog" in src and "start(5_000)" in src)
+# فحصٌ حقيقي: خادمٌ صغير يردّ برأسٍ بحالة حروف Go («X-Mw») — كما يمرّره Tailscale
+import http.server  # noqa: E402
+import threading as _th  # noqa: E402
+
+
+class _GoLike(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):  # noqa: N802
+        self.send_response(200)
+        self.send_header("X-Mw", "1")
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+    def log_message(self, *_a):
+        pass
+
+
+_srv = http.server.HTTPServer(("127.0.0.1", 0), _GoLike)
+_th.Thread(target=_srv.serve_forever, daemon=True).start()
+_c, _h, _e = _real_probe(f"http://127.0.0.1:{_srv.server_port}/m/x", 5)
+_srv.shutdown()
+check("فحصٌ حقيقي: ردٌّ برأس «X-Mw» يُعرف أنه من البرنامج",
+      _c == 200 and lk._ours(_h), (_c, _h))
+ms = (ROOT / "services" / "models_web.py").read_text(encoding="utf-8")
+check("تفعيل الرابط من النافذة يبقى يمسح القديم (reset) — والحارس لا يمسح",
+      "def ts_apply(mode, port, reset=True)" in ms)
 ps_src = (ROOT / "services" / "photo_server.py").read_text(encoding="utf-8")
 check("الخادم يسجّل مسار الرابط وحده إن غاب", "models_web.register()"
       in ps_src)

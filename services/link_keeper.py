@@ -320,7 +320,15 @@ def _probe(url, timeout=10):
 
 
 def _ours(h):
-    return str((h or {}).get("X-MW") or "") == "1"
+    """ردٌّ من البرنامج نفسه (علامته X-MW: 1)؟
+
+    5.12.3: **بلا تمييز حالة الحروف** — Tailscale (بلغة Go) يمرّر ردّ البرنامج
+    لكنه يكتب اسم الرأس «X-Mw». كان الحارس يقرأ «X-MW» حرفياً فيظن الطريق
+    مقطوعاً وهو سليم، فيعيد توجيه Tailscale كل دقيقة (فيقطعه لحظةً بنفسه)."""
+    for k, v in (h or {}).items():
+        if str(k).lower() == "x-mw":
+            return str(v).strip() == "1"
+    return False
 
 
 def _log(text):
@@ -458,7 +466,8 @@ def check_route(fix=True, full=False):
                        "يوجّه الرابط وحده فور اتصاله")
 
     def reroute(why):
-        r = mw.ts_apply(st["mode"], port)
+        # بلا «serve reset»: النوع نفسه، فيُستبدل التوجيه في مكانه بلا انقطاع
+        r = mw.ts_apply(st["mode"], port, reset=False)
         _STATE["reapplied"] = time.time()
         if r.get("ok"):
             mw._remember_ts(st["mode"], ts["dns"])
@@ -489,10 +498,21 @@ def check_route(fix=True, full=False):
     # يستقبل ولا يجد البرنامج ⇒ يُعاد التوجيه (مرةً في الدقيقة على الأكثر)
     url = f"https://{ts['dns']}{path}"
     code, h, err = _probe(url, 12)
+    if code is not None and not _ours(h):
+        # ردّان خاطئان متتاليان قبل أي إعادة توجيه — لا يُحكم بردٍّ عابر
+        _STATE["name_fails"] = _STATE.get("name_fails", 0) + 1
+    else:
+        _STATE["name_fails"] = 0
     if code is not None and not _ours(h) and fix and \
+            _STATE["name_fails"] >= 2 and \
             time.time() - _STATE["reapplied"] >= REAPPLY_GAP:
         reroute("ts_reroute")
         code, h, err = _probe(url, 12)
+        if code is None or _ours(h):
+            _STATE["name_fails"] = 0
+    if code is not None and not _ours(h) and _STATE.get("name_fails", 0) < 2:
+        _STATE["ts_at"] = _STATE["name_at"] = 0.0      # يُعاد التأكد بعد 5 ثوانٍ
+        return ts_done(True, "ok", "رابط المدير يعمل ✔ (يُعاد التأكد)", warn)
     if code is not None and not _ours(h):
         return ts_done(False, "ts_proxy", "Tailscale يستقبل الجوال لكنه لا "
                        "يجد البرنامج", f"HTTP {code} — يُعاد التوجيه وحده")
