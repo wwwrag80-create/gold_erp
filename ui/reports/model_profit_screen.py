@@ -43,8 +43,22 @@ def _cols():
     أعلاه. 5.12.9: الترتيب بالأكثر مبيعاً صافياً، وصورة الموديل بجانبه.
     """
     u = kv.unit()
-    return ["الصورة", "الموديل", "مباع", "مرتجع", "الصافي",
-            f"الوزن الصافي ({u})", "فصوص", "أحجار"]
+    # 5.12.10: «الصافي» ما بقي عند المشترين — وبجانبه ما في الخزنة الآن
+    # وأين صار المرتجع، فلا يُظنّ الصافي مخزوناً
+    return ["الصورة", "الموديل", "مباع", "مرتجع", "الصافي (عند المشترين)",
+            "بالمخزن الآن", "المرتجع الآن", f"الوزن الصافي ({u})", "فصوص",
+            "أحجار"]
+
+
+def _ret_now(r):
+    if not r.get("returned"):
+        return ""
+    parts = []
+    if r.get("ret_in_stock"):
+        parts.append(f"{r['ret_in_stock']:,} بالخزنة")
+    if r.get("ret_resold"):
+        parts.append(f"{r['ret_resold']:,} بِيع ثانيةً")
+    return " · ".join(parts) or "—"
 
 
 def _cols_unsold():
@@ -88,7 +102,7 @@ class ModelProfitScreen(QtWidgets.QWidget):
         tiles.addWidget(self.c_top, 2)
 
         self.table = make_table()
-        _enhance(self.table, key="model_profit_v2")
+        _enhance(self.table, key="model_profit_v3")
         self.table_unsold = make_table()
         _enhance(self.table_unsold, key="model_unsold")
         self.state = big_label("اختر الفترة ثم «إعداد التقرير».")
@@ -101,7 +115,7 @@ class ModelProfitScreen(QtWidgets.QWidget):
         if not embedded:
             lay.addWidget(title_label("ربحية الموديل — أين يكسب المصنع"))
         intro = QtWidgets.QLabel(
-            "مصدر الربح في مصنع ذهب هو **الأجرة** لا الذهب: الذهب يدخل "
+            "مصدر الربح في مصنع ذهب هو الأجرة لا الذهب: الذهب يدخل "
             "ويخرج بوزنه (انتقال أصلٍ لا بيع)، والمكسب أجرةُ التصنيع على "
             "كل جرام. فالأجرة هنا مقروءةٌ من بنود الفواتير المباعة فعلاً "
             "— لا المقدَّرة وقت الإنتاج — والمرتجع مطروح.")
@@ -113,6 +127,10 @@ class ModelProfitScreen(QtWidgets.QWidget):
         lay.addWidget(self.state)
         lay.addWidget(tabs, 1)
         note = QtWidgets.QLabel(
+            "«الصافي» = المباع − المرتجع: ما بقي عند المشترين، لا ما في "
+            "المخزن. والمرتجع يعود إلى الخزنة، فإن بِيع ثانيةً خرج منها "
+            "وعُدّ في «مباع» مرةً أخرى — فما في الخزنة فعلاً اليوم هو عمود "
+            "«بالمخزن الآن»، و«المرتجع الآن» يقول أين صار مرتجع الفترة.\n"
             "«ما لم يُبَع بعد» أجرةٌ متوقَّعة لا محقَّقة: هي ما كان المصنع "
             "سيكسبه لو بِيع ما في المخزن بأجرته المسجّلة — تُقرأ لقياس "
             "الركود، ولا تدخل في أي قائمة دخل.")
@@ -151,11 +169,13 @@ class ModelProfitScreen(QtWidgets.QWidget):
         self.rows = by_net(self.rows)
         t = mp.totals(self.rows)
         data = [("", r["model"], r["sold"], r["returned"], r["net_count"],
+                 r.get("in_stock", 0), _ret_now(r),
                  f"{_nf.f2(kv.g(r['net_weight']))}",
                  f"{_nf.f2(kv.g(r['small_stones']))}",
                  f"{_nf.f2(kv.g(r['big_stones']))}") for r in self.rows]
         if data:
             data.append(("", "الإجمالي", "", "", t["net_count"],
+                         t.get("in_stock", 0), "",
                          f"{_nf.f2(kv.g(t['net_weight']))}",
                          f"{_nf.f2(kv.g(t['small_stones']))}",
                          f"{_nf.f2(kv.g(t['big_stones']))}"))
@@ -211,6 +231,7 @@ class ModelProfitScreen(QtWidgets.QWidget):
         for r in self.rows:
             out.append("\t".join(str(x) for x in (
                 r["model"], r["sold"], r["returned"], r["net_count"],
+                r.get("in_stock", 0), _ret_now(r),
                 round(kv.g(r["net_weight"]), 3),
                 round(kv.g(r["small_stones"]), 2),
                 round(kv.g(r["big_stones"]), 2))))

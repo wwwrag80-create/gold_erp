@@ -57,27 +57,81 @@ def by_model(conn, date_from=None, date_to=None):
         " WHERE i.is_deleted=0 AND COALESCE(w.is_service,0)=0" + clause +
         " GROUP BY mno", p).fetchall()
 
+    # 5.12.10: موديلٌ واحد مهما اختلفت كتابة رقمه (A12 · a12 · A١٢)
+    from models import models_catalog as mc
+    raw = [{"model": r["mno"], "sold_n": int(r["sold_n"] or 0),
+            "ret_n": int(r["ret_n"] or 0), "net_w": float(r["net_w"] or 0),
+            "net_wages": float(r["net_wages"] or 0),
+            "small": float(r["small"] or 0), "big": float(r["big"] or 0)}
+           for r in rows]
+    raw = mc.merge_models(raw, ("sold_n", "ret_n", "net_w", "net_wages",
+                                "small", "big"),
+                          rank=lambda r: r["sold_n"])
+    stock = _in_stock_now(conn)
+    back = _returned_now(conn, date_from, date_to)
     out = []
-    for r in rows:
-        net_w = float(r["net_w"] or 0)
-        net_wages = float(r["net_wages"] or 0)
+    for r in raw:
+        net_w = r["net_w"]
+        net_wages = r["net_wages"]
+        k = mc.canon_model(r["model"])
+        b = back.get(k, (0, 0))
         out.append({
-            "model": r["mno"],
-            "sold": int(r["sold_n"] or 0),
-            "returned": int(r["ret_n"] or 0),
-            "net_count": int(r["sold_n"] or 0) - int(r["ret_n"] or 0),
+            "model": r["model"],
+            "sold": r["sold_n"],
+            "returned": r["ret_n"],
+            "net_count": r["sold_n"] - r["ret_n"],
             "net_weight": net_w,
             "wages": net_wages,
             # متوسطٌ محسوبٌ من الصافي لا من أجرة الفاتورة: فاتورةٌ
             # أُعطي فيها الطقم بأجرةٍ خاصّة تظهر هنا كما هي
             "avg_wage": (net_wages / net_w) if net_w else 0.0,
-            "small_stones": float(r["small"] or 0),
-            "big_stones": float(r["big"] or 0),
+            "small_stones": r["small"],
+            "big_stones": r["big"],
+            # 5.12.10: «الصافي» ما بقي عند المشترين — لا ما في المخزن.
+            # فبجانبه ما في الخزنة فعلاً اليوم، وأين صار مرتجع الفترة
+            "in_stock": stock.get(k, 0),
+            "ret_in_stock": b[0],
+            "ret_resold": b[1],
         })
     total = sum(x["wages"] for x in out) or 0.0
     for x in out:
         x["share"] = (x["wages"] / total * 100.0) if total else 0.0
     out.sort(key=lambda x: -x["wages"])
+    return out
+
+
+def _in_stock_now(conn):
+    """{مفتاح الموديل: عدد أطقمه في الخزنة الآن} — كل الأطقم لا الفترة."""
+    from models import models_catalog as mc
+    out = {}
+    for r in conn.execute(
+            "SELECT COALESCE(NULLIF(TRIM(model_no),''),'— بلا موديل —') m,"
+            " COUNT(*) n FROM work_orders WHERE is_deleted=0"
+            " AND status='in_stock' AND COALESCE(is_service,0)=0"
+            " AND COALESCE(is_bulk,0)=0 GROUP BY m"):
+        k = mc.canon_model(r["m"])
+        out[k] = out.get(k, 0) + int(r["n"] or 0)
+    return out
+
+
+def _returned_now(conn, date_from=None, date_to=None):
+    """{مفتاح الموديل: (رجع وهو بالخزنة الآن، رجع ثم خرج ثانيةً)} — لأطقم
+    مرتجع الفترة، كلُّ طقمٍ مرةً واحدة ولو رجع مرتين."""
+    from models import models_catalog as mc
+    p = []
+    clause = _clause(date_from, date_to, p)
+    out = {}
+    for r in conn.execute(
+            "SELECT COALESCE(NULLIF(TRIM(w.model_no),''),'— بلا موديل —') m,"
+            " w.id, w.status FROM invoice_items it"
+            " JOIN invoices i ON i.id=it.invoice_id"
+            " JOIN work_orders w ON w.id=it.work_order_id"
+            " WHERE i.is_deleted=0 AND i.kind<>'sale'"
+            " AND COALESCE(w.is_service,0)=0 AND COALESCE(w.is_bulk,0)=0"
+            + clause + " GROUP BY w.id", p):
+        k = mc.canon_model(r["m"])
+        a, b = out.get(k, (0, 0))
+        out[k] = (a + 1, b) if r["status"] == "in_stock" else (a, b + 1)
     return out
 
 
@@ -93,6 +147,7 @@ def totals(rows):
         "avg_wage": (g / w) if w else 0.0,
         "small_stones": sum(r["small_stones"] for r in rows),
         "big_stones": sum(r["big_stones"] for r in rows),
+        "in_stock": sum(r.get("in_stock", 0) for r in rows),
     }
 
 
@@ -117,9 +172,18 @@ def unsold(conn, date_from=None, date_to=None):
         " FROM work_orders w"
         " WHERE w.is_deleted=0 AND w.status='in_stock'" + c +
         " GROUP BY mno ORDER BY SUM(COALESCE(w.remaining_weight, w.registered_weight)) DESC", p).fetchall()
-    return [{"model": r["mno"], "count": int(r["n"] or 0),
-             "weight": float(r["wt"] or 0),
-             "wage_per_gram": float(r["wpg"] or 0),
-             # أجرةٌ لم تُحصَّل بعد: ما كان المصنع سيكسبه لو بِيع
-             "potential": float(r["wt"] or 0) * float(r["wpg"] or 0)}
-            for r in rows]
+    out = [{"model": r["mno"], "count": int(r["n"] or 0),
+            "weight": float(r["wt"] or 0),
+            "wage_per_gram": float(r["wpg"] or 0),
+            # أجرةٌ لم تُحصَّل بعد: ما كان المصنع سيكسبه لو بِيع
+            "potential": float(r["wt"] or 0) * float(r["wpg"] or 0)}
+           for r in rows]
+    # 5.12.10: موديلٌ واحد مهما اختلفت كتابة رقمه
+    from models import models_catalog as mc
+    out = mc.merge_models(out, ("count", "weight", "potential"),
+                          rank=lambda r: r["count"])
+    for r in out:
+        r["wage_per_gram"] = (r["potential"] / r["weight"]
+                              if r["weight"] else r["wage_per_gram"])
+    out.sort(key=lambda r: -r["weight"])
+    return out

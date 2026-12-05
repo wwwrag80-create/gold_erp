@@ -52,6 +52,38 @@ def model_key(name):
                      for p in parts if p != ""))
 
 
+def canon_model(name):
+    """مفتاح هوية الموديل (5.12.10): «A12» و«a12» و«A١٢» و« A12 » موديلٌ
+    واحد — الحروف بلا تفريقٍ بين كبيرها وصغيرها، والأرقام العربية
+    والهندية لاتينية، والمسافات الزائدة محذوفة. فلا يتكرّر الموديل في
+    التقارير لأن رقمه كُتب مرةً بشكلٍ ومرةً بآخر."""
+    s = " ".join(str(name or "").split())
+    if not s or s.startswith("—"):
+        return "—"
+    return s.translate(_DIGITS).casefold()
+
+
+def merge_models(rows, sums, key="model", rank=None):
+    """يدمج صفوفاً مجمّعة برقم الموديل كما كُتب في صفٍّ واحد لكل موديل
+    (`canon_model`) — بجمع حقول `sums`. والاسم الظاهر أكثرُ كتابةٍ وروداً
+    (بـ`rank(row)` إن أُعطي، وإلا أول ما ورد)."""
+    out, best = {}, {}
+    for r in rows:
+        k = canon_model(r[key])
+        cur = out.get(k)
+        score = rank(r) if rank else 0
+        if cur is None:
+            out[k] = dict(r)
+            best[k] = score
+            continue
+        for f in sums:
+            cur[f] = (cur.get(f) or 0) + (r.get(f) or 0)
+        if score > best[k]:
+            best[k] = score
+            cur[key] = r[key]
+    return list(out.values())
+
+
 def list_models(conn, date_from=None, date_to=None):
     """كل الموديلات المسجّلة مع إجمالياتها."""
     p = []

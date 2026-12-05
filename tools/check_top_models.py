@@ -65,6 +65,21 @@ with db() as c:
     invoices.create_sale_return(c, A, [{"work_order_id": i}
                                        for i in W["TA"][:3]], D2, "t",
                                 apply_vat=False)
+    # 5.12.10: «tb» و«T٣» كتابتان أخريان لموديلين موجودين — وطقمٌ من
+    # مرتجع TA بِيع ثانيةً لجهةٍ أخرى
+    B = add_entity(c, "عميل آخر", "customer", username="t")
+    inventory.create_work_orders_batch(c, [
+        {"wo_no": "70901", "model_no": "tb", "gold": 10, "small_stones": 0,
+         "big_stones": 0, "wage_per_gram": 5},
+        {"wo_no": "70902", "model_no": " TB ", "gold": 10, "small_stones": 0,
+         "big_stones": 0, "wage_per_gram": 5}], D0, "t")
+    x1, x2 = [r["id"] for r in c.execute(
+        "SELECT id FROM work_orders WHERE work_order_no IN ('70901','70902')"
+        " ORDER BY work_order_no")]
+    invoices.create_sale(c, A, [{"work_order_id": x1}], D2, "t",
+                         apply_vat=False)
+    invoices.create_sale(c, B, [{"work_order_id": W["TA"][0]}], D2, "t",
+                         apply_vat=False)
 for m, col in (("TA", "#c08020"), ("TB", "#2080c0")):
     im = QtGui.QImage(60, 60, QtGui.QImage.Format_RGB32)
     im.fill(QtGui.QColor(col))
@@ -81,15 +96,41 @@ s.load()
 for _ in range(10):
     app.processEvents()
 order = [s.table.item(i, 1).text() for i in range(s.table.rowCount())]
-check("الأكثر مبيعاً بالصافي أولاً: TB (٣) ثم TA (٥−٣=٢) ثم TC (١)",
+check("الأكثر مبيعاً بالصافي أولاً: TB (٤) ثم TA (٦−٣=٣) ثم TC (١)",
       order[:3] == ["TB", "TA", "TC"] and order[-1] == "الإجمالي", order)
+check("والموديل لا يتكرّر: «tb» و« TB » صفٌّ واحد مع TB",
+      order.count("TB") == 1 and "tb" not in order, order)
+hdr = [s.table.horizontalHeaderItem(i).text()
+       for i in range(s.table.columnCount())]
+row = {s.table.item(i, 1).text(): i for i in range(s.table.rowCount())}
+
+
+def cell(model, title):
+    return s.table.item(row[model], hdr.index(title)).text()
+
+
+check("الصافي «عند المشترين» وبجانبه «بالمخزن الآن»",
+      "الصافي (عند المشترين)" in hdr and "بالمخزن الآن" in hdr, hdr)
+check("TA: بِيع ٦ (طقمٌ بِيع مرتين) ورجع ٣ ← عند المشترين ٣ وبالمخزن ٢",
+      cell("TA", "مباع") == "6" and cell("TA", "مرتجع") == "3"
+      and cell("TA", "الصافي (عند المشترين)") == "3"
+      and cell("TA", "بالمخزن الآن") == "2",
+      [cell("TA", h) for h in hdr[2:7]])
+check("و«المرتجع الآن»: ٢ بالخزنة · ١ بِيع ثانيةً",
+      cell("TA", "المرتجع الآن") == "2 بالخزنة · 1 بِيع ثانيةً",
+      cell("TA", "المرتجع الآن"))
+check("وTB: ما لم يُبَع منه (« TB ») بالمخزن الآن ١",
+      cell("TB", "بالمخزن الآن") == "1", cell("TB", "بالمخزن الآن"))
+uns = [s.table_unsold.item(i, 0).text()
+       for i in range(s.table_unsold.rowCount())]
+check("و«ما لم يُبَع بعد» بلا تكرار", len(uns) == len(set(uns)), uns)
 check("عمود الصورة أولاً، وفيه صورة الموديل",
       s.table.horizontalHeaderItem(0).text() == "الصورة"
       and not s.table.item(0, 0).icon().isNull()
       and s.table.item(2, 0).text() == "—", s.table.item(2, 0).text())
 check("وبطاقة «الأكثر مبيعاً» باسمه وصورته",
       s.c_top.name.text().strip("\u200f") == "TB" and s.c_top.pic.pixmap() is not None
-      and not s.c_top.pic.pixmap().isNull() and "صافي 3" in s.c_top.sub.text(),
+      and not s.c_top.pic.pixmap().isNull() and "صافي 4" in s.c_top.sub.text(),
       (s.c_top.name.text(), s.c_top.sub.text()))
 check("وصفّ الإجمالي بلا صورة", s.table.item(s.table.rowCount() - 1, 0)
       .icon().isNull())
@@ -97,8 +138,9 @@ check("وصفّ الإجمالي بلا صورة", s.table.item(s.table.rowCount
 print("── ملف الجهة ← موديلاته")
 with db(readonly=True) as c:
     top = dossier._top_models(c, A, D0, D.isoformat(), limit=10)
-check("أكثر ما أخذته الجهة بالصافي أولاً",
-      [x["model"] for x in top] == ["TB", "TA", "TC"],
+check("أكثر ما أخذته الجهة بالصافي أولاً — والموديل لا يتكرّر",
+      [x["model"] for x in top] == ["TB", "TA", "TC"]
+      and top[0]["net_count"] == 4,
       [(x["model"], x["net_count"]) for x in top])
 from ui.reports.dossier_screen import DossierScreen  # noqa: E402
 ds = DossierScreen({"username": "t"})

@@ -87,11 +87,20 @@ def _top_models(conn, entity_id, date_from=None, date_to=None, limit=8):
         " GROUP BY m ORDER BY (SUM(CASE WHEN i.kind='sale' THEN 1 ELSE 0"
         " END) - SUM(CASE WHEN i.kind<>'sale' THEN 1 ELSE 0 END)) DESC,"
         " net_wt DESC, m LIMIT ?", p + [limit]).fetchall()
-    return [{"model": r["m"], "sold": int(r["sold"] or 0),
-             "returned": int(r["ret"] or 0),
-             "net_count": int(r["sold"] or 0) - int(r["ret"] or 0),
-             "weight": float(r["net_wt"] or 0.0),
-             "wages": float(r["net_wages"] or 0.0)} for r in rows]
+    out = [{"model": r["m"], "sold": int(r["sold"] or 0),
+            "returned": int(r["ret"] or 0),
+            "weight": float(r["net_wt"] or 0.0),
+            "wages": float(r["net_wages"] or 0.0)} for r in rows]
+    # 5.12.10: موديلٌ واحد مهما اختلفت كتابة رقمه (A12 · a12 · A١٢)
+    from models import models_catalog as mc
+    out = mc.merge_models(out, ("sold", "returned", "weight", "wages"),
+                          rank=lambda r: r["sold"])
+    for r in out:
+        r["net_count"] = r["sold"] - r["returned"]
+        r["weight"] = round(r["weight"], 3)
+        r["wages"] = round(r["wages"], 2)
+    out.sort(key=lambda r: (-r["net_count"], -r["weight"], str(r["model"])))
+    return out[:limit]
 
 
 def model_items(conn, entity_id, date_from=None, date_to=None):
