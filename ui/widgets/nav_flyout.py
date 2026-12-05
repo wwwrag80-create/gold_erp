@@ -8,6 +8,8 @@
   * النقر على شاشةٍ فيها يفتحها كما لو نُقرت في القائمة، وتُغلق النافذة.
   * وما في داخله شاشاتٌ أخرى يحمل سهماً، ونقره يفتح نافذته على يسار هذه.
   * النقر خارجها أو Esc يغلقها.
+* الزر الأيمن على شاشةٍ فيها (أو على عنوانها) يعيد تسميتها أو يرجعها
+  لاسمها الأصلي — ويُحفظ في ترتيب القائمة كما لو سُمّيت في القائمة.
 والقائمة نفسها لا تنفتح أسفل البند بعد اليوم.
 """
 from PyQt5 import QtCore, QtGui, QtWidgets
@@ -15,6 +17,8 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from ui import theme
 
 WIDTH = 270
+NAV_KEY_ROLE = QtCore.Qt.UserRole + 1      # كما في `main_window`
+NAV_SUB_ROLE = QtCore.Qt.UserRole + 2
 
 
 def _tok():
@@ -62,6 +66,12 @@ class NavFlyout(QtWidgets.QFrame):
         lay.setSpacing(1)
         title = QtWidgets.QLabel(item.text(0))
         title.setObjectName("navFlyTitle")
+        self.title = title
+        if renamable(item):
+            title.setToolTip("الزر الأيمن: إعادة تسمية")
+            title.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+            title.customContextMenuRequested.connect(
+                lambda _p, it=item: self._menu(it))
         f = title.font()
         f.setBold(True)
         title.setFont(f)
@@ -103,6 +113,11 @@ class NavFlyout(QtWidgets.QFrame):
             if ch is cur:
                 b.setProperty("cur", "1")
             tip = ch.toolTip(0)
+            if renamable(ch):
+                tip = (tip + "\n" if tip else "") + "الزر الأيمن: إعادة تسمية"
+                b.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+                b.customContextMenuRequested.connect(
+                    lambda _p, it=ch: self._menu(it))
             if tip:
                 b.setToolTip(tip)
             b._nav_item = ch
@@ -146,6 +161,48 @@ class NavFlyout(QtWidgets.QFrame):
         self.close_all()
         self._on_pick(ch)
 
+    # ── إعادة التسمية ──
+    def _menu(self, item):
+        m = QtWidgets.QMenu(self)
+        m.setLayoutDirection(self.layoutDirection())
+        a1 = m.addAction("✎ إعادة تسمية…")
+        orig = original_name(item)
+        a2 = m.addAction("⟲ الاسم الأصلي")
+        a2.setEnabled(bool(orig) and not is_group(item)
+                      and item.text(0) != orig)
+        got = m.exec_(QtGui.QCursor.pos())
+        if got is a1:
+            self.rename(item)
+        elif got is a2:
+            self.rename(item, to=orig)
+
+    def rename(self, item, to=None):
+        """يعيد تسمية البند في القائمة نفسها (فيُحفظ في ترتيبها) ثم يعيد
+        فتح النافذة بالاسم الجديد. `to` اسمٌ مباشر بلا سؤال."""
+        tree = self._tree
+        top = self
+        while top._owner is not None:
+            top = top._owner
+        anchor = top._item
+        self.close_all()               # النافذة المنبثقة لا تبقى فوق السؤال
+        try:
+            if to is not None:
+                item.setText(0, to)
+                done = True
+            else:
+                from ui.widgets import nav_tools
+                done = nav_tools.rename(tree.window(), item,
+                                        original_name(item))
+        except RuntimeError:
+            return False
+        if done:
+            try:
+                tree.viewport().update()
+                QtCore.QTimer.singleShot(0, lambda: open_for(tree, anchor))
+            except RuntimeError:
+                pass
+        return bool(done)
+
     @staticmethod
     def _screen(item):
         """البند شاشةٌ تُفتح (لا عنوان مجموعة)؟"""
@@ -185,6 +242,27 @@ class NavFlyout(QtWidgets.QFrame):
             self.close()
             return
         super().keyPressEvent(e)
+
+
+def is_group(item):
+    try:
+        idx = item.data(0, QtCore.Qt.UserRole)
+    except RuntimeError:
+        return False
+    return idx is None or idx < 0
+
+
+def renamable(item):
+    """الشاشات والمجموعات تُسمّى — أقسام الشاشة الثابتة لا (كما في القائمة)."""
+    try:
+        return not item.data(0, NAV_SUB_ROLE)
+    except RuntimeError:
+        return False
+
+
+def original_name(item):
+    key = str(item.data(0, NAV_KEY_ROLE) or "")
+    return key.replace("::group::", "") if key.startswith("::group::") else key
 
 
 def place(fly, beside, top, rtl=True):

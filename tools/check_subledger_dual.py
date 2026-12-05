@@ -147,7 +147,7 @@ with db(readonly=True) as c:
           bw.get("ناصر", {}).get("cap_cash") == -900, sorted(bw))
 
 # الشاشة نفسها
-from PyQt5 import QtWidgets  # noqa: E402
+from PyQt5 import QtCore, QtWidgets  # noqa: E402
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 from ui.subledger_screen import SubLedgerScreen  # noqa: E402
 scr = SubLedgerScreen({"username": "t", "role": "admin"})
@@ -157,6 +157,61 @@ scr.refresh()
 names = [scr.table.item(i, 0).text() for i in range(scr.table.rowCount())]
 check("شاشة أرصدة المساعد «الشركاء»: كل شركاء الدليل",
       {"شريك مسجّل", "سالم", "خالد", "عميل صار شريكاً"} <= set(names), names)
+
+# ── لوحة التحكم: حسابٌ تحته حسابات ← أرصدة أستاذه المساعد ──
+with db() as c:
+    par = c.execute("SELECT parent_id FROM accounts WHERE code='1600'").fetchone()[0]
+    CO = coa.add_sub_account(c, par, "شركة بفروعها", "t")
+    CO = CO if isinstance(CO, int) else CO["id"]
+    c.execute("UPDATE accounts SET is_postable=0 WHERE id=?", (CO,))
+    acc_new_id = coa.add_sub_account(c, CO, "فرع جدة", "t")
+    co_code = c.execute("SELECT code FROM accounts WHERE id=?", (CO,)).fetchone()[0]
+with db(readonly=True) as c:
+    k = {code: entities.subledger_key(c, acc_id(c, code))
+         for code in ("1600", "2300", "1650", "3120", "3110", "2200", "2250",
+                      "1400")}
+    kco = entities.subledger_key(c, CO)
+check("مفتاح الأستاذ المساعد: العملاء والموردون والجهات والشركاء والموظفون"
+      " والعمال", k["1600"] == "customer" and k["2300"] == "supplier"
+      and k["1650"] == "other" and k["3120"] == "partner"
+      and k["3110"] == "partner" and k["2200"] == "employee"
+      and k["2250"] == "worker", k)
+check("وأي حسابٍ رئيسي آخر في الدليل ← حساباته الفرعية", kco == f"acc:{CO}")
+check("وحساب الحركة بلا فروع ← كشفه (لا أستاذ مساعد)", k["1400"] is None)
+
+from ui.dashboard_screen import DashboardScreen  # noqa: E402
+opened, drilled = [], []
+dash = DashboardScreen({"username": "t", "role": "admin"},
+                       on_drill_code=drilled.append,
+                       on_open_subledger=opened.append)
+for code, want in (("1600", "customer"), (co_code, f"acc:{CO}"),
+                   ("3120", "partner")):
+    dash._rows = [{"code": code}]
+    dash.table.setRowCount(1)
+    dash.table.setColumnCount(1)
+    dash.table.setItem(0, 0, QtWidgets.QTableWidgetItem("x"))
+    dash.table.setCurrentCell(0, 0)
+    dash.panels = [{"kind": "accounts"}]
+    dash.current = 0
+    dash._drill_row()
+    check(f"لوحة التحكم: النقر على {code} يفتح أرصدة أستاذه المساعد",
+          opened[-1:] == [want] and not drilled, (opened, drilled))
+dash._rows = [{"code": "1400"}]
+dash._drill_row()
+check("والنقر على حساب حركة يفتح كشفه كما كان", drilled == ["1400"], drilled)
+dash._rows = [{"code": "1600"}]
+acts = [a for a, _f in dash._row_actions(QtCore.QPoint(1, 1))]
+check("والزر الأيمن: الأستاذ المساعد أو كشف الحساب نفسه",
+      any("الأستاذ المساعد" in a for a in acts)
+      and any("كشف حساب" in a for a in acts), acts)
+
+scr.open_key(f"acc:{CO}")
+names2 = [scr.table.item(i, 0).text() for i in range(scr.table.rowCount())]
+check("وشاشة الأرصدة تُفتح على الحساب الرئيسي بفروعه", "فرع جدة" in names2
+      and scr.category.currentData() == f"acc:{CO}", names2)
+scr.open_key("partner")
+check("وعلى الفئة (ولو كانت المعروضة نفسها تُحدَّث)",
+      scr.category.currentData() == "partner" and scr.table.rowCount() >= 4)
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

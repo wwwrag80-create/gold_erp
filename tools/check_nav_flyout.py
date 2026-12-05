@@ -159,6 +159,44 @@ g.setExpanded(True)
 app.processEvents()
 check("ولا تنفتح المجموعة في القائمة ولو طُلب ذلك", not g.isExpanded())
 
+# ── إعادة التسمية من النافذة (الزر الأيمن) ──
+import json  # noqa: E402
+from ui.widgets import nav_tools  # noqa: E402
+f3 = nav_flyout.open_for(sb, g)
+app.processEvents()
+b3 = next(b for b in f3.buttons if not b._has_kids)
+it3 = b3._nav_item
+orig3 = nav_flyout.original_name(it3)
+check("لكل شاشةٍ في النافذة إعادة تسمية بالزر الأيمن",
+      b3.contextMenuPolicy() == QtCore.Qt.CustomContextMenu
+      and "إعادة تسمية" in b3.toolTip())
+_old = nav_tools.rename
+nav_tools.rename = lambda w, item, original="": (item.setText(0, "اسمي الجديد")
+                                                 or True)
+f3.rename(it3)
+nav_tools.rename = _old
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(30)
+check("الاسم الجديد في القائمة", it3.text(0) == "اسمي الجديد", it3.text(0))
+f4 = getattr(sb, "_nav_flyout", None)
+check("والنافذة تعود مفتوحةً بالاسم الجديد", alive(f4) and any(
+    b._nav_item is it3 and b.text().startswith("اسمي الجديد")
+    for b in f4.buttons))
+saved = json.dumps(json.loads(win._nav_layout_path().read_text("utf-8")),
+                   ensure_ascii=False)
+check("ويُحفظ في ترتيب القائمة", "اسمي الجديد" in saved)
+f4.rename(it3, to=orig3)
+for _ in range(6):
+    app.processEvents()
+    QtTest.QTest.qWait(30)
+check("و«الاسم الأصلي» يرجعه", it3.text(0) == orig3, it3.text(0))
+f5 = getattr(sb, "_nav_flyout", None)
+if alive(f5):
+    check("وعنوان النافذة (اسم المجموعة) يُسمّى كذلك",
+          f5.title.contextMenuPolicy() == QtCore.Qt.CustomContextMenu)
+    f5.close_all()
+
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 win.close()
 sys.exit(1 if BAD else 0)

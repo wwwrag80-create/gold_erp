@@ -215,6 +215,30 @@ class SubLedgerScreen(QtWidgets.QWidget):
         self.category.setCurrentIndex(i)
         self.btn_up.setVisible(bool(self._back))
 
+    def open_key(self, key):
+        """يفتح الشاشة على فئةٍ أو حسابٍ رئيسي (acc:<id>) — من لوحة التحكم
+        (5.12.7). يُحدَّث الجدول دائماً ولو كانت الفئة نفسها معروضة."""
+        before = self.category.currentData()
+        self._back = []
+        try:
+            self._fill_categories()
+        except Exception:
+            pass
+        key = str(key or "")
+        if key.startswith(entities.GROUP_PREFIX):
+            try:
+                self.open_group(int(key[len(entities.GROUP_PREFIX):]))
+            except ValueError:
+                return
+        else:
+            i = self.category.findData(key)
+            if i < 0:
+                return
+            self.category.setCurrentIndex(i)
+        self.btn_up.setVisible(False)
+        if self.category.currentData() == before:
+            self.refresh()
+
     def go_back(self):
         if not self._back:
             return

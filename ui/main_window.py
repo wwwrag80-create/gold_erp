@@ -2357,14 +2357,25 @@ class MainWindow(QtWidgets.QMainWindow):
         return None
 
     def open_subledger(self, entity_type):
-        """من لوحة التحكم: يفتح كشف أرصدة الأستاذ المساعد على الفئة."""
+        """من لوحة التحكم: يفتح كشف أرصدة الأستاذ المساعد على الفئة —
+        أو على أي حسابٍ رئيسي في الدليل (acc:<id>) (5.12.7)."""
         scr = getattr(self, "subledger_screen", None)
         if scr is None:
             return
-        idx = scr.category.findData(entity_type)
-        if idx >= 0:
-            scr.category.setCurrentIndex(idx)
         self._goto(scr)
+        # الشاشة تُبنى عند الانتقال إليها — الفئة بعد اكتمال بنائها
+        QtCore.QTimer.singleShot(
+            0, lambda: self._open_subledger_now(entity_type))
+
+    def _open_subledger_now(self, key):
+        try:
+            scr = self.subledger_screen
+            real = getattr(scr, "real", scr)
+            fn = getattr(real, "open_key", None)
+            if callable(fn):
+                fn(key)
+        except Exception:
+            pass
 
     def open_document_for_edit(self, source_table, source_id):
         """التعمق المستندي الشامل: يفتح الشاشة الأصلية لأي عملية معبّأة

@@ -421,6 +421,38 @@ def _dual_ledger(conn, cat):
              "label": label}, details)
 
 
+def subledger_key(conn, account_id):
+    """5.12.7: مفتاح الأستاذ المساعد لحسابٍ له حساباتٌ فرعية — أو None.
+
+    من لوحة التحكم: النقر على «إجمالي العملاء» يفتح أرصدة العملاء، وعلى
+    «جاري الشركاء» أرصدة الشركاء، وعلى أي حسابٍ رئيسي آخر (شركةٌ بفروعها
+    مثلاً) أرصدةَ حساباته الفرعية. وحساب الحركة بلا فروع: None (كشفه)."""
+    r = conn.execute("SELECT id, code FROM accounts WHERE id=?",
+                     (account_id,)).fetchone()
+    if r is None:
+        return None
+    code = str(r["code"])
+    fixed = {PARENT_CODE["customer"]: "customer",
+             PARENT_CODE["supplier"]: "supplier",
+             PARENT_CODE["other"]: "other",
+             PARENT_CODE["employee"]: "employee", EMPLOYEE_ACCRUED_PARENT:
+             "employee", "1970": "worker", WORKER_ACCRUED_PARENT: "worker",
+             PARTNER_GROUP: "partner", PARTNER_CAPITAL_PARENT: "partner",
+             PARTNER_CURRENT_PARENT: "partner"}
+    if code in fixed:
+        return fixed[code]
+    try:
+        for key, t in _et.all_types(conn).items():
+            if t.get("parent_code") and str(t["parent_code"]) == code:
+                return key
+    except Exception:
+        pass
+    # حسابٌ رقابيٌّ معروف يُفتح أستاذه ولو فرغ؛ وغيره إن كانت تحته حسابات
+    kids = conn.execute("SELECT COUNT(*) FROM accounts WHERE parent_id=?",
+                        (r["id"],)).fetchone()[0]
+    return f"{GROUP_PREFIX}{r['id']}" if kids else None
+
+
 def subledger_summary(conn, entity_type):
     """أرصدة الأستاذ المساعد لفئة كاملة (حساب مراقبة تجميعي):
     يعيد (ملخص الفئة، تفاصيل كل جهة).

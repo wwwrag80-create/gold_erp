@@ -211,6 +211,7 @@ class DashboardScreen(QtWidgets.QWidget):
 
         self.table = make_table()
         self.table.doubleClicked.connect(guard_click(self._drill_row))
+        self.table._tt_extra = self._row_actions
         # لوحة صناديق الكسر: نقرةٌ واحدة على العيار تفتح كشفه
         self.table.clicked.connect(self._click_row)
         self.totals = big_label()
@@ -796,10 +797,56 @@ class DashboardScreen(QtWidgets.QWidget):
             # كأي حساب، لا نافذة كشفٍ منفصلة
             if code == dp.ITALIAN:
                 code = dp.ITALIAN_ACC
+            # 5.12.7: حسابٌ تحته حسابات (العملاء · الموردون · الشركاء · أي
+            # حسابٍ رئيسي) ← أرصدة أستاذه المساعد؛ وحساب الحركة ← كشفه
+            key = self._subledger_key(code)
+            if key and self.on_open_subledger:
+                self.on_open_subledger(key)
+                return
             if code and self.on_drill_code:
                 self.on_drill_code(code)
         except Exception:
             pass
+
+    @staticmethod
+    def _subledger_key(code):
+        """مفتاح الأستاذ المساعد لحساب الصف — أو None (حساب حركة)."""
+        if not code:
+            return None
+        try:
+            from models import entities as _ent
+            with db(readonly=True) as conn:
+                r = conn.execute("SELECT id FROM accounts WHERE code=?",
+                                 (str(code),)).fetchone()
+                return _ent.subledger_key(conn, r["id"]) if r else None
+        except Exception:
+            return None
+
+    def _row_actions(self, pos):
+        """الزر الأيمن على صف حساب: الأستاذ المساعد (لما تحته حسابات) أو
+        كشف الحساب نفسه — كلاهما متاحٌ دائماً."""
+        try:
+            p = self.panels[min(self.current, len(self.panels) - 1)]
+            if p.get("kind") in ("stock", "scrap"):
+                return []
+            i = self.table.rowAt(pos.y())
+            if not (0 <= i < len(self._rows)):
+                return []
+            code = self._rows[i].get("code")
+            if code == dp.ITALIAN:
+                code = dp.ITALIAN_ACC
+            if not code:
+                return []
+            acts = []
+            key = self._subledger_key(code)
+            if key and self.on_open_subledger:
+                acts.append(("📂 أرصدة الأستاذ المساعد (حساباته الفرعية)",
+                             lambda k=key: self.on_open_subledger(k)))
+            if self.on_drill_code:
+                acts.append(("📄 كشف حساب", lambda c=code: self.on_drill_code(c)))
+            return acts
+        except Exception:
+            return []
 
     def _click_row(self, index):
         """نقرة على عيارٍ في لوحة الكسر ← كشف ذلك العيار وحده."""
