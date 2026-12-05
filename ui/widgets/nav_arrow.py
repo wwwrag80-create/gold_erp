@@ -6,9 +6,13 @@
 سهمٌ داخل دائرةٍ بلون الهوية في طرف البند:
   ◂ المجموعة مطويّة (اضغط لتفتح)   ▾ مفتوحة (اضغط لتطوي)
 يُرسم لأي بندٍ له أبناء — مجموعةً، أو شاشةً في داخلها شاشات (5.2.4)،
-ولو صنعه المستخدم بالسحب والإفلات — والنقر على السهم نفسه يفتح ما تحته
-أو يطويه، والنقر على اسم الشاشة يفتحها كالعادة. ولا
-يُكتب في نص البند، فلا يدخل اسمَه ولا ملفَّ ترتيب القائمة المحفوظ.
+ولو صنعه المستخدم بالسحب والإفلات — والنقر على اسم الشاشة يفتحها كالعادة.
+ولا يُكتب في نص البند، فلا يدخل اسمَه ولا ملفَّ ترتيب القائمة المحفوظ.
+
+5.12.7: النقر على السهم يفتح **نافذةً على يسار القائمة** بشاشاته
+(`nav_flyout`) — لا تحته في القائمة. والقائمة لا تنفتح أسفل بنودها بعد
+اليوم (ولا وحدها حين تُفتح شاشةٌ داخل مجموعة)، والمجموعة التي فيها
+الشاشة المفتوحة تُظلَّل فيُعرف أين هي.
 """
 from PyQt5 import QtCore, QtGui, QtWidgets
 
@@ -43,6 +47,21 @@ class NavArrowDelegate(QtWidgets.QStyledItemDelegate):
                 option.text, QtCore.Qt.ElideRight, avail)
 
     def paint(self, painter, option, index):
+        if _has_children(index) and _holds_current(self._view, index):
+            # المجموعة التي فيها الشاشة المفتوحة: تظليلٌ ذهبيٌّ خفيف وخطٌّ
+            # على طرفها — فالشاشة داخل النافذة الجانبية لا تضيع
+            tk = theme.palette(theme.current_theme())
+            painter.save()
+            painter.fillRect(option.rect, QtGui.QColor(tk.get("goldSoft",
+                                                               "#F3E9CE")))
+            edge = QtCore.QRect(option.rect)
+            rtl = option.direction == QtCore.Qt.RightToLeft
+            edge = (QtCore.QRect(edge.right() - 3, edge.top() + 4, 4,
+                                 edge.height() - 8) if rtl else
+                    QtCore.QRect(edge.left(), edge.top() + 4, 4,
+                                 edge.height() - 8))
+            painter.fillRect(edge, QtGui.QColor(tk.get("gold", "#9A7B22")))
+            painter.restore()
         super().paint(painter, option, index)
         if not _has_children(index):
             return
@@ -94,6 +113,20 @@ class NavArrowDelegate(QtWidgets.QStyledItemDelegate):
         return sz
 
 
+def _holds_current(view, index):
+    """هل الشاشة الحالية في القائمة داخل هذا البند (في أي عمق)؟"""
+    try:
+        cur = view.currentIndex()
+        p = cur.parent()
+        while p.isValid():
+            if p == index:
+                return True
+            p = p.parent()
+    except Exception:
+        pass
+    return False
+
+
 def arrow_rect(view, index):
     """مكان السهم في البند (للنقر) — أوسع قليلاً من الدائرة نفسها."""
     r = view.visualRect(index)
@@ -105,8 +138,8 @@ def arrow_rect(view, index):
 
 
 class _ArrowClicks(QtCore.QObject):
-    """النقر على السهم يفتح ما تحته أو يطويه — ولا يفتح الشاشة نفسها.
-    (النقر على اسم الشاشة يفتحها كالعادة، وعلى اسم المجموعة يفتحها.)"""
+    """النقر على السهم يفتح نافذة شاشاته على يسار القائمة — ولا يفتح الشاشة
+    نفسها. (النقر على اسم الشاشة يفتحها كالعادة.)"""
 
     def __init__(self, view):
         super().__init__(view)
@@ -128,17 +161,39 @@ class _ArrowClicks(QtCore.QObject):
             if not arrow_rect(v, idx).contains(ev.pos()):
                 return False
             if t == QtCore.QEvent.MouseButtonPress:
-                v.setExpanded(idx, not v.isExpanded(idx))
+                from ui.widgets import nav_flyout
+                nav_flyout.open_for(v, v.itemFromIndex(idx))
             return True
         except Exception:
             return False
 
 
+def collapse_all(tree):
+    """يطوي كل بنود القائمة — شاشاتها في النافذة الجانبية لا تحتها."""
+    def walk(it):
+        for i in range(it.childCount()):
+            ch = it.child(i)
+            if ch.childCount():
+                ch.setExpanded(False)
+                walk(ch)
+    try:
+        walk(tree.invisibleRootItem())
+    except Exception:
+        pass
+
+
 def install(tree):
     """يركّب السهم على الشجرة ويُخفي سهمها الافتراضي الصغير، ويعيد
-    الرسم فور الفتح أو الطيّ، ويجعل السهم نفسه زرّاً."""
+    الرسم فور الفتح أو الطيّ، ويجعل السهم نفسه زرّاً يفتح النافذة
+    الجانبية. والبنود لا تنفتح في القائمة نفسها (5.12.7): لا بنقرٍ مزدوج
+    ولا بلوحة المفاتيح ولا وحدها حين تُحدَّد شاشةٌ داخل مجموعة."""
     tree.setItemDelegate(NavArrowDelegate(tree))
     tree.setRootIsDecorated(False)
+    tree.setItemsExpandable(False)
+    tree.setExpandsOnDoubleClick(False)
+    tree.itemExpanded.connect(lambda it: it.setExpanded(False))
+    # المجموعة المظلَّلة تتبع الشاشة الحالية أينما تغيّرت
+    tree.currentItemChanged.connect(lambda *_: tree.viewport().update())
     upd = lambda *_: tree.viewport().update()
     tree.itemExpanded.connect(upd)
     tree.itemCollapsed.connect(upd)

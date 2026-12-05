@@ -318,8 +318,9 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                 a_mdl = menu.addAction("🖼 صور موديلات الفاتورة")
                 picked = menu.exec_(QtGui.QCursor.pos())
                 if picked is a_mdl:
-                    print_manager.preview_document(self, "invoice_models",
-                                                   sid)
+                    # 5.12.7: نافذة خيارات طباعة الصور أولاً
+                    from ui.widgets.common import preview_photos
+                    preview_photos(self, "invoice_models", sid)
                 elif picked is a_inv:
                     print_manager.preview_document(self, src, sid)
                 return
@@ -331,8 +332,8 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                 a_mdl = menu.addAction("🖼 صور موديلات المستند")
                 picked = menu.exec_(QtGui.QCursor.pos())
                 if picked is a_mdl:
-                    print_manager.preview_document(
-                        self, "set_purchase_models", sid)
+                    from ui.widgets.common import preview_photos
+                    preview_photos(self, "set_purchase_models", sid)
                 elif picked is a_doc:
                     print_manager.preview_document(self, src, sid)
                 return
@@ -888,8 +889,9 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
             a_mdl = menu.addAction("🖼 صور الموديلات مجمّعة")
             picked = menu.exec_(QtGui.QCursor.pos())
             if picked is a_mdl:
-                print_manager.preview_document(
-                    self, "invoices_models_combined", 0, invoice_ids=ids)
+                from ui.widgets.common import preview_photos
+                preview_photos(self, "invoices_models_combined", 0,
+                               invoice_ids=ids)
             elif picked is a_inv:
                 print_manager.preview_document(self, "invoices_combined", 0,
                                                invoice_ids=ids)

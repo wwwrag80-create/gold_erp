@@ -316,6 +316,8 @@ class DailyMovesScreen(QtWidgets.QWidget):
         try:
             t = pm.models_target(d.get("src"), d.get("sid"))
             if t:
-                pm.preview_document(self, t[0], t[1])
+                # 5.12.7: نافذة خيارات طباعة الصور أولاً
+                from ui.widgets.common import preview_photos
+                preview_photos(self, t[0], t[1])
         except Exception as e:                       # noqa: BLE001
             err(self, e)

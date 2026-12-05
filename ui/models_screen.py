@@ -1206,8 +1206,8 @@ class ModelsScreen(QtWidgets.QWidget):
             from services import print_manager
             if self.by_date.isChecked():
                 # في وضع التاريخ: صور وارد الفترة وحدها، وتحت كل
-                # صورة عددُ قطعها وأرقام تشغيلها ومع من هي — بلا
-                # سؤالٍ عن حدٍّ أدنى، فالفترة هي المرشّح.
+                # صورة عددُ قطعها وأرقام تشغيلها ومع من هي — وبالخيارات
+                # الثلاثة كغيرها (5.12.7)
                 opts = self._ask_photo_options(received=True)
                 if not opts:
                     return
@@ -1216,6 +1216,7 @@ class ModelsScreen(QtWidgets.QWidget):
                     date_from=dstr(self.d_from), date_to=dstr(self.d_to),
                     mode=self.view_mode.currentData() or "all",
                     sort=self.sort_mode.currentData() or "az",
+                    min_count=int(opts[0]), per_page=int(opts[1]),
                     with_bg=opts[2], only=self._shown_models())
                 return
             opts = self._ask_photo_options()
@@ -1238,61 +1239,24 @@ class ModelsScreen(QtWidgets.QWidget):
         كتابتها كل مرة. والشبكة تُعرض قبل الطباعة («٢×٤») فيعرف كيف
         ستخرج الصفحة.
         """
-        from services.print_manager import photo_grid
-        from ui.widgets.common import load_pref, photo_bg_choice, save_pref
-        dlg = QtWidgets.QDialog(self)
-        dlg.setWindowTitle("طباعة صور الوارد" if received
-                           else "طباعة صور الموديلات")
-        # 4.62: الصور بدون خلفية (شفافة) أو بخلفيتها الأصلية
-        bgc = photo_bg_choice(dlg)
-        dlg.setMinimumWidth(380)
-        mn = kit.SpinBox()
-        mn.setRange(1, 999)
-        per = kit.SpinBox()
-        per.setRange(1, 60)
-        try:
-            mn.setValue(int(load_pref("models.photos_min", "3") or 3))
-            per.setValue(int(load_pref("models.photos_per_page", "4") or 4))
-        except Exception:
-            mn.setValue(3)
-            per.setValue(4)
-        grid = QtWidgets.QLabel()
-        grid.setObjectName("cardSub")
-
-        def _grid(v):
-            c, r, cw, ch = photo_grid(v)
-            grid.setText(f"الصفحة: {c} × {r} — كل صورة نحو "
-                         f"{min(cw, ch - 14):.0f} ملم، وتحتها اسم الموديل "
-                         "وكم بالخزنة وكم عند المناديب")
-        per.valueChanged.connect(_grid)
-        _grid(per.value())
-        box = QtWidgets.QDialogButtonBox(
-            QtWidgets.QDialogButtonBox.Ok
-            | QtWidgets.QDialogButtonBox.Cancel)
-        box.button(QtWidgets.QDialogButtonBox.Ok).setText("معاينة وطباعة")
-        box.button(QtWidgets.QDialogButtonBox.Cancel).setText("إلغاء")
-        box.accepted.connect(dlg.accept)
-        box.rejected.connect(dlg.reject)
-        f = QtWidgets.QFormLayout(dlg)
-        if not received:
-            # صور الوارد: الفترة هي المرشّح، وأربعٌ بجداولها في الصفحة
-            f.addRow("الموديلات التي عددها (قطعة فأكثر):", mn)
-            f.addRow("عدد الصور في الصفحة:", per)
-            f.addRow(grid)
-        f.addRow("الصور:", bgc)
-        f.addRow(box)
-        self._photo_dlg = dlg
-        dlg._bg_choice = bgc
-        if dlg.exec_() != QtWidgets.QDialog.Accepted:
+        # 5.12.7: النافذة نفسها لكل طباعة صور في النظام (`ask_photo_print`)
+        # — وصور الوارد صارت بخياراتها الثلاثة كذلك
+        from ui.widgets.common import PHOTO_SHEETS, ask_photo_print
+        if received:
+            sheet, per_def, cap, hdr = PHOTO_SHEETS["models_received_photos"]
+            o = ask_photo_print(
+                self, getattr(self, "user", None), title="طباعة صور الوارد",
+                min_pref="models.recv_min", per_pref="models.recv_per_page",
+                per_default=per_def, caption=cap, header_mm=hdr)
+        else:
+            o = ask_photo_print(
+                self, getattr(self, "user", None),
+                min_pref="models.photos_min",
+                per_pref="models.photos_per_page", min_default=3,
+                caption="اسم الموديل وكم بالخزنة وكم عند المناديب")
+        if not o:
             return None
-        user = getattr(self, "user", {}) or {}
-        bgc.remember(user.get("username"))
-        if not received:
-            save_pref("models.photos_min", str(mn.value()),
-                      user.get("username"))
-            save_pref("models.photos_per_page", str(per.value()),
-                      user.get("username"))
-        return mn.value(), per.value(), bgc.with_bg()
+        return o["min_count"], o["per_page"], o["with_bg"]
 
     def _orders_badge(self):
         """عدد الطلبات المفتوحة على الزر — يُرى دون فتح النافذة."""

@@ -440,9 +440,11 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
             err(self, ValueError("اختر العميل أولاً"))
             return
         try:
-            from services import print_manager
+            # 5.12.7: نافذة خيارات طباعة الصور أولاً (العدد · في الصفحة
+            # · الخلفية) ثم المعاينة
+            from ui.widgets.common import preview_photos
             col = self.columns[key]
-            print_manager.preview_document(
+            preview_photos(
                 self, "panel_photos", self.customer_id, panel=key,
                 date_from=dstr(self.d_from), date_to=dstr(self.d_to),
                 merged=key in self.merged, karat=self._k(),

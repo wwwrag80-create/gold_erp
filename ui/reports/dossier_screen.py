@@ -283,10 +283,11 @@ class DossierScreen(QtWidgets.QWidget):
             err(self, "اختر الجهة أولاً")
             return
         try:
-            from services import print_manager
-            print_manager.preview_document(
-                self, "dossier_models", eid,
-                date_from=dstr(self.d_from), date_to=dstr(self.d_to))
+            # 5.12.7: نافذة خيارات طباعة الصور أولاً
+            from ui.widgets.common import preview_photos
+            preview_photos(self, "dossier_models", eid,
+                           date_from=dstr(self.d_from),
+                           date_to=dstr(self.d_to))
         except Exception as e:                        # noqa: BLE001
             err(self, e)
 

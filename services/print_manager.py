@@ -2493,19 +2493,21 @@ def build_body(doc_type, doc_id, **kw):
         if doc_type == "dossier_models":
             return en(_tpl_dossier_models(
                 conn, doc_id, kw.get("date_from"), kw.get("date_to"),
-                kw.get("per_page", 4)))
+                kw.get("per_page", 4), kw.get("with_bg", False),
+                kw.get("min_count", 1)))
         if doc_type == "models_received_photos":
             return en(_tpl_models_received_photos(
                 conn, doc_id, kw.get("date_from"), kw.get("date_to"),
                 kw.get("mode", "all"), kw.get("sort", "az"),
                 kw.get("per_page", 4), kw.get("with_bg", False),
-                kw.get("only")))
+                kw.get("only"), kw.get("min_count", 1)))
         if doc_type == "panel_photos":
             return en(_tpl_panel_photos(
                 conn, doc_id, kw.get("panel", "sales"), kw.get("date_from"),
                 kw.get("date_to"), kw.get("merged", False),
                 kw.get("karat", 18), kw.get("title", ""),
-                kw.get("total", ""), kw.get("per_page", 4)))
+                kw.get("total", ""), kw.get("per_page", 4),
+                kw.get("with_bg", False), kw.get("min_count", 1)))
         if doc_type == "model_photos":
             return en(_tpl_model_photos(conn, doc_id,
                                         kw.get("min_count", 3),
@@ -3830,9 +3832,71 @@ RECV_PHOTO_CSS = """
 """
 
 
+# ══ 5.12.7: خيارات طباعة الصور في كل ورقة صور ══
+# نافذة «طباعة صور الموديلات» تسبق كل طباعة صور: الموديلات التي عددها
+# كذا فأكثر · عدد الصور في الصفحة · بخلفيتها أو بدونها. فعددُ الصور في
+# الصفحة يُحترم في كل ورقة: تُحسب له أنسب شبكةٍ (`photo_grid`)، ويصغر
+# الخط مع الخلية، ويقلّ ما يُكتب تحت الصورة بقدر ما يتسع.
+def photo_sheet_grid(per_page, header_mm=18.0):
+    """(صور الصفحة، أعمدة، صفوف، عرض الخلية، ارتفاعها، مقياس الخط)."""
+    per_page = max(1, min(int(per_page or 4), 60))
+    cols, rows, cw, ch = photo_grid(per_page, height_mm=258.0 - header_mm)
+    s = max(0.72, min(1.0, cw / 95.0))
+    return per_page, cols, rows, cw, ch, s
+
+
+def _grid_pages(cards, per_page, cols, attrs=' width="100%"'):
+    """البطاقات صفحاتٍ: `per_page` في كل صفحة على `cols` أعمدة.
+    تُعيد (HTML، عدد الصفحات)."""
+    pages = ""
+    for pg in range(0, len(cards), per_page):
+        chunk = cards[pg:pg + per_page]
+        while len(chunk) % cols:
+            chunk.append('<td class="cell"></td>')
+        trs = "".join("<tr>" + "".join(chunk[i:i + cols]) + "</tr>"
+                      for i in range(0, len(chunk), cols))
+        brk = ' style="page-break-before:always"' if pg else ""
+        pages += ('<table class="pgrid"' + attrs + ' cellspacing="0"'
+                  ' cellpadding="0"' + brk + ">" + trs + "</table>")
+    return pages, -(-len(cards) // per_page)
+
+
+def _recv_grid(per_page):
+    """شبكة بطاقات «الوارد» (صورة · تعليق · جدول القطع): (صور الصفحة،
+    أعمدة، CSS، أسطر الجدول تحت الصورة — 0 للخلية الضيقة: بلا جدول)."""
+    per_page, cols, _rows, _cw, ch, s = photo_sheet_grid(per_page)
+    card = ch - 7.0
+    img_min = max(14.0, card * 0.34)
+    if cols >= 4:
+        nrows = 0
+    else:
+        free = card - img_min - 16.0 * s - 4.0
+        nrows = max(0, min(PHOTO_ROWS if per_page >= 3 else 14,
+                           int(free / (3.35 * s + 1.4)) - 1))
+    css = ("<style>"
+           f" table.pgrid td.cell {{ width: {100.0 / cols:.2f}%;"
+           f" height: {ch - 1:.1f}mm; }}"
+           f" .card {{ height: {card:.1f}mm; }}"
+           f" .imgbox {{ min-height: {img_min:.1f}mm; }}"
+           f" .cap {{ font-size: {10.5 * s:.1f}pt; }}"
+           f" .sub {{ font-size: {8 * s:.1f}pt; }}"
+           f" table.wos {{ font-size: {7.6 * s:.1f}pt; }}"
+           f" .more {{ font-size: {7.4 * s:.1f}pt; }}"
+           " </style>")
+    return per_page, cols, css, nrows
+
+
+def _min_note(min_count, shown, total):
+    """سطرٌ يقول إن الورقة رُشّحت بالعدد — فلا يُظنّ موديلٌ ناقصٌ ضاع."""
+    if int(min_count or 1) <= 1 or shown == total:
+        return ""
+    return (f' &nbsp;·&nbsp; الموديلات التي عددها <b>{en(min_count)}</b>'
+            f' فأكثر: <b>{en(shown)}</b> من {en(total)}')
+
+
 def _tpl_models_received_photos(conn, _id=0, date_from=None, date_to=None,
                                 mode="all", sort="az", per_page=4,
-                                with_bg=False, only=None):
+                                with_bg=False, only=None, min_count=1):
     """صور الوارد من التصنيع — أربع في كل صفحة A4، وتحتها بياناتها.
 
     تحت كل صورة: اسم الموديل وعددُ قطعه ووزنُها، ثم جدولٌ بأرقام
@@ -3847,6 +3911,7 @@ def _tpl_models_received_photos(conn, _id=0, date_from=None, date_to=None,
     today = _qd(QtCore.QDate.currentDate())
 
     picked = []
+    n_all = 0
     keep = None if only is None else {str(x) for x in only}
     for m in res["models"]:
         if keep is not None and str(m["model"]) not in keep:
@@ -3857,6 +3922,9 @@ def _tpl_models_received_photos(conn, _id=0, date_from=None, date_to=None,
                  or (mode == "sold" and not i["safe"])]
         if not items:
             continue
+        n_all += 1
+        if len(items) < int(min_count or 1):
+            continue              # 5.12.7: الموديلات التي عددها كذا فأكثر
         picked.append({
             "model": m["model"], "items": items, "count": len(items),
             "weight": round(sum(i["reg"] for i in items), 2),
@@ -3870,18 +3938,22 @@ def _tpl_models_received_photos(conn, _id=0, date_from=None, date_to=None,
     if not picked:
         return (_slim_title("صور الوارد من التصنيع", today)
                 + f'<div style="text-align:center;padding:40px">'
-                  f'لا وارد من التصنيع في {span}</div>')
+                  f'لا وارد من التصنيع في {span}'
+                  + (f' — عدده {en(min_count)} قطع فأكثر'
+                     if n_all and int(min_count or 1) > 1 else "")
+                  + '</div>')
 
     # يومٌ واحد؟ فلا داعي لعمود تاريخٍ يكرّر ما في العنوان — تُوسَّع
     # به أعمدةُ رقم التشغيل والجهة، وهي ما جاء القارئ من أجله.
     one_day = len({i["date"] for m in picked for i in m["items"]}) <= 1
+    per_page, cols, grid_css, nrows = _recv_grid(per_page)
 
     cards = []
     for m in picked:
         uri = _img_uri(mc.image_for(m["model"], with_bg) or "")
         img = (f'<img src="{uri}" />' if uri
                else '<span class="noimg">لا صورة لهذا الموديل</span>')
-        shown = m["items"][:PHOTO_ROWS]
+        shown = m["items"][:nrows]
         rows = "".join(
             "<tr>" + f'<td class="h">{en(i["wo"])}</td>'
             + f'<td>{_gw(i["reg"])}</td>'
@@ -3890,53 +3962,41 @@ def _tpl_models_received_photos(conn, _id=0, date_from=None, date_to=None,
             for i in shown)
         extra = len(m["items"]) - len(shown)
         more = (f'<div class="more">+ {en(extra)} قطعة أخرى — '
-                f'تفصيلُها في ورقة «الوارد»</div>' if extra > 0 else "")
+                f'تفصيلُها في ورقة «الوارد»</div>'
+                if extra > 0 and nrows else "")
         out_n = m["count"] - m["in_count"]
         where = []
         if m["in_count"]:
             where.append(f'بالخزنة {en(m["in_count"])}')
         if out_n:
             where.append(f'عند الجهات {en(out_n)}')
+        table = ('<table class="wos"><tr>'
+                 + ('<th style="width:32%">رقم التشغيل</th>'
+                    '<th style="width:22%">الوزن</th>'
+                    '<th style="width:46%">مع من</th>' if one_day else
+                    '<th style="width:26%">رقم التشغيل</th>'
+                    '<th style="width:20%">الوزن</th>'
+                    '<th style="width:32%">مع من</th>'
+                    '<th style="width:22%">الوارد</th>')
+                 + f"</tr>{rows}</table>") if nrows else ""
         cards.append(
             '<td class="cell"><div class="card">'
             f'<div class="imgbox">{img}</div>'
             f'<div class="cap">الموديل {m["model"]}  ·  '
             f'{en(m["count"])} قطعة  ·  {_gw(m["weight"])} جم</div>'
             f'<div class="sub">{"  ·  ".join(where)}</div>'
-            '<table class="wos"><tr>'
-            + ('<th style="width:32%">رقم التشغيل</th>'
-               '<th style="width:22%">الوزن</th>'
-               '<th style="width:46%">مع من</th>' if one_day else
-               '<th style="width:26%">رقم التشغيل</th>'
-               '<th style="width:20%">الوزن</th>'
-               '<th style="width:32%">مع من</th>'
-               '<th style="width:22%">الوارد</th>')
-            + "</tr>"
-            f'{rows}</table>{more}</div></td>')
+            f'{table}{more}</div></td>')
 
-    per_page = max(2, int(per_page or 4))
-    cols = 2
-    pages = ""
-    total_pages = (len(cards) + per_page - 1) // per_page
-    for pg in range(total_pages):
-        chunk = cards[pg * per_page:(pg + 1) * per_page]
-        while len(chunk) % cols:
-            chunk.append('<td class="cell"></td>')
-        trs = "".join(
-            "<tr>" + "".join(chunk[i:i + cols]) + "</tr>"
-            for i in range(0, len(chunk), cols))
-        brk = ' style="page-break-before:always"' if pg else ""
-        pages += ('<table class="pgrid" width="100%" cellspacing="0"'
-                  ' cellpadding="0"' + brk + ">" + trs + "</table>")
-
+    pages, total_pages = _grid_pages(cards, per_page, cols)
     n = sum(m["count"] for m in picked)
     w = round(sum(m["weight"] for m in picked), 2)
     meta = (f'<div {WIDE}>الوارد من التصنيع في: <b>{span}</b>'
             f' &nbsp;·&nbsp; <b>{en(len(picked))}</b> موديل · '
             f'<b>{en(n)}</b> قطعة · <b>{_gw(w)}</b> جم'
-            f' &nbsp;·&nbsp; الصفحات: <b>{en(total_pages)}</b></div>')
+            + _min_note(min_count, len(picked), n_all)
+            + f' &nbsp;·&nbsp; الصفحات: <b>{en(total_pages)}</b></div>')
     return (_slim_title("صور الوارد من التصنيع", today)
-            + RECV_PHOTO_CSS + meta + pages)
+            + RECV_PHOTO_CSS + grid_css + meta + pages)
 
 
 
@@ -3979,7 +4039,7 @@ def _esc(v):
 
 def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
                       merged=False, karat=18, title="", total="",
-                      per_page=4):
+                      per_page=4, with_bg=False, min_count=1):
     """صور موديلات لوحةٍ من «تحليل مبيعات العملاء» (5.11).
 
     في رأس الورقة: اسم العميل واسم اللوحة وإجماليها كما على الشاشة والفترة؛
@@ -4017,6 +4077,9 @@ def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
         g["items"].append((wo, wt))
         g["weight"] += wt
     models = sorted(groups.values(), key=lambda g: mc.model_key(g["model"]))
+    # 5.12.7: الموديلات التي عددها كذا فأكثر (من نافذة خيارات الطباعة)
+    n_all = len(models)
+    models = [g for g in models if len(g["items"]) >= int(min_count or 1)]
     k = int(karat)
     # 5.11.3: المرتجعات — أين كل رقم الآن: عاد إلى الخزنة أم خرج إلى جهة؟
     places = sa.wo_places(conn, wos) if panel == "returns" else {}
@@ -4032,19 +4095,33 @@ def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
             f'<div>اللوحة: <b>{_esc(title or panel)}</b></div>'
             f'<div>الإجمالي: <b>{en(_esc(total))}</b></div>'
             + (f'<div>الفترة: <b>{span}</b></div>' if span else "")
-            + f'<div>{en(len(rows))} قطعة · {en(len(models))} موديل</div>'
+            + f'<div>{en(len(rows))} قطعة · {en(n_all)} موديل</div>'
+            + (f'<div>المطبوع: الموديلات التي عددها <b>{en(min_count)}</b>'
+               f' فأكثر — {en(len(models))} من {en(n_all)}</div>'
+               if len(models) != n_all else "")
             + where + '</div>')
     if not models:
         return (_slim_title(f"صور {title or panel}", today) + PANEL_PHOTO_CSS
                 + head + '<div style="text-align:center;padding:30px">'
-                'لا أرقام تشغيل في جدول هذه اللوحة</div>')
+                + ('لا موديلات تبلغ الحدّ المطلوب' if n_all else
+                   'لا أرقام تشغيل في جدول هذه اللوحة') + '</div>')
+    per_page, cols, grid_css, (lines, pl_plain, pl_place) = \
+        _panel_grid(per_page)
+    # 5.12.7: ما يتسع تحت الصورة فعلاً (البطاقة بارتفاعٍ ثابت تقصّ ما
+    # زاد بصمت) — وإن زادت الأرقام تُرك سطرٌ لـ«+ كذا رقمٍ آخر»
+    per_line = pl_place if places else pl_plain
+    cap_all = min(PANEL_WOS_MAX_PLACE if places else PANEL_WOS_MAX,
+                  per_line * lines)
+    cap_more = max(1, min(cap_all, per_line * (lines - 1)))
     cards = []
     for g in models:
-        path = None if g["model"].startswith("—") else mc.image_path(g["model"])
+        path = (None if g["model"].startswith("—")
+                else mc.image_for(g["model"], with_bg))
         uri = _img_uri(path, 90) if path else ""
         img = (f'<img src="{uri}" />' if uri
                else '<span class="noimg">لا صورة لهذا الموديل</span>')
-        shown = g["items"][:PANEL_WOS_MAX_PLACE if places else PANEL_WOS_MAX]
+        shown = (g["items"] if len(g["items"]) <= cap_all
+                 else g["items"][:cap_more])
 
         def _at(wo):
             p_ = places.get(wo)
@@ -4063,30 +4140,56 @@ def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
             f'<div class="wos">{chips}</div>'
             + (f'<div class="more">+ {en(extra)} رقمٍ آخر</div>' if extra > 0 else "")
             + '</div></td>')
-    per_page = max(2, int(per_page or 4))
-    pages = ""
-    for pg in range(0, len(cards), per_page):
-        chunk = cards[pg:pg + per_page]
-        if len(chunk) % 2:
-            chunk.append('<td class="cell"></td>')
-        trs = "".join("<tr>" + "".join(chunk[i:i + 2]) + "</tr>"
-                      for i in range(0, len(chunk), 2))
-        brk = ' style="page-break-before:always"' if pg else ""
-        pages += ('<table class="pgrid" cellspacing="0" cellpadding="0"'
-                  + brk + ">" + trs + "</table>")
+    pages, _np = _grid_pages(cards, per_page, cols, attrs="")
     return (_slim_title(f"صور {title or panel}", today) + PANEL_PHOTO_CSS
-            + head + pages)
+            + grid_css + head + pages)
 
-def _model_photo_pages(models, per_page=4):
+
+def _panel_grid(per_page):
+    """شبكة ورقة صور اللوحة (5.12.7): (صور الصفحة، أعمدة، CSS، (أسطر
+    الأرقام تحت الصورة، أرقامٌ في السطر، وبمكانها الآن في السطر)).
+
+    المقاسات من رسم المتصفح نفسه: رقم التشغيل بوزنه ٢٥ ملم عرضاً و٦٫٧
+    ارتفاعاً عند الخط الكامل (١٠ نقاط) — فسطره بهامشه نحو ٨ ملم —
+    والتعليق ٥٫٤ ملم للسطر."""
+    # رأس الورقة (العميل واللوحة والإجمالي والفترة) في الصفحة الأولى نحو
+    # ٣٠ ملم، والفراغ بين البطاقات (٣ ملم) يُطرح من ارتفاع كل صف
+    per_page, cols, rows, cw, ch, s = photo_sheet_grid(per_page, 30.0)
+    ch -= 3.0 * s * (rows + 1) / rows
+    card = ch - 6.0
+    img = max(14.0, card * 0.55)
+    pad = 2.5 * s
+    inner_w = cw - 3.0 * s - 2 * pad - 1.0
+    cap_h = (1 if cw >= 70 else 2) * 5.4 * s + 3.5 * s
+    free = card - 2 * pad - img - cap_h
+    lines = max(1, int(free / (8.0 * s)))
+    pl_plain = max(1, int(inner_w / (28.0 * s)))
+    pl_place = max(1, int(inner_w / (48.0 * s)))
+    css = ("<style>"
+           f"table.pgrid{{border-spacing:{3 * s:.1f}mm}}"
+           f"table.pgrid td.cell{{width:{100.0 / cols:.2f}%;"
+           f"height:{ch - 1:.1f}mm}}"
+           f".pcard{{height:{card:.1f}mm;padding:{pad:.1f}mm}}"
+           f".pcard .imgbox{{height:{img:.1f}mm}}"
+           f".pcard .imgbox img{{max-height:{img:.1f}mm}}"
+           f".pcard .cap{{font-size:{11.5 * s:.1f}pt}}"
+           f".pcard .wos{{font-size:{10 * s:.1f}pt}}"
+           f".pcard .wos i{{font-size:{9 * s:.1f}pt}}"
+           f".pcard .more{{font-size:{9.5 * s:.1f}pt}}"
+           "</style>")
+    return per_page, cols, css, (lines, pl_plain, pl_place)
+
+def _model_photo_pages(models, per_page=4, with_bg=False):
     """شبكة صور الموديلات: خليةٌ لكل رقم موديل — صورته، وتحتها أرقام
-    التشغيل بوزنها وحركتها. تُعيد (الصفحات، عددها)."""
+    التشغيل بوزنها وحركتها. تُعيد (CSS الشبكة + الصفحات، عددها)."""
     from models import models_catalog as mc
+    per_page, cols, grid_css, nrows = _recv_grid(per_page)
     cards = []
     for m in models:
-        uri = _img_uri(mc.image_path(m["model"]) or "")
+        uri = _img_uri(mc.image_for(m["model"], with_bg) or "")
         img = (f'<img src="{uri}" />' if uri
                else '<span class="noimg">لا صورة لهذا الموديل</span>')
-        shown = m["items"][:PHOTO_ROWS]
+        shown = m["items"][:nrows]
         rows = "".join(
             "<tr>" + f'<td class="h">{en(i["wo"])}</td>'
             + f'<td>{_gw(i["weight"])}</td>'
@@ -4095,36 +4198,24 @@ def _model_photo_pages(models, per_page=4):
             for i in shown)
         extra = len(m["items"]) - len(shown)
         more = (f'<div class="more">+ {en(extra)} قطعة أخرى</div>'
-                if extra > 0 else "")
+                if extra > 0 and nrows else "")
         sub = f'خرج {en(m["sold"])}'
         if m["returned"]:
             sub += f'  ·  رجع {en(m["returned"])}'
+        table = ('<table class="wos"><tr>'
+                 '<th style="width:30%">رقم التشغيل</th>'
+                 '<th style="width:22%">الوزن</th>'
+                 '<th style="width:20%">الحركة</th>'
+                 '<th style="width:28%">التاريخ</th></tr>'
+                 f'{rows}</table>') if nrows else ""
         cards.append(
             '<td class="cell"><div class="card">'
             f'<div class="imgbox">{img}</div>'
             f'<div class="cap">الموديل {m["model"]}  ·  '
             f'{en(m["net_count"])} قطعة  ·  {_gw(m["weight"])} {_kunit()}'
-            f'</div><div class="sub">{sub}</div>'
-            '<table class="wos"><tr>'
-            '<th style="width:30%">رقم التشغيل</th>'
-            '<th style="width:22%">الوزن</th>'
-            '<th style="width:20%">الحركة</th>'
-            '<th style="width:28%">التاريخ</th></tr>'
-            f'{rows}</table>{more}</div></td>')
-    per_page = max(2, int(per_page or 4))
-    cols = 2
-    pages = ""
-    total_pages = (len(cards) + per_page - 1) // per_page
-    for pg in range(total_pages):
-        chunk = cards[pg * per_page:(pg + 1) * per_page]
-        while len(chunk) % cols:
-            chunk.append('<td class="cell"></td>')
-        trs = "".join("<tr>" + "".join(chunk[i:i + cols]) + "</tr>"
-                      for i in range(0, len(chunk), cols))
-        brk = ' style="page-break-before:always"' if pg else ""
-        pages += ('<table class="pgrid" width="100%" cellspacing="0"'
-                  ' cellpadding="0"' + brk + ">" + trs + "</table>")
-    return pages, total_pages
+            f'</div><div class="sub">{sub}</div>{table}{more}</div></td>')
+    pages, total_pages = _grid_pages(cards, per_page, cols)
+    return grid_css + pages, total_pages
 
 
 def _group_models(rows):
@@ -4149,7 +4240,7 @@ def _group_models(rows):
 
 
 def _tpl_dossier_models(conn, entity_id=0, date_from=None, date_to=None,
-                        per_page=4):
+                        per_page=4, with_bg=False, min_count=1):
     """صور موديلات الجهة في الفترة: صورةٌ لكل رقم موديل، وتحتها أرقام
     التشغيل بوزنها وحركتها (بيع/مرتجع) — على شبكة ورقة الوارد نفسها."""
     from models import dossier as ds
@@ -4161,18 +4252,24 @@ def _tpl_dossier_models(conn, entity_id=0, date_from=None, date_to=None,
     today = _qd(QtCore.QDate.currentDate())
     models = ds.model_items(conn, entity_id, date_from, date_to)
     models.sort(key=lambda m: mc.model_key(m["model"]))
+    # 5.12.7: الموديلات التي عددها كذا فأكثر — بعدد قطعها تحت الصورة
+    n_all = len(models)
+    models = [m for m in models if len(m["items"]) >= int(min_count or 1)]
     span = (f'{en(date_from or "—")} ← {en(date_to or "—")}')
     title = f"موديلات {ent['name']}"
     if not models:
         return (_slim_title(title, today)
                 + f'<div style="text-align:center;padding:40px">'
-                  f'لا موديلات لهذه الجهة في {span}</div>')
-    pages, _n = _model_photo_pages(models, per_page)
+                  f'لا موديلات لهذه الجهة في {span}'
+                  + (f' — عددها {en(min_count)} قطع فأكثر' if n_all else "")
+                  + '</div>')
+    pages, _n = _model_photo_pages(models, per_page, with_bg)
     n = sum(m["net_count"] for m in models)
     w = round(sum(m["weight"] for m in models), 3)
     meta = (f'<div {WIDE}>الفترة: <b>{span}</b> &nbsp;·&nbsp; '
             f'<b>{en(len(models))}</b> موديل · صافي <b>{en(n)}</b> قطعة · '
-            f'<b>{_gw(w)}</b> {_kunit()}</div>')
+            f'<b>{_gw(w)}</b> {_kunit()}'
+            + _min_note(min_count, len(models), n_all) + '</div>')
     return _slim_title(title, today) + RECV_PHOTO_CSS + meta + pages
 
 
@@ -4257,13 +4354,40 @@ def _invoice_model_groups(conn, ids):
     return out
 
 
-def _gallery(models, per_row=3, sets=None):
+def _gallery(models, per_row=3, sets=None, per_page=None, with_bg=False,
+             min_count=1):
     """شبكة صور: تحت كل صورة عدد الأطقم ثم اسم الموديل — ومع `sets`
-    (5.3.3) أرقام تشغيل أطقمه بوزن كلٍّ منها داخل إطاره."""
+    (5.3.3) أرقام تشغيل أطقمه بوزن كلٍّ منها داخل إطاره.
+
+    5.12.7: ومن نافذة خيارات الطباعة: `per_page` صورٌ في الصفحة (أنسب
+    شبكةٍ لها)، و`with_bg` الصورة بخلفيتها، و`min_count` الموديلات التي
+    عددها كذا فأكثر. بلا `per_page` (رابط المدير) الشبكة القديمة: ثلاثٌ
+    في الصف بلا تقسيم صفحات."""
     from models import models_catalog as mc
+    total = len(models)
+    models = [(name, n) for name, n in models if n >= int(min_count or 1)]
+    if not models:
+        return ('<div style="text-align:center;padding:12px">'
+                f'لا موديلات عددها {en(min_count)} فأكثر</div>')
+    css = ""
+    if per_page:
+        per_page, cols, _r, cw, ch, _s = photo_sheet_grid(per_page, 28.0)
+        s = max(0.72, min(1.0, cw / 63.0))
+        img_h = max(16.0, min(cw * 0.8, ch * 0.5))
+        css = ("<style>"
+               f" table.gal td.g {{ width: {100.0 / cols:.2f}%; }}"
+               f" .gimg {{ height: {img_h:.1f}mm; }}"
+               f" .gimg img {{ max-height: {img_h:.1f}mm; }}"
+               f" .gcount {{ font-size: {13 * s:.1f}pt; }}"
+               f" .gname {{ font-size: {10 * s:.1f}pt; }}"
+               f" table.gwos {{ font-size: {8.5 * s:.1f}pt; }}"
+               f" table.gwos th {{ font-size: {7.5 * s:.1f}pt; }}"
+               " </style>")
+    else:
+        cols, per_page = per_row, max(1, len(models))
     cells_ = []
     for name, n in models:
-        uri = _img_uri(mc.image_path(name) or "")
+        uri = _img_uri(mc.image_for(name, with_bg) or "")
         img = (f'<img src="{uri}" />' if uri
                else '<span class="gnone">لا صورة</span>')
         wos = ""
@@ -4281,11 +4405,21 @@ def _gallery(models, per_row=3, sets=None):
             f'<td class="g"><div class="gimg">{img}</div>'
             f'<div class="gcount">{en(n)} {"طقم" if n == 1 else "أطقم"}</div>'
             f'<div class="gname">{name}</div>{wos}</td>')
-    while len(cells_) % per_row:
-        cells_.append('<td style="border:none"></td>')
-    rows = "".join("<tr>" + "".join(cells_[i:i + per_row]) + "</tr>"
-                   for i in range(0, len(cells_), per_row))
-    return f'<table class="gal" cellspacing="0" cellpadding="0">{rows}</table>'
+    out = css
+    if len(models) != total:
+        out += (f'<div class="gsub" style="text-align:center">الموديلات التي'
+                f' عددها {en(min_count)} فأكثر: {en(len(models))} من'
+                f' {en(total)}</div>')
+    for pg in range(0, len(cells_), per_page):
+        chunk = cells_[pg:pg + per_page]
+        while len(chunk) % cols:
+            chunk.append('<td style="border:none"></td>')
+        rows = "".join("<tr>" + "".join(chunk[i:i + cols]) + "</tr>"
+                       for i in range(0, len(chunk), cols))
+        brk = ' style="page-break-before:always"' if pg else ""
+        out += (f'<table class="gal" cellspacing="0" cellpadding="0"{brk}>'
+                f'{rows}</table>')
+    return out
 
 
 def _gallery_head(title, sub, info):
@@ -4307,7 +4441,8 @@ def _invoice_totals(conn, ids):
     return int(r["n"] or 0), float(r["wt"] or 0.0), float(r["wg"] or 0.0)
 
 
-def _tpl_invoice_models(conn, invoice_id=0, per_page=4):
+def _tpl_invoice_models(conn, invoice_id=0, per_page=None, with_bg=False,
+                        min_count=1):
     """صور موديلات فاتورةٍ واحدة — تُفتح من معاينة كشف الحساب.
 
     5.5.2: بقالب المعاينة المجمّعة نفسه — اسم العملية بارزاً، ثم العميل
@@ -4350,10 +4485,13 @@ def _tpl_invoice_models(conn, invoice_id=0, per_page=4):
                        'لا أصناف في هذه الفاتورة</div>')
     return (head + f'<div class="gsec">{kind} {en(inv["invoice_no"] or "")}'
             f' — {en(n)} طقم · {_gw(wt)} {_kunit()} · أجور {_w(wg, 2)}</div>'
-            + _gallery(models, sets=_invoice_model_sets(conn, [invoice_id])))
+            + _gallery(models, sets=_invoice_model_sets(conn, [invoice_id]),
+                       per_page=per_page, with_bg=with_bg,
+                       min_count=min_count))
 
 
-def _tpl_supply_models(conn, wo_id=0):
+def _tpl_supply_models(conn, wo_id=0, per_page=None, with_bg=False,
+                       min_count=1):
     """صور موديلات دفعة توريد (5.6.0) — بقالب المعاينة المجمّعة: كل موديلٍ
     بصورته وداخل إطاره أرقام تشغيل أطقمه بوزنها. `wo_id` أيُّ طقمٍ في
     الدفعة (كما يحمله القيد)."""
@@ -4401,7 +4539,9 @@ def _tpl_supply_models(conn, wo_id=0):
         return head + ('<div style="text-align:center;padding:40px">'
                        'لا أطقم مفردة في هذه الدفعة</div>')
     return (head + f'<div class="gsec">دفعة توريد — {en(n)} طقم · '
-            f'{_gw(wt)} {_kunit()}</div>' + _gallery(models, sets=sets))
+            f'{_gw(wt)} {_kunit()}</div>'
+            + _gallery(models, sets=sets, per_page=per_page,
+                       with_bg=with_bg, min_count=min_count))
 
 
 def models_target(src, sid):
@@ -4422,7 +4562,8 @@ def _has_cols(conn, table, cols):
     return all(c in have for c in cols)
 
 
-def _tpl_set_purchase_models(conn, doc_id=0):
+def _tpl_set_purchase_models(conn, doc_id=0, per_page=None, with_bg=False,
+                             min_count=1):
     """صور موديلات فاتورة مشتريات ضريبية (أو مرتجعها) — بقالب المعاينة
     المجمّعة (5.5.2): كل موديلٍ بصورته وداخل إطاره أرقام تشغيل أطقمه
     بوزنها."""
@@ -4457,10 +4598,13 @@ def _tpl_set_purchase_models(conn, doc_id=0):
                        'لا أصناف في هذا المستند</div>')
     return (head + f'<div class="gsec">{kind} {en(d["doc_no"] or "")} — '
             f'{en(n)} طقم · {_gw(wt)} {_kunit()} · أجور '
-            f'{_w(d["wages"], 2)}</div>' + _gallery(models, sets=sets))
+            f'{_w(d["wages"], 2)}</div>'
+            + _gallery(models, sets=sets, per_page=per_page,
+                       with_bg=with_bg, min_count=min_count))
 
 
-def _tpl_invoices_models_combined(conn, _id=0, invoice_ids=None):
+def _tpl_invoices_models_combined(conn, _id=0, invoice_ids=None,
+                                  per_page=None, with_bg=False, min_count=1):
     """معاينة مجمّعة بصور الموديلات (5.3.1): الفواتير المختارة من الكشف —
     المبيعات قسمٌ والمرتجع قسم، وكلٌّ بصوره وعدد أطقمه."""
     ids = [int(x) for x in (invoice_ids or []) if x]
@@ -4498,7 +4642,9 @@ def _tpl_invoices_models_combined(conn, _id=0, invoice_ids=None):
         models = _invoice_model_groups(conn, part)
         body += (f'<div class="gsec">{label} — {en(pn)} طقم · '
                  f'{_gw(pw)} {_kunit()} · أجور {_w(pg, 2)}</div>'
-                 + (_gallery(models, sets=_invoice_model_sets(conn, part))
+                 + (_gallery(models, sets=_invoice_model_sets(conn, part),
+                             per_page=per_page, with_bg=with_bg,
+                             min_count=min_count)
                     if models else
                     '<div style="text-align:center;padding:12px">—</div>'))
     return head + body
@@ -5880,7 +6026,8 @@ def _tpl_doc_edits(conn, _id=0, date_from=None, date_to=None,
                     show_meta=False) + html + _footer(""))
 
 
-def _tpl_sales_sets(conn, _id=0, invoice_ids=None, title=None, per_page=4):
+def _tpl_sales_sets(conn, _id=0, invoice_ids=None, title=None, per_page=4,
+                    with_bg=False, min_count=1):
     """«المبيعات» (5.2.4 · 5.2.5): أطقم فواتير بيعٍ مختارة على شبكة صور
     الموديلات نفسها (كـ«موديلات الجهة»): صورةٌ لكل موديل، وتحتها أطقمه —
     رقم التشغيل والوزن والحال (مباع معه / مرتجع) ومَن هو عنده الآن
@@ -5900,18 +6047,29 @@ def _tpl_sales_sets(conn, _id=0, invoice_ids=None, title=None, per_page=4):
     for r in rows:
         key = r["model_no"] or "— بلا موديل —"
         groups.setdefault(key, []).append(r)
+    # 5.12.7: الموديلات التي عددها كذا فأكثر
+    n_all = len(groups)
+    groups = {k: v for k, v in groups.items()
+              if len(v) >= int(min_count or 1)}
+    if not groups:
+        return (_slim_title(head, today)
+                + '<div style="text-align:center;padding:40px">'
+                  f'لا موديلات عددها {en(min_count)} قطع فأكثر</div>')
     color = {sales_sets.WITH: "#1E7B45", sales_sets.RETURNED: "#B4232A"}
     cards = []
+    per_page, cols, grid_css, nrows = _recv_grid(per_page)
     # الموديل كثير القطع يُكمَل في بطاقةٍ تالية بصورته — فلا يضيع طقمٌ
-    # تحت «+ قطعٌ أخرى» وهذه الورقة لتتبّع كل طقمٍ بعينه
-    per_card = 8
+    # تحت «+ قطعٌ أخرى» وهذه الورقة لتتبّع كل طقمٍ بعينه (وفي الخلية
+    # الضيقة جدولٌ أقصر لا محذوف: الورقة لتتبّع الأطقم)
+    per_card = 8 if per_page >= 3 and nrows >= 6 else max(3, nrows)
     chunks = []
     for model in sorted(groups, key=mc.model_key):
         its = groups[model]
         for k in range(0, len(its), per_card):
             chunks.append((model, its, its[k:k + per_card], k))
     for model, items, shown, k0 in chunks:
-        uri = _img_uri(mc.image_path(model) or "") if model[:1] != "—" else ""
+        uri = (_img_uri(mc.image_for(model, with_bg) or "")
+               if model[:1] != "—" else "")
         img = (f'<img src="{uri}" />' if uri
                else '<span class="noimg">لا صورة لهذا الموديل</span>')
         trs = ""
@@ -5950,18 +6108,7 @@ def _tpl_sales_sets(conn, _id=0, invoice_ids=None, title=None, per_page=4):
             '<th style="width:16%">الحال</th>'
             '<th style="width:48%">عند مَن الآن</th></tr>'
             f'{trs}</table>{more}</div></td>')
-    per_page = max(2, int(per_page or 4))
-    cols, pages = 2, ""
-    total_pages = (len(cards) + per_page - 1) // per_page
-    for pg in range(total_pages):
-        chunk = cards[pg * per_page:(pg + 1) * per_page]
-        while len(chunk) % cols:
-            chunk.append('<td class="cell"></td>')
-        trs = "".join("<tr>" + "".join(chunk[i:i + cols]) + "</tr>"
-                      for i in range(0, len(chunk), cols))
-        brk = ' style="page-break-before:always"' if pg else ""
-        pages += ('<table class="pgrid" width="100%" cellspacing="0"'
-                  ' cellpadding="0"' + brk + ">" + trs + "</table>")
+    pages, _np = _grid_pages(cards, per_page, cols)
 
     def nw(k):
         return f'<b>{en(sm[k]["n"])}</b> قطعة ({_gw(sm[k]["w"])})'
@@ -5969,8 +6116,10 @@ def _tpl_sales_sets(conn, _id=0, invoice_ids=None, title=None, per_page=4):
             f' &nbsp;·&nbsp; {en(len(groups))} موديل · {nw("all")}'
             f' &nbsp;·&nbsp; مباع معه {nw("with")}'
             f' &nbsp;·&nbsp; مرتجع {nw("returned")}: في الخزنة'
-            f' {nw("ret_treasury")} وعند غيره {nw("ret_others")}</div>')
-    return _slim_title(head, today) + RECV_PHOTO_CSS + meta + pages
+            f' {nw("ret_treasury")} وعند غيره {nw("ret_others")}'
+            + _min_note(min_count, len(groups), n_all) + '</div>')
+    return (_slim_title(head, today) + RECV_PHOTO_CSS + grid_css + meta
+            + pages)
 
 
 def _kinds_title(kinds):
@@ -6281,7 +6430,9 @@ def build_html(doc_type, doc_id, **kw):
         elif doc_type == "dossier_models":
             html = _tpl_dossier_models(conn, doc_id, kw.get("date_from"),
                                        kw.get("date_to"),
-                                       kw.get("per_page", 4))
+                                       kw.get("per_page", 4),
+                                       kw.get("with_bg", False),
+                                       kw.get("min_count", 1))
         elif doc_type == "trial_balance":
             html = _tpl_trial_balance(conn, doc_id, kw.get("date_from"),
                                       kw.get("date_to"),

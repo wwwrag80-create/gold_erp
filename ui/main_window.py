@@ -678,6 +678,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._apply_plan_screens()
         self._add_nav_subs()
         self._apply_nav_icons()
+        # 5.12.7: شاشات المجموعات في نافذةٍ جانبية — لا مفتوحةً تحتها
+        try:
+            from ui.widgets import nav_arrow as _na
+            _na.collapse_all(self.sidebar)
+        except Exception:
+            pass
         self._items[self.welcome] = None
         self.switch(0)
 
@@ -1118,8 +1124,14 @@ class MainWindow(QtWidgets.QMainWindow):
                     pass
             return
         idx = item.data(0, QtCore.Qt.UserRole)
-        if idx is None or idx < 0:      # عنوان مجموعة — يفتح/يطوي فقط
-            item.setExpanded(not item.isExpanded())
+        if idx is None or idx < 0:
+            # عنوان مجموعة (5.12.7): نافذة شاشاتها على يسار القائمة — لا
+            # تحته في القائمة
+            try:
+                from ui.widgets import nav_flyout
+                nav_flyout.open_for(self.sidebar, item)
+            except Exception:
+                pass
             return
         self.switch(idx)
 
@@ -2292,8 +2304,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         node = self._items.get(screen)
         if node is not None:
-            if node.parent() is not None:
-                node.parent().setExpanded(True)
+            # 5.12.7: المجموعة لا تنفتح في القائمة — تُظلَّل وحدها
             self.sidebar.setCurrentItem(node)
         self.switch(self.screens.index(screen))
 

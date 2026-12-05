@@ -1,0 +1,240 @@
+# -*- coding: utf-8 -*-
+"""نافذةٌ جانبية بشاشات المجموعة — تُفتح على يسار القائمة (5.12.7).
+
+كان النقر على السهم الذهبي بجانب مجموعةٍ (أو شاشةٍ في داخلها أقسام)
+يفتح ما تحتها **أسفلها** في القائمة نفسها، فتطول القائمة وتتزحزح بنودها.
+الآن يفتح **نافذةً صغيرة على يسار القائمة** — بمحاذاة البند — فيها
+شاشاتها بأيقوناتها:
+  * النقر على شاشةٍ فيها يفتحها كما لو نُقرت في القائمة، وتُغلق النافذة.
+  * وما في داخله شاشاتٌ أخرى يحمل سهماً، ونقره يفتح نافذته على يسار هذه.
+  * النقر خارجها أو Esc يغلقها.
+والقائمة نفسها لا تنفتح أسفل البند بعد اليوم.
+"""
+from PyQt5 import QtCore, QtGui, QtWidgets
+
+from ui import theme
+
+WIDTH = 270
+
+
+def _tok():
+    try:
+        return theme.palette(theme.current_theme())
+    except Exception:
+        return theme.LIGHT
+
+
+def visible_children(item):
+    out = []
+    for i in range(item.childCount()):
+        ch = item.child(i)
+        if not ch.isHidden():
+            out.append(ch)
+    return out
+
+
+class NavFlyout(QtWidgets.QFrame):
+    """نافذة شاشات بندٍ واحد. `on_pick(item)` يُستدعى بالبند المختار."""
+
+    def __init__(self, tree, item, on_pick, owner=None):
+        super().__init__(tree.window(), QtCore.Qt.Popup
+                         | QtCore.Qt.FramelessWindowHint)
+        self.setObjectName("navFlyout")
+        self.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
+        self.setLayoutDirection(tree.layoutDirection())
+        self._tree, self._item, self._on_pick = tree, item, on_pick
+        self._owner = owner              # النافذة الأب (للنوافذ المتداخلة)
+        self._child = None
+        tk = _tok()
+        self.setStyleSheet(
+            f"QFrame#navFlyout {{ background: {tk['surface']};"
+            f" border: 1.5px solid {tk['goldEdge2']}; border-radius: 10px; }}"
+            f" QLabel#navFlyTitle {{ color: {tk['gold']}; font-weight: bold;"
+            f" padding: 6px 10px 4px 10px; background: transparent; }}"
+            f" QToolButton {{ text-align: right; padding: 7px 10px;"
+            f" border: none; border-radius: 7px; color: {tk['ink']};"
+            f" background: transparent; }}"
+            f" QToolButton:hover {{ background: {tk['goldSoft']}; }}"
+            f" QToolButton[cur=\"1\"] {{ background: {tk['goldSel']};"
+            f" font-weight: bold; }}")
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(6, 6, 6, 8)
+        lay.setSpacing(1)
+        title = QtWidgets.QLabel(item.text(0))
+        title.setObjectName("navFlyTitle")
+        f = title.font()
+        f.setBold(True)
+        title.setFont(f)
+        lay.addWidget(title)
+        line = QtWidgets.QFrame()
+        line.setFrameShape(QtWidgets.QFrame.HLine)
+        line.setStyleSheet(f"color: {tk['line2']};")
+        lay.addWidget(line)
+        # الشاشات في منطقة تمرير: مجموعةٌ أطول من الشاشة تُمرَّر ولا تُقصّ
+        self._scroll = QtWidgets.QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(
+            QtCore.Qt.ScrollBarAlwaysOff)
+        self._scroll.setStyleSheet("QScrollArea { background: transparent; }")
+        inner = QtWidgets.QWidget()
+        inner.setStyleSheet("background: transparent;")
+        self._inner = inner
+        il = QtWidgets.QVBoxLayout(inner)
+        il.setContentsMargins(0, 0, 0, 0)
+        il.setSpacing(1)
+        self._scroll.setWidget(inner)
+        lay.addWidget(self._scroll)
+        self._head_h = title.sizeHint().height() + 14
+        cur = tree.currentItem()
+        self.buttons = []
+        for ch in visible_children(item):
+            kids = bool(visible_children(ch))
+            b = QtWidgets.QToolButton()
+            b.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+            b.setSizePolicy(QtWidgets.QSizePolicy.Expanding,
+                            QtWidgets.QSizePolicy.Fixed)
+            b.setCursor(QtCore.Qt.PointingHandCursor)
+            b.setText(ch.text(0) + ("   ◂" if kids else ""))
+            ic = ch.icon(0)
+            if not ic.isNull():
+                b.setIcon(ic)
+                b.setIconSize(QtCore.QSize(18, 18))
+            if ch is cur:
+                b.setProperty("cur", "1")
+            tip = ch.toolTip(0)
+            if tip:
+                b.setToolTip(tip)
+            b._nav_item = ch
+            b._has_kids = kids
+            b.clicked.connect(lambda _c=False, btn=b: self._clicked(btn))
+            il.addWidget(b)
+            self.buttons.append(b)
+        if not self.buttons:
+            empty = QtWidgets.QLabel("لا شاشات هنا")
+            empty.setStyleSheet(f"color: {tk['muted']}; padding: 8px;")
+            il.addWidget(empty)
+        il.addStretch(1)
+        self.setFixedWidth(WIDTH)
+        self.fit_height(10000)
+
+    def fit_height(self, max_h):
+        """ارتفاعٌ بقدر الشاشات — ولا يتجاوز `max_h` (والباقي يُمرَّر)."""
+        # بعد تطبيق النمط (الحشو والخط) — وإلا قيس الزرّ أصغر مما يُرسم
+        self.ensurePolished()
+        self._inner.ensurePolished()
+        for b in self.buttons:
+            b.ensurePolished()
+        self._inner.layout().invalidate()
+        need = self._inner.layout().sizeHint().height() + 10
+        room = max(80, int(max_h) - self._head_h - 16)
+        self._scroll.setFixedHeight(min(need, room))
+        self.adjustSize()
+
+    # ── الاختيار ──
+    def _clicked(self, btn):
+        ch = btn._nav_item
+        if btn._has_kids and not self._screen(ch):
+            return self.open_child(btn)
+        if btn._has_kids:
+            # شاشةٌ بأقسام: نقرها يفتحها، وأقسامها بنقر سهمها (يمين/يسار)
+            pos = btn.mapFromGlobal(QtGui.QCursor.pos())
+            arrow_zone = (pos.x() < 36 if self.isRightToLeft()
+                          else pos.x() > btn.width() - 36)
+            if arrow_zone:
+                return self.open_child(btn)
+        self.close_all()
+        self._on_pick(ch)
+
+    @staticmethod
+    def _screen(item):
+        """البند شاشةٌ تُفتح (لا عنوان مجموعة)؟"""
+        try:
+            idx = item.data(0, QtCore.Qt.UserRole)
+        except RuntimeError:
+            return False
+        return idx is not None and idx >= 0
+
+    def open_child(self, btn):
+        if self._child is not None:
+            try:
+                self._child.close()
+            except RuntimeError:
+                pass
+        fly = NavFlyout(self._tree, btn._nav_item, self._on_pick, owner=self)
+        self._child = fly
+        g = btn.mapToGlobal(QtCore.QPoint(0, 0))
+        place(fly, QtCore.QRect(self.mapToGlobal(QtCore.QPoint(0, 0)),
+                                self.size()), g.y(),
+              self.isRightToLeft())
+        fly.show()
+        return fly
+
+    def close_all(self):
+        w = self
+        while w is not None:
+            nxt = w._owner
+            try:
+                w.close()
+            except RuntimeError:
+                pass
+            w = nxt
+
+    def keyPressEvent(self, e):
+        if e.key() == QtCore.Qt.Key_Escape:
+            self.close()
+            return
+        super().keyPressEvent(e)
+
+
+def place(fly, beside, top, rtl=True):
+    """يضع النافذة بجانب المستطيل `beside` (عالمياً): على يساره بالعربية —
+    وعلى يمينه إن لم يتّسع اليسار — وتبقى داخل الشاشة."""
+    scr = QtWidgets.QApplication.screenAt(beside.center())
+    area = (scr.availableGeometry() if scr is not None else
+            QtWidgets.QApplication.desktop().availableGeometry())
+    try:
+        fly.fit_height(area.height() - 12)
+    except Exception:
+        fly.adjustSize()
+    w, h = fly.width(), fly.sizeHint().height()
+    fly.resize(w, h)
+    if rtl:
+        x = beside.left() - w - 2
+        if x < area.left():
+            x = beside.right() + 2
+    else:
+        x = beside.right() + 2
+        if x + w > area.right():
+            x = beside.left() - w - 2
+    y = min(max(top - 6, area.top()), max(area.top(), area.bottom() - h))
+    fly.move(int(x), int(y))
+
+
+def open_for(tree, item, on_pick=None):
+    """يفتح نافذة شاشات `item` على يسار القائمة بمحاذاته. `on_pick`
+    افتراضاً: تحديد البند في القائمة وإطلاق «نُقر» كأنه نُقر فيها."""
+    if item is None or not visible_children(item):
+        return None
+    prev = getattr(tree, "_nav_flyout", None)
+    if prev is not None:
+        try:
+            prev.close_all()
+        except RuntimeError:
+            pass
+
+    def _pick(ch):
+        try:
+            tree.setCurrentItem(ch)
+            tree.itemClicked.emit(ch, 0)
+            tree.viewport().update()
+        except RuntimeError:
+            pass
+    fly = NavFlyout(tree, item, on_pick or _pick)
+    tree._nav_flyout = fly
+    r = tree.visualItemRect(item)
+    top = tree.viewport().mapToGlobal(r.topLeft()).y()
+    beside = QtCore.QRect(tree.mapToGlobal(QtCore.QPoint(0, 0)), tree.size())
+    place(fly, beside, top, tree.layoutDirection() == QtCore.Qt.RightToLeft)
+    fly.show()
+    return fly

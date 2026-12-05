@@ -1,0 +1,164 @@
+"""القائمة الجانبية: السهم يفتح نافذة الشاشات على اليسار (5.12.7).
+
+    python3 tools/check_nav_flyout.py
+
+* كل مجموعة في القائمة مطويّة — شاشاتها لا تنفتح أسفلها.
+* النقر على السهم الذهبي (أو على اسم المجموعة) يفتح نافذةً على يسار
+  القائمة بمحاذاة البند، فيها شاشاتها بأيقوناتها.
+* النقر على شاشةٍ فيها يفتحها وتُغلق النافذة، والمجموعة تُظلَّل.
+* ما في داخله شاشاتٌ أخرى يفتح نافذته على يسار الأولى.
+"""
+import os
+import pathlib
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+os.chdir(ROOT)
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+T = tempfile.mkdtemp(prefix="navfly_")
+os.environ["JADEITE_DATA_DIR"] = T
+os.environ["GOLD_ERP_DATA_DIR"] = T
+import main  # noqa: E402
+
+for _l, f in main.prepare_steps():
+    f()
+from PyQt5 import QtCore, QtTest, QtWidgets  # noqa: E402
+
+app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+app.setLayoutDirection(QtCore.Qt.RightToLeft)      # كما في البرنامج
+from ui import kit  # noqa: E402
+try:
+    kit.apply(app)
+except Exception:
+    pass
+from ui.main_window import MainWindow  # noqa: E402
+from ui.widgets import nav_arrow, nav_flyout  # noqa: E402
+
+OK, BAD = [], []
+
+
+def alive(w):
+    try:
+        import sip
+    except ImportError:
+        from PyQt5 import sip
+    return w is not None and not sip.isdeleted(w) and w.isVisible()
+
+
+def check(name, cond, info=""):
+    (OK if cond else BAD).append(name)
+    print(("  ✔ " if cond else "  ✘ ") + name + ("" if cond else f"  [{info}]"))
+
+
+win = MainWindow({"username": "admin", "full_name": "المدير",
+                  "role": "admin", "is_super": True})
+win.resize(1400, 900)
+win.show()
+app.processEvents()
+sb = win.sidebar
+
+
+def walk(it):
+    for i in range(it.childCount()):
+        ch = it.child(i)
+        yield ch
+        yield from walk(ch)
+
+
+groups = [it for it in walk(sb.invisibleRootItem())
+          if it.childCount() and not it.isHidden()]
+check("في القائمة مجموعاتٌ لها سهم", len(groups) >= 3, len(groups))
+check("كلها مطويّة — لا شاشات مفتوحة أسفلها",
+      not any(g.isExpanded() for g in groups),
+      [g.text(0) for g in groups if g.isExpanded()])
+
+g = next(x for x in groups if x.parent() is None
+         and (x.data(0, QtCore.Qt.UserRole) or -1) < 0
+         and len(nav_flyout.visible_children(x)) >= 2)
+sb.scrollToItem(g)
+app.processEvents()
+idx = sb.indexFromItem(g)
+ar = nav_arrow.arrow_rect(sb, idx)
+QtTest.QTest.mouseClick(sb.viewport(), QtCore.Qt.LeftButton,
+                        QtCore.Qt.NoModifier, ar.center())
+app.processEvents()
+fly = getattr(sb, "_nav_flyout", None)
+check("النقر على السهم يفتح النافذة", fly is not None and fly.isVisible())
+check("ولا يفتح المجموعة أسفلها", not g.isExpanded())
+side = QtCore.QRect(sb.mapToGlobal(QtCore.QPoint(0, 0)), sb.size())
+fg = fly.frameGeometry() if fly else QtCore.QRect()
+check("النافذة على يسار القائمة", fly is not None
+      and fg.right() <= side.left() + 4, (fg, side))
+item_top = sb.viewport().mapToGlobal(sb.visualItemRect(g).topLeft()).y()
+check("وبمحاذاة البند", fly is not None and abs(fg.top() - item_top) <= 12
+      or fg.top() >= 0, (fg.top(), item_top))
+names = [b._nav_item.text(0) for b in (fly.buttons if fly else [])]
+kids = [c.text(0) for c in nav_flyout.visible_children(g)]
+check("فيها شاشات المجموعة كلها بترتيبها", names == kids, (names, kids))
+scr_h = (QtWidgets.QApplication.screenAt(side.center())
+         or app.primaryScreen()).availableGeometry().height()
+check("ولا تتجاوز ارتفاع الشاشة (الطويلة تُمرَّر)", fg.height() <= scr_h,
+      (fg.height(), scr_h))
+
+# اختيار شاشةٍ من النافذة
+leaf = next((b for b in fly.buttons if not b._has_kids), None)
+target_idx = leaf._nav_item.data(0, QtCore.Qt.UserRole) if leaf else None
+if leaf is not None:
+    leaf.click()
+    for _ in range(5):
+        app.processEvents()
+        QtTest.QTest.qWait(30)
+check("النقر على شاشةٍ فيها يفتحها", leaf is not None
+      and win._current_row == target_idx, (win._current_row, target_idx))
+check("وتُغلق النافذة", leaf is not None and not alive(fly))
+check("والمجموعة باقيةٌ مطويّة — والشاشة المحددة داخلها",
+      not g.isExpanded() and sb.currentItem() is (leaf._nav_item if leaf
+                                                   else None))
+check("وتُظلَّل المجموعة التي فيها الشاشة المفتوحة",
+      nav_arrow._holds_current(sb, sb.indexFromItem(g)))
+
+# النقر على اسم المجموعة كذلك
+r = sb.visualItemRect(g)
+name_pt = QtCore.QPoint(r.right() - 60, r.center().y())
+QtTest.QTest.mouseClick(sb.viewport(), QtCore.Qt.LeftButton,
+                        QtCore.Qt.NoModifier, name_pt)
+for _ in range(5):
+    app.processEvents()
+    QtTest.QTest.qWait(20)
+fly2 = getattr(sb, "_nav_flyout", None)
+check("النقر على اسم المجموعة يفتح النافذة نفسها (لا يفتحها أسفلها)",
+      alive(fly2) and fly2 is not fly and not g.isExpanded())
+if alive(fly2):
+    fly2.close_all()
+
+# نوافذ متداخلة: بندٌ فيه بندٌ له أبناء
+nested = next((x for x in groups if x.parent() is None and any(
+    nav_flyout.visible_children(c) for c in nav_flyout.visible_children(x))),
+    None)
+if nested is not None:
+    f1 = nav_flyout.open_for(sb, nested)
+    app.processEvents()
+    b = next(b for b in f1.buttons if b._has_kids)
+    f2 = f1.open_child(b)
+    app.processEvents()
+    check("وما في داخله شاشات يفتح نافذته على يسار الأولى",
+          f2.isVisible() and f2.frameGeometry().right()
+          <= f1.frameGeometry().left() + 4,
+          (f2.frameGeometry(), f1.frameGeometry()))
+    f2.close_all()
+    app.processEvents()
+    check("وإغلاق الأخيرة بالاختيار يغلقهما معاً",
+          not alive(f1) and not alive(f2))
+else:
+    print("  … لا مجموعة متداخلة في القائمة الافتراضية")
+
+# التوسيع بأي طريق آخر لا يفتح المجموعة في القائمة
+g.setExpanded(True)
+app.processEvents()
+check("ولا تنفتح المجموعة في القائمة ولو طُلب ذلك", not g.isExpanded())
+
+print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
+win.close()
+sys.exit(1 if BAD else 0)

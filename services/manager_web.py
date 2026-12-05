@@ -861,16 +861,69 @@ def nav_items(base):
 
 
 def nav_html(base, active):
-    return '<nav class="mnav">' + "".join(
+    return ('<nav class="mnav">' + "".join(
         f'<a class="{"on" if k == active else ""}" href="{_e(u)}">'
         f'{icon(ic, 17)}<span>{_e(t)}</span></a>'
-        for k, t, u, ic in nav_items(base)) + '</nav>'
+        for k, t, u, ic in nav_items(base)) + '</nav>' + NAV_BAR)
+
+
+# 5.12.7: شريط تمريرٍ خفيف تحت أقسام الرابط — على الجوال لا تتسع الأقسام
+# كلها في عرض الشاشة، وشريط المتصفح الأصلي مخفيٌّ أو لا يظهر إلا لحظة
+# السحب فلا يُعرف أن وراءها أقساماً. شريطٌ ظاهرٌ دائماً (حين تزيد الأقسام
+# عن العرض) بمقبضٍ يُسحب أو يُنقر موضعه، ويتبع سحب الأقسام بالإصبع.
+# والقسم المفتوح يُجلب إلى الشاشة إن كان خارجها.
+NAV_BAR = r"""<div class="mnavbar" hidden><b><i></i></b></div><script>
+(function(){var bar=document.currentScript.previousElementSibling,
+ nav=bar&&bar.previousElementSibling,tr=bar&&bar.firstChild,
+ th=tr&&tr.firstChild;if(!nav||!th)return;var neg=null,raf=0,drag=null;
+ function rtl(){return getComputedStyle(nav).direction==='rtl';}
+ function mx(){return nav.scrollWidth-nav.clientWidth;}
+ function conv(){if(neg!==null||!rtl()||mx()<=0)return;var s0=nav.scrollLeft;
+  if(s0<0){neg=true;return;}nav.scrollLeft=-1;neg=nav.scrollLeft<0;
+  nav.scrollLeft=s0;}
+ function getP(){var m=mx();if(m<=0)return 0;var s=nav.scrollLeft;conv();
+  var p=!rtl()?s/m:(neg?-s/m:(m-s)/m);return Math.max(0,Math.min(1,p));}
+ function setP(p){var m=mx();p=Math.max(0,Math.min(1,p));conv();
+  nav.scrollLeft=!rtl()?p*m:(neg?-p*m:m-p*m);}
+ function geo(){var tw=tr.clientWidth,w=Math.max(28,
+  tw*nav.clientWidth/Math.max(1,nav.scrollWidth));return {tw:tw,w:w};}
+ function upd(){raf=0;if(mx()<=2){bar.hidden=true;return;}bar.hidden=false;
+  var g=geo(),o=getP()*(g.tw-g.w);th.style.width=g.w+'px';
+  if(rtl()){th.style.right='0';th.style.left='auto';
+   th.style.transform='translateX('+(-o)+'px)';}
+  else{th.style.left='0';th.style.right='auto';
+   th.style.transform='translateX('+o+'px)';}}
+ function q(){if(!raf)raf=requestAnimationFrame(upd);}
+ nav.addEventListener('scroll',q,{passive:true});
+ window.addEventListener('resize',q);window.addEventListener('load',q);
+ bar.addEventListener('pointerdown',function(e){var g=geo(),r=tr
+  .getBoundingClientRect();if(g.tw<=g.w)return;e.preventDefault();
+  if(e.target!==th){var f=rtl()?(r.right-e.clientX-g.w/2)/(g.tw-g.w)
+   :(e.clientX-r.left-g.w/2)/(g.tw-g.w);setP(f);}
+  drag={x:e.clientX,p:getP(),k:g.tw-g.w};bar.classList.add('on');
+  try{bar.setPointerCapture(e.pointerId);}catch(_){}});
+ bar.addEventListener('pointermove',function(e){if(!drag)return;
+  var dx=e.clientX-drag.x;setP(drag.p+(rtl()?-dx:dx)/drag.k);});
+ function end(){drag=null;bar.classList.remove('on');}
+ bar.addEventListener('pointerup',end);bar.addEventListener('pointercancel',end);
+ var on=nav.querySelector('a.on');if(on&&on.scrollIntoView){try{
+  on.scrollIntoView({block:'nearest',inline:'nearest'});}catch(_){}}
+ upd();})();
+</script>"""
 
 
 NAV_CSS = """
 .mnav{max-width:1500px;margin:auto;display:flex;gap:4px;overflow-x:auto;
 padding:0 16px 10px;scrollbar-width:none}
 .mnav::-webkit-scrollbar{display:none}
+.mnavbar{max-width:1500px;margin:-4px auto 0;padding:4px 16px 9px;
+touch-action:none;cursor:pointer;-webkit-user-select:none;user-select:none}
+.mnavbar[hidden]{display:none}
+.mnavbar b{display:block;position:relative;height:5px;border-radius:3px;
+background:rgba(255,255,255,.18)}
+.mnavbar i{position:absolute;top:-1px;right:0;height:7px;border-radius:4px;
+background:#E2BE6A;box-shadow:0 0 0 1px rgba(0,0,0,.08)}
+.mnavbar.on i{background:#F5D78E}
 .mnav a{display:flex;align-items:center;gap:6px;padding:8px 9px;
 border-radius:11px;color:#f3e7cf;text-decoration:none;font-size:14px;
 white-space:nowrap}
@@ -912,6 +965,14 @@ margin:6px 0 10px;box-sizing:border-box}
 .mnav{max-width:1400px;margin:auto;display:flex;gap:4px;overflow-x:auto;
 padding:0 16px 10px;scrollbar-width:none}
 .mnav::-webkit-scrollbar{display:none}
+.mnavbar{max-width:1400px;margin:-4px auto 0;padding:4px 16px 9px;
+touch-action:none;cursor:pointer;-webkit-user-select:none;user-select:none}
+.mnavbar[hidden]{display:none}
+.mnavbar b{display:block;position:relative;height:5px;border-radius:3px;
+background:rgba(255,255,255,.18)}
+.mnavbar i{position:absolute;top:-1px;right:0;height:7px;border-radius:4px;
+background:#E2BE6A;box-shadow:0 0 0 1px rgba(0,0,0,.08)}
+.mnavbar.on i{background:#F5D78E}
 .mnav a{display:flex;align-items:center;gap:6px;padding:8px 9px;
 border-radius:11px;color:#f3e7cf;text-decoration:none;font-size:14px;
 white-space:nowrap;transition:background .15s}

@@ -1622,6 +1622,137 @@ def photo_bg_choice(parent=None):
     return w
 
 
+# ══════════════════════════════════════════════════════════════════
+#  5.12.7: نافذة «طباعة صور الموديلات» قبل كل طباعة صور — في أي شاشة
+# ------------------------------------------------------------------
+#  الموديلات التي عددها كذا فأكثر · عدد الصور في الصفحة (وتُعرض الشبكة)
+#  · الصور بخلفيتها أو بدونها — ثم «معاينة وطباعة». والاختيار يُحفظ
+#  لكل ورقةٍ وحدها فيعود كما تُرك.
+# ══════════════════════════════════════════════════════════════════
+
+# النوع ← (اسم الورقة، صورٌ في الصفحة افتراضاً، ما تحت الصورة، رأس الورقة ملم)
+PHOTO_SHEETS = {
+    "invoice_models": ("صور موديلات الفاتورة", 6,
+                       "عدد أطقمه واسمه وأرقام تشغيلها بأوزانها", 28.0),
+    "set_purchase_models": ("صور موديلات المستند", 6,
+                            "عدد أطقمه واسمه وأرقام تشغيلها بأوزانها",
+                            28.0),
+    "supply_models": ("صور موديلات دفعة التوريد", 6,
+                      "عدد أطقمه واسمه وأرقام تشغيلها بأوزانها", 28.0),
+    "invoices_models_combined": ("صور الموديلات مجمّعة", 6,
+                                 "عدد أطقمه واسمه وأرقام تشغيلها بأوزانها",
+                                 28.0),
+    "panel_photos": ("صور موديلات اللوحة", 4,
+                     "اسم الموديل وعدد قطعه وأرقام تشغيلها بأوزانها", 22.0),
+    "dossier_models": ("صور موديلات الجهة", 4,
+                       "اسم الموديل وعدد قطعه وأرقام تشغيلها وحركتها", 18.0),
+    "sales_sets": ("صور أطقم المبيعات", 4,
+                   "اسم الموديل وأطقمه وأين صار كلٌّ منها", 18.0),
+    "models_received_photos": ("صور الوارد من التصنيع", 4,
+                               "اسم الموديل وعدد قطعه ومع من هي", 18.0),
+}
+
+
+def _exec_photo_dialog(dlg):
+    """تنفيذ النافذة — منفصلٌ ليُستبدل في الفحوص."""
+    return dlg.exec_()
+
+
+def ask_photo_print(parent, user=None, *, key="photos",
+                    title="طباعة صور الموديلات", sheet="",
+                    min_default=1, per_default=4,
+                    caption="اسم الموديل وعدد قطعه", header_mm=None,
+                    min_pref=None, per_pref=None, show_min=True):
+    """نافذة خيارات طباعة الصور (5.12.7) — تعيد
+    {"min_count", "per_page", "with_bg"} أو None إن أُلغيت.
+
+    `header_mm=None` شبكة ورقة الدليل (صورة وتعليقٌ قصير)؛ وغيرها ورقةٌ
+    ببطاقات فيها جدول — فتُعرض الخانة بعرضها وارتفاعها.
+    """
+    from services.print_manager import photo_grid
+    uname = (user or {}).get("username") if isinstance(user, dict) else None
+    min_pref = min_pref or f"{key}.min"
+    per_pref = per_pref or f"{key}.per_page"
+    dlg = QtWidgets.QDialog(parent)
+    dlg.setWindowTitle(title)
+    dlg.setMinimumWidth(400)
+    bgc = photo_bg_choice(dlg)
+    mn = kit.SpinBox()
+    mn.setRange(1, 999)
+    per = kit.SpinBox()
+    per.setRange(1, 60)
+    try:
+        mn.setValue(int(load_pref(min_pref, str(min_default)) or min_default))
+    except Exception:
+        mn.setValue(min_default)
+    try:
+        per.setValue(int(load_pref(per_pref, str(per_default))
+                         or per_default))
+    except Exception:
+        per.setValue(per_default)
+    grid = QtWidgets.QLabel()
+    grid.setObjectName("cardSub")
+    grid.setWordWrap(True)
+
+    def _grid(v):
+        if header_mm is None:
+            c, r, cw, ch = photo_grid(v)
+            grid.setText(f"الصفحة: {c} × {r} — كل صورة نحو "
+                         f"{min(cw, ch - 14):.0f} ملم، وتحتها {caption}")
+        else:
+            c, r, cw, ch = photo_grid(v, height_mm=258.0 - header_mm)
+            grid.setText(f"الصفحة: {c} × {r} — كل خانة نحو {cw:.0f} × "
+                         f"{ch:.0f} ملم: الصورة وتحتها {caption}")
+    per.valueChanged.connect(_grid)
+    _grid(per.value())
+    box = QtWidgets.QDialogButtonBox(
+        QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+    box.button(QtWidgets.QDialogButtonBox.Ok).setText("معاينة وطباعة")
+    box.button(QtWidgets.QDialogButtonBox.Cancel).setText("إلغاء")
+    box.accepted.connect(dlg.accept)
+    box.rejected.connect(dlg.reject)
+    f = QtWidgets.QFormLayout(dlg)
+    if sheet:
+        head = QtWidgets.QLabel(sheet)
+        head.setObjectName("cardTitle")
+        f.addRow(head)
+    if show_min:
+        f.addRow("الموديلات التي عددها (قطعة فأكثر):", mn)
+    f.addRow("عدد الصور في الصفحة:", per)
+    f.addRow(grid)
+    f.addRow("الصور:", bgc)
+    f.addRow(box)
+    dlg._bg_choice, dlg._min, dlg._per, dlg._grid = bgc, mn, per, grid
+    try:
+        parent._photo_dlg = dlg
+    except Exception:
+        pass
+    if _exec_photo_dialog(dlg) != QtWidgets.QDialog.Accepted:
+        return None
+    bgc.remember(uname)
+    if show_min:
+        save_pref(min_pref, str(mn.value()), uname)
+    save_pref(per_pref, str(per.value()), uname)
+    return {"min_count": mn.value() if show_min else 1,
+            "per_page": per.value(), "with_bg": bool(bgc.with_bg())}
+
+
+def preview_photos(parent, doc_type, doc_id, **kw):
+    """كل طباعة صور موديلات تمرّ من هنا (5.12.7): نافذة الخيارات أولاً،
+    ثم المعاينة والطباعة بها. تعيد False إن أُلغيت."""
+    sheet, per_def, cap, hdr = PHOTO_SHEETS.get(
+        doc_type, ("", 4, "اسم الموديل وعدد قطعه", None))
+    opts = ask_photo_print(parent, getattr(parent, "user", None),
+                           key=f"photos.{doc_type}", sheet=sheet,
+                           per_default=per_def, caption=cap, header_mm=hdr)
+    if not opts:
+        return False
+    from services import print_manager
+    kw.update(opts)
+    print_manager.preview_document(parent, doc_type, doc_id, **kw)
+    return True
+
+
 def has_model_image(model_no):
     """هل للموديل صورة محفوظة؟ — لوسم الخلية القابلة للنقر."""
     try:

@@ -258,8 +258,9 @@ class SalesSetsScreen(QtWidgets.QWidget):
         try:
             if not self.chosen:
                 raise ValueError("اختر الفواتير أولاً — «☑ اختر الفواتير…»")
-            from services import print_manager
-            print_manager.preview_document(
-                self, "sales_sets", 0, invoice_ids=list(self.chosen))
+            # 5.12.7: نافذة خيارات طباعة الصور أولاً
+            from ui.widgets.common import preview_photos
+            preview_photos(self, "sales_sets", 0,
+                           invoice_ids=list(self.chosen))
         except Exception as e:
             err(self, e)

@@ -142,7 +142,7 @@ def extra_ledger_groups(conn):
     from models.accounts import subtree_ids
     known = set()
     for c in list(PARENT_CODE.values()) + list(_et.control_codes()) + [
-            PARTNER_CAPITAL_PARENT, PARTNER_CURRENT_PARENT,
+            PARTNER_GROUP, PARTNER_CAPITAL_PARENT, PARTNER_CURRENT_PARENT,
             EMPLOYEE_ACCRUED_PARENT, WORKER_ACCRUED_PARENT]:
         r = conn.execute("SELECT id FROM accounts WHERE code=?",
                          (c,)).fetchone()
@@ -282,6 +282,145 @@ def branch_ledger(conn, root_id, label=""):
              "label": label}, details)
 
 
+# ══ 5.12.7: الشركاء والموظفون والعمال من الشجرة أيضاً ══
+# كانوا يُقرؤون من سجلّ الجهات (نوع الجهة) لا من الدليل: فحساب شريكٍ أُنشئ
+# في الدليل مباشرةً لا يظهر، وحسابٌ نُقل إلى «حقوق الشركاء» أو منها لا
+# يتبع مكانه الجديد. الآن **مكان الحساب في الدليل هو الحَكَم** كما في
+# العملاء والموردين: كل حساب حركةٍ تحت جذور الفئة يظهر فيها، وما خرج منها
+# يظهر حيث نُقل. ولكلٍّ حسابان (جارٍ ورأس مال · سلف ومستحقات) يُجمعان في
+# سطرٍ واحد بالجهة — أو بالاسم لحسابٍ أُنشئ في الدليل بلا جهة.
+PARTNER_GROUP = "3100"              # حقوق الشركاء: رأس المال والجاري تحته
+DUAL_TYPES = ("partner", "employee", "worker")
+_ADVANCES = {"1950": "employee", "1970": "worker"}   # السلف: أين يقع الحساب
+_NAME_PREFIXES = ("جاري الشريك:", "رأس مال الشريك:", "مستحقات الموظف:",
+                  "مستحقات العامل:", "جاري الشريك", "رأس مال الشريك",
+                  "جاري الشركاء", "رأس مال الشركاء", "رأس المال", "رأس مال",
+                  "جاري", "مستحقات", "شريك:", "الشريك", "موظف:", "عامل:",
+                  "عميل:", "مورد:", "أخرى:")
+
+
+def _bare_name(name):
+    """اسم الشخص بلا وصف الحساب («جاري الشريك: أحمد» ← «أحمد») — به يُجمع
+    حسابا شريكٍ أُنشئا في الدليل بلا جهة."""
+    n = str(name or "").strip()
+    for p in _NAME_PREFIXES:
+        if n.startswith(p):
+            n = n[len(p):].strip(" :-—–")
+            break
+    return n
+
+
+def _dual_roots(conn, cat):
+    """(جذور الفئة في الدليل، معرّفات حسابها الثاني، {الجذر: فئة السلف})."""
+    from models.accounts import subtree_ids
+
+    def _id(code):
+        r = conn.execute("SELECT id, parent_id FROM accounts WHERE code=?",
+                         (code,)).fetchone()
+        return r
+    if cat == "partner":
+        g, cap, cur = (_id(PARTNER_GROUP), _id(PARTNER_CAPITAL_PARENT),
+                       _id(PARTNER_CURRENT_PARENT))
+        if g is not None and cap is not None and cur is not None and \
+                cap["parent_id"] == g["id"] == cur["parent_id"]:
+            roots = [g["id"]]
+        else:
+            roots = [r["id"] for r in (cap, cur) if r is not None]
+        second = set(subtree_ids(conn, cap["id"])) if cap is not None else set()
+        return roots, second, {}
+    acc_code = (EMPLOYEE_ACCRUED_PARENT if cat == "employee"
+                else WORKER_ACCRUED_PARENT)
+    acc = _id(acc_code)
+    adv = {}
+    for code, kind in _ADVANCES.items():
+        r = _id(code)
+        if r is not None:
+            adv[r["id"]] = kind
+    roots = list(adv) + ([acc["id"]] if acc is not None else [])
+    second = set(subtree_ids(conn, acc["id"])) if acc is not None else set()
+    return roots, second, adv
+
+
+def _dual_ledger(conn, cat):
+    """أستاذ الشركاء/الموظفين/العمال من الدليل — سطرٌ لكل شخص بحسابيه."""
+    from models.accounts import subtree_ids
+    roots, second, adv = _dual_roots(conn, cat)
+    owner = {}                       # الحساب ← جذره (لتمييز سلف الموظف/العامل)
+    for r in roots:
+        for i in subtree_ids(conn, r):
+            owner.setdefault(i, r)
+    ids = list(owner)
+    label = TYPE_LABELS.get(cat, "")
+    if not ids:
+        return ({"count": 0, "total_cash": 0.0, "total_gold": 0.0,
+                 "label": label}, [])
+    q = ",".join("?" * len(ids))
+    accs = [dict(r) for r in conn.execute(
+        f"SELECT id, code, name, parent_id, is_postable FROM accounts"
+        f" WHERE id IN ({q}) ORDER BY code", ids)]
+    parents = {a["parent_id"] for a in accs}
+    links = {}
+    for e in conn.execute(
+            f"SELECT * FROM entities WHERE is_deleted=0 AND (account_id IN"
+            f" ({q}) OR capital_account_id IN ({q}))", ids + ids):
+        for k in ("account_id", "capital_account_id"):
+            if e[k] in owner:
+                links[e[k]] = e
+    rows, order = {}, []
+    tot_c = tot_g = 0.0
+    for a in accs:
+        e = links.get(a["id"])
+        if not a["is_postable"]:
+            continue                 # مجموعةٌ: حساباتها هي الأسطر
+        g, c = account_balance(conn, a["id"])
+        if a["id"] in parents or a["id"] in roots:
+            # حسابٌ رقابي يقبل الترحيل: يظهر إن رُحِّل عليه هو نفسه
+            if abs(g) < 0.0005 and abs(c) < 0.005:
+                continue
+        if a["id"] in second:
+            pass                     # المستحقات/رأس المال: مكانها يكفي
+        elif owner.get(a["id"]) in adv:
+            # السلف (1950 · 1970): لمن كان الحساب لجهةٍ موظفاً أو عاملاً،
+            # وإلا فبمكانه
+            kind = (e["entity_type"] if e is not None and e["entity_type"]
+                    in ("employee", "worker") else adv[owner[a["id"]]])
+            if kind != cat:
+                continue
+        if e is not None:
+            key = ("e", e["id"])
+            name = e["name"]
+        else:
+            name = _bare_name(a["name"]) or a["name"]
+            key = ("n", normalize_name(name))
+        d = rows.get(key)
+        if d is None:
+            d = rows[key] = {
+                "id": e["id"] if e is not None else None, "name": name,
+                "phone": (e["phone"] if e is not None else "") or "",
+                "gold": 0.0, "cash": 0.0, "cap_gold": 0.0, "cap_cash": 0.0,
+                "account_id": None, "code": a["code"], "cap_account_id": None}
+            order.append(key)
+        if a["id"] in second:
+            d["cap_gold"] = round(d["cap_gold"] + g, 3)
+            d["cap_cash"] = round(d["cap_cash"] + c, 2)
+            d["cap_account_id"] = d["cap_account_id"] or a["id"]
+        else:
+            d["gold"] = round(d["gold"] + g, 3)
+            d["cash"] = round(d["cash"] + c, 2)
+            if d["account_id"] is None:
+                d["account_id"], d["code"] = a["id"], a["code"]
+        tot_c, tot_g = round(tot_c + c, 2), round(tot_g + g, 3)
+    details = []
+    for k in order:
+        d = rows[k]
+        if d["account_id"] is None:          # رأس مالٍ/مستحقاتٌ وحدها
+            d["account_id"] = d["cap_account_id"]
+        details.append(d)
+    details.sort(key=lambda d: normalize_name(d["name"]))
+    return ({"count": len(details), "total_cash": tot_c, "total_gold": tot_g,
+             "label": label}, details)
+
+
 def subledger_summary(conn, entity_type):
     """أرصدة الأستاذ المساعد لفئة كاملة (حساب مراقبة تجميعي):
     يعيد (ملخص الفئة، تفاصيل كل جهة).
@@ -298,6 +437,8 @@ def subledger_summary(conn, entity_type):
                              (root,)).fetchone()
             label = f"{r['code']} — {r['name']}" if r else ""
         return _tree_ledger(conn, root, label)
+    if entity_type in DUAL_TYPES:
+        return _dual_ledger(conn, entity_type)
     rows = list_entities(conn, (entity_type,))
     details, tot_cash, tot_gold = [], 0.0, 0.0
     for r in rows:
