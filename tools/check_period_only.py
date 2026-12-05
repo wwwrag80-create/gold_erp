@@ -1,4 +1,4 @@
-"""كشف الحساب: «رصيد الفترة فقط» — بلا الرصيد السابق (5.12.5).
+"""كشف الحساب يتبع التاريخ وحده — بلا الرصيد السابق (5.12.6).
 
     python3 tools/check_period_only.py
 """
@@ -60,55 +60,40 @@ i = scr.account.findData(code)
 scr.account.setCurrentIndex(i)
 scr.d_from.setDate(QtCore.QDate.fromString(d(10), "yyyy-MM-dd"))
 scr.d_to.setDate(QtCore.QDate.fromString(d(0), "yyyy-MM-dd"))
-scr.period_only.setChecked(False)
 scr.load()
 ops = [r["op"] for r in scr.rows]
-check("بلا الخيار: السطر الأول «رصيد سابق» والرصيد يبدأ منه",
-      ops and ops[0] == "رصيد سابق" and abs(scr.rows[-1]["cbal"] - 1170) < 1e-6
-      and abs(scr.rows[-1]["gbal"] - 53) < 1e-6,
-      [(r["op"], r["gbal"], r["cbal"]) for r in scr.rows])
-scr.period_only.setChecked(True)       # يعيد العرض وحده
-ops = [r["op"] for r in scr.rows]
-check("«رصيد الفترة فقط»: لا سطر رصيدٍ سابق", "رصيد سابق" not in ops, ops)
-check("والرصيد التراكمي يبدأ من صفر: نقد 200 ثم 170 — ذهب 5 ثم 3",
+check("5.12.6: لا خانة «رصيد الفترة فقط» — الكشف يتبع التاريخ وحده",
+      not hasattr(scr, "period_only"))
+check("لا سطر «رصيد سابق»", "رصيد سابق" not in ops, ops)
+check("والرصيد التراكمي يبدأ من صفر أول الفترة: نقد 200 ثم 170 — ذهب 5 ثم 3",
       [r["cbal"] for r in scr.rows] == [200.0, 170.0]
       and [round(r["gbal"], 3) for r in scr.rows] == [5.0, 3.0],
       [(r["gbal"], r["cbal"]) for r in scr.rows])
 last = scr.table.rowCount() - 1
 check("صف الإجمالي: صافي الفترة (170 ريال)", "170" in (
     scr.table.item(last, 10).text() if scr.table.item(last, 10) else ""))
-check("وبطاقة الرصيد تقول «صافي الفترة»", "صافي الفترة" in
-      scr.c_bal.findChildren(QtWidgets.QLabel)[-1].text()
-      or any("صافي الفترة" in w.text()
-             for w in scr.c_bal.findChildren(QtWidgets.QLabel)))
 aid, kw = scr._print_args()
-check("والطباعة كذلك: الأسطر نفسها ومعها «رصيد الفترة فقط»",
-      [r["cbal"] for r in kw["rows"]] == [200.0, 170.0]
-      and "رصيد الفترة فقط" in kw.get("op_label", ""), kw.get("op_label"))
+check("والطباعة كذلك: الأسطر نفسها", [r["cbal"] for r in kw["rows"]] == [200.0, 170.0])
 from services import print_manager as pm  # noqa: E402
 with db(readonly=True) as c:
-    html = pm._tpl_statement(c, aid, **kw) if hasattr(pm, "_tpl_statement") \
-        else ""
-check("ورقة الطباعة: بلا رصيدٍ سابق وبعنوان «رصيد الفترة فقط»",
-      not html or ("رصيد الفترة فقط" in html and "رصيد سابق" not in html))
-# مع ترشيح نوع العملية: صافي ذلك النوع في الفترة وحده
-j = scr.op_kind.findData("قيد يومي")
-scr.op_kind.setCurrentIndex(j)
+    html = pm._tpl_statement(c, aid, **kw)
+check("ورقة الطباعة بلا رصيدٍ سابق", "رصيد سابق" not in html)
+# «من» أول تاريخ ⇒ رصيد الحساب كاملاً
+scr.d_from.setDate(QtCore.QDate.fromString(d(90), "yyyy-MM-dd"))
 scr.load()
-check("ومع ترشيح العملية: صافي ذلك النوع في الفترة وحده (بلا رصيدٍ سابق)",
+check("«من» قبل كل الحركة ⇒ رصيد الحساب كاملاً (1170 ريال · 53 جم)",
+      abs(scr.rows[-1]["cbal"] - 1170) < 1e-6
+      and abs(scr.rows[-1]["gbal"] - 53) < 1e-6,
+      [(r["op"], r["gbal"], r["cbal"]) for r in scr.rows])
+scr.d_from.setDate(QtCore.QDate.fromString(d(10), "yyyy-MM-dd"))
+scr.op_kind.setCurrentIndex(scr.op_kind.findData("قيد يومي"))
+scr.load()
+check("ومع ترشيح العملية: صافي ذلك النوع في الفترة وحده",
       [r["cbal"] for r in scr.rows] == [200.0, 170.0],
       [(r["op"], r["cbal"]) for r in scr.rows])
 scr.op_kind.setCurrentIndex(scr.op_kind.findData("مبيعات"))
 scr.load()
-check("ونوعٌ لا حركة له في الفترة: لا شيء (لا رصيد سابق يُوهم)", scr.rows == [],
-      [(r["op"], r["cbal"]) for r in scr.rows])
-from ui.widgets.common import load_pref  # noqa: E402
-check("الخيار يُحفظ (يبقى كما تركه المستخدم)", str(load_pref("gl.period_only")) == "1")
-scr.period_only.setChecked(False)
-scr.op_kind.setCurrentIndex(0)
-scr.load()
-check("وإلغاؤه يعيد الرصيد السابق كما كان", scr.rows[0]["op"] == "رصيد سابق"
-      and abs(scr.rows[-1]["cbal"] - 1170) < 1e-6)
+check("ونوعٌ لا حركة له في الفترة: لا شيء (لا رصيد سابق يُوهم)", scr.rows == [])
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

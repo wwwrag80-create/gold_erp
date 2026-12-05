@@ -91,20 +91,6 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         self.btn_dia.toggled.connect(lambda *_: self.load()
                                      if self.account.currentData()
                                      is not None else None)
-        # 5.12.5: «رصيد الفترة فقط» — بلا الرصيد السابق: الرصيد يبدأ من صفرٍ
-        # أول الفترة، فيُعرف ما حدث في الفترة وحدها (ذهباً ونقداً، ومع ترشيح
-        # العملية: صافي ذلك النوع في الفترة) — ويُطبع كذلك
-        self.period_only = QtWidgets.QCheckBox("رصيد الفترة فقط")
-        self.period_only.setToolTip(
-            "بلا الرصيد السابق: الرصيد التراكمي يبدأ من صفرٍ أول الفترة —\n"
-            "فيظهر صافي حركة الفترة وحدها (ذهباً ونقداً)، ويُطبع كذلك.")
-        try:
-            from ui.widgets.common import load_pref
-            self.period_only.setChecked(
-                str(load_pref("gl.period_only", "0")) == "1")
-        except Exception:
-            pass
-        self.period_only.toggled.connect(self._period_only_toggled)
         # ست بطاقات: مدين · دائن · الرصيد — للذهب والنقد
         self.g_debit = Card("إجمالي المدين — ذهب", f"جم {kv.label()}")
         self.g_credit = Card("إجمالي الدائن — ذهب", f"جم {kv.label()}")
@@ -144,7 +130,6 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         head.addWidget(self.karat, 0)
         head.addWidget(btn, 0)
         head.addWidget(self.btn_dia, 0)
-        head.addWidget(self.period_only, 0)
         head.addStretch(1)
 
         lay = QtWidgets.QVBoxLayout(self)
@@ -463,17 +448,6 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
             tip = it.toolTip() or ""
             it.setToolTip((tip + "\n" if tip else "") + f"الأطقم: {k}")
 
-    def _period_only_toggled(self, on):
-        try:
-            from ui.widgets.common import save_pref
-            save_pref("gl.period_only", "1" if on else "0",
-                      (self.user or {}).get("username"))
-        except Exception:
-            pass
-        code = self.account.currentData()
-        if code is not None and code != journal.ALL_ACCOUNTS:
-            self.load()
-
     def zero_fractions(self):
         """يصفّر كسر رصيد الحساب المعروض (5.11.18)."""
         try:
@@ -523,30 +497,20 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                     conn, acc["id"],
                     dstr(self.d_from),
                     dstr(self.d_to))
-            # ترشيح بنوع العملية — مع إبقاء سطر الرصيد السابق دائماً
+            # ترشيح بنوع العملية
             kind = self.op_kind.currentData()
             if kind:
-                rows = [r for r in rows
-                        if r["op"] == "رصيد سابق" or kind in (r["op"] or "")]
-                # إعادة حساب الأرصدة التراكمية للمعروض فقط
-                gb = cb = 0.0
-                for r in rows:
-                    if r["op"] == "رصيد سابق":
-                        gb, cb = r["gbal"], r["cbal"]
-                        continue
-                    gb = round(gb + (r["gd"] or 0) - (r["gc"] or 0), 3)
-                    cb = round(cb + (r["cd"] or 0) - (r["cc"] or 0), 2)
-                    r["gbal"], r["cbal"] = gb, cb
-            # 5.12.5: «رصيد الفترة فقط» — يُحذف سطر الرصيد السابق ويبدأ
-            # الرصيد التراكمي من صفر أول الفترة
-            period_only = self.period_only.isChecked()
-            if period_only:
-                rows = [r for r in rows if r["op"] != "رصيد سابق"]
-                gb = cb = 0.0
-                for r in rows:
-                    gb = round(gb + (r["gd"] or 0) - (r["gc"] or 0), 3)
-                    cb = round(cb + (r["cd"] or 0) - (r["cc"] or 0), 2)
-                    r["gbal"], r["cbal"] = gb, cb
+                rows = [r for r in rows if kind in (r["op"] or "")]
+            # 5.12.6: الكشف يتبع التاريخ وحده — بلا سطر «رصيد سابق»: الرصيد
+            # التراكمي يبدأ من صفرٍ أول الفترة، فيُعرف ما حدث فيها (ذهباً
+            # ونقداً، ومع ترشيح العملية: صافي ذلك النوع). ولرصيد الحساب كاملاً
+            # يُختار «من» أول تاريخ (السنة تبدأ بقيود أرصدتها الافتتاحية)
+            rows = [r for r in rows if r["op"] != "رصيد سابق"]
+            gb = cb = 0.0
+            for r in rows:
+                gb = round(gb + (r["gd"] or 0) - (r["gc"] or 0), 3)
+                cb = round(cb + (r["cd"] or 0) - (r["cc"] or 0), 2)
+                r["gbal"], r["cbal"] = gb, cb
             self.rows = rows
             # عناوين مختصرة على سطرين — تُقلّص عرض الأعمدة فيظهر
             # الجدول كاملاً بلا تمرير أفقي.
@@ -555,10 +519,8 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
             self._shown = {"account_id": acc["id"],
                            "date_from": dstr(self.d_from),
                            "date_to": dstr(self.d_to), "karat": k,
-                           "op_label": " · ".join(x for x in (
-                               self.op_kind.currentText() if kind else "",
-                               "رصيد الفترة فقط (بلا الرصيد السابق)"
-                               if period_only else "") if x),
+                           "op_label": (self.op_kind.currentText()
+                                        if kind else ""),
                            "diamonds": None}
             headers = ["التاريخ", "نوع\nالعملية", "رقم\nالسند",
                        "الجهة /\nالحساب المقابل", "البيان",
@@ -696,15 +658,14 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                       if r["op"] != "رصيد سابق")
             self.g_debit.set_value(_nf.f2(self._g(tgd)), f"جم عيار {k}")
             self.g_credit.set_value(_nf.f2(self._g(tgc)), f"جم عيار {k}")
-            pnote = " — صافي الفترة" if period_only else ""
             self.g_bal.set_value(
                 _nf.f2(abs(self._g(g))),
-                f"{'مدين/عليه' if g >= 0 else 'دائن/له'} — عيار {k}{pnote}")
+                f"{'مدين/عليه' if g >= 0 else 'دائن/له'} — عيار {k}")
             self.c_debit.set_value(_nf.f2(tcd))
             self.c_credit.set_value(_nf.f2(tcc))
             self.c_bal.set_value(
                 _nf.f2(abs(c)),
-                ("مدين/عليه" if c >= 0 else "دائن/له") + pnote)
+                "مدين/عليه" if c >= 0 else "دائن/له")
             # الجهة/الحساب المقابل (3) والبيان (4): يُلفّان على أسطر
             self._show_latest()
         except Exception as e:
