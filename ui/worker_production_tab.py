@@ -342,7 +342,7 @@ class WorkerProductionTab(QtWidgets.QWidget):
             if k == "loss":
                 v = float(vals.get("loss") or 0)
                 it.setForeground(QtGui.QBrush(QtGui.QColor(
-                    # الخياس = المرجع − ذهب باقي: السالب نقصٌ (أحمر)
+                    # الخياس = المرجع − ذهب صافي: السالب نقصٌ (أحمر)
                     pal.get("red", "#A33131") if v < -0.0049 else
                     pal.get("green", "#0F5A24") if v > 0.0049 else
                     pal.get("ink", "#0B0907"))))
