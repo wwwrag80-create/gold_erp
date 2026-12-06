@@ -2262,6 +2262,103 @@ def _tpl_worker_production(conn, _id=0, period="", period_label="",
             + meta + table + _footer(""))
 
 
+def _tpl_mfg_dept_summary(conn, _id=0, date_from=None, date_to=None,
+                          period_label=""):
+    """ملخص قسم التصنيع (5.12.15): لوحات فواقد الورشة وجدولها، ثم رصيد
+    خزينة التصنيع في دفتر الأستاذ والسطر اليدوي وفرقه — كما في الشاشة."""
+    from models import mfg_dept_summary as ms
+    today = _qd(QtCore.QDate.currentDate())
+    d1, d2 = date_from, date_to
+    secs, tot = ms.losses(conn, d1, d2)
+    sysv = ms.system(conn, d1, d2)
+    man = ms.manual(conn, d1, d2) or {k: 0.0 for k in ms.COLS}
+    man["closing"] = ms.closing_of(man)
+    unit = _kunit()
+
+    def f(v):
+        v = float(v or 0)
+        return en(f"({_nf.f2(abs(v))})" if v < -0.0049 else _nf.f2(v))
+
+    css = """<style>
+      table.mcards{width:100%;border-collapse:separate;border-spacing:3mm 0;
+        margin:1mm 0 3mm}
+      table.mcards td{border:1.5px solid #C9A227;border-radius:3mm;
+        text-align:center;padding:2.5mm 1mm;background:#FFFDF6}
+      table.mcards td.tot{background:#2B2723;color:#fff;border-color:#2B2723}
+      .mk{font-size:9pt;color:#7A6A48}.mcards td.tot .mk{color:#E4C665}
+      .mv{font-size:16pt;font-weight:bold}.ms{font-size:8pt;color:#7A6A48}
+      .mcards td.tot .ms{color:#ddd}
+      h3.msec{font-size:13pt;margin:4mm 0 2mm;padding-bottom:1mm;
+        border-bottom:1.5px solid #C9A227}
+      table.mt{width:100%;border-collapse:collapse;font-size:10pt}
+      table.mt th{background:#F1ECE0;border:1px solid #D8CDB4;padding:1.6mm}
+      table.mt td{border:1px solid #E3DDD0;padding:1.6mm;text-align:center}
+      table.mt tr.tot td{background:#1C1A17;color:#fff;font-weight:bold}
+      table.mt td.b{font-weight:bold}
+      .ok{color:#0F5A24;font-weight:bold}.bad{color:#A33131;font-weight:bold}
+      .mst{margin-top:2mm;text-align:center;font-size:11pt}
+    </style>"""
+    cards = "".join(
+        f'<td><div class="mk">خياس {s["label"]}</div>'
+        f'<div class="mv">{f(s["section_loss"])}</div>'
+        f'<div class="ms">{en(s["workers"])} عامل · الإنتاج'
+        f' {f(s["production"])}</div></td>' for s in secs)
+    cards += (f'<td class="tot"><div class="mk">إجمالي الخياس</div>'
+              f'<div class="mv">{f(tot["section_loss"])}</div>'
+              f'<div class="ms">{en(tot["workers"])} عامل</div></td>'
+              f'<td><div class="mk">فواقد الورشة في الدفتر</div>'
+              f'<div class="mv">{f(_kv_g(sysv["losses"]))}</div>'
+              f'<div class="ms">{unit}</div></td>')
+    lt = ("<tr>" + "".join(f"<th>{h}</th>" for h in (
+        "القسم", "العمال", "الإنتاج", "ذهب باقي", "المرجع", "الخياس الموجب",
+        "خياس القسم")) + "</tr>")
+    for s in secs:
+        lt += (f'<tr><td class="b">{s["label"]}</td><td>{en(s["workers"])}'
+               f'</td><td>{f(s["production"])}</td><td>{f(s["remaining"])}'
+               f'</td><td>{f(s["ref750"])}</td><td>{f(s["loss_pos"])}</td>'
+               f'<td class="b">{f(s["section_loss"])}</td></tr>')
+    lt += (f'<tr class="tot"><td>الإجمالي</td><td>{en(tot["workers"])}</td>'
+           f'<td>{f(tot["production"])}</td><td>{f(tot["remaining"])}</td>'
+           f'<td>{f(tot["ref750"])}</td><td>{f(tot["loss_pos"])}</td>'
+           f'<td>{f(tot["section_loss"])}</td></tr>')
+    other = abs(float(sysv.get("other") or 0)) >= 0.0005 or man.get("other")
+    keys = [k for k in ("opening", "supply", "stones", "losses", "gold",
+                        "other", "closing") if k != "other" or other]
+    sysd = {k: _kv_g(sysv.get(k, 0)) for k in keys}
+    bt = "<tr><th>البيان</th>" + "".join(
+        f"<th>{(ms.SIGNS.get(k, '=' if k == 'closing' else '') + ' ').strip()}"
+        f" {ms.LABELS[k]}</th>" for k in keys) + "</tr>"
+    bt += ('<tr><td class="b">النظام (دفتر الأستاذ)</td>'
+           + "".join(f"<td>{f(sysd[k])}</td>" for k in keys) + "</tr>")
+    bt += ('<tr><td class="b">يدوي — للمطابقة</td>'
+           + "".join(f"<td>{f(man.get(k, 0))}</td>" for k in keys) + "</tr>")
+    bt += ('<tr><td class="b">الفرق</td>' + "".join(
+        f'<td class="{"bad" if abs(man.get(k, 0) - sysd[k]) >= 0.005 else "ok"}">'
+        f'{f(man.get(k, 0) - sysd[k])}</td>' for k in keys) + "</tr>")
+    diff = man["closing"] - sysd["closing"]
+    entered = any(abs(man.get(k, 0)) >= 0.0005 for k in ms.COLS)
+    status = ("" if not entered else
+              '<div class="mst ok">✔ رصيد النهاية اليدوي مطابقٌ لرصيد النظام'
+              '</div>' if abs(diff) < 0.005 else
+              f'<div class="mst bad">✘ غير مطابق — الفرق في رصيد النهاية'
+              f' {f(diff)} {unit}</div>')
+    meta = f'''{TBL}
+      <tr>{cells(thw("الفترة"), f'<td>{en(period_label or f"{d1} ← {d2}")}</td>',
+                 thw("تاريخ الطباعة"), f'<td>{en(today)}</td>')}</tr>
+    </table>'''
+    return (_header("ملخص قسم التصنيع", "—", today, show_meta=False) + css
+            + meta + '<h3 class="msec">فواقد الورشة</h3>'
+            + f'<table class="mcards"><tr>{cards}</tr></table>'
+            + f'<table class="mt">{lt}</table>'
+            + f'<h3 class="msec">رصيد خزينة التصنيع — دفتر الأستاذ ({unit})</h3>'
+            + f'<table class="mt">{bt}</table>' + status + _footer(""))
+
+
+def _kv_g(v18):
+    from services import karat_view as kv
+    return kv.g(float(v18 or 0))
+
+
 def _tpl_turnover(conn, _id=0, date_from=None, date_to=None):
     """تقرير دوران المخزون: أربع لوحات، كل واحدة في جدول مستقل بترويسة
     باسمها وإجمالَي الوزن المقيد والقائم في نهايته."""
@@ -4201,8 +4298,9 @@ def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
         cards.append(
             '<td class="cell"><div class="pcard">'
             f'<div class="imgbox">{img}</div>'
-            f'<div class="cap">الموديل {_esc(g["model"])} · {en(len(g["items"]))} قطعة'
-            f' · {_nf.f2(g["weight"])} جم {en(k)}</div>'
+            # 5.12.15: تحت الصورة «A1 (3 طقم)» ثم أرقام التشغيل بأوزانها
+            f'<div class="cap"><bdi>{_esc(g["model"])}</bdi>'
+            f' ({en(len(g["items"]))} طقم)</div>'
             f'<div class="wos">{chips}</div>'
             + (f'<div class="more">+ {en(extra)} رقمٍ آخر</div>' if extra > 0 else "")
             + '</div></td>')
@@ -6436,6 +6534,8 @@ BUILDERS = {
     "invoices_models_combined": _tpl_invoices_models_combined,
     # 5.12.12: إنتاج العمال — المصنّعون والمركّبون
     "worker_production": _tpl_worker_production,
+    # 5.12.15: ملخص قسم التصنيع
+    "mfg_dept_summary": _tpl_mfg_dept_summary,
 }
 
 DOC_LABELS = {

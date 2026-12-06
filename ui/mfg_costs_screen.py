@@ -335,16 +335,25 @@ class MfgCostsScreen(QtWidgets.QWidget):
         head2.addWidget(btn_dn)
 
         self.tabs = QtWidgets.QTabWidget()
-        self.tabs.addTab(self._target_tab(), "التارجت")
-        self.tabs.addTab(self._salary_tab(), "الرواتب")
-        self.tabs.addTab(self._summary_tab(), "الملخص")
-        # 5.12.12: إنتاج العمال — المصنعين والمركبين (جدولٌ يدوي)
+        # 5.12.15: «إنتاج العمال» أول الأقسام — منه يُقرأ «الفعلي» في
+        # التارجت و«الفاقد/ذهب» في الرواتب
         from ui.worker_production_tab import WorkerProductionTab
         self.prod = WorkerProductionTab(user, self.period, self.period_label)
+        self._w_target = self._target_tab()
+        self._w_salary = self._salary_tab()
+        self._w_summary = self._summary_tab()
         self.tabs.addTab(self.prod, "إنتاج العمال")
+        self.tabs.addTab(self._w_target, "التارجت")
+        self.tabs.addTab(self._w_salary, "الرواتب")
+        self.tabs.addTab(self._w_summary, "الملخص")
+        # 5.12.15: ملخص قسم التصنيع — الفواقد ورصيد الخزينة والمطابقة
+        from ui.mfg_dept_summary_tab import MfgDeptSummaryTab
+        self.dept = MfgDeptSummaryTab(user, self.period, self.period_label)
+        self.tabs.addTab(self.dept, "ملخص قسم التصنيع")
         self._head2 = [btn_add, btn_drop, btn_up, btn_dn]
         self._tab_now = 0
         self.tabs.currentChanged.connect(self._tab_changed)
+        self._tab_changed(0)
 
         # ══ الأزرار كلُّها في شريطٍ واحد أعلى الشاشة ══
         # كانت موزّعةً: شريطُ مسحٍ فوق، وأزرارُ التارجت تحت جدوله،
@@ -366,17 +375,30 @@ class MfgCostsScreen(QtWidgets.QWidget):
         self.t_table = VerticalEnterTable()
         self._setup_table(self.t_table, TARGET_W)
         self.t_table.cellChanged.connect(self.on_target_edit)
-        note = QtWidgets.QLabel(
-            "الأعمدة المحسوبة (الخصم · المفترض إنتاجه · الحوافز) تتحدّث "
-            "تلقائياً ولا تُدخل يدوياً. اضغط Enter للانتقال للخلية "
-            "التي أسفلها في نفس العمود.")
-        note.setObjectName("cardSub")
-        note.setWordWrap(True)
-        note.setMinimumWidth(0)
+        # 5.12.15: أيام الشهر للكل بزرّ — ويبقى يوم كل عاملٍ يُعدَّل في خانته
+        self.days_all = kit.SpinBox()
+        self.days_all.setRange(0, 31)
+        try:
+            from ui.widgets.common import load_pref
+            self.days_all.setValue(int(load_pref("mfg.days_all", "30") or 30))
+        except Exception:
+            self.days_all.setValue(30)
+        self.days_all.setSuffix(" يوم")
+        self.days_all.setMaximumWidth(120)
+        btn_days = kit.PushButton("⤓ للكل")
+        btn_days.setToolTip("يضع هذا العدد في عمود «أيام» لكل العمال — "
+                            "ثم يُعدَّل يوم أي عاملٍ في خانته")
+        btn_days.clicked.connect(self.set_days_all)
+        drow = QtWidgets.QHBoxLayout()
+        drow.setSpacing(6)
+        drow.addWidget(QtWidgets.QLabel("أيام الشهر:"))
+        drow.addWidget(self.days_all)
+        drow.addWidget(btn_days)
+        drow.addStretch(1)
         lay = QtWidgets.QVBoxLayout(w)
         lay.setContentsMargins(0, 2, 0, 0)
         lay.setSpacing(3)
-        lay.addWidget(note)
+        lay.addLayout(drow)
         lay.addWidget(self.t_table, 1)
         return w
 
@@ -572,6 +594,16 @@ class MfgCostsScreen(QtWidgets.QWidget):
                     if ro:
                         it.setFlags(it.flags() & ~QtCore.Qt.ItemIsEditable)
                         it.setBackground(QtCore.Qt.lightGray)
+                    # 5.12.15: من «إنتاج العمال» — يُعدَّل هناك لا هنا
+                    if (key == "actual_output" and r.get("from_prod")) or (
+                            key == "gold_loss" and r.get("loss_from_prod")):
+                        it.setFlags(it.flags() & ~QtCore.Qt.ItemIsEditable)
+                        it.setBackground(QtGui.QColor("#F7EFD9"))
+                        it.setToolTip(
+                            "من «إنتاج العمال»: " + (
+                                "مجموع شغله (مفنش الأول + الثاني)"
+                                if key == "actual_output" else "خياسه")
+                            + " — يُعدَّل هناك")
                     table.setItem(i, j, it)
             # صف الإجمالي
             last = len(rows)
@@ -644,6 +676,21 @@ class MfgCostsScreen(QtWidgets.QWidget):
         cur = (self.t_table.currentRow(), self.t_table.currentColumn())
         self._fill(self.t_table, TARGET_COLS, self.target_rows)
         self.t_table.setCurrentCell(*cur)
+
+    def set_days_all(self):
+        """«⤓ للكل»: عدد الأيام في عمود «أيام» لكل العمال (5.12.15)."""
+        n = int(self.days_all.value())
+        try:
+            from ui.widgets.common import save_pref
+            save_pref("mfg.days_all", str(n), (self.user or {}).get("username"))
+        except Exception:
+            pass
+        self._read(self.t_table, TARGET_COLS, self.target_rows)
+        for r in self.target_rows:
+            r["month_days"] = n
+            r.update(mfg_costs.compute_target_row(r))
+        self._fill(self.t_table, TARGET_COLS, self.target_rows)
+        self._mark_dirty("t")
 
     def on_salary_edit(self, *_):
         if self._loading:
@@ -750,17 +797,36 @@ class MfgCostsScreen(QtWidgets.QWidget):
             err(self, e)
             return False
 
+    def _tab_key(self, i=None):
+        """التبويب بهويته لا برقمه: prod · target · salary · summary · dept."""
+        w = self.tabs.widget(self.tabs.currentIndex() if i is None else i)
+        return {id(getattr(self, "prod", None)): "prod",
+                id(getattr(self, "_w_target", None)): "target",
+                id(getattr(self, "_w_salary", None)): "salary",
+                id(getattr(self, "_w_summary", None)): "summary",
+                id(getattr(self, "dept", None)): "dept"}.get(id(w), "")
+
     def _tab_changed(self, i):
         prev, self._tab_now = self._tab_now, i
+        key, pkey = self._tab_key(i), self._tab_key(prev)
         # أزرار إضافة العامل وإزالته وترتيبه لجدولَي التارجت والرواتب —
         # ولإنتاج العمال أزراره في تبويبه
         for b in getattr(self, "_head2", []):
-            b.setVisible(i in (0, 1))
-        if prev == 3 and i != 3:
+            b.setVisible(key in ("target", "salary"))
+        if prev == i:
+            return
+        if pkey == "prod":
+            # الإنتاج يغذّي «الفعلي» و«الفاقد/ذهب»: يُحفظ ثم يُعاد التحميل
+            changed = getattr(self.prod, "_dirty", False)
             self.prod.autosave()
-        if prev != i and (self._dirty["t"] or self._dirty["s"]):
+            if changed:
+                self.reload()
+                return
+        if self._dirty["t"] or self._dirty["s"]:
             # التارجت يغذّي الرواتب: بعد حفظه يُعاد التحميل فيظهر أثره
             self.reload()
+        if key == "dept":
+            self.dept.load()
 
     def _period_changed(self, *_):
         # تاريخ القيد يتبع الشهر: آخر يومٍ فيه (يُعدَّل في نافذة الإنزال)
@@ -768,9 +834,12 @@ class MfgCostsScreen(QtWidgets.QWidget):
             self.s_date.setDate(self._month_end())
         except Exception:
             pass
-        self.reload()
         if getattr(self, "prod", None) is not None:
             self.prod.period_changed()
+        self.reload()
+        if getattr(self, "dept", None) is not None and \
+                self._tab_key() == "dept":
+            self.dept.load()
 
     def _reload_saving(self):
         self.reload()
@@ -783,6 +852,8 @@ class MfgCostsScreen(QtWidgets.QWidget):
         self.autosave()
         if getattr(self, "prod", None) is not None:
             self.prod.autosave()
+        if getattr(self, "dept", None) is not None:
+            self.dept.autosave()
 
     def hideEvent(self, e):
         # الخروج من الشاشة إلى غيرها يُخفيها — فيُحفظ ما كُتب
@@ -790,6 +861,8 @@ class MfgCostsScreen(QtWidgets.QWidget):
             self.autosave()
             if getattr(self, "prod", None) is not None:
                 self.prod.autosave()
+            if getattr(self, "dept", None) is not None:
+                self.dept.autosave()
         except Exception:
             pass
         super().hideEvent(e)
@@ -797,10 +870,10 @@ class MfgCostsScreen(QtWidgets.QWidget):
     # ══════════ من يظهر في كل جدول (4.54) ══════════
     def _section(self):
         """الجدول المعروض: التارجت أو الرواتب."""
-        i = self.tabs.currentIndex()
-        if i == 0:
+        key = self._tab_key()
+        if key == "target":
             return "target", self.t_table, self.target_rows
-        if i == 1:
+        if key == "salary":
             return "salary", self.s_table, self.salary_rows
         raise ValueError("الإضافة والإزالة في جدولَي التارجت والرواتب")
 
@@ -946,10 +1019,10 @@ class MfgCostsScreen(QtWidgets.QWidget):
         وهو عرضٌ محض — لا يمسّ راتباً ولا قيداً.
         """
         try:
-            salary = self.tabs.currentIndex() == 1
+            salary = self._tab_key() == "salary"
             table = self.s_table if salary else self.t_table
             rows = self.salary_rows if salary else self.target_rows
-            if self.tabs.currentIndex() == 2:
+            if self._tab_key() not in ("target", "salary"):
                 raise ValueError("الترتيب في جدولَي التارجت والرواتب")
             i = table.currentRow()
             if not (0 <= i < len(rows)):
@@ -1250,12 +1323,16 @@ class MfgCostsScreen(QtWidgets.QWidget):
 
     def print_current(self):
         """يطبع التبويب المعروض حالياً بقالبه الخاص."""
-        if self.tabs.currentIndex() == 3:
+        key = self._tab_key()
+        if key == "prod":
             return self.prod.print()
+        if key == "dept":
+            return self.dept.print()
         try:
             from services import print_manager
-            kinds = {0: "mfg_target", 1: "mfg_salary", 2: "mfg_summary"}
-            kind = kinds.get(self.tabs.currentIndex(), "mfg_summary")
+            kinds = {"target": "mfg_target", "salary": "mfg_salary",
+                     "summary": "mfg_summary"}
+            kind = kinds.get(key, "mfg_summary")
             self._read(self.t_table, TARGET_COLS, self.target_rows)
             self._read(self.s_table, SALARY_COLS, self.salary_rows)
             for r in self.target_rows:

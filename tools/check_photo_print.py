@@ -104,9 +104,10 @@ with db(readonly=True) as c:
                               per_page=9)
     hb = pm._tpl_panel_photos(c, A, "sales", D0, D.isoformat(), title="المبيعات",
                               with_bg=True)
-check("بلا خيارات: الموديلان", "الموديل PM1" in h0 and "الموديل PM2" in h0)
+check("بلا خيارات: الموديلان — وتحت كل صورة «PM1 (3 طقم)»",
+      "<bdi>PM1</bdi> (3 طقم)" in h0 and "<bdi>PM2</bdi> (1 طقم)" in h0)
 check("«عددها ٢ فأكثر»: PM1 وحده، والرأس يقول ذلك",
-      "الموديل PM1" in h2 and "الموديل PM2" not in h2
+      "<bdi>PM1</bdi>" in h2 and "<bdi>PM2</bdi>" not in h2
       and "المطبوع: الموديلات التي عددها" in h2)
 check("٩ في الصفحة: ٣ أعمدة", "width:33.33%" in h9)
 check("بخلفيتها: صورة PM1 الأصلية لا المقصوصة", uris(hb)[0] != uris(h0)[0]

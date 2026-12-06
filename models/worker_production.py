@@ -189,3 +189,62 @@ def save(conn, period, section, data, rate1, rate2, karat, username=None):
     except Exception:
         pass
     return seq
+
+
+def by_name(conn, period):
+    """{الاسم الموحّد: {"production": Σ الشغل، "loss": Σ الخياس}} — من أسطر
+    الشهر **المحفوظة** في القسمين (لا أسماء الشهر السابق المنقولة).
+
+    5.12.15: منها يُملأ «الفعلي» في التارجت و«الفاقد/ذهب» في الرواتب لكل
+    عاملٍ يطابق اسمُه سطرَه هنا."""
+    from models.entities import normalize_name
+    out = {}
+    if not _exists(conn):
+        return out
+    for sec in SECTIONS:
+        st = settings(conn, period, sec)
+        for r in conn.execute(
+                "SELECT name," + ",".join(INPUTS) + " FROM worker_production"
+                " WHERE period=? AND section=?", (period, sec)):
+            d = dict(r)
+            k = normalize_name(d.get("name") or "")
+            if not k:
+                continue
+            c = compute(d, st["rate1"], st["rate2"], st["karat"])
+            o = out.setdefault(k, {"production": 0.0, "loss": 0.0})
+            o["production"] += c["production"]
+            o["loss"] += c["loss"]
+    for o in out.values():
+        o["production"] = round(o["production"], 3)
+        o["loss"] = round(o["loss"], 3)
+    return out
+
+
+def section_losses(conn, periods):
+    """خياس كل قسمٍ في شهورٍ (لملخص قسم التصنيع): [{القسم، ذهب باقي،
+    المرجع، الخياس الموجب، خياس القسم، عدد العمال}]."""
+    out = []
+    for sec, label in SECTIONS.items():
+        agg = {"remaining": 0.0, "ref750": 0.0, "loss_pos": 0.0,
+               "section_loss": 0.0, "workers": 0, "production": 0.0}
+        if _exists(conn):
+            for per in periods:
+                st = settings(conn, per, sec)
+                data = []
+                for r in conn.execute(
+                        "SELECT name," + ",".join(INPUTS) + " FROM"
+                        " worker_production WHERE period=? AND section=?",
+                        (per, sec)):
+                    d = dict(r)
+                    d.update(compute(d, st["rate1"], st["rate2"],
+                                     st["karat"]))
+                    data.append(d)
+                t = totals(data)
+                for k in ("remaining", "ref750", "loss_pos", "section_loss",
+                          "production"):
+                    agg[k] += t[k]
+                agg["workers"] += len(data)
+        out.append(dict({"section": sec, "label": label},
+                        **{k: (round(v, 3) if isinstance(v, float) else v)
+                           for k, v in agg.items()}))
+    return out

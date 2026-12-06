@@ -173,8 +173,22 @@ def compute_target_row(r):
             "difference": _nf.r2(actual - expected)}
 
 
+def _production(conn, period):
+    """{الاسم الموحّد: الإنتاج والخياس} من «إنتاج العمال» (5.12.15)."""
+    try:
+        from models import worker_production as _wp
+        return _wp.by_name(conn, period)
+    except Exception:
+        return {}
+
+
 def list_targets(conn, period):
-    """صفوف التارجت لكل العمال النشطين — تُنشأ فارغة إن لم توجد."""
+    """صفوف التارجت لكل العمال النشطين — تُنشأ فارغة إن لم توجد.
+
+    5.12.15: «الفعلي» لمن له سطرٌ باسمه في «إنتاج العمال» = مجموع شغله
+    (مفنش ١ + مفنش ٢) — يُقرأ من هناك ولا يُكتب هنا."""
+    from models.entities import normalize_name
+    prod = _production(conn, period)
     rows = []
     for e in section_people(conn, "target", period):
         r = conn.execute(
@@ -188,6 +202,10 @@ def list_targets(conn, period):
             base.update({k: r[k] for k in base if k in r.keys()})
             base["name"] = e["name"]
             base["employee_id"] = e["id"]
+        p = prod.get(normalize_name(e["name"] or ""))
+        if p is not None:
+            base["actual_output"] = p["production"]
+            base["from_prod"] = True
         base.update(compute_target_row(base))
         rows.append(base)
     return rows
@@ -679,6 +697,9 @@ def list_salaries(conn, period):
     """صفوف الرواتب مرتبطة ديناميكياً بالتارجت وسندات الصرف."""
     ensure_schema(conn)
     targets = {t["employee_id"]: t for t in list_targets(conn, period)}
+    # 5.12.15: «الفاقد/ذهب» = خياسه في «إنتاج العمال» لمن له سطرٌ باسمه
+    from models.entities import normalize_name
+    prod = _production(conn, period)
     rows = []
     for e in _salary_people(conn, period):
         saved = conn.execute(
@@ -718,6 +739,10 @@ def list_salaries(conn, period):
             "staff_kind": (e["staff_kind"] or "employee"),
             "is_extra": (e["staff_kind"] or "employee") != "worker",
         }
+        p = prod.get(normalize_name(e["name"] or ""))
+        if p is not None:
+            r["gold_loss"] = p["loss"]
+            r["loss_from_prod"] = True
         r.update(compute_salary_row(r))
         rows.append(r)
     return rows

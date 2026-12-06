@@ -228,6 +228,7 @@ if(window.matchMedia){var m=window.matchMedia('print');
 
 _TITLES = {"panel_photos": "صور اللوحة",
            "worker_production": "إنتاج العمال",
+           "mfg_dept_summary": "ملخص قسم التصنيع",
            "invoice": "فاتورة", "invoices": "فاتورة", "voucher": "سند",
            "vouchers": "سند", "statement": "كشف حساب",
            "income_statement": "قائمة الدخل", "customer_board":
