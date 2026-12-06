@@ -1,5 +1,6 @@
 """رواتب العمال والإدارة: الإنتاج أولاً ويغذّي التارجت والرواتب · أيام
-الشهر للكل · ملخص قسم التصنيع (5.12.15).
+الشهر للكل · ملخص قسم التصنيع (5.12.15) — بلا لوحاتٍ كبيرة، وجدولان
+أنيقان، و«الرصيد الواقعي» للمطابقة (5.12.16).
 
     python3 tools/check_mfg_dept.py
 """
@@ -17,7 +18,7 @@ import main  # noqa: E402
 
 for _l, f in main.prepare_steps():
     f()
-from PyQt5 import QtCore, QtWidgets  # noqa: E402
+from PyQt5 import QtCore, QtGui, QtWidgets  # noqa: E402
 
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 from database.database import db  # noqa: E402
@@ -108,14 +109,30 @@ with db() as c:
         {"account_id": acc_id(c, "1100"), "gold_debit": 50},
         {"account_id": acc_id(c, "3900"), "gold_credit": 50}], username="t")
 dept = scr.dept
+from ui.widgets.common import Card  # noqa: E402
 scr.tabs.setCurrentIndex(titles.index("ملخص قسم التصنيع"))
 dept.load()
-check("لوحات الخياس: المصنعين والمركبين والإجمالي والدفتر",
-      dept.cards["maker"].value_lbl.text() != ""
-      and dept.c_total.value_lbl.text() != "")
+check("لا لوحات كبيرة — جدولان في لوحتين بشريط عنوان",
+      not hasattr(dept, "cards") and not hasattr(dept, "c_total")
+      and not dept.findChildren(Card)
+      and dept.p_loss.title.text() == "فواقد الورشة"
+      and "دفتر الأستاذ" in dept.p_bal.title.text()
+      and "عامل" in dept.p_loss.tag.text()
+      and "الأرقام بـ" in dept.p_bal.tag.text())
 check("جدول الفواقد: قسمان وصفّ الإجمالي", dept.t_loss.rowCount() == 3
       and dept.t_loss.item(2, 0).text() == "الإجمالي")
-hdr = [dept.t_bal.horizontalHeaderItem(i).text()
+_tb = dept.t_loss.item(2, 0).background().color().name()
+_tf = dept.t_loss.item(2, 0).foreground().color().name()
+check("صفّ الإجمالي داكنٌ بخطٍّ ذهبي، وعمود «خياس القسم» عريض",
+      QtGui.QColor(_tb).lightness() < 60
+      and QtGui.QColor(_tf).lightness() > 150
+      and dept.t_loss.item(0, 6).font().bold(), (_tb, _tf))
+check("السطر الثاني اسمه «الرصيد الواقعي» ويُكتب، والنهاية محسوبة",
+      dept.t_bal.item(1, 0).text() == "الرصيد الواقعي"
+      and bool(dept.t_bal.item(1, 1).flags() & QtCore.Qt.ItemIsEditable)
+      and not (dept.t_bal.item(1, dept.t_bal.columnCount() - 1).flags()
+               & QtCore.Qt.ItemIsEditable))
+hdr = [dept.t_bal.horizontalHeaderItem(i).text().replace("\n", " ")
        for i in range(dept.t_bal.columnCount())]
 check("رصيد الخزينة: البداية · الوارد · الفصوص والأحجار · الفواقد · المصروف"
       " · النهاية", hdr[1].endswith("رصيد بداية الفترة")
@@ -126,15 +143,17 @@ check("ورصيد نهاية النظام = رصيد دفتر الأستاذ",
 # السطر اليدوي
 for col in range(1, dept.t_bal.columnCount() - 1):
     dept.t_bal.item(1, col).setText(dept.t_bal.item(0, col).text())
-check("سطرٌ يدوي يطابق النظام ⇒ «مطابق»", "مطابق" in dept.match.text()
-      and "غير" not in dept.match.text(), dept.match.text())
+check("رصيدٌ واقعي يطابق النظام ⇒ «الرصيد الواقعي مطابق»",
+      "الرصيد الواقعي مطابق" in dept.match.text()
+      and "غير" not in dept.match.text()
+      and not dept.match.isHidden(), dept.match.text())
 dept.t_bal.item(1, 1).setText("5")
 check("وإن خالفه ⇒ «غير مطابق» بالفرق", "غير مطابق" in dept.match.text(),
       dept.match.text())
 dept.autosave()
 with db(readonly=True) as c:
     man = ms.manual(c, d1, d2)
-check("والسطر اليدوي يُحفظ لفترته", man and man["opening"] == 5, man)
+check("والرصيد الواقعي يُحفظ لفترته", man and man["opening"] == 5, man)
 dept.mode.setCurrentIndex(dept.mode.findData("custom"))
 dept.d_from.setDate(QtCore.QDate.fromString(d1, "yyyy-MM-dd").addMonths(-2))
 dept.load()
@@ -144,10 +163,13 @@ check("فترةٌ مخصّصة (من · إلى) تعرض شهورها",
 from services import print_manager as pm  # noqa: E402
 html = pm.build_body("mfg_dept_summary", 0, date_from=d1, date_to=d2,
                      period_label="شهر")
-check("ورقة الملخص: الفواقد ولوحاتها ورصيد الخزينة والمطابقة",
-      "ملخص قسم التصنيع" in html and "خياس المصنعين" in html
-      and "رصيد بداية الفترة" in html and "يدوي — للمطابقة" in html
-      and "الفرق" in html)
+check("ورقة الملخص: الفواقد ورصيد الخزينة و«الرصيد الواقعي» والفرق",
+      "ملخص قسم التصنيع" in html and "خياس القسم" in html
+      and "رصيد بداية الفترة" in html and "الرصيد الواقعي" in html
+      and "الفرق" in html and 'class="mpanel"' in html)
+check("والورقة بلا لوحاتٍ كبيرة ولا «يدوي»",
+      "mcards" not in html and "خياس المصنعين" not in html
+      and "يدوي" not in html and "إجمالي الخياس" not in html)
 cap = []
 pm.preview_document = lambda *a, **k: cap.append((a, k)) or True
 scr.tabs.setCurrentIndex(titles.index("ملخص قسم التصنيع"))

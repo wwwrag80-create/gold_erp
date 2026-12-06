@@ -2264,8 +2264,9 @@ def _tpl_worker_production(conn, _id=0, period="", period_label="",
 
 def _tpl_mfg_dept_summary(conn, _id=0, date_from=None, date_to=None,
                           period_label=""):
-    """ملخص قسم التصنيع (5.12.15): لوحات فواقد الورشة وجدولها، ثم رصيد
-    خزينة التصنيع في دفتر الأستاذ والسطر اليدوي وفرقه — كما في الشاشة."""
+    """ملخص قسم التصنيع (5.12.15): جدول فواقد الورشة، ثم رصيد خزينة
+    التصنيع في دفتر الأستاذ و«الرصيد الواقعي» وفرقه — كما في الشاشة.
+    5.12.16: بلا لوحاتٍ كبيرة — لوحتان أنيقتان بشريط عنوانٍ داكن."""
     from models import mfg_dept_summary as ms
     today = _qd(QtCore.QDate.currentDate())
     d1, d2 = date_from, date_to
@@ -2280,43 +2281,54 @@ def _tpl_mfg_dept_summary(conn, _id=0, date_from=None, date_to=None,
         return en(f"({_nf.f2(abs(v))})" if v < -0.0049 else _nf.f2(v))
 
     css = """<style>
-      table.mcards{width:100%;border-collapse:separate;border-spacing:3mm 0;
-        margin:1mm 0 3mm}
-      table.mcards td{border:1.5px solid #C9A227;border-radius:3mm;
-        text-align:center;padding:2.5mm 1mm;background:#FFFDF6}
-      table.mcards td.tot{background:#2B2723;color:#fff;border-color:#2B2723}
-      .mk{font-size:9pt;color:#7A6A48}.mcards td.tot .mk{color:#E4C665}
-      .mv{font-size:16pt;font-weight:bold}.ms{font-size:8pt;color:#7A6A48}
-      .mcards td.tot .ms{color:#ddd}
-      h3.msec{font-size:13pt;margin:4mm 0 2mm;padding-bottom:1mm;
-        border-bottom:1.5px solid #C9A227}
-      table.mt{width:100%;border-collapse:collapse;font-size:10pt}
-      table.mt th{background:#F1ECE0;border:1px solid #D8CDB4;padding:1.6mm}
-      table.mt td{border:1px solid #E3DDD0;padding:1.6mm;text-align:center}
-      table.mt tr.tot td{background:#1C1A17;color:#fff;font-weight:bold}
-      table.mt td.b{font-weight:bold}
-      .ok{color:#0F5A24;font-weight:bold}.bad{color:#A33131;font-weight:bold}
-      .mst{margin-top:2mm;text-align:center;font-size:11pt}
+      .mpanel{border:1.2px solid #E0CC8F;border-radius:3.5mm;overflow:hidden;
+        margin:3mm 0 4mm;break-inside:avoid;page-break-inside:avoid;
+        background:#fff}
+      .mhead{display:flex;justify-content:space-between;align-items:center;
+        background:linear-gradient(90deg,#2B2723,#4F4122);color:#E4C665;
+        padding:2.6mm 4mm;border-bottom:2px solid #C9A227;font-size:13pt;
+        font-weight:bold}
+      .mhead .tag{font-size:9pt;font-weight:normal;color:#F3EEE2;
+        border:1px solid #B99B33;border-radius:3mm;padding:.5mm 3mm}
+      table.mt{width:100%;margin:0;border-collapse:collapse;font-size:10.5pt}
+      table.mt th{background:#F3E9CE;color:#1E1A14;padding:2.2mm 1.2mm;
+        border:none;border-left:1px solid #E0CC8F;
+        border-bottom:2px solid #B99B33;font-size:9.5pt;white-space:normal;
+        line-height:1.25}
+      table.mt td{padding:2.2mm 1.2mm;text-align:center;border:none;
+        border-left:1px solid #F1ECE0;border-bottom:1px solid #EEE7D6}
+      table.mt th:last-child,table.mt td:last-child{border-left:none}
+      table.mt tr.z td{background:#FAF8F3}
+      table.mt td.b{font-weight:bold;white-space:nowrap;padding:2.2mm 3mm}
+      table.mt td.em{font-weight:bold;color:#9A7B22}
+      table.mt tr.tot td{background:#1C1A17;color:#E4C665;font-weight:bold;
+        border-color:#1C1A17}
+      table.mt tr.real td{background:#F7EFD9}
+      table.mt tr.real td.b{color:#9A7B22}
+      table.mt td.cl{background:#FDF3E2;font-weight:bold}
+      table.mt td.ok{color:#0F5A24;background:#E5F0E8;font-weight:bold}
+      table.mt td.bad{color:#A33131;background:#F6E3E3;font-weight:bold}
+      .mstw{text-align:center;margin-top:2mm}
+      .mst{display:inline-block;padding:2mm 7mm;border-radius:5mm;
+        font-size:11.5pt;font-weight:bold}
+      .mst.ok{color:#0F5A24;background:#E5F0E8;border:1.5px solid #0F5A24}
+      .mst.bad{color:#A33131;background:#F6E3E3;border:1.5px solid #A33131}
     </style>"""
-    cards = "".join(
-        f'<td><div class="mk">خياس {s["label"]}</div>'
-        f'<div class="mv">{f(s["section_loss"])}</div>'
-        f'<div class="ms">{en(s["workers"])} عامل · الإنتاج'
-        f' {f(s["production"])}</div></td>' for s in secs)
-    cards += (f'<td class="tot"><div class="mk">إجمالي الخياس</div>'
-              f'<div class="mv">{f(tot["section_loss"])}</div>'
-              f'<div class="ms">{en(tot["workers"])} عامل</div></td>'
-              f'<td><div class="mk">فواقد الورشة في الدفتر</div>'
-              f'<div class="mv">{f(_kv_g(sysv["losses"]))}</div>'
-              f'<div class="ms">{unit}</div></td>')
+
+    def panel(title, tag, table):
+        return (f'<div class="mpanel"><div class="mhead"><span>{title}</span>'
+                f'<span class="tag">{tag}</span></div>'
+                f'<table class="mt">{table}</table></div>')
+
     lt = ("<tr>" + "".join(f"<th>{h}</th>" for h in (
         "القسم", "العمال", "الإنتاج", "ذهب باقي", "المرجع", "الخياس الموجب",
         "خياس القسم")) + "</tr>")
-    for s in secs:
-        lt += (f'<tr><td class="b">{s["label"]}</td><td>{en(s["workers"])}'
-               f'</td><td>{f(s["production"])}</td><td>{f(s["remaining"])}'
-               f'</td><td>{f(s["ref750"])}</td><td>{f(s["loss_pos"])}</td>'
-               f'<td class="b">{f(s["section_loss"])}</td></tr>')
+    for i, s in enumerate(secs):
+        lt += (f'<tr{" class=z" if i % 2 else ""}><td class="b">{s["label"]}'
+               f'</td><td>{en(s["workers"])}</td><td>{f(s["production"])}'
+               f'</td><td>{f(s["remaining"])}</td><td>{f(s["ref750"])}</td>'
+               f'<td>{f(s["loss_pos"])}</td>'
+               f'<td class="em">{f(s["section_loss"])}</td></tr>')
     lt += (f'<tr class="tot"><td>الإجمالي</td><td>{en(tot["workers"])}</td>'
            f'<td>{f(tot["production"])}</td><td>{f(tot["remaining"])}</td>'
            f'<td>{f(tot["ref750"])}</td><td>{f(tot["loss_pos"])}</td>'
@@ -2325,33 +2337,39 @@ def _tpl_mfg_dept_summary(conn, _id=0, date_from=None, date_to=None,
     keys = [k for k in ("opening", "supply", "stones", "losses", "gold",
                         "other", "closing") if k != "other" or other]
     sysd = {k: _kv_g(sysv.get(k, 0)) for k in keys}
+
+    def cl(k):
+        return ' class="cl"' if k == "closing" else ""
+
     bt = "<tr><th>البيان</th>" + "".join(
         f"<th>{(ms.SIGNS.get(k, '=' if k == 'closing' else '') + ' ').strip()}"
         f" {ms.LABELS[k]}</th>" for k in keys) + "</tr>"
     bt += ('<tr><td class="b">النظام (دفتر الأستاذ)</td>'
-           + "".join(f"<td>{f(sysd[k])}</td>" for k in keys) + "</tr>")
-    bt += ('<tr><td class="b">يدوي — للمطابقة</td>'
-           + "".join(f"<td>{f(man.get(k, 0))}</td>" for k in keys) + "</tr>")
+           + "".join(f"<td{cl(k)}>{f(sysd[k])}</td>" for k in keys) + "</tr>")
+    bt += ('<tr class="real"><td class="b">الرصيد الواقعي</td>'
+           + "".join(f"<td{cl(k)}>{f(man.get(k, 0))}</td>" for k in keys)
+           + "</tr>")
     bt += ('<tr><td class="b">الفرق</td>' + "".join(
         f'<td class="{"bad" if abs(man.get(k, 0) - sysd[k]) >= 0.005 else "ok"}">'
         f'{f(man.get(k, 0) - sysd[k])}</td>' for k in keys) + "</tr>")
     diff = man["closing"] - sysd["closing"]
     entered = any(abs(man.get(k, 0)) >= 0.0005 for k in ms.COLS)
     status = ("" if not entered else
-              '<div class="mst ok">✔ رصيد النهاية اليدوي مطابقٌ لرصيد النظام'
-              '</div>' if abs(diff) < 0.005 else
-              f'<div class="mst bad">✘ غير مطابق — الفرق في رصيد النهاية'
-              f' {f(diff)} {unit}</div>')
+              '<div class="mstw"><span class="mst ok">✔ الرصيد الواقعي'
+              ' مطابقٌ لرصيد النظام</span></div>' if abs(diff) < 0.005 else
+              f'<div class="mstw"><span class="mst bad">✘ غير مطابق — الفرق'
+              f' في رصيد النهاية {f(diff)} {unit}</span></div>')
     meta = f'''{TBL}
       <tr>{cells(thw("الفترة"), f'<td>{en(period_label or f"{d1} ← {d2}")}</td>',
                  thw("تاريخ الطباعة"), f'<td>{en(today)}</td>')}</tr>
     </table>'''
     return (_header("ملخص قسم التصنيع", "—", today, show_meta=False) + css
-            + meta + '<h3 class="msec">فواقد الورشة</h3>'
-            + f'<table class="mcards"><tr>{cards}</tr></table>'
-            + f'<table class="mt">{lt}</table>'
-            + f'<h3 class="msec">رصيد خزينة التصنيع — دفتر الأستاذ ({unit})</h3>'
-            + f'<table class="mt">{bt}</table>' + status + _footer(""))
+            + meta
+            + panel("فواقد الورشة", f'{en(tot["workers"])} عامل · الإنتاج'
+                    f' {f(tot["production"])}', lt)
+            + panel("رصيد خزينة التصنيع — دفتر الأستاذ", f"الأرقام بـ {unit}",
+                    bt)
+            + status + _footer(""))
 
 
 def _kv_g(v18):
