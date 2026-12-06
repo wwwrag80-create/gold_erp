@@ -1,6 +1,7 @@
 """رواتب العمال والإدارة: الإنتاج أولاً ويغذّي التارجت والرواتب · أيام
 الشهر للكل · ملخص قسم التصنيع (5.12.15) — بلا لوحاتٍ كبيرة، وجدولان
-أنيقان، و«الرصيد الواقعي» للمطابقة (5.12.16).
+أنيقان، و«الرصيد الواقعي» للمطابقة (5.12.16) — ألوانٌ هادئة، والفواقد
+عمودان مع فواقد الدفتر (5.12.17).
 
     python3 tools/check_mfg_dept.py
 """
@@ -108,6 +109,13 @@ with db() as c:
     post_entry(c, d1, "حركة خزينة", [
         {"account_id": acc_id(c, "1100"), "gold_debit": 50},
         {"account_id": acc_id(c, "3900"), "gold_credit": 50}], username="t")
+# (5.12.17) فاقدٌ مسجّل بعملية «فواقد الورشة» (3 جم مكافئ 18) — يظهر في
+# جدول الفواقد صفّاً ثالثاً
+from models import workshop_losses as wl  # noqa: E402
+with db() as c:
+    _lt = wl.loss_types(c)
+    _aid = _lt[0]["id"] if _lt else wl.add_loss_type(c, "برادة", "t")["id"]
+    wl.create_loss(c, _aid, 3, d1, "t")
 dept = scr.dept
 from ui.widgets.common import Card  # noqa: E402
 scr.tabs.setCurrentIndex(titles.index("ملخص قسم التصنيع"))
@@ -119,14 +127,34 @@ check("لا لوحات كبيرة — جدولان في لوحتين بشريط 
       and "دفتر الأستاذ" in dept.p_bal.title.text()
       and "عامل" in dept.p_loss.tag.text()
       and "الأرقام بـ" in dept.p_bal.tag.text())
-check("جدول الفواقد: قسمان وصفّ الإجمالي", dept.t_loss.rowCount() == 3
-      and dept.t_loss.item(2, 0).text() == "الإجمالي")
-_tb = dept.t_loss.item(2, 0).background().color().name()
-_tf = dept.t_loss.item(2, 0).foreground().color().name()
-check("صفّ الإجمالي داكنٌ بخطٍّ ذهبي، وعمود «خياس القسم» عريض",
-      QtGui.QColor(_tb).lightness() < 60
-      and QtGui.QColor(_tf).lightness() > 150
-      and dept.t_loss.item(0, 6).font().bold(), (_tb, _tf))
+from ui.mfg_dept_summary_tab import _parse  # noqa: E402
+_labels = [dept.t_loss.item(r, 0).text()
+           for r in range(dept.t_loss.rowCount())]
+check("جدول الفواقد عمودان: اسم الفاقد وكمّه",
+      dept.t_loss.columnCount() == 2
+      and dept.t_loss.horizontalHeaderItem(0).text() == "الفاقد"
+      and dept.t_loss.horizontalHeaderItem(1).text().startswith("الكمية"),
+      dept.t_loss.columnCount())
+check("صفوفه: فاقد المصنعين · فاقد المركبين · فواقد الورشة (الدفتر) ·"
+      " الإجمالي", _labels == ["فاقد المصنعين", "فاقد المركبين",
+                               "فواقد الورشة (الدفتر)", "إجمالي الفواقد"],
+      _labels)
+_v = [_parse(dept.t_loss.item(r, 1).text()) for r in range(4)]
+check("فاقد المصنعين والمركبين = خياس القسمين في «إنتاج العمال» نفسه",
+      abs(_v[0] - secs[0]["section_loss"]) < 0.005
+      and abs(_v[1] - secs[1]["section_loss"]) < 0.005, (_v, secs))
+check("وفواقد الورشة = المسجّل بعملية «فواقد الورشة» (3)",
+      abs(_v[2] - 3) < 0.005, _v)
+check("والإجمالي = مجموع الثلاثة", abs(_v[3] - (_v[0] + _v[1] + _v[2]))
+      < 0.005 and _v[3] > 3, _v)
+_tb = dept.t_loss.item(3, 0).background().color()
+_hb = QtGui.QColor(dept.p_loss.c["band"])
+check("ألوانٌ فاتحة هادئة: صفّ الإجمالي وشريط العنوان فاتحان (لا أسود)",
+      _tb.lightness() > 170 and _hb.lightness() > 170
+      and QtGui.QColor(dept.p_bal.c["band"]).lightness() > 170,
+      (_tb.name(), _hb.name()))
+check("لون الرصيد غير لون الفواقد (فيروزيٌّ هادئ)",
+      dept.p_bal.c["acc"] != dept.p_loss.c["acc"])
 check("السطر الثاني اسمه «الرصيد الواقعي» ويُكتب، والنهاية محسوبة",
       dept.t_bal.item(1, 0).text() == "الرصيد الواقعي"
       and bool(dept.t_bal.item(1, 1).flags() & QtCore.Qt.ItemIsEditable)
@@ -164,9 +192,14 @@ from services import print_manager as pm  # noqa: E402
 html = pm.build_body("mfg_dept_summary", 0, date_from=d1, date_to=d2,
                      period_label="شهر")
 check("ورقة الملخص: الفواقد ورصيد الخزينة و«الرصيد الواقعي» والفرق",
-      "ملخص قسم التصنيع" in html and "خياس القسم" in html
+      "ملخص قسم التصنيع" in html and "فاقد المصنعين" in html
+      and "فاقد المركبين" in html and "فواقد الورشة (الدفتر)" in html
+      and "إجمالي الفواقد" in html
       and "رصيد بداية الفترة" in html and "الرصيد الواقعي" in html
-      and "الفرق" in html and 'class="mpanel"' in html)
+      and "الفرق" in html and 'class="mpanel' in html)
+check("وجدول الفواقد في الورقة عمودان (الفاقد · الكمية) بلا أعمدة الإنتاج",
+      "<th>الفاقد</th><th>الكمية" in html and "الخياس الموجب" not in html
+      and "ذهب باقي" not in html)
 check("والورقة بلا لوحاتٍ كبيرة ولا «يدوي»",
       "mcards" not in html and "خياس المصنعين" not in html
       and "يدوي" not in html and "إجمالي الخياس" not in html)

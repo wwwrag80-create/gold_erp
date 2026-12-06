@@ -5,8 +5,11 @@
 دفتر الأستاذ وتحته «الرصيد الواقعي» يُكتب للمطابقة وفرقه — لشهر الشاشة
 أو لفترةٍ مخصّصة، ويُطبع كما يُرى. الحساب في `models.mfg_dept_summary`.
 
-5.12.16: بلا لوحاتٍ كبيرة — جدولان في لوحتين أنيقتين: شريط عنوانٍ داكن
-بذهبي، ورأس أعمدةٍ ذهبيٌّ فاتح، وصفوفٌ متناوبة، وصفّ إجماليٍّ داكن.
+5.12.16: بلا لوحاتٍ كبيرة — جدولان في لوحتين أنيقتين.
+5.12.17: ألوانٌ فاتحة هادئة للعين (لا أسود): شريط عنوانٍ بلونٍ خفيف
+وشَرطة لونٍ صغيرة — ذهبيٌّ للفواقد وفيروزيٌّ هادئ للرصيد — وصفّ إجماليٍّ
+فاتح. وجدول الفواقد عمودان فقط: اسم الفاقد وكمّه — فاقد المصنعين وفاقد
+المركبين (من «إنتاج العمال») وفواقد الورشة المسجّلة في الدفتر، ثم الإجمالي.
 """
 from PyQt5 import QtCore, QtGui, QtWidgets
 
@@ -88,21 +91,39 @@ def _mix(a, b, t):
         round(ca.blue() + (cb.blue() - ca.blue()) * t)).name()
 
 
-class _Panel(QtWidgets.QFrame):
-    """لوحة جدول: شريط عنوانٍ داكن بخطٍّ ذهبي ووسمٍ صغير، ثم الجدول."""
+TEAL = "#3F8F8A"      # فيروزيٌّ هادئ — لوحة الرصيد
+TEAL_DARK = "#62B3AC"
+BLUE = "#3B6EA5"      # أزرق هادئ — خانات «الرصيد الواقعي» التي تُكتب
+BLUE_DARK = "#86AEDA"
 
-    def __init__(self, title, table, parent=None):
+
+def _is_dark(p):
+    return QtGui.QColor(p["surface"]).lightness() < 128
+
+
+class _Panel(QtWidgets.QFrame):
+    """لوحة جدول بألوانٍ هادئة: شريط عنوانٍ بلونٍ خفيف يبدأ بشَرطة اللون،
+    ووسمٌ صغير، ثم الجدول. `accent`: «gold» أو «teal»."""
+
+    def __init__(self, title, table, accent="gold", parent=None):
         super().__init__(parent)
         self.setObjectName("mdPanel")
         self.table = table
+        self.accent = accent
+        self.c = {}
         head = QtWidgets.QFrame()
         head.setObjectName("mdHead")
+        self.bar = QtWidgets.QFrame()
+        self.bar.setObjectName("mdBar")
+        self.bar.setFixedSize(6, 26)
         self.title = QtWidgets.QLabel(title)
         self.title.setObjectName("mdTitle")
         self.tag = QtWidgets.QLabel("")
         self.tag.setObjectName("mdTag")
         hl = QtWidgets.QHBoxLayout(head)
-        hl.setContentsMargins(16, 10, 16, 10)
+        hl.setContentsMargins(14, 10, 16, 10)
+        hl.setSpacing(10)
+        hl.addWidget(self.bar)
         hl.addWidget(self.title)
         hl.addStretch(1)
         hl.addWidget(self.tag)
@@ -113,39 +134,67 @@ class _Panel(QtWidgets.QFrame):
         lay.addWidget(table)
         self.restyle()
 
+    def colors(self):
+        """ألوان اللوحة من السمة ولونها — فاتحةٌ هادئة في السمة الفاتحة،
+        وخافتةٌ مريحة في الداكنة."""
+        _k, p = _look()
+        dark = _is_dark(p)
+        acc = (p["goldBright"] if self.accent == "gold" else
+               (TEAL_DARK if dark else TEAL))
+        srf, ink = p["surface"], p["ink"]
+        return {
+            "acc": acc, "surface": srf, "ink": ink,
+            "band": _mix(srf, acc, 0.20 if dark else 0.15),
+            "edge": _mix(srf, acc, 0.40),
+            "title": _mix(acc, ink, 0.40),
+            "hdr": _mix(srf, acc, 0.10 if dark else 0.07),
+            "hdrLine": _mix(srf, acc, 0.50),
+            "alt": _mix(srf, acc, 0.05 if dark else 0.035),
+            "grid": _mix(srf, acc, 0.14),
+            "sel": _mix(srf, acc, 0.28),
+            "tot": _mix(srf, acc, 0.24 if dark else 0.18),
+            "totFg": _mix(acc, ink, 0.55),
+            "em": _mix(acc, ink, 0.30),
+            "blue": BLUE_DARK if dark else BLUE,
+            "green": p["green"], "red": p["red"], "muted": p["muted"],
+        }
+
     def restyle(self):
         k, p = _look()
-        band = _mix(p["barBg"], p["gold"], 0.28)
+        c = self.c = self.colors()
         self.setStyleSheet(
-            f"QFrame#mdPanel {{ background: {p['surface']};"
-            f" border: 1px solid {p['goldEdge']}; border-radius: 14px; }}"
+            f"QFrame#mdPanel {{ background: {c['surface']};"
+            f" border: 1px solid {c['edge']}; border-radius: 14px; }}"
             " QFrame#mdHead { background: qlineargradient(x1:0, y1:0,"
-            f" x2:1, y2:0, stop:0 {p['barBg']}, stop:1 {band});"
+            f" x2:1, y2:0, stop:0 {c['surface']}, stop:1 {c['band']});"
             " border: none; border-top-left-radius: 13px;"
             " border-top-right-radius: 13px;"
-            f" border-bottom: 2px solid {p['goldBright']}; }}"
-            f" QLabel#mdTitle {{ color: {p['goldRing']}; background:"
+            f" border-bottom: 1px solid {c['edge']}; }}"
+            f" QFrame#mdBar {{ background: {c['acc']}; border: none;"
+            " border-radius: 3px; }"
+            f" QLabel#mdTitle {{ color: {c['title']}; background:"
             f" transparent; font-size: {15 * k:.1f}pt; font-weight: bold; }}"
-            f" QLabel#mdTag {{ color: {p['barFg']}; background: transparent;"
-            f" border: 1px solid {p['goldEdge2']}; border-radius: 11px;"
+            f" QLabel#mdTag {{ color: {c['muted']}; background:"
+            f" {c['surface']}; border: 1px solid {c['edge']};"
+            " border-radius: 11px;"
             f" padding: 3px 12px; font-size: {10.5 * k:.1f}pt; }}")
         t = self.table
         t.setFrameShape(QtWidgets.QFrame.NoFrame)
         t.setAlternatingRowColors(True)
         t.setShowGrid(True)
         t.setStyleSheet(
-            f"QTableWidget {{ border: none; background: {p['surface']};"
-            f" alternate-background-color: {p['surface2']};"
-            f" gridline-color: {p['line']}; color: {p['ink']};"
+            f"QTableWidget {{ border: none; background: {c['surface']};"
+            f" alternate-background-color: {c['alt']};"
+            f" gridline-color: {c['grid']}; color: {c['ink']};"
             f" font-size: {12.5 * k:.1f}pt;"
-            f" selection-background-color: {p['goldSel']};"
-            f" selection-color: {p['ink']}; }}"
+            f" selection-background-color: {c['sel']};"
+            f" selection-color: {c['ink']}; }}"
             " QTableWidget::item { padding: 6px 4px; }"
-            f" QHeaderView::section {{ background: {p['goldSoft']};"
+            f" QHeaderView::section {{ background: {c['hdr']};"
             f" color: {p['hdrFg']}; font-size: {11 * k:.1f}pt;"
             " font-weight: bold; padding: 10px 4px; border: none;"
-            f" border-left: 1px solid {p['goldEdge']};"
-            f" border-bottom: 2px solid {p['goldEdge2']}; }}")
+            f" border-left: 1px solid {c['grid']};"
+            f" border-bottom: 2px solid {c['hdrLine']}; }}")
         vh = t.verticalHeader()
         vh.setVisible(False)
         vh.setDefaultSectionSize(int(40 * k))
@@ -199,12 +248,13 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
         # ── ١) فواقد الورشة ──
         self.t_loss = make_table()
         self.t_loss.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
-        self.p_loss = _Panel("فواقد الورشة", self.t_loss)
+        self.p_loss = _Panel("فواقد الورشة", self.t_loss, "gold")
 
         # ── ٢) رصيد الخزينة في الدفتر + ٣) الرصيد الواقعي للمطابقة ──
         self.t_bal = make_table()
         self.t_bal.cellChanged.connect(self._manual_edited)
-        self.p_bal = _Panel("رصيد خزينة التصنيع — دفتر الأستاذ", self.t_bal)
+        self.p_bal = _Panel("رصيد خزينة التصنيع — دفتر الأستاذ", self.t_bal,
+                            "teal")
         self.match = QtWidgets.QLabel("")
         self.match.setAlignment(QtCore.Qt.AlignCenter)
         self.match.setVisible(False)
@@ -217,7 +267,12 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
         bl = QtWidgets.QVBoxLayout(body)
         bl.setContentsMargins(2, 2, 2, 2)
         bl.setSpacing(14)
-        bl.addWidget(self.p_loss)
+        # جدول الفواقد عمودان: لوحةٌ في نصف العرض من جهة البداية
+        lrow = QtWidgets.QHBoxLayout()
+        lrow.setSpacing(0)
+        lrow.addWidget(self.p_loss, 1)
+        lrow.addStretch(1)
+        bl.addLayout(lrow)
         bl.addWidget(self.p_bal)
         bl.addLayout(mrow)
         bl.addStretch(1)
@@ -275,28 +330,27 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
         self._dirty = False
 
     def _fill_losses(self, secs, tot):
-        hdr = ["القسم", "العمال", "الإنتاج", "ذهب باقي", "المرجع",
-               "الخياس الموجب", "خياس القسم"]
-        rows = [[s["label"], str(s["workers"]), _fmt(s["production"]),
-                 _fmt(s["remaining"]), _fmt(s["ref750"]),
-                 _fmt(s["loss_pos"]), _fmt(s["section_loss"])]
-                for s in secs]
-        rows.append(["الإجمالي", str(tot["workers"]),
-                     _fmt(tot["production"]), _fmt(tot["remaining"]),
-                     _fmt(tot["ref750"]), _fmt(tot["loss_pos"]),
-                     _fmt(tot["section_loss"])])
-        self._grid(self.t_loss, hdr, rows, total_last=True)
-        # «خياس القسم» عمود الخلاصة: عريضٌ بلون الذهب
-        _k, p = _look()
-        last = len(hdr) - 1
-        for r in range(len(rows) - 1):
-            it = self.t_loss.item(r, last)
+        """عمودان: اسم الفاقد وكمّه — فاقد المصنعين وفاقد المركبين (من
+        «إنتاج العمال»)، وفواقد الورشة المسجّلة في الدفتر، ثم الإجمالي."""
+        rows18, total18 = ms.loss_rows(secs, self._sys)
+        hdr = ["الفاقد", f"الكمية ({kv.unit()})"]
+        rows = [[r["label"], _fmt(kv.g(r["v18"]))] for r in rows18]
+        rows.append([ms.LOSS_TOTAL, _fmt(kv.g(total18))])
+        self._grid(self.p_loss, hdr, rows, total_last=True,
+                   weights=[60, 40])
+        c = self.p_loss.c
+        for i, r in enumerate(rows18):
+            it = self.t_loss.item(i, 1)
             f = it.font()
             f.setBold(True)
             it.setFont(f)
-            it.setForeground(QtGui.QBrush(QtGui.QColor(p["gold"])))
-        self.p_loss.tag.setText(f"{tot['workers']} عامل · الإنتاج "
-                                f"{_fmt(tot['production'])}")
+            it.setForeground(QtGui.QBrush(QtGui.QColor(c["em"])))
+            tip = ("من عملية «فواقد الورشة» في الدفتر — "
+                   f"{r.get('count', 0)} سند" if r["key"] == "ledger" else
+                   "خياس القسم من «إنتاج العمال»")
+            self.t_loss.item(i, 0).setToolTip(tip)
+            it.setToolTip(tip)
+        self.p_loss.tag.setText(f"{tot['workers']} عامل")
 
     def _bal_cols(self):
         keys = [k for k in BAL_KEYS if k != "other" or self._show_other]
@@ -317,16 +371,16 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
                 ["الفرق"] + [_fmt(man.get(k, 0) - sys_d[k]) for k in keys]]
         self._loading = True
         try:
-            self._grid(self.t_bal, hdr, rows, wrap=True)
-            _k, p = _look()
-            brush = lambda c: QtGui.QBrush(QtGui.QColor(c))  # noqa: E731
-            real_bg = brush(p["goldSoft2"])
-            cl_bg = brush(p["sumBg"])
-            ok_bg = brush(_mix(p["surface"], p["green"], 0.14))
-            bad_bg = brush(_mix(p["surface"], p["red"], 0.16))
+            self._grid(self.p_bal, hdr, rows, wrap=True)
+            pc = self.p_bal.c
+            brush = lambda x: QtGui.QBrush(QtGui.QColor(x))  # noqa: E731
+            real_bg = brush(_mix(pc["surface"], pc["blue"], 0.09))
+            cl_bg = brush(_mix(pc["surface"], pc["acc"], 0.13))
+            ok_bg = brush(_mix(pc["surface"], pc["green"], 0.10))
+            bad_bg = brush(_mix(pc["surface"], pc["red"], 0.11))
             head = self.t_bal.item(1, 0)
             head.setBackground(real_bg)
-            head.setForeground(brush(p["gold"]))
+            head.setForeground(brush(_mix(pc["blue"], pc["ink"], 0.25)))
             head.setToolTip("اكتب الرصيد الواقعي لكل عمود — يُقارَن بالنظام")
             for c, k in enumerate(keys, start=1):
                 it = self.t_bal.item(1, c)
@@ -344,7 +398,7 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
                 d = self.t_bal.item(2, c)
                 bad = abs(man.get(k, 0) - sys_d[k]) >= 0.005
                 d.setBackground(bad_bg if bad else ok_bg)
-                d.setForeground(brush(p["red"] if bad else p["green"]))
+                d.setForeground(brush(pc["red"] if bad else pc["green"]))
                 f = d.font()
                 f.setBold(True)
                 d.setFont(f)
@@ -370,14 +424,16 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
         k, p = _look()
         c = p["green"] if ok else p["red"]
         self.match.setStyleSheet(
-            f"QLabel {{ color: {c}; background: {_mix(p['surface'], c, 0.12)};"
-            f" border: 1.5px solid {c}; border-radius: 16px;"
+            f"QLabel {{ color: {c}; background: {_mix(p['surface'], c, 0.09)};"
+            f" border: 1px solid {_mix(p['surface'], c, 0.45)};"
+            " border-radius: 16px;"
             f" padding: 8px 26px; font-size: {13 * k:.1f}pt;"
             " font-weight: bold; }")
 
-    def _grid(self, t, hdr, rows, total_last=False, wrap=False):
+    def _grid(self, panel, hdr, rows, total_last=False, wrap=False,
+              weights=None):
         from ui.widgets.table_fit import fit_columns
-        _k, p = _look()
+        t, c = panel.table, panel.c
         t.blockSignals(True)
         try:
             t.clear()
@@ -398,15 +454,16 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
                         it.setFont(f)
                     if tot:
                         it.setBackground(QtGui.QBrush(QtGui.QColor(
-                            p["totBg"])))
+                            c["tot"])))
                         it.setForeground(QtGui.QBrush(QtGui.QColor(
-                            p["goldRing"])))
+                            c["totFg"])))
                     t.setItem(i, j, it)
             hh = t.horizontalHeader()
             h = max(hh.sizeHint().height(), hh.height(), 44)
             t.setFixedHeight(h + sum(t.rowHeight(i) for i in range(len(rows)))
                              + 4)
-            fit_columns(t, [18] + [10] * (len(hdr) - 1), min_px=60)
+            fit_columns(t, weights or [18] + [10] * (len(hdr) - 1),
+                        min_px=60)
         finally:
             t.blockSignals(False)
 

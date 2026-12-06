@@ -2266,7 +2266,7 @@ def _tpl_mfg_dept_summary(conn, _id=0, date_from=None, date_to=None,
                           period_label=""):
     """ملخص قسم التصنيع (5.12.15): جدول فواقد الورشة، ثم رصيد خزينة
     التصنيع في دفتر الأستاذ و«الرصيد الواقعي» وفرقه — كما في الشاشة.
-    5.12.16: بلا لوحاتٍ كبيرة — لوحتان أنيقتان بشريط عنوانٍ داكن."""
+    5.12.16: بلا لوحاتٍ كبيرة. 5.12.17: ألوانٌ هادئة، والفواقد عمودان."""
     from models import mfg_dept_summary as ms
     today = _qd(QtCore.QDate.currentDate())
     d1, d2 = date_from, date_to
@@ -2280,59 +2280,70 @@ def _tpl_mfg_dept_summary(conn, _id=0, date_from=None, date_to=None,
         v = float(v or 0)
         return en(f"({_nf.f2(abs(v))})" if v < -0.0049 else _nf.f2(v))
 
+    # 5.12.17: ألوانٌ فاتحة هادئة (لا أسود) — ذهبيٌّ للفواقد وفيروزيٌّ
+    # هادئ للرصيد وأزرقُ خفيف للرصيد الواقعي
     css = """<style>
-      .mpanel{border:1.2px solid #E0CC8F;border-radius:3.5mm;overflow:hidden;
+      .mpanel{border:1px solid #E6D49C;border-radius:3.5mm;overflow:hidden;
         margin:3mm 0 4mm;break-inside:avoid;page-break-inside:avoid;
         background:#fff}
+      .mpanel.half{width:58%}
+      .mpanel.teal{border-color:#AFD0CD}
       .mhead{display:flex;justify-content:space-between;align-items:center;
-        background:linear-gradient(90deg,#2B2723,#4F4122);color:#E4C665;
-        padding:2.6mm 4mm;border-bottom:2px solid #C9A227;font-size:13pt;
+        background:linear-gradient(270deg,#F9EFD3,#FFFFFF);color:#7A6418;
+        padding:2.4mm 4mm;border-bottom:1px solid #E6D49C;font-size:13pt;
         font-weight:bold}
-      .mhead .tag{font-size:9pt;font-weight:normal;color:#F3EEE2;
-        border:1px solid #B99B33;border-radius:3mm;padding:.5mm 3mm}
+      .mpanel.teal .mhead{background:linear-gradient(270deg,#E2EFEE,#FFFFFF);
+        color:#28534F;border-bottom-color:#AFD0CD}
+      .mhead .ttl{display:flex;align-items:center;gap:2.5mm}
+      .mhead .ttl:before{content:"";display:inline-block;width:1.6mm;
+        height:6mm;border-radius:1mm;background:#C9A227}
+      .mpanel.teal .mhead .ttl:before{background:#3F8F8A}
+      .mhead .tag{font-size:9pt;font-weight:normal;color:#4A443A;
+        background:#fff;border:1px solid #E6D49C;border-radius:3mm;
+        padding:.5mm 3mm}
+      .mpanel.teal .mhead .tag{border-color:#AFD0CD}
       table.mt{width:100%;margin:0;border-collapse:collapse;font-size:10.5pt}
-      table.mt th{background:#F3E9CE;color:#1E1A14;padding:2.2mm 1.2mm;
-        border:none;border-left:1px solid #E0CC8F;
-        border-bottom:2px solid #B99B33;font-size:9.5pt;white-space:normal;
+      table.mt th{background:#FCF8EC;color:#1E1A14;padding:2.2mm 1.2mm;
+        border:none;border-left:1px solid #F1E7C9;
+        border-bottom:2px solid #E4CF8E;font-size:9.5pt;white-space:normal;
         line-height:1.25}
+      .teal table.mt th{background:#F3F8F8;border-left-color:#DDEBEA;
+        border-bottom-color:#9FC7C3}
       table.mt td{padding:2.2mm 1.2mm;text-align:center;border:none;
-        border-left:1px solid #F1ECE0;border-bottom:1px solid #EEE7D6}
+        border-left:1px solid #F3EEDF;border-bottom:1px solid #F0EBDD}
+      .teal table.mt td{border-left-color:#E6F0EF;border-bottom-color:#E6F0EF}
       table.mt th:last-child,table.mt td:last-child{border-left:none}
-      table.mt tr.z td{background:#FAF8F3}
+      table.mt tr.z td{background:#FDFBF5}
       table.mt td.b{font-weight:bold;white-space:nowrap;padding:2.2mm 3mm}
-      table.mt td.em{font-weight:bold;color:#9A7B22}
-      table.mt tr.tot td{background:#1C1A17;color:#E4C665;font-weight:bold;
-        border-color:#1C1A17}
-      table.mt tr.real td{background:#F7EFD9}
-      table.mt tr.real td.b{color:#9A7B22}
-      table.mt td.cl{background:#FDF3E2;font-weight:bold}
-      table.mt td.ok{color:#0F5A24;background:#E5F0E8;font-weight:bold}
-      table.mt td.bad{color:#A33131;background:#F6E3E3;font-weight:bold}
+      table.mt td.em{font-weight:bold;color:#6E5A16}
+      table.mt tr.tot td{background:#F6EACB;color:#5A4A14;font-weight:bold;
+        border-top:1.5px solid #E4CF8E}
+      table.mt tr.real td{background:#EEF3F9}
+      table.mt tr.real td.b{color:#2F5680}
+      table.mt td.cl{background:#E4F0EF;font-weight:bold}
+      table.mt td.ok{color:#0F5A24;background:#EAF3EC;font-weight:bold}
+      table.mt td.bad{color:#A33131;background:#F8EAEA;font-weight:bold}
       .mstw{text-align:center;margin-top:2mm}
       .mst{display:inline-block;padding:2mm 7mm;border-radius:5mm;
         font-size:11.5pt;font-weight:bold}
-      .mst.ok{color:#0F5A24;background:#E5F0E8;border:1.5px solid #0F5A24}
-      .mst.bad{color:#A33131;background:#F6E3E3;border:1.5px solid #A33131}
+      .mst.ok{color:#0F5A24;background:#EEF6F0;border:1px solid #9CC5A6}
+      .mst.bad{color:#A33131;background:#FAEEEE;border:1px solid #DDA9A9}
     </style>"""
 
-    def panel(title, tag, table):
-        return (f'<div class="mpanel"><div class="mhead"><span>{title}</span>'
+    def panel(title, tag, table, cls=""):
+        return (f'<div class="mpanel {cls}"><div class="mhead">'
+                f'<span class="ttl">{title}</span>'
                 f'<span class="tag">{tag}</span></div>'
                 f'<table class="mt">{table}</table></div>')
 
-    lt = ("<tr>" + "".join(f"<th>{h}</th>" for h in (
-        "القسم", "العمال", "الإنتاج", "ذهب باقي", "المرجع", "الخياس الموجب",
-        "خياس القسم")) + "</tr>")
-    for i, s in enumerate(secs):
-        lt += (f'<tr{" class=z" if i % 2 else ""}><td class="b">{s["label"]}'
-               f'</td><td>{en(s["workers"])}</td><td>{f(s["production"])}'
-               f'</td><td>{f(s["remaining"])}</td><td>{f(s["ref750"])}</td>'
-               f'<td>{f(s["loss_pos"])}</td>'
-               f'<td class="em">{f(s["section_loss"])}</td></tr>')
-    lt += (f'<tr class="tot"><td>الإجمالي</td><td>{en(tot["workers"])}</td>'
-           f'<td>{f(tot["production"])}</td><td>{f(tot["remaining"])}</td>'
-           f'<td>{f(tot["ref750"])}</td><td>{f(tot["loss_pos"])}</td>'
-           f'<td>{f(tot["section_loss"])}</td></tr>')
+    # جدول الفواقد: اسم الفاقد وكمّه فقط (5.12.17)
+    rows18, total18 = ms.loss_rows(secs, sysv)
+    lt = f"<tr><th>الفاقد</th><th>الكمية ({unit})</th></tr>"
+    for i, r in enumerate(rows18):
+        lt += (f'<tr{" class=z" if i % 2 else ""}><td class="b">{r["label"]}'
+               f'</td><td class="em">{f(_kv_g(r["v18"]))}</td></tr>')
+    lt += (f'<tr class="tot"><td>{ms.LOSS_TOTAL}</td>'
+           f'<td>{f(_kv_g(total18))}</td></tr>')
     other = abs(float(sysv.get("other") or 0)) >= 0.0005 or man.get("other")
     keys = [k for k in ("opening", "supply", "stones", "losses", "gold",
                         "other", "closing") if k != "other" or other]
@@ -2365,10 +2376,9 @@ def _tpl_mfg_dept_summary(conn, _id=0, date_from=None, date_to=None,
     </table>'''
     return (_header("ملخص قسم التصنيع", "—", today, show_meta=False) + css
             + meta
-            + panel("فواقد الورشة", f'{en(tot["workers"])} عامل · الإنتاج'
-                    f' {f(tot["production"])}', lt)
+            + panel("فواقد الورشة", f'{en(tot["workers"])} عامل', lt, "half")
             + panel("رصيد خزينة التصنيع — دفتر الأستاذ", f"الأرقام بـ {unit}",
-                    bt)
+                    bt, "teal")
             + status + _footer(""))
 
 

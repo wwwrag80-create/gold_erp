@@ -84,6 +84,26 @@ def losses(conn, d1, d2):
     return secs, tot
 
 
+# (5.12.17) جدول الفواقد: اسم الفاقد وكمّه فقط — خياس كل قسمٍ من
+# «إنتاج العمال»، ثم فواقد الورشة المسجّلة في الدفتر (عملية «فواقد
+# الورشة»)، ثم إجماليها. الأوزان بمكافئ 18 (تُعرض بعيار المصنع).
+LOSS_LABELS = {"maker": "فاقد المصنعين", "setter": "فاقد المركبين"}
+LEDGER_LOSS = "فواقد الورشة (الدفتر)"
+LOSS_TOTAL = "إجمالي الفواقد"
+
+
+def loss_rows(secs, sysv):
+    rows = [{"key": s["section"],
+             "label": LOSS_LABELS.get(s["section"], f"فاقد {s['label']}"),
+             "v18": round(float(s.get("loss18", s["section_loss"]) or 0), 3),
+             "src": "إنتاج العمال"} for s in secs]
+    rows.append({"key": "ledger", "label": LEDGER_LOSS,
+                 "v18": round(float(sysv.get("losses") or 0), 3),
+                 "src": "الدفتر", "count": (sysv.get("counts") or {}).get(
+                     "losses", 0)})
+    return rows, round(sum(r["v18"] for r in rows), 3)
+
+
 def _key(d1, d2):
     return f"{d1}|{d2}"
 
