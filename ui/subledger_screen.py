@@ -99,7 +99,8 @@ class SubLedgerScreen(QtWidgets.QWidget):
         self.c_cash = Card("إجمالي الرصيد النقدي", "ريال — موجب مدين / سالب دائن")
         self.c_gold = Card("إجمالي الرصيد الوزني", f"جم {kv.label()}")
         cards = QtWidgets.QHBoxLayout()
-        for c in (self.c_count, self.c_cash, self.c_gold):
+        # 5.12.23: الذهب قبل النقد — كما في الطباعة
+        for c in (self.c_count, self.c_gold, self.c_cash):
             cards.addWidget(c)
 
         self.table = make_table()
@@ -329,13 +330,14 @@ class SubLedgerScreen(QtWidgets.QWidget):
         vis = self._visible_rows()
         sg, sc = self._show()
         self._show_counts(vis)
+        # 5.12.23: أعمدة الذهب قبل النقد
         if cat == "partner":
-            cols = ([("جاري — نقد", lambda d: _nf.f2(d["cash"])),
-                     ("رأس المال — نقد", lambda d: _nf.f2(d["cap_cash"]))]
-                    if sc else []) + \
-                   ([("جاري — ذهب", lambda d: _nf.f2(kv.g(d["gold"]))),
+            cols = ([("جاري — ذهب", lambda d: _nf.f2(kv.g(d["gold"]))),
                      ("رأس المال — ذهب", lambda d: _nf.f2(kv.g(d["cap_gold"])))]
-                    if sg else [])
+                    if sg else []) + \
+                   ([("جاري — نقد", lambda d: _nf.f2(d["cash"])),
+                     ("رأس المال — نقد", lambda d: _nf.f2(d["cap_cash"]))]
+                    if sc else [])
             headers = ["الشريك", "الجوال"] + [c[0] for c in cols] + ["إجراءات"]
             data = [tuple([d["name"], d["phone"] or "—"]
                           + [f(d) for _h, f in cols]) for d in vis]
@@ -343,16 +345,17 @@ class SubLedgerScreen(QtWidgets.QWidget):
             def st(v):
                 return "مدين" if v > 0 else ("دائن" if v < 0 else "متزن")
             headers = (["الاسم", "الجوال"]
-                       + (["الرصيد النقدي", "الحالة النقدية"] if sc else [])
                        + ([f"رصيد الذهب ({kv.unit()})", "الحالة الوزنية"]
-                          if sg else []) + ["إجراءات"])
+                          if sg else [])
+                       + (["الرصيد النقدي", "الحالة النقدية"] if sc else [])
+                       + ["إجراءات"])
             data = []
             for d in vis:
                 data.append(tuple(
                     [d["name"], d["phone"] or "—"]
-                    + ([f"{_nf.f2(d['cash'])}", st(d["cash"])] if sc else [])
                     + ([f"{_nf.f2(kv.g(d['gold']))}", st(d["gold"])]
-                       if sg else [])))
+                       if sg else [])
+                    + ([f"{_nf.f2(d['cash'])}", st(d["cash"])] if sc else [])))
         # `bulk_rows` ضرورةٌ لا تحسين: بدونه يُعيد لفُّ النص قياسَ الصف
         # مع كل خلية، فيتجمّد المصنعُ ذو المئات من الجهات عند كل فتح.
         with bulk_rows(self.table, len(data), headers):
