@@ -498,20 +498,23 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                     conn, acc["id"],
                     dstr(self.d_from),
                     dstr(self.d_to))
-            # ترشيح بنوع العملية
+            # ترشيح بنوع العملية — مع إبقاء سطر «رصيد سابق» دائماً
+            # (5.12.20: عاد كما كان قبل 5.12.5 بطلب المستخدم — الفترة
+            # المحدّدة تبدأ بسطر «رصيد سابق» = رصيد الحساب قبل «من»، والرصيد
+            # التراكمي يكمل منه حتى رصيد الحساب الحقيقي آخر الفترة)
             kind = self.op_kind.currentData()
             if kind:
-                rows = [r for r in rows if kind in (r["op"] or "")]
-            # 5.12.6: الكشف يتبع التاريخ وحده — بلا سطر «رصيد سابق»: الرصيد
-            # التراكمي يبدأ من صفرٍ أول الفترة، فيُعرف ما حدث فيها (ذهباً
-            # ونقداً، ومع ترشيح العملية: صافي ذلك النوع). ولرصيد الحساب كاملاً
-            # يُختار «من» أول تاريخ (السنة تبدأ بقيود أرصدتها الافتتاحية)
-            rows = [r for r in rows if r["op"] != "رصيد سابق"]
-            gb = cb = 0.0
-            for r in rows:
-                gb = round(gb + (r["gd"] or 0) - (r["gc"] or 0), 3)
-                cb = round(cb + (r["cd"] or 0) - (r["cc"] or 0), 2)
-                r["gbal"], r["cbal"] = gb, cb
+                rows = [r for r in rows
+                        if r["op"] == "رصيد سابق" or kind in (r["op"] or "")]
+                # إعادة حساب الأرصدة التراكمية للمعروض فقط
+                gb = cb = 0.0
+                for r in rows:
+                    if r["op"] == "رصيد سابق":
+                        gb, cb = r["gbal"], r["cbal"]
+                        continue
+                    gb = round(gb + (r["gd"] or 0) - (r["gc"] or 0), 3)
+                    cb = round(cb + (r["cd"] or 0) - (r["cc"] or 0), 2)
+                    r["gbal"], r["cbal"] = gb, cb
             self.rows = rows
             # عناوين مختصرة على سطرين — تُقلّص عرض الأعمدة فيظهر
             # الجدول كاملاً بلا تمرير أفقي.
