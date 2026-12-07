@@ -52,7 +52,11 @@ class PanelColumn(QtWidgets.QFrame):
 
         box = QtWidgets.QFrame()
         box.setObjectName("statPanel")
-        box.setFixedHeight(96)   # المربع الرئيسي ثابت لا يختفي أبداً
+        # (5.12.19) أدنى ارتفاعٍ لا ارتفاعٌ ثابت: العنوان والوصف يلتفّان
+        # سطرين على الشاشة الضيّقة، والثابت كان يقصّهما مع الرقم
+        box.setMinimumHeight(96)
+        box.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
+                          QtWidgets.QSizePolicy.Minimum)
         bl = QtWidgets.QVBoxLayout(box)
         t = QtWidgets.QLabel(title)
         self.title = t

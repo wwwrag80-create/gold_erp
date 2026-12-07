@@ -122,6 +122,7 @@ class ColumnFitter(QtCore.QObject):
             shown = [i for i in range(n) if not t.isColumnHidden(i)]
             if not shown:
                 return
+            fit_header_height(t)
             if (avail == self._last_w and n == self._last_n
                     and tuple(shown) == self._last_shown):
                 return
@@ -131,6 +132,12 @@ class ColumnFitter(QtCore.QObject):
             share = {i: max(self.min_px, avail * w[i] / total)
                      for i in shown}
             need = _content_need(t, shown, avail)
+            # (5.12.19) عنوان العمود كاملاً ما اتسع الجدول: عرضُ أطول سطرٍ
+            # فيه حدٌّ أدنى للعمود كالرقم — والفائض يُقتطع من الأعمدة
+            # الأعرض من حاجتها، والضيق الحقيقي يُصغّر الكل بالتناسب
+            for i, wdt in header_text_need(t).items():
+                if i in share:
+                    need[i] = max(need.get(i, 0), min(wdt, avail / 2.0))
             px = {i: max(share[i], need.get(i, 0)) for i in shown}
             # ══ الرقم كاملاً قبل النصّ ══
             # عمودٌ رقمه أعرض من نصيبه يأخذ ما يحتاجه، ويُقتطع الفرق من
@@ -158,6 +165,7 @@ class ColumnFitter(QtCore.QObject):
                 t.setColumnWidth(i, v)
                 used += v
             t.setColumnWidth(shown[-1], max(self.min_px, avail - used - 2))
+            fit_row_height(t, shown)
             # ملاحظة: كان هنا `resizeRowsToContents()` للجداول الصغيرة،
             # فيصير ارتفاع كل صفٍّ بقدر محتواه: صفٌّ بيانه سطرٌ يبقى
             # قصيراً وصفٌّ بيانه طويل يعلو ثلاثة أضعاف — وهو ما شُكي
@@ -176,14 +184,140 @@ def two_line_header(table, labels, pad=24):
     رأس الجدول في Qt لا يكسر العنوان، فالعنوان الأطول من عموده يُقصّ
     في الشاشة الضيّقة. يُكتب الطويل بسطرين (`\n`) ويُعطى الرأس ارتفاع
     سطرين صراحةً — فهو لا يحسب السطر الثاني من تلقاء نفسه.
+    (5.12.19) الارتفاع من خطّ الرأس الحقيقي (`fit_header_height`).
     """
-    from PyQt5 import QtGui
     table.setHorizontalHeaderLabels(list(labels))
-    hh = table.horizontalHeader()
-    if any("\n" in (h or "") for h in labels):
-        two = 2 * QtGui.QFontMetrics(hh.font()).lineSpacing() + pad
-        if hh.minimumHeight() != two:
-            hh.setMinimumHeight(two)
+    fit_header_height(table)
+
+
+# ══════════════════════════════════════════════════════════════════
+# ارتفاع رأس الجدول من عناوينه (5.12.19)
+# ══════════════════════════════════════════════════════════════════
+# ورقة أنماط الجداول (المكتبة ثم `kit`) تثبّت ارتفاع قسم الرأس
+# (`height: 38px`) — فلا يحسب Qt السطر الثاني من العنوان أبداً، ويُقصّ
+# نصفه الأسفل فتبدو الكلمات «متداخلة». والرأس يُرسم بارتفاع عنصره نفسه،
+# فيكفي أن يُعطى أدنى ارتفاعٍ يسع أسطره بخطّه الحقيقي (خط ورقة الأنماط
+# العريض، لا خط العنصر الأصغر منه).
+
+def header_font(view):
+    """خط عناوين الأعمدة كما يُرسم: خطّ ورقة الأنماط العريض."""
+    from PyQt5 import QtGui
+    f = QtGui.QFont(view.font())
+    f.setBold(True)
+    try:
+        from ui import kit
+        if getattr(kit, "ACTIVE", False):
+            f.setPixelSize(kit._px(15))
+            return f
+    except Exception:
+        pass
+    try:
+        from ui import theme
+        f.setPointSizeF(12.0 * float(theme.current_scale() or 1.0))
+    except Exception:
+        f.setPointSizeF(12.0)
+    return f
+
+
+def header_labels(view):
+    from PyQt5 import QtCore
+    m = view.model()
+    if m is None:
+        return {}
+    out = {}
+    for c in range(m.columnCount()):
+        if view.isColumnHidden(c):
+            continue
+        t = m.headerData(c, QtCore.Qt.Horizontal, QtCore.Qt.DisplayRole)
+        out[c] = "" if t is None else str(t)
+    return out
+
+
+def fit_header_height(view):
+    """يعطي رأس الجدول ارتفاعاً يسع أطول عنوانٍ فيه (سطرٌ أو أكثر).
+
+    لا يمسّ رأساً ثبّتت الشاشة ارتفاعه بنفسها (`setFixedHeight`)، ويعيد
+    الرأس إلى ارتفاعه الطبيعي إن صارت العناوين سطراً واحداً."""
+    try:
+        from PyQt5 import QtGui
+        hh = view.horizontalHeader()
+        if hh is None or hh.maximumHeight() < 16777215:
+            return
+        labels = header_labels(view)
+        lines = max([t.count("\n") + 1 for t in labels.values() if t] or [1])
+        auto = hh.property("_auto_min_h")
+        if lines <= 1:
+            if auto:
+                hh.setMinimumHeight(0)
+                hh.setProperty("_auto_min_h", 0)
+            return
+        ls = QtGui.QFontMetrics(header_font(view)).lineSpacing()
+        # الحشو 7 فوقاً وتحتاً + خطّ الرأس السفلي 2 + متنفّس
+        need = int(lines * ls * 1.08) + 7 * 2 + 2 + 8
+        if need > hh.minimumHeight() or (auto and need != auto):
+            hh.setMinimumHeight(need)
+            hh.setProperty("_auto_min_h", need)
+    except Exception:
+        pass
+
+
+def fit_row_height(view, cols=None, sample=60, max_lines=3):
+    """جدولٌ يلفّ نصّه وصفوفه بارتفاعٍ ثابت (5.12.19): ارتفاعٌ **واحد**
+    لكل الصفوف يسع أطول خليةٍ ملفوفة بعروض الأعمدة الحالية — كان الصفّ
+    ثابتاً على سطرٍ واحد (32) فيُقصّ السطر الثاني من الاسم أو الحالة
+    وتتداخل الكلمات. يعود إلى ارتفاعه الأصلي إن لم يلتفّ شيء."""
+    try:
+        from PyQt5 import QtCore, QtWidgets
+        if not view.wordWrap():
+            return
+        vh = view.verticalHeader()
+        m = view.model()
+        if m is None or m.rowCount() <= 0:
+            return
+        if vh.sectionResizeMode(0) != QtWidgets.QHeaderView.Fixed:
+            return
+        base = view.property("_base_row_h")
+        if not base:
+            base = vh.defaultSectionSize()
+            view.setProperty("_base_row_h", base)
+        cols = cols if cols is not None else [
+            c for c in range(m.columnCount()) if not view.isColumnHidden(c)]
+        need = base
+        for r in range(min(m.rowCount(), sample)):
+            if view.isRowHidden(r):
+                continue
+            for c in cols:
+                idx = m.index(r, c)
+                if view.indexWidget(idx) is not None or not idx.data():
+                    continue
+                opt = QtWidgets.QStyleOptionViewItem()
+                opt.initFrom(view)
+                opt.rect = QtCore.QRect(0, 0, view.columnWidth(c), 4000)
+                opt.features |= QtWidgets.QStyleOptionViewItem.WrapText
+                f = idx.data(QtCore.Qt.FontRole)
+                if f is not None:
+                    opt.font = f
+                need = max(need, view.itemDelegate(idx).sizeHint(
+                    opt, idx).height())
+        need = min(need, base * max_lines)
+        if need != vh.defaultSectionSize():
+            vh.setDefaultSectionSize(need)
+            for r in range(m.rowCount()):
+                if view.rowHeight(r) != need:
+                    view.setRowHeight(r, need)
+    except Exception:
+        pass
+
+
+def header_text_need(view, pad=26):
+    """{عمود: عرض أطول سطرٍ في عنوانه} بخطّ الرأس الحقيقي."""
+    try:
+        from PyQt5 import QtGui
+        fm = QtGui.QFontMetrics(header_font(view))
+        return {c: max(fm.horizontalAdvance(x) for x in t.split("\n")) + pad
+                for c, t in header_labels(view).items() if t}
+    except Exception:
+        return {}
 
 
 _NUMERIC = set("0123456789٠١٢٣٤٥٦٧٨٩.,٫٬-−+%() ")

@@ -96,9 +96,15 @@ class DocEditsScreen(QtWidgets.QWidget):
         head.addWidget(self.kind, 0)
         head.addWidget(self.late_only, 0)
         head.addStretch(1)
-        head.addWidget(btn_cmp, 0)
-        head.addWidget(btn_print, 0)
-        head.addWidget(btn_copy, 0)
+        # (5.12.19) الأزرار في سطرٍ ثانٍ: سطرٌ واحد لا يسع المرشّحات والأزرار
+        # معاً على شاشة حاسوبٍ محمول، فكان «المتأخّر فقط» يُعصر حتى يُقصّ
+        self.late_only.setMinimumWidth(self.late_only.sizeHint().width())
+        acts = QtWidgets.QHBoxLayout()
+        acts.setSpacing(6)
+        acts.addStretch(1)
+        acts.addWidget(btn_cmp, 0)
+        acts.addWidget(btn_print, 0)
+        acts.addWidget(btn_copy, 0)
 
         self.c_count = Card("تعديلات", "على مستنداتٍ مُرحَّلة", summary=True)
         self.c_changed = Card("غيّرت القيمة", "لا مجرّد بيان", summary=True)
@@ -135,6 +141,7 @@ class DocEditsScreen(QtWidgets.QWidget):
         lay.setSpacing(4)
         lay.addWidget(title_label("من عدّل ماذا بعد الترحيل"))
         lay.addLayout(head)
+        lay.addLayout(acts)
         lay.addLayout(tiles)
         lay.addWidget(self.verdict)
         lay.addWidget(self.tabs, 1)

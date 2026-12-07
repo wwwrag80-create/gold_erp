@@ -100,7 +100,13 @@ def add_loss_type(conn, name, username):
     row = conn.execute(
         "SELECT MAX(CAST(code AS INTEGER)) m FROM accounts WHERE parent_id=?",
         (parent["id"],)).fetchone()
-    code = str((row["m"] or int(LOSSES_PARENT)) + 1)
+    # (5.12.19) أول رقمٍ حرّ بعد آخر نوع — كان الخامس بعد 5115 يأخذ 5120
+    # المحجوز لحسابٍ آخر في الدليل، فيفشل الحفظ بخطأ قاعدة بيانات
+    n = int(row["m"] or int(LOSSES_PARENT)) + 1
+    while conn.execute("SELECT 1 FROM accounts WHERE code=?",
+                       (str(n),)).fetchone():
+        n += 1
+    code = str(n)
     cur = conn.execute(
         "INSERT INTO accounts(code,name,type,parent_id,is_postable,nature,"
         "balance_type) VALUES(?,?,'expense',?,1,'debit','gold')",

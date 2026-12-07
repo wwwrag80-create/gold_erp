@@ -1644,11 +1644,50 @@ if ACTIVE:
             self.setSelectRightClickedRow(True)
             _custom(self, _header_qss)
             self._kit_watch()
+            self._kit_hdr_watch(self.model())
             sd = getattr(self, "scrollDelagate", None)
             if isinstance(sd, _LazySmooth):
                 sd.on_ready(lambda _r: self._kit_rtl_scrollbar())
             else:
                 self._kit_rtl_scrollbar()
+
+        # ══ ارتفاع الرأس من عناوينه (5.12.19) ══
+        # ورقة الأنماط تثبّت ارتفاع قسم الرأس، فعنوانٌ بسطرين كان يُقصّ
+        # نصفه الأسفل. كلما تغيّرت العناوين يُعطى الرأس ارتفاع أسطرها.
+        def _kit_hdr_watch(self, model):
+            if model is None:
+                return
+            for sig in ("headerDataChanged", "columnsInserted",
+                        "columnsRemoved", "modelReset", "layoutChanged"):
+                try:
+                    getattr(model, sig).connect(self._kit_hdr_later)
+                except Exception:
+                    pass
+            self._kit_hdr_later()
+
+        def _kit_hdr_later(self, *_):
+            if getattr(self, "_kit_hdr_pending", False):
+                return
+            self._kit_hdr_pending = True
+
+            def run(view=self):
+                try:
+                    import sip
+                    if sip.isdeleted(view):
+                        return
+                except Exception:
+                    pass
+                view._kit_hdr_pending = False
+                try:
+                    from ui.widgets.table_fit import fit_header_height
+                    fit_header_height(view)
+                except Exception:
+                    pass
+            QtCore.QTimer.singleShot(0, run)
+
+        def setModel(self, model):
+            super().setModel(model)
+            self._kit_hdr_watch(model)
 
         def setBorderVisible(self, isVisible):
             # المكتبة تعيد «نمط البرنامج» كلّه للجدول هنا (`setStyle`)؛

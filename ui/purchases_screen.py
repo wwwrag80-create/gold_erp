@@ -151,6 +151,8 @@ class PurchasesScreen(EditModeMixin, QtWidgets.QWidget):
         self.treat = kit.ComboBox()
         for k, lbl in purchases.TAX_TREATMENTS:
             self.treat.addItem(lbl, k)
+        from ui.widgets.common import fit_combo_width
+        fit_combo_width(self.treat, cap=460)
         self.treat.currentIndexChanged.connect(self._on_treat)
         self.desc = kit.LineEdit()
         self.desc.setPlaceholderText("البيان (اسم الأصل إن كان أصلاً)")

@@ -2273,7 +2273,6 @@ def _tpl_mfg_dept_summary(conn, _id=0, date_from=None, date_to=None,
     from models import mfg_dept_summary as ms
     today = _qd(QtCore.QDate.currentDate())
     d1, d2 = date_from, date_to
-    secs, tot = ms.losses(conn, d1, d2)
     sysv = ms.system(conn, d1, d2)
     man = ms.manual(conn, d1, d2) or {k: 0.0 for k in ms.COLS}
     man["closing"] = ms.closing_of(man)
@@ -2289,6 +2288,17 @@ def _tpl_mfg_dept_summary(conn, _id=0, date_from=None, date_to=None,
       .mpanel{border:1px solid #E6D49C;border-radius:3.5mm;overflow:hidden;
         margin:3mm 0 4mm;break-inside:avoid;page-break-inside:avoid;
         background:#fff}
+      .wlgrid{display:grid;gap:0}
+      .wlgrid.c1{grid-template-columns:1fr}
+      .wlgrid.c2{grid-template-columns:1fr 1fr}
+      .wlgrid.c3{grid-template-columns:1fr 1fr 1fr}
+      .wlgrid table.mt{border-left:1px solid #E6D49C}
+      .wlgrid table.mt:last-child{border-left:none}
+      .wlgrid table.mt td.b{white-space:normal}
+      table.mt td.neg{font-weight:bold;color:#A33131}
+      .wltot{display:flex;justify-content:space-between;background:#F6EACB;
+        color:#5A4A14;font-weight:bold;font-size:11.5pt;padding:2.2mm 4mm;
+        border-top:1.5px solid #E4CF8E}
       .mrow{display:flex;gap:4mm;align-items:flex-start;margin:3mm 0 1mm}
       .mrow .mpanel{flex:1 1 0;margin:0;min-width:0}
       .mpanel.teal{border-color:#AFD0CD}
@@ -2351,24 +2361,29 @@ def _tpl_mfg_dept_summary(conn, _id=0, date_from=None, date_to=None,
                 f'<span class="tag">{tag}</span></div>'
                 f'<table class="mt">{table}</table></div>')
 
-    def two_col(hdr, rows, total_label, total):
-        h = "<tr>" + "".join(f"<th>{x}</th>" for x in hdr) + "</tr>"
-        for i, (lbl, v) in enumerate(rows):
-            h += (f'<tr{" class=z" if i % 2 else ""}><td class="b">'
-                  f'{_esc(lbl)}</td><td class="em">{f(v)}</td></tr>')
-        return h + (f'<tr class="tot"><td>{total_label}</td>'
-                    f'<td>{f(total)}</td></tr>')
-
-    # (5.12.18) لوحتان متجاورتان: خياس «إنتاج العمال» للعرض فقط، وفواقد
-    # الورشة من الدفتر لكل حساب فاقد
-    prod, prod_total = ms.prod_rows(secs)
-    pt = two_col(("الفاقد", "الخياس"), [(r["label"], r["value"]) for r in prod],
-                 ms.PROD_TOTAL, prod_total)
+    # (5.12.19) فواقد الورشة من الدفتر: حساباتها على أعمدةٍ متجاورة كما في
+    # الشاشة، وتحتها شريط الإجمالي — بلا لوحة خياس الإنتاج
     wl_rows, wl_total = ms.ledger_losses(conn, d1, d2)
-    wt = two_col(("الحساب", f"الكمية ({unit})"),
-                 [(r["label"], _kv_g(r["v18"])) for r in wl_rows],
-                 ms.LEDGER_TOTAL, _kv_g(wl_total))
     n_wl = (sysv.get("counts") or {}).get("losses", 0)
+    ncol = ms.wl_columns(len(wl_rows))
+    per = max(1, -(-len(wl_rows) // ncol)) if wl_rows else 1
+    wcols = ""
+    for i in range(ncol):
+        chunk = wl_rows[i * per:(i + 1) * per]
+        h = "<tr><th>الحساب</th><th>الكمية</th></tr>"
+        for j, r in enumerate(chunk):
+            v = _kv_g(r["v18"])
+            h += (f'<tr{" class=z" if j % 2 else ""}><td class="b">'
+                  f'{_esc(r["label"])}</td><td class="'
+                  f'{"neg" if v < -0.0049 else "em"}">{f(v)}</td></tr>')
+        h += "<tr><td>&nbsp;</td><td></td></tr>" * (per - len(chunk))
+        wcols += f'<table class="mt">{h}</table>'
+    wl_html = (f'<div class="mpanel"><div class="mhead"><span class="ttl">'
+               f'فواقد الورشة — من الدفتر</span><span class="tag">'
+               f'{en(len(wl_rows))} حساب · {en(n_wl)} سند · {unit}</span></div>'
+               f'<div class="wlgrid c{ncol}">{wcols}</div>'
+               f'<div class="wltot"><span>{ms.LEDGER_TOTAL}</span>'
+               f'<span>{f(_kv_g(wl_total))} {unit}</span></div></div>')
     other = abs(float(sysv.get("other") or 0)) >= 0.0005 or man.get("other")
     keys = [k for k in ("opening", "supply", "stones", "losses", "gold",
                         "other", "closing") if k != "other" or other]
@@ -2401,12 +2416,7 @@ def _tpl_mfg_dept_summary(conn, _id=0, date_from=None, date_to=None,
     </table>'''
     return (_header("ملخص قسم التصنيع", "—", today, show_meta=False) + css
             + meta
-            + '<div class="mrow">'
-            + panel("خياس إنتاج العمال",
-                    f'للعرض فقط · {en(tot["workers"])} عامل', pt, "slate")
-            + panel("فواقد الورشة — من الدفتر", f"{en(n_wl)} سند · {unit}",
-                    wt)
-            + '</div>'
+            + wl_html
             + panel("رصيد خزينة التصنيع — دفتر الأستاذ", f"الأرقام بـ {unit}",
                     bt, "teal")
             + status + _footer(""))

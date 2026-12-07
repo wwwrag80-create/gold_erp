@@ -31,8 +31,15 @@ class WorkshopAccountsScreen(QtWidgets.QWidget):
         self.rows = self._load_state()
 
         self.account = search_combo("اكتب رقم الحساب أو اسمه…")
-        self.account.setMinimumWidth(300)
-        self.account.setMaximumWidth(340)
+        # (5.12.19) يسع اسم الحساب الطويل كاملاً («1100 — خزينة التصنيع
+        # (تشغيل — أوزان ذهب وفصوص)») بأي مقاس خط
+        try:
+            from ui import theme
+            _s = float(theme.current_scale() or 1.0)
+        except Exception:
+            _s = 1.0
+        self.account.setMinimumWidth(int(360 * _s))
+        self.account.setMaximumWidth(int(460 * _s))
         self.account.setSizePolicy(QtWidgets.QSizePolicy.Fixed,
                                    QtWidgets.QSizePolicy.Fixed)
         self.d_from = date_edit()

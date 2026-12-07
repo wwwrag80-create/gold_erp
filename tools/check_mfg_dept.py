@@ -123,6 +123,15 @@ with db() as c:
     _types = [r["name"] for r in c.execute(
         "SELECT name FROM accounts WHERE parent_id=(SELECT id FROM accounts"
         " WHERE code=?) AND COALESCE(is_active,1)=1", (wl.LOSSES_PARENT,))]
+# (5.12.19) أنواع فاقدٍ كثيرة: الخامس بعد 5115 كان يأخذ 5120 المحجوز لحسابٍ
+# آخر في الدليل فيفشل الحفظ
+with db() as c:
+    _codes = [wl.add_loss_type(c, f"نوع فاقد إضافي {i}", "t")["code"]
+              for i in range(1, 6)]
+    _a5120 = c.execute("SELECT name FROM accounts WHERE code='5120'").fetchone()
+check("إضافة أنواع فاقدٍ كثيرة لا تصطدم برقم حسابٍ موجود (5120)",
+      len(set(_codes)) == 5 and "5120" not in _codes
+      and _a5120 and _a5120["name"].startswith("فاقد فني"), _codes)
 dept = scr.dept
 from ui.widgets.common import Card  # noqa: E402
 scr.resize(1300, 820)
@@ -131,54 +140,51 @@ scr.tabs.setCurrentIndex(titles.index("ملخص قسم التصنيع"))
 dept.load()
 from PyQt5.QtTest import QTest  # noqa: E402
 QTest.qWait(150)
-check("لا لوحات كبيرة — لوحتا الفواقد متجاورتان ثم الرصيد",
+check("لا لوحات كبيرة ولا لوحة لخياس الإنتاج — فواقد الدفتر ثم الرصيد",
       not hasattr(dept, "cards") and not dept.findChildren(Card)
-      and dept.p_prod.title.text() == "خياس إنتاج العمال"
+      and not hasattr(dept, "p_prod")
       and dept.p_wl.title.text() == "فواقد الورشة — من الدفتر"
       and "دفتر الأستاذ" in dept.p_bal.title.text()
       and "الأرقام بـ" in dept.p_bal.tag.text()
-      and abs(dept.p_prod.y() - dept.p_wl.y()) <= 2
-      and dept.p_prod.x() != dept.p_wl.x()
-      and dept.p_bal.y() > dept.p_prod.y() + 20,
-      (dept.p_prod.geometry(), dept.p_wl.geometry()))
+      and dept.p_bal.y() > dept.p_wl.y() + 20, dept.p_wl.geometry())
 from ui.mfg_dept_summary_tab import _parse  # noqa: E402
-
-
-def _col(t):
-    return ([t.item(r, 0).text() for r in range(t.rowCount())],
-            [_parse(t.item(r, 1).text()) for r in range(t.rowCount())])
-
-
-_pl, _pv = _col(dept.t_prod)
-check("لوحة «خياس إنتاج العمال» للعرض فقط: المصنعين · المركبين · الإجمالي",
-      _pl == ["فاقد المصنعين", "فاقد المركبين", "إجمالي الخياس"]
-      and "للعرض فقط" in dept.p_prod.tag.text()
-      and dept.t_prod.columnCount() == 2, (_pl, dept.p_prod.tag.text()))
-check("وأرقامها نفسها التي في «إنتاج العمال»",
-      abs(_pv[0] - secs[0]["section_loss"]) < 0.005
-      and abs(_pv[1] - secs[1]["section_loss"]) < 0.005
-      and abs(_pv[2] - _pv[0] - _pv[1]) < 0.005, (_pv, secs))
-_wl, _wv = _col(dept.t_wl)
-check("لوحة «فواقد الورشة — من الدفتر»: كل حسابات الفاقد ثم إجماليها",
-      _wl[-1] == "إجمالي فواقد الورشة" and set(_types) <= set(_wl[:-1])
-      and "فواقد الورشة (الدفتر)" not in _wl, (_wl, _types))
+_vis = [t for t in dept.wl_tables if not t.isHidden()]
+_acc = []
+for _t in _vis:
+    for _r in range(_t.rowCount()):
+        if _t.item(_r, 0).text():
+            _acc.append((_t.item(_r, 0).text(), _parse(_t.item(_r, 1).text())))
+_names = [a_ for a_, _v in _acc]
+check(f"حسابات الفاقد ({len(_names)}) على أعمدةٍ متجاورة لا قائمةٍ طويلة",
+      len(_vis) == ms.wl_columns(len(_names)) and len(_vis) == 3
+      and len({_t.rowCount() for _t in _vis}) == 1
+      and len({_t.y() for _t in _vis}) == 1
+      and len({_t.x() for _t in _vis}) == len(_vis),
+      (len(_names), len(_vis), [_t.rowCount() for _t in _vis]))
+check("وفيها كل حسابات الفاقد بترتيب الدليل",
+      set(_types) <= set(_names) and len(_names) == len(set(_names)),
+      (_names, _types))
+_wv = dict(_acc)
 check("كل حسابٍ بصافيه (قبض − صرف): الأول 3 · الثاني 1.5",
-      abs(_wv[_wl.index("فاقد اختبار أول")] - 3) < 0.005
-      and abs(_wv[_wl.index("فاقد اختبار ثان")] - 1.5) < 0.005, (_wl, _wv))
+      abs(_wv["فاقد اختبار أول"] - 3) < 0.005
+      and abs(_wv["فاقد اختبار ثان"] - 1.5) < 0.005, _wv)
 _li = [k for k in ("opening", "supply", "stones", "losses", "gold", "other",
                    "closing") if k != "other" or dept._show_other].index(
                        "losses") + 1
-check("وإجماليها 4.5 = بند «فواقد الورشة» في رصيد الخزينة",
-      abs(_wv[-1] - 4.5) < 0.005
-      and abs(_parse(dept.t_bal.item(0, _li).text()) - 4.5) < 0.005,
-      (_wv[-1], dept.t_bal.item(0, _li).text()))
-_tb = dept.t_wl.item(dept.t_wl.rowCount() - 1, 0).background().color()
+_tot = _parse(dept.wl_total_val.text().split()[0])
+check("شريط «إجمالي فواقد الورشة» 4.5 = بند «فواقد الورشة» في رصيد الخزينة",
+      dept.wl_total_lbl.text() == "إجمالي فواقد الورشة"
+      and abs(_tot - 4.5) < 0.005
+      and abs(_parse(dept.t_bal.item(0, _li).text()) - 4.5) < 0.005
+      and dept.wl_total.y() > _vis[0].y(),
+      (dept.wl_total_val.text(), dept.t_bal.item(0, _li).text()))
 check("ألوانٌ فاتحة هادئة (لا أسود) — ولكل لوحةٍ لونها",
-      _tb.lightness() > 170
-      and all(QtGui.QColor(p_.c["band"]).lightness() > 170
-              for p_ in (dept.p_prod, dept.p_wl, dept.p_bal))
-      and len({dept.p_prod.c["acc"], dept.p_wl.c["acc"],
-               dept.p_bal.c["acc"]}) == 3, _tb.name())
+      all(QtGui.QColor(p_.c["band"]).lightness() > 170
+          for p_ in (dept.p_wl, dept.p_bal))
+      and QtGui.QColor(dept.p_wl.c["tot"]).lightness() > 170
+      and dept.p_wl.c["acc"] != dept.p_bal.c["acc"])
+check("قاعدة الأعمدة: ٣ فأقل عمود · حتى ٨ عمودان · أكثر ثلاثة",
+      [ms.wl_columns(n) for n in (1, 3, 4, 8, 9, 14)] == [1, 1, 2, 2, 3, 3])
 _hh = dept.t_bal.horizontalHeader()
 _fc, _fh = dept.p_bal.fonts()
 _need = 2 * QtGui.QFontMetrics(_fh).lineSpacing()
@@ -263,17 +269,15 @@ check("فترةٌ مخصّصة (من · إلى) تعرض شهورها",
 from services import print_manager as pm  # noqa: E402
 html = pm.build_body("mfg_dept_summary", 0, date_from=d1, date_to=d2,
                      period_label="شهر")
-check("ورقة الملخص: لوحتا الفواقد متجاورتان ورصيد الخزينة والرصيد الواقعي",
-      "ملخص قسم التصنيع" in html and 'class="mrow"' in html
-      and "خياس إنتاج العمال" in html and "للعرض فقط" in html
-      and "فاقد المصنعين" in html and "فاقد المركبين" in html
+check("ورقة الملخص: حسابات الفاقد على أعمدة وإجماليها ثم الرصيد الواقعي",
+      "ملخص قسم التصنيع" in html and 'class="wlgrid c' in html
       and "فواقد الورشة — من الدفتر" in html and "فاقد اختبار أول" in html
       and "فاقد اختبار ثان" in html and "إجمالي فواقد الورشة" in html
       and "رصيد بداية الفترة" in html and "الرصيد الواقعي" in html
       and "الفرق" in html)
-check("والورقة بلا لوحاتٍ كبيرة ولا «يدوي» ولا صفّ «فواقد الورشة (الدفتر)»",
-      "mcards" not in html and "يدوي" not in html
-      and "فواقد الورشة (الدفتر)" not in html and "الخياس الموجب" not in html)
+check("والورقة بلا لوحة خياس الإنتاج ولا لوحاتٍ كبيرة ولا «يدوي»",
+      "خياس إنتاج العمال" not in html and "mcards" not in html
+      and "يدوي" not in html and "فواقد الورشة (الدفتر)" not in html)
 cap = []
 pm.preview_document = lambda *a, **k: cap.append((a, k)) or True
 scr.tabs.setCurrentIndex(titles.index("ملخص قسم التصنيع"))

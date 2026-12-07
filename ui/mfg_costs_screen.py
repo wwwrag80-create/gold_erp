@@ -555,7 +555,11 @@ class MfgCostsScreen(QtWidgets.QWidget):
             table.clear()
             table.setColumnCount(len(cols))
             table.setRowCount(len(rows) + 1)
-            table.setHorizontalHeaderLabels([c[1] for c in cols])
+            # (5.12.19) على الشاشة: «الفاقد/ذهب» سطران («الفاقد/» ثم «ذهب»)
+            # — ستة عشر عموداً لا يتسع لها سطرٌ واحد على حاسوبٍ محمول.
+            # والطباعة والكود بالاسم كما هو
+            table.setHorizontalHeaderLabels(
+                [c[1].replace("/", "/\n") for c in cols])
             for i, r in enumerate(rows):
                 for j, (key, _, ro) in enumerate(cols):
                     v = r.get(key, "")

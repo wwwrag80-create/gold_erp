@@ -517,6 +517,29 @@ class TitledSections(QtWidgets.QWidget):
         return self.stack.widget(i)
 
 
+def fit_combo_width(combo, cap=440, extra=46):
+    """أدنى عرضٍ لقائمة الاختيار يسع أطول بنودها — حتى سقفٍ لا يدفع
+    الشاشة (5.12.19). كان البند المختار الطويل يُقصّ من طرفه حين تضيق
+    القائمة في صفّها. يُستدعى بعد تعبئة البنود."""
+    try:
+        combo.ensurePolished()
+        fm = combo.fontMetrics()
+        w = max((fm.horizontalAdvance(combo.itemText(i))
+                 for i in range(combo.count())), default=0) + extra
+        try:
+            from ui import theme
+            cap = int(cap * float(theme.current_scale() or 1.0))
+        except Exception:
+            pass
+        want = min(cap, w)
+        if want > combo.minimumWidth():
+            combo.setMinimumWidth(want)
+        if combo.maximumWidth() < want:
+            combo.setMaximumWidth(want)
+    except Exception:
+        pass
+
+
 def row_height(table, lines=1, tight=False):
     """ارتفاع صفٍّ مريحٌ مشتقٌّ من قياس الخط لا من رقمٍ ثابت.
 

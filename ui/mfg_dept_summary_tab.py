@@ -13,6 +13,10 @@
   • عناوين الأعمدة بارتفاعٍ يُحسب من الخط نفسه — فلا تتداخل الكلمات.
   • خانات «الرصيد الواقعي» تُكتب فعلاً (نقرتان أو الكتابة مباشرة)، ويتحدّث
     رصيد النهاية والفرق مكانهما دون إعادة بناء الجدول.
+5.12.19:
+  • لا لوحة لخياس الإنتاج هنا (يبقى في قسم «إنتاج العمال»).
+  • حسابات فواقد الورشة موزّعةٌ على أعمدةٍ متجاورة (عمودان أو ثلاثة بحسب
+    عددها) بدل قائمةٍ طويلة، وتحتها شريط الإجمالي.
 """
 import math
 
@@ -99,6 +103,10 @@ def _mix(a, b, t):
 ACCENTS = {"slate": ("#6B7FA0", "#9AAAC6"), "teal": ("#3F8F8A", "#62B3AC")}
 BLUE, BLUE_DARK = "#3B6EA5", "#86AEDA"
 
+# حسابات فواقد الورشة على أعمدةٍ متجاورة بدل قائمةٍ طويلة (5.12.19)
+WL_MAX_COLS = ms.WL_MAX_COLS
+wl_columns = ms.wl_columns
+
 
 def _is_dark(p):
     return QtGui.QColor(p["surface"]).lightness() < 128
@@ -108,12 +116,15 @@ class _Panel(QtWidgets.QFrame):
     """لوحة جدول بألوانٍ هادئة: شريط عنوانٍ بلونٍ خفيف يبدأ بشَرطة اللون،
     ووسمٌ صغير، ثم الجدول. `accent`: gold · slate · teal."""
 
-    def __init__(self, title, table, accent="gold", parent=None):
+    def __init__(self, title, content, accent="gold", tables=None,
+                 parent=None):
         super().__init__(parent)
         self.setObjectName("mdPanel")
         self.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
                            QtWidgets.QSizePolicy.Maximum)
-        self.table = table
+        # المحتوى جدولٌ واحد، أو عنصرٌ فيه عدة جداول (`tables`)
+        self.tables = list(tables) if tables else [content]
+        self.table = self.tables[0]
         self.accent = accent
         self.c = {}
         self.row_h = 40
@@ -137,7 +148,7 @@ class _Panel(QtWidgets.QFrame):
         lay.setContentsMargins(1, 1, 1, 10)
         lay.setSpacing(0)
         lay.addWidget(head)
-        lay.addWidget(table)
+        lay.addWidget(content)
         self.restyle()
 
     def colors(self):
@@ -196,7 +207,10 @@ class _Panel(QtWidgets.QFrame):
             f" {c['surface']}; border: 1px solid {c['edge']};"
             " border-radius: 11px;"
             f" padding: 3px 12px; font-size: {10.5 * k:.1f}pt; }}")
-        t = self.table
+        for t in self.tables:
+            self._style_table(t, k, c)
+
+    def _style_table(self, t, k, c):
         t.setFrameShape(QtWidgets.QFrame.NoFrame)
         t.setAlternatingRowColors(True)
         t.setShowGrid(True)
@@ -281,13 +295,42 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
         bar.addWidget(self.span)
         bar.addWidget(btn_print)
 
-        # ── ١) خياس إنتاج العمال (للعرض) · ٢) فواقد الورشة من الدفتر ──
-        self.t_prod = make_table()
-        self.p_prod = _Panel("خياس إنتاج العمال", self.t_prod, "slate")
-        self.t_wl = make_table()
-        self.p_wl = _Panel("فواقد الورشة — من الدفتر", self.t_wl, "gold")
-        for t in (self.t_prod, self.t_wl):
+        # ── ١) فواقد الورشة من الدفتر: حساباتها على أعمدةٍ متجاورة ──
+        wl_body = QtWidgets.QWidget()
+        wl_body.setObjectName("mdBody")
+        wv = QtWidgets.QVBoxLayout(wl_body)
+        wv.setContentsMargins(0, 0, 0, 0)
+        wv.setSpacing(0)
+        cols = QtWidgets.QHBoxLayout()
+        cols.setContentsMargins(0, 0, 0, 0)
+        cols.setSpacing(0)
+        self.wl_tables, self.wl_seps = [], []
+        for i in range(WL_MAX_COLS):
+            if i:
+                sep = QtWidgets.QFrame()
+                sep.setObjectName("mdSep")
+                sep.setFixedWidth(1)
+                self.wl_seps.append(sep)
+                cols.addWidget(sep)
+            t = make_table()
             t.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+            self.wl_tables.append(t)
+            cols.addWidget(t, 1, QtCore.Qt.AlignTop)
+        wv.addLayout(cols)
+        # شريط الإجمالي تحت الأعمدة كلها
+        self.wl_total = QtWidgets.QFrame()
+        self.wl_total.setObjectName("mdTotal")
+        th = QtWidgets.QHBoxLayout(self.wl_total)
+        th.setContentsMargins(18, 8, 18, 8)
+        self.wl_total_lbl = QtWidgets.QLabel(ms.LEDGER_TOTAL)
+        self.wl_total_val = QtWidgets.QLabel("")
+        th.addWidget(self.wl_total_lbl)
+        th.addStretch(1)
+        th.addWidget(self.wl_total_val)
+        wv.addWidget(self.wl_total)
+        self.p_wl = _Panel("فواقد الورشة — من الدفتر", wl_body, "gold",
+                           tables=self.wl_tables)
+        self.t_wl = self.wl_tables[0]
 
         # ── ٣) رصيد الخزينة في الدفتر + الرصيد الواقعي للمطابقة ──
         self.t_bal = make_table()
@@ -315,11 +358,7 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
         bl = QtWidgets.QVBoxLayout(body)
         bl.setContentsMargins(2, 2, 2, 2)
         bl.setSpacing(12)
-        lrow = QtWidgets.QHBoxLayout()
-        lrow.setSpacing(14)
-        lrow.addWidget(self.p_prod, 1, QtCore.Qt.AlignTop)
-        lrow.addWidget(self.p_wl, 1, QtCore.Qt.AlignTop)
-        bl.addLayout(lrow)
+        bl.addWidget(self.p_wl)
         bl.addWidget(self.p_bal)
         bl.addLayout(mrow)
         bl.addStretch(1)
@@ -362,7 +401,6 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
             self.d_to.setDate(QtCore.QDate.fromString(d2, "yyyy-MM-dd"))
         try:
             with db(readonly=True) as conn:
-                secs, tot = ms.losses(conn, d1, d2)
                 wl_rows, wl_total = ms.ledger_losses(conn, d1, d2)
                 sysv = ms.system(conn, d1, d2)
                 man = ms.manual(conn, d1, d2)
@@ -371,51 +409,56 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
             return
         self._range, self._sys = (d1, d2), sysv
         self.span.setText(self.label())
-        for p in (self.p_prod, self.p_wl, self.p_bal):
+        for p in (self.p_wl, self.p_bal):
             p.restyle()
-        self._fill_prod(secs, tot)
         self._fill_ledger(wl_rows, wl_total, sysv)
         self._fill_balance(sysv, man)
         self._dirty = False
 
-    def _emphasize(self, panel, n):
-        """الكميات عريضةٌ بلون اللوحة (عدا صفّ الإجمالي)."""
-        for i in range(n):
-            it = panel.table.item(i, 1)
-            f = it.font()
-            f.setBold(True)
-            it.setFont(f)
-            it.setForeground(QtGui.QBrush(QtGui.QColor(panel.c["em"])))
-
-    def _fill_prod(self, secs, tot):
-        """خياس «إنتاج العمال» للعرض فقط — كما في قسم الإنتاج نفسه."""
-        rows_, total = ms.prod_rows(secs)
-        rows = [[r["label"], _fmt(r["value"])] for r in rows_]
-        rows.append([ms.PROD_TOTAL, _fmt(total)])
-        self._grid(self.p_prod, ["الفاقد", "الخياس"], rows,
-                   total_last=True, weights=[58, 42])
-        self._emphasize(self.p_prod, len(rows_))
-        tip = "من «إنتاج العمال» — للعرض فقط، لا يُرحَّل إلى الدفتر"
-        for i in range(len(rows)):
-            for j in (0, 1):
-                self.t_prod.item(i, j).setToolTip(tip)
-        self.p_prod.tag.setText(f"للعرض فقط · {tot['workers']} عامل")
-
     def _fill_ledger(self, wl_rows, wl_total, sysv):
-        """فواقد الورشة من الدفتر: لكل حساب فاقد، وإجماليها."""
+        """فواقد الورشة من الدفتر: كل حساب فاقد بكميته، موزّعةً على أعمدةٍ
+        متجاورة بالتساوي (بترتيب الدليل، من اليمين)، وتحتها الإجمالي."""
         unit = kv.unit()
-        rows = [[r["label"], _fmt(kv.g(r["v18"]))] for r in wl_rows]
-        rows.append([ms.LEDGER_TOTAL, _fmt(kv.g(wl_total))])
-        self._grid(self.p_wl, ["الحساب", f"الكمية ({unit})"], rows,
-                   total_last=True, weights=[58, 42])
-        self._emphasize(self.p_wl, len(wl_rows))
-        for i, r in enumerate(wl_rows):
-            tip = (f"{r['code']} · {r['count']} سند في الفترة"
-                   if r["count"] else f"{r['code']} · لا حركة في الفترة")
-            self.t_wl.item(i, 0).setToolTip(tip)
-            self.t_wl.item(i, 1).setToolTip(tip)
-        n = (sysv.get("counts") or {}).get("losses", 0)
-        self.p_wl.tag.setText(f"{n} سند · {unit}")
+        n = len(wl_rows)
+        ncol = wl_columns(n)
+        per = max(1, math.ceil(n / ncol)) if n else 1
+        c = self.p_wl.c
+        for i, t in enumerate(self.wl_tables):
+            chunk = wl_rows[i * per:(i + 1) * per]
+            t.setVisible(i < ncol)
+            if i >= ncol:
+                continue
+            rows = [[r["label"], _fmt(kv.g(r["v18"]))] for r in chunk]
+            rows += [["", ""]] * (per - len(rows))     # أعمدةٌ متساوية الطول
+            self._grid(self.p_wl, ["الحساب", "الكمية"], rows,
+                       weights=[60, 40], table=t)
+            for j, r in enumerate(chunk):
+                it = t.item(j, 1)
+                f = it.font()
+                f.setBold(True)
+                it.setFont(f)
+                it.setForeground(QtGui.QBrush(QtGui.QColor(
+                    c["red"] if r["v18"] < -0.0049 else c["em"])))
+                tip = (f"{r['code']} · {r['count']} سند في الفترة"
+                       if r["count"] else f"{r['code']} · لا حركة في الفترة")
+                t.item(j, 0).setToolTip(tip)
+                it.setToolTip(tip)
+            for j in range(len(chunk), per):
+                for col in (0, 1):
+                    t.item(j, col).setFlags(QtCore.Qt.NoItemFlags)
+        for i, sep in enumerate(self.wl_seps):
+            sep.setVisible(i + 1 < ncol)
+            sep.setStyleSheet(f"QFrame#mdSep {{ background: {c['edge']};"
+                              " border: none; }")
+        k, _p = _look()
+        self.wl_total.setStyleSheet(
+            f"QFrame#mdTotal {{ background: {c['tot']}; border: none;"
+            f" border-top: 1px solid {c['edge']}; }}"
+            f" QLabel {{ color: {c['totFg']}; background: transparent;"
+            f" font-size: {13 * k:.1f}pt; font-weight: bold; }}")
+        self.wl_total_val.setText(f"{_fmt(kv.g(wl_total))}  {unit}")
+        cnt = (sysv.get("counts") or {}).get("losses", 0)
+        self.p_wl.tag.setText(f"{n} حساب · {cnt} سند · {unit}")
 
     def _bal_cols(self):
         keys = [k for k in BAL_KEYS if k != "other" or self._show_other]
@@ -520,9 +563,9 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
             " font-weight: bold; }")
 
     def _grid(self, panel, hdr, rows, total_last=False, wrap=False,
-              weights=None):
+              weights=None, table=None):
         from ui.widgets.table_fit import fit_columns
-        t, c = panel.table, panel.c
+        t, c = (table or panel.table), panel.c
         labels = [_two_lines(h) for h in hdr] if wrap else list(hdr)
         t.blockSignals(True)
         try:

@@ -115,6 +115,8 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         self.c_target.addItem("الصندوق الرئيسي (صندوق)", "1400")
         self.c_target.addItem("البنك (بنك)", "1500")
         self.c_target.setCurrentIndex(0)
+        from ui.widgets.common import fit_combo_width
+        fit_combo_width(self.c_target, cap=300)
         self.c_add = add_button()
         self.c_add.clicked.connect(self._new_cash_target)
         self.c_target_box = QtWidgets.QWidget()
@@ -137,7 +139,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         cg.addWidget(self.c_note, 1, 2)
         cg.addWidget(btn_add_cash, 2, 2)
         cg.setColumnStretch(0, 2)
-        cg.setColumnStretch(1, 1)
+        cg.setColumnStretch(1, 2)
         cg.setColumnStretch(2, 3)
 
         # جدول أسطر السند

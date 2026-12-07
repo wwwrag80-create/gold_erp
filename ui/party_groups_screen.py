@@ -172,10 +172,16 @@ class PartyGroupsScreen(QtWidgets.QWidget):
         b_all = kit.PushButton("🖨 معاينة كل المجموعات")
         b_all.setToolTip("كل مجموعةٍ برصيدها وحالته ثم عملاؤها")
         b_all.clicked.connect(self.print_all)
-        mb = QtWidgets.QHBoxLayout()
-        for b in (b_add, b_out, b_led, b_prn, b_all):
-            mb.addWidget(b)
-        mb.addStretch(1)
+        # (5.12.19) سطران: خمسة أزرار في سطرٍ واحد كانت تحجز للأعضاء
+        # عرضاً يعصر جدول المجموعات حتى تُقصّ عناوينه
+        mb = QtWidgets.QVBoxLayout()
+        mb.setSpacing(4)
+        for row in ((b_add, b_out, b_led), (b_prn, b_all)):
+            line = QtWidgets.QHBoxLayout()
+            for b in row:
+                line.addWidget(b)
+            line.addStretch(1)
+            mb.addLayout(line)
         right = QtWidgets.QWidget()
         ml = QtWidgets.QVBoxLayout(right)
         ml.setContentsMargins(0, 0, 0, 0)
@@ -186,8 +192,12 @@ class PartyGroupsScreen(QtWidgets.QWidget):
         split = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         split.addWidget(left)
         split.addWidget(right)
-        split.setStretchFactor(0, 2)
-        split.setStretchFactor(1, 5)
+        # (5.12.19) المجموعات أعرض قليلاً: سبعة أعمدة كانت تُحشر في ربع
+        # الشاشة فتُقصّ عناوينها
+        split.setStretchFactor(0, 5)
+        split.setStretchFactor(1, 6)
+        # النسبة تُطبَّق عند تغيّر الحجم وحده — والبداية تُضبط صراحةً
+        split.setSizes([5000, 6000])
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(title_label("مجموعات العملاء والجهات"))
@@ -222,12 +232,19 @@ class PartyGroupsScreen(QtWidgets.QWidget):
             t = self.g_table
             t.blockSignals(True)
             t.clear()
+            # (5.12.19) العنوانان الطويلان سطران — الجدولان متجاوران فلا
+            # يتسع سطرٌ واحد لكل العناوين على شاشة حاسوبٍ محمول
             heads = ["المجموعة", "الكود", "العدد",
-                     f"رصيد الذهب ({kv.unit()})", "حالته",
-                     "الرصيد النقدي (ريال)", "حالته"]
+                     f"رصيد الذهب\n({kv.unit()})", "حالته",
+                     "الرصيد النقدي\n(ريال)", "حالته"]
             t.setColumnCount(len(heads))
             t.setHorizontalHeaderLabels(heads)
             t.setRowCount(len(rows))
+            try:
+                from ui.widgets.table_fit import fit_columns
+                fit_columns(t, [22, 9, 8, 15, 10, 15, 10])
+            except Exception:
+                pass
             sel = 0
             for i, g in enumerate(rows):
                 gv, gs = _bal(g["gold"], True)
@@ -277,9 +294,9 @@ class PartyGroupsScreen(QtWidgets.QWidget):
         self.title.setText(
             f"{name} — {len(self.rows)} · الذهب {tgv} {kv.unit()} {tgs}"
             f" · النقد {tcv} ريال {tcs}")
-        heads = ["الكود", "الاسم", "الهاتف", "مجموعة فرعية",
-                 f"رصيد الذهب ({kv.unit()})", "حالته",
-                 "الرصيد النقدي (ريال)", "حالته"]
+        heads = ["الكود", "الاسم", "الهاتف", "مجموعة\nفرعية",
+                 f"رصيد الذهب\n({kv.unit()})", "حالته",
+                 "الرصيد النقدي\n(ريال)", "حالته"]
         t = self.m_table
         t.setUpdatesEnabled(False)
         try:
