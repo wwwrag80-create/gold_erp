@@ -84,24 +84,63 @@ def losses(conn, d1, d2):
     return secs, tot
 
 
-# (5.12.17) جدول الفواقد: اسم الفاقد وكمّه فقط — خياس كل قسمٍ من
-# «إنتاج العمال»، ثم فواقد الورشة المسجّلة في الدفتر (عملية «فواقد
-# الورشة»)، ثم إجماليها. الأوزان بمكافئ 18 (تُعرض بعيار المصنع).
+# (5.12.18) لوحتا الفواقد جنباً إلى جنب:
+#   ١) خياس «إنتاج العمال» — للعرض فقط: فاقد المصنعين وفاقد المركبين كما في
+#      قسم الإنتاج نفسه (بوحدته)، وإجماليهما. لا يُرحَّل ولا يُجمع مع الدفتر.
+#   ٢) فواقد الورشة من الدفتر — لكل حسابٍ من حسابات الفاقد (عملية «تسوية
+#      فواقد الورشة»)، وإجماليها = بند «فواقد الورشة» في رصيد الخزينة.
 LOSS_LABELS = {"maker": "فاقد المصنعين", "setter": "فاقد المركبين"}
-LEDGER_LOSS = "فواقد الورشة (الدفتر)"
-LOSS_TOTAL = "إجمالي الفواقد"
+PROD_TOTAL = "إجمالي الخياس"
+LEDGER_TOTAL = "إجمالي فواقد الورشة"
 
 
-def loss_rows(secs, sysv):
+def prod_rows(secs):
     rows = [{"key": s["section"],
              "label": LOSS_LABELS.get(s["section"], f"فاقد {s['label']}"),
-             "v18": round(float(s.get("loss18", s["section_loss"]) or 0), 3),
-             "src": "إنتاج العمال"} for s in secs]
-    rows.append({"key": "ledger", "label": LEDGER_LOSS,
-                 "v18": round(float(sysv.get("losses") or 0), 3),
-                 "src": "الدفتر", "count": (sysv.get("counts") or {}).get(
-                     "losses", 0)})
-    return rows, round(sum(r["v18"] for r in rows), 3)
+             "value": round(float(s["section_loss"] or 0), 3),
+             "workers": s["workers"]} for s in secs]
+    return rows, round(sum(r["value"] for r in rows), 3)
+
+
+def ledger_losses(conn, d1, d2):
+    """[{الحساب، الكمية بمكافئ 18، عدد السندات}] وإجماليها: كل أنواع الفاقد
+    تحت «فواقد الورشة» (ولو لم يتحرك أحدها في الفترة)، وأي حسابٍ آخر رُحّلت
+    إليه عملية «فواقد الورشة» فيها. الكمية صافية: القبض (خروجٌ من الخزينة)
+    ناقص الصرف (عودةٌ إليها) — كبند الفواقد في رصيد الخزينة تماماً."""
+    from models import workshop_losses as wl
+    tid = conn.execute("SELECT id FROM accounts WHERE code=?",
+                       (wl.MFG_TREASURY,)).fetchone()
+    tid = tid["id"] if tid else -1
+    par = conn.execute("SELECT id FROM accounts WHERE code=?",
+                       (wl.LOSSES_PARENT,)).fetchone()
+    acc = {}
+    if par:
+        for r in conn.execute(
+                "SELECT id, code, name FROM accounts WHERE parent_id=?"
+                " AND COALESCE(is_active,1)=1 ORDER BY code", (par["id"],)):
+            acc[r["id"]] = {"id": r["id"], "code": r["code"],
+                            "label": r["name"], "v18": 0.0, "count": 0}
+    q = ("SELECT l.account_id aid, a.code, a.name,"
+         " SUM(l.gold_debit - l.gold_credit) v, COUNT(DISTINCT e.id) n"
+         " FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id"
+         " JOIN accounts a ON a.id=l.account_id"
+         " WHERE e.is_deleted=0 AND e.source_table='workshop_losses'"
+         " AND l.account_id<>?")
+    p = [tid]
+    if d1:
+        q += " AND e.entry_date>=?"
+        p.append(d1)
+    if d2:
+        q += " AND e.entry_date<=?"
+        p.append(d2)
+    for r in conn.execute(q + " GROUP BY l.account_id", p):
+        a = acc.setdefault(r["aid"], {"id": r["aid"], "code": r["code"],
+                                      "label": r["name"], "v18": 0.0,
+                                      "count": 0})
+        a["v18"] = round(float(r["v"] or 0), 3)
+        a["count"] = int(r["n"] or 0)
+    rows = sorted(acc.values(), key=lambda a: str(a["code"] or ""))
+    return rows, round(sum(a["v18"] for a in rows), 3)
 
 
 def _key(d1, d2):

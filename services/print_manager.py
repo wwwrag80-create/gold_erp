@@ -16,6 +16,7 @@
 تذييل التوقيعات — ويُبنى المستند القديم من قاعدة البيانات تماماً كما
 صدر أول مرة.
 """
+import math
 from pathlib import Path
 
 from PyQt5 import QtCore, QtGui, QtPrintSupport, QtWidgets
@@ -2266,7 +2267,9 @@ def _tpl_mfg_dept_summary(conn, _id=0, date_from=None, date_to=None,
                           period_label=""):
     """ملخص قسم التصنيع (5.12.15): جدول فواقد الورشة، ثم رصيد خزينة
     التصنيع في دفتر الأستاذ و«الرصيد الواقعي» وفرقه — كما في الشاشة.
-    5.12.16: بلا لوحاتٍ كبيرة. 5.12.17: ألوانٌ هادئة، والفواقد عمودان."""
+    5.12.16: بلا لوحاتٍ كبيرة. 5.12.17: ألوانٌ هادئة، والفواقد عمودان.
+    5.12.18: لوحتا الفواقد متجاورتان — خياس الإنتاج للعرض، وحسابات الفاقد
+    من الدفتر."""
     from models import mfg_dept_summary as ms
     today = _qd(QtCore.QDate.currentDate())
     d1, d2 = date_from, date_to
@@ -2286,8 +2289,20 @@ def _tpl_mfg_dept_summary(conn, _id=0, date_from=None, date_to=None,
       .mpanel{border:1px solid #E6D49C;border-radius:3.5mm;overflow:hidden;
         margin:3mm 0 4mm;break-inside:avoid;page-break-inside:avoid;
         background:#fff}
-      .mpanel.half{width:58%}
+      .mrow{display:flex;gap:4mm;align-items:flex-start;margin:3mm 0 1mm}
+      .mrow .mpanel{flex:1 1 0;margin:0;min-width:0}
       .mpanel.teal{border-color:#AFD0CD}
+      .mpanel.slate{border-color:#C3CCDB}
+      .mpanel.slate .mhead{background:linear-gradient(270deg,#E9EDF3,#FFFFFF);
+        color:#3B475C;border-bottom-color:#C3CCDB}
+      .mpanel.slate .mhead .ttl:before{background:#6B7FA0}
+      .mpanel.slate .mhead .tag{border-color:#C3CCDB}
+      .slate table.mt th{background:#F5F7FA;border-left-color:#E3E8F0;
+        border-bottom-color:#AEB9CC}
+      .slate table.mt td{border-left-color:#EDF0F5;border-bottom-color:#EDF0F5}
+      .slate table.mt td.em{color:#3E4C66}
+      .slate table.mt tr.tot td{background:#E6EBF2;color:#33405A;
+        border-top-color:#AEB9CC}
       .mhead{display:flex;justify-content:space-between;align-items:center;
         background:linear-gradient(270deg,#F9EFD3,#FFFFFF);color:#7A6418;
         padding:2.4mm 4mm;border-bottom:1px solid #E6D49C;font-size:13pt;
@@ -2336,14 +2351,24 @@ def _tpl_mfg_dept_summary(conn, _id=0, date_from=None, date_to=None,
                 f'<span class="tag">{tag}</span></div>'
                 f'<table class="mt">{table}</table></div>')
 
-    # جدول الفواقد: اسم الفاقد وكمّه فقط (5.12.17)
-    rows18, total18 = ms.loss_rows(secs, sysv)
-    lt = f"<tr><th>الفاقد</th><th>الكمية ({unit})</th></tr>"
-    for i, r in enumerate(rows18):
-        lt += (f'<tr{" class=z" if i % 2 else ""}><td class="b">{r["label"]}'
-               f'</td><td class="em">{f(_kv_g(r["v18"]))}</td></tr>')
-    lt += (f'<tr class="tot"><td>{ms.LOSS_TOTAL}</td>'
-           f'<td>{f(_kv_g(total18))}</td></tr>')
+    def two_col(hdr, rows, total_label, total):
+        h = "<tr>" + "".join(f"<th>{x}</th>" for x in hdr) + "</tr>"
+        for i, (lbl, v) in enumerate(rows):
+            h += (f'<tr{" class=z" if i % 2 else ""}><td class="b">'
+                  f'{_esc(lbl)}</td><td class="em">{f(v)}</td></tr>')
+        return h + (f'<tr class="tot"><td>{total_label}</td>'
+                    f'<td>{f(total)}</td></tr>')
+
+    # (5.12.18) لوحتان متجاورتان: خياس «إنتاج العمال» للعرض فقط، وفواقد
+    # الورشة من الدفتر لكل حساب فاقد
+    prod, prod_total = ms.prod_rows(secs)
+    pt = two_col(("الفاقد", "الخياس"), [(r["label"], r["value"]) for r in prod],
+                 ms.PROD_TOTAL, prod_total)
+    wl_rows, wl_total = ms.ledger_losses(conn, d1, d2)
+    wt = two_col(("الحساب", f"الكمية ({unit})"),
+                 [(r["label"], _kv_g(r["v18"])) for r in wl_rows],
+                 ms.LEDGER_TOTAL, _kv_g(wl_total))
+    n_wl = (sysv.get("counts") or {}).get("losses", 0)
     other = abs(float(sysv.get("other") or 0)) >= 0.0005 or man.get("other")
     keys = [k for k in ("opening", "supply", "stones", "losses", "gold",
                         "other", "closing") if k != "other" or other]
@@ -2376,7 +2401,12 @@ def _tpl_mfg_dept_summary(conn, _id=0, date_from=None, date_to=None,
     </table>'''
     return (_header("ملخص قسم التصنيع", "—", today, show_meta=False) + css
             + meta
-            + panel("فواقد الورشة", f'{en(tot["workers"])} عامل', lt, "half")
+            + '<div class="mrow">'
+            + panel("خياس إنتاج العمال",
+                    f'للعرض فقط · {en(tot["workers"])} عامل', pt, "slate")
+            + panel("فواقد الورشة — من الدفتر", f"{en(n_wl)} سند · {unit}",
+                    wt)
+            + '</div>'
             + panel("رصيد خزينة التصنيع — دفتر الأستاذ", f"الأرقام بـ {unit}",
                     bt, "teal")
             + status + _footer(""))
@@ -4210,6 +4240,17 @@ PANEL_PHOTO_CSS = """
  .pcard .wos span{display:inline-block;white-space:nowrap;border:1px solid #e3d9c6;
   border-radius:2mm;padding:0 1.6mm;margin:0.6mm 0.5mm;background:#fbf8f1}
  .pcard .wos small{color:#6b5d48}
+ .pcard .wos.t span{padding:0 0.7mm;margin:0.3mm 0.25mm;border-width:0.6px}
+ .prest{margin-top:4mm;border:1px solid #d8cdb8;border-radius:3mm;padding:3mm}
+ .prest .prh{font-weight:700;font-size:12pt;margin-bottom:2mm}
+ .prest .prm{font-size:10.5pt;margin:2mm 0 1mm}
+ .prest .wos{font-size:9.5pt;line-height:1.7}
+ .prest .wos span{display:inline-block;white-space:nowrap;border:1px solid #e3d9c6;
+  border-radius:2mm;padding:0 1.4mm;margin:0.5mm 0.4mm;background:#fbf8f1}
+ .prest .wos small{color:#6b5d48}
+ .prest .wos i{font-style:normal;font-weight:700}
+ .prest .wos i.in{color:#1e7b45}
+ .prest .wos i.out{color:#a33131}
  .pcard .more{font-size:9.5pt;color:#7a6c57;text-align:center;margin-top:1mm}
  .phead{border:1.5px solid #b8891f;border-radius:3mm;padding:3mm 4mm;margin:0 0 3mm;
   display:flex;flex-wrap:wrap;gap:2mm 8mm;font-size:11.5pt}
@@ -4219,8 +4260,6 @@ PANEL_PHOTO_CSS = """
  .pcard .wos i.out{color:#a33131}
 </style>
 """
-PANEL_WOS_MAX = 36           # أرقام التشغيل الظاهرة تحت الصورة الواحدة
-PANEL_WOS_MAX_PLACE = 18     # ومع «مكانه الآن» (المرتجعات): سطرٌ أطول لكل رقم
 
 
 def _esc(v):
@@ -4296,23 +4335,22 @@ def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
                 + head + '<div style="text-align:center;padding:30px">'
                 + ('لا موديلات تبلغ الحدّ المطلوب' if n_all else
                    'لا أرقام تشغيل في جدول هذه اللوحة') + '</div>')
-    per_page, cols, grid_css, (lines, pl_plain, pl_place) = \
-        _panel_grid(per_page)
-    # 5.12.7: ما يتسع تحت الصورة فعلاً (البطاقة بارتفاعٍ ثابت تقصّ ما
-    # زاد بصمت) — وإن زادت الأرقام تُرك سطرٌ لـ«+ كذا رقمٍ آخر»
-    per_line = pl_place if places else pl_plain
-    cap_all = min(PANEL_WOS_MAX_PLACE if places else PANEL_WOS_MAX,
-                  per_line * lines)
-    cap_more = max(1, min(cap_all, per_line * (lines - 1)))
+    per_page, cols, grid_css, _fit = _panel_grid(per_page)
+    geo = _panel_geom(per_page)
     cards = []
+    rest = []       # ما لم يتسع تحت صورته — يُكمَل في آخر الورقة
     for g in models:
         path = (None if g["model"].startswith("—")
                 else mc.image_for(g["model"], with_bg))
         uri = _img_uri(path, 90) if path else ""
-        img = (f'<img src="{uri}" />' if uri
-               else '<span class="noimg">لا صورة لهذا الموديل</span>')
-        shown = (g["items"] if len(g["items"]) <= cap_all
-                 else g["items"][:cap_more])
+        # (5.12.18) كل أرقام التشغيل بأوزانها تحت الصورة — تصغر الصورة
+        # ثم خط الأرقام حتى تتسع كلها؛ كانت تُختصر إلى «+ رقمٍ آخر» حين
+        # تكثر الصور في الصفحة فلا يظهر إلا رقمٌ واحد
+        img_h, fz, n_show, tight = _panel_fit(len(g["items"]), geo,
+                                              bool(places))
+        img = (f'<img src="{uri}" style="max-height:{img_h:.1f}mm" />'
+               if uri else '<span class="noimg">لا صورة لهذا الموديل</span>')
+        shown = g["items"][:n_show]
 
         def _at(wo):
             p_ = places.get(wo)
@@ -4323,18 +4361,92 @@ def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
         chips = "".join(f'<span>{en(_esc(wo))} <small>({_nf.f2(w)})</small>'
                         f'{_at(wo)}</span>' for wo, w in shown)
         extra = len(g["items"]) - len(shown)
+        if extra > 0:
+            rest.append((g, g["items"][len(shown):]))
+        wfs = 10.0 * geo["s"] * fz
         cards.append(
             '<td class="cell"><div class="pcard">'
-            f'<div class="imgbox">{img}</div>'
+            f'<div class="imgbox" style="height:{img_h:.1f}mm">{img}</div>'
             # 5.12.15: تحت الصورة «A1 (3 طقم)» ثم أرقام التشغيل بأوزانها
             f'<div class="cap"><bdi>{_esc(g["model"])}</bdi>'
             f' ({en(len(g["items"]))} طقم)</div>'
-            f'<div class="wos">{chips}</div>'
-            + (f'<div class="more">+ {en(extra)} رقمٍ آخر</div>' if extra > 0 else "")
+            f'<div class="wos{" t" if tight else ""}"'
+            f' style="font-size:{wfs:.2f}pt">{chips}</div>'
+            + (f'<div class="more">+ {en(extra)} رقمٍ آخر — تتمتها آخر الورقة'
+               '</div>' if extra > 0 else "")
             + '</div></td>')
     pages, _np = _grid_pages(cards, per_page, cols, attrs="")
+    # (5.12.18) لا يضيع رقم: ما لم يتسع تحت صورته (صورٌ كثيرة في الصفحة
+    # وأرقامٌ كثيرة للموديل) يُكمَل هنا بأوزانه
+    tail = ""
+    if rest:
+        tail = ('<div class="prest"><div class="prh">تتمة أرقام التشغيل</div>'
+                + "".join(
+                    f'<div class="prm"><b><bdi>{_esc(g["model"])}</bdi></b>'
+                    f' — {en(len(items))} من {en(len(g["items"]))}</div>'
+                    '<div class="wos">' + "".join(
+                        f'<span>{en(_esc(wo))} <small>({_nf.f2(w)})</small>'
+                        f'{_at(wo)}</span>' for wo, w in items) + '</div>'
+                    for g, items in rest) + '</div>')
     return (_slim_title(f"صور {title or panel}", today) + PANEL_PHOTO_CSS
-            + grid_css + head + pages)
+            + grid_css + head + pages + tail)
+
+
+def _panel_geom(per_page):
+    """مقاسات بطاقة صورة اللوحة بالملم (5.12.18): الخلية والبطاقة والصورة
+    الافتراضية والحشو والعرض الداخلي وارتفاع التعليق ومقياس الخط."""
+    # رأس الورقة (العميل واللوحة والإجمالي والفترة) في الصفحة الأولى نحو
+    # ٣٠ ملم، والفراغ بين البطاقات (٣ ملم) يُطرح من ارتفاع كل صف
+    per_page, cols, rows, cw, ch, s = photo_sheet_grid(per_page, 30.0)
+    ch -= 3.0 * s * (rows + 1) / rows
+    card = ch - 6.0
+    pad = 2.5 * s
+    return {"per_page": per_page, "cols": cols, "rows": rows, "cw": cw,
+            "ch": ch, "s": s, "card": card, "img": max(14.0, card * 0.55),
+            "pad": pad, "inner_w": cw - 3.0 * s - 2 * pad - 1.0,
+            "cap_h": (1 if cw >= 70 else 2) * 5.4 * s + 3.5 * s}
+
+
+# خط أرقام التشغيل تحت الصورة: كاملٌ ثم أصغر فأصغر حتى تتسع كلها
+PANEL_WOS_SCALES = (1.0, 0.9, 0.8, 0.72, 0.65)
+
+
+def _panel_fit(n, geo, places=False):
+    """(ارتفاع الصورة بالملم، مقياس خط الأرقام، كم رقماً يظهر) لبطاقةٍ
+    تحتها n رقم تشغيل (5.12.18).
+
+    تصغر الصورة أولاً (حتى نحو ثلث البطاقة) ثم خط الأرقام، ثم الصورة حتى
+    ١٤ ملم — فتظهر كل الأرقام بأوزانها. لا يُختصر إلى «+ كذا رقمٍ آخر» إلا
+    إن لم تتسع حتى بأصغر خطٍّ وأصغر صورة (أرقامٌ كثيرة جداً في خلية صغيرة).
+    المقاسات مقيسةٌ في المتصفح نفسه: عرض الرقم بوزنه ٤٫٧ ملم (حشوٌ وهامش
+    وإطار) + ٢٫١٢ ملم لكل نقطة خط («82001 (10.50)»، ومع «مكانه الآن» نحو
+    ضعفه)، وارتفاع سطره ١٫٤٤ + ٠٫٦٥ لكل نقطة. وتحت الخط الكامل يضيق الحشو
+    («t»: ٢٫٤ ملم) فيتسع السطر لأرقامٍ أكثر. يُترك ١٠٪ احتياطاً للأرقام
+    والأوزان الأطول. تُعيد أيضاً: أبالحشو الضيق؟"""
+    s = geo["s"]
+    text_k = 2.12 * 1.1 * (1.87 if places else 1.0)
+
+    def per_line(f):
+        fs = 10.0 * s * f
+        over = 4.7 if f >= 1.0 else 2.4
+        return max(1, int(geo["inner_w"] / (over + text_k * fs)))
+
+    def line_h(f):
+        fs = 10.0 * s * f
+        return (1.44 if f >= 1.0 else 0.84) + 0.66 * fs
+
+    avail = geo["card"] - 2 * geo["pad"] - geo["cap_h"] - 1.5
+    full = geo["img"]
+    n = max(0, int(n))
+    for floor in (max(14.0, geo["card"] * 0.32), 14.0):
+        for f in PANEL_WOS_SCALES:
+            need = math.ceil(n / per_line(f)) * line_h(f) if n else 0.0
+            img = min(full, avail - need)
+            if img >= floor:
+                return img, f, n, f < 1.0
+    f = PANEL_WOS_SCALES[-1]
+    lines = max(1, int((avail - 14.0) / line_h(f)))
+    return 14.0, f, max(1, per_line(f) * (lines - 1)), True
 
 
 def _panel_grid(per_page):
@@ -4344,15 +4456,11 @@ def _panel_grid(per_page):
     المقاسات من رسم المتصفح نفسه: رقم التشغيل بوزنه ٢٥ ملم عرضاً و٦٫٧
     ارتفاعاً عند الخط الكامل (١٠ نقاط) — فسطره بهامشه نحو ٨ ملم —
     والتعليق ٥٫٤ ملم للسطر."""
-    # رأس الورقة (العميل واللوحة والإجمالي والفترة) في الصفحة الأولى نحو
-    # ٣٠ ملم، والفراغ بين البطاقات (٣ ملم) يُطرح من ارتفاع كل صف
-    per_page, cols, rows, cw, ch, s = photo_sheet_grid(per_page, 30.0)
-    ch -= 3.0 * s * (rows + 1) / rows
-    card = ch - 6.0
-    img = max(14.0, card * 0.55)
-    pad = 2.5 * s
-    inner_w = cw - 3.0 * s - 2 * pad - 1.0
-    cap_h = (1 if cw >= 70 else 2) * 5.4 * s + 3.5 * s
+    geo = _panel_geom(per_page)
+    per_page, cols, ch, s = (geo["per_page"], geo["cols"], geo["ch"],
+                             geo["s"])
+    card, img, pad = geo["card"], geo["img"], geo["pad"]
+    inner_w, cap_h = geo["inner_w"], geo["cap_h"]
     free = card - 2 * pad - img - cap_h
     lines = max(1, int(free / (8.0 * s)))
     pl_plain = max(1, int(inner_w / (28.0 * s)))

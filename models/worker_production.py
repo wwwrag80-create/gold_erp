@@ -226,8 +226,7 @@ def section_losses(conn, periods):
     out = []
     for sec, label in SECTIONS.items():
         agg = {"remaining": 0.0, "ref750": 0.0, "loss_pos": 0.0,
-               "section_loss": 0.0, "workers": 0, "production": 0.0,
-               "loss18": 0.0}
+               "section_loss": 0.0, "workers": 0, "production": 0.0}
         if _exists(conn):
             for per in periods:
                 st = settings(conn, per, sec)
@@ -244,10 +243,6 @@ def section_losses(conn, periods):
                 for k in ("remaining", "ref750", "loss_pos", "section_loss",
                           "production"):
                     agg[k] += t[k]
-                # (5.12.17) خياس القسم بمكافئ 18 — فيُجمع مع فواقد الدفتر
-                # وإن اختلف عيار المرجع بين الشهور (750 ⇒ كما هو)
-                agg["loss18"] += t["section_loss"] * (
-                    fineness(st["karat"]) or REF) / REF
                 agg["workers"] += len(data)
         out.append(dict({"section": sec, "label": label},
                         **{k: (round(v, 3) if isinstance(v, float) else v)

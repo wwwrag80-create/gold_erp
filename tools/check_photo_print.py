@@ -113,6 +113,28 @@ check("٩ في الصفحة: ٣ أعمدة", "width:33.33%" in h9)
 check("بخلفيتها: صورة PM1 الأصلية لا المقصوصة", uris(hb)[0] != uris(h0)[0]
       and uris(hb)[1] == uris(h0)[1])
 
+print("── 2ب) كل أرقام التشغيل تحت صورتها (5.12.18)")
+_PPS = (1, 2, 4, 6, 9, 12, 16, 20)
+check("رقمان تحت الصورة يظهران كلاهما بأي عددٍ في الصفحة (كان يظهر واحدٌ"
+      " و«+ رقمٍ آخر»)",
+      all(pm._panel_fit(2, pm._panel_geom(n))[2] == 2 for n in _PPS),
+      [pm._panel_fit(2, pm._panel_geom(n)) for n in _PPS])
+check("وستة أرقام كذلك حتى ٢٠ صورة في الصفحة",
+      all(pm._panel_fit(6, pm._panel_geom(n))[2] == 6 for n in _PPS))
+_g4 = pm._panel_geom(4)
+_f1, _f30 = pm._panel_fit(1, _g4), pm._panel_fit(30, _g4)
+check("تصغر الصورة لتتسع الأرقام (لا تقلّ عن ١٤ ملم) ثم خطّها",
+      _f30[0] < _f1[0] and _f30[0] >= 14.0 and _f30[2] == 30
+      and _f1[1] == 1.0, (_f1, _f30))
+with db(readonly=True) as c:
+    h20 = pm._tpl_panel_photos(c, A, "sales", D0, D.isoformat(),
+                               title="المبيعات", per_page=20)
+check("٢٠ في الصفحة: أرقام PM1 الثلاثة بأوزانها كلها بلا «رقمٍ آخر»",
+      all(f"{w} <small>" in h20 for w in ("81001", "81002", "81003"))
+      and "رقمٍ آخر" not in h20 and "تتمة أرقام التشغيل" not in h20)
+check("وما لا يتسع أبداً (٢٠٠ رقم في خليةٍ صغيرة) يُكمَل آخر الورقة",
+      pm._panel_fit(200, pm._panel_geom(20))[2] < 200)
+
 print("── 3) موديلات الفاتورة · دفعة التوريد · المجمّعة")
 with db(readonly=True) as c:
     i0 = pm._tpl_invoice_models(c, INV)

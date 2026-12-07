@@ -1,16 +1,21 @@
 # -*- coding: utf-8 -*-
 """تبويب «ملخص قسم التصنيع» في شاشة رواتب العمال والإدارة (5.12.15).
 
-جدول فواقد الورشة (خياس كل قسم وإجماليه)، ثم رصيد خزينة التصنيع في
-دفتر الأستاذ وتحته «الرصيد الواقعي» يُكتب للمطابقة وفرقه — لشهر الشاشة
-أو لفترةٍ مخصّصة، ويُطبع كما يُرى. الحساب في `models.mfg_dept_summary`.
+لوحتا الفواقد جنباً إلى جنب، ثم رصيد خزينة التصنيع في دفتر الأستاذ وتحته
+«الرصيد الواقعي» يُكتب للمطابقة وفرقه — لشهر الشاشة أو لفترةٍ مخصّصة،
+ويُطبع كما يُرى. الحساب في `models.mfg_dept_summary`.
 
-5.12.16: بلا لوحاتٍ كبيرة — جدولان في لوحتين أنيقتين.
-5.12.17: ألوانٌ فاتحة هادئة للعين (لا أسود): شريط عنوانٍ بلونٍ خفيف
-وشَرطة لونٍ صغيرة — ذهبيٌّ للفواقد وفيروزيٌّ هادئ للرصيد — وصفّ إجماليٍّ
-فاتح. وجدول الفواقد عمودان فقط: اسم الفاقد وكمّه — فاقد المصنعين وفاقد
-المركبين (من «إنتاج العمال») وفواقد الورشة المسجّلة في الدفتر، ثم الإجمالي.
+5.12.16: بلا لوحاتٍ كبيرة. 5.12.17: ألوانٌ فاتحة هادئة للعين.
+5.12.18:
+  • لوحتان متجاورتان (فلا تنزل الصفحة): «خياس إنتاج العمال» للعرض فقط
+    (فاقد المصنعين وفاقد المركبين كما في قسم الإنتاج)، و«فواقد الورشة —
+    من الدفتر» لكل حسابٍ من حسابات الفاقد (شاشة تسوية فواقد الورشة).
+  • عناوين الأعمدة بارتفاعٍ يُحسب من الخط نفسه — فلا تتداخل الكلمات.
+  • خانات «الرصيد الواقعي» تُكتب فعلاً (نقرتان أو الكتابة مباشرة)، ويتحدّث
+    رصيد النهاية والفرق مكانهما دون إعادة بناء الجدول.
 """
+import math
+
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ui import kit
@@ -52,6 +57,8 @@ def _parse(text):
     neg = s.startswith("(") and s.endswith(")")
     if neg:
         s = s[1:-1].strip()
+    elif s.startswith("-"):
+        neg, s = True, s[1:].strip()
     try:
         v = float(s or 0)
     except ValueError:
@@ -60,13 +67,9 @@ def _parse(text):
 
 
 _LIGHT = {"surface": "#FFFFFF", "surface2": "#FAF8F3", "ink": "#0B0907",
-          "barBg": "#2B2723", "barFg": "#F3EEE2", "gold": "#9A7B22",
-          "goldBright": "#C9A227", "goldRing": "#E4C665",
-          "goldEdge": "#E0CC8F", "goldEdge2": "#B99B33",
-          "goldSoft": "#F3E9CE", "goldSoft2": "#F7EFD9", "goldSel": "#EFDFAE",
-          "hdrFg": "#1E1A14", "line": "#E3DDD0", "sumBg": "#FDF3E2",
-          "totBg": "#1C1A17", "green": "#0F5A24", "red": "#A33131",
-          "redText": "#9A1414", "muted": "#4A443A"}
+          "gold": "#9A7B22", "goldBright": "#C9A227", "hdrFg": "#1E1A14",
+          "line": "#E3DDD0", "green": "#0F5A24", "red": "#A33131",
+          "muted": "#4A443A"}
 
 
 def _look():
@@ -91,10 +94,10 @@ def _mix(a, b, t):
         round(ca.blue() + (cb.blue() - ca.blue()) * t)).name()
 
 
-TEAL = "#3F8F8A"      # فيروزيٌّ هادئ — لوحة الرصيد
-TEAL_DARK = "#62B3AC"
-BLUE = "#3B6EA5"      # أزرق هادئ — خانات «الرصيد الواقعي» التي تُكتب
-BLUE_DARK = "#86AEDA"
+# ألوان اللوحات الهادئة (فاتحة · داكنة): ذهبيٌّ لفواقد الدفتر، ورماديٌّ
+# أزرق لخياس الإنتاج (للعرض)، وفيروزيٌّ للرصيد. والأزرق لخانات الكتابة.
+ACCENTS = {"slate": ("#6B7FA0", "#9AAAC6"), "teal": ("#3F8F8A", "#62B3AC")}
+BLUE, BLUE_DARK = "#3B6EA5", "#86AEDA"
 
 
 def _is_dark(p):
@@ -103,14 +106,17 @@ def _is_dark(p):
 
 class _Panel(QtWidgets.QFrame):
     """لوحة جدول بألوانٍ هادئة: شريط عنوانٍ بلونٍ خفيف يبدأ بشَرطة اللون،
-    ووسمٌ صغير، ثم الجدول. `accent`: «gold» أو «teal»."""
+    ووسمٌ صغير، ثم الجدول. `accent`: gold · slate · teal."""
 
     def __init__(self, title, table, accent="gold", parent=None):
         super().__init__(parent)
         self.setObjectName("mdPanel")
+        self.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
+                           QtWidgets.QSizePolicy.Maximum)
         self.table = table
         self.accent = accent
         self.c = {}
+        self.row_h = 40
         head = QtWidgets.QFrame()
         head.setObjectName("mdHead")
         self.bar = QtWidgets.QFrame()
@@ -121,14 +127,14 @@ class _Panel(QtWidgets.QFrame):
         self.tag = QtWidgets.QLabel("")
         self.tag.setObjectName("mdTag")
         hl = QtWidgets.QHBoxLayout(head)
-        hl.setContentsMargins(14, 10, 16, 10)
+        hl.setContentsMargins(14, 9, 16, 9)
         hl.setSpacing(10)
         hl.addWidget(self.bar)
         hl.addWidget(self.title)
         hl.addStretch(1)
         hl.addWidget(self.tag)
         lay = QtWidgets.QVBoxLayout(self)
-        lay.setContentsMargins(1, 1, 1, 12)
+        lay.setContentsMargins(1, 1, 1, 10)
         lay.setSpacing(0)
         lay.addWidget(head)
         lay.addWidget(table)
@@ -140,7 +146,7 @@ class _Panel(QtWidgets.QFrame):
         _k, p = _look()
         dark = _is_dark(p)
         acc = (p["goldBright"] if self.accent == "gold" else
-               (TEAL_DARK if dark else TEAL))
+               ACCENTS[self.accent][1 if dark else 0])
         srf, ink = p["surface"], p["ink"]
         return {
             "acc": acc, "surface": srf, "ink": ink,
@@ -157,10 +163,22 @@ class _Panel(QtWidgets.QFrame):
             "em": _mix(acc, ink, 0.30),
             "blue": BLUE_DARK if dark else BLUE,
             "green": p["green"], "red": p["red"], "muted": p["muted"],
+            "hdrFg": p["hdrFg"],
         }
 
+    def fonts(self):
+        """(خط الخلايا، خط العناوين) بالمقاس نفسه الذي في ورقة الأنماط —
+        لحساب الارتفاعات من الخط الحقيقي."""
+        k, _p = _look()
+        f = QtGui.QFont(self.table.font())
+        f.setPointSizeF(12.5 * k)
+        h = QtGui.QFont(self.table.font())
+        h.setPointSizeF(11 * k)
+        h.setBold(True)
+        return f, h
+
     def restyle(self):
-        k, p = _look()
+        k, _p = _look()
         c = self.c = self.colors()
         self.setStyleSheet(
             f"QFrame#mdPanel {{ background: {c['surface']};"
@@ -173,7 +191,7 @@ class _Panel(QtWidgets.QFrame):
             f" QFrame#mdBar {{ background: {c['acc']}; border: none;"
             " border-radius: 3px; }"
             f" QLabel#mdTitle {{ color: {c['title']}; background:"
-            f" transparent; font-size: {15 * k:.1f}pt; font-weight: bold; }}"
+            f" transparent; font-size: {14.5 * k:.1f}pt; font-weight: bold; }}"
             f" QLabel#mdTag {{ color: {c['muted']}; background:"
             f" {c['surface']}; border: 1px solid {c['edge']};"
             " border-radius: 11px;"
@@ -182,6 +200,8 @@ class _Panel(QtWidgets.QFrame):
         t.setFrameShape(QtWidgets.QFrame.NoFrame)
         t.setAlternatingRowColors(True)
         t.setShowGrid(True)
+        t.setWordWrap(False)
+        t.setTextElideMode(QtCore.Qt.ElideNone)
         t.setStyleSheet(
             f"QTableWidget {{ border: none; background: {c['surface']};"
             f" alternate-background-color: {c['alt']};"
@@ -189,19 +209,34 @@ class _Panel(QtWidgets.QFrame):
             f" font-size: {12.5 * k:.1f}pt;"
             f" selection-background-color: {c['sel']};"
             f" selection-color: {c['ink']}; }}"
-            " QTableWidget::item { padding: 6px 4px; }"
+            " QTableWidget::item { padding: 2px 6px; }"
             f" QHeaderView::section {{ background: {c['hdr']};"
-            f" color: {p['hdrFg']}; font-size: {11 * k:.1f}pt;"
-            " font-weight: bold; padding: 10px 4px; border: none;"
+            f" color: {c['hdrFg']}; font-size: {11 * k:.1f}pt;"
+            " font-weight: bold; padding: 4px 4px; border: none;"
             f" border-left: 1px solid {c['grid']};"
-            f" border-bottom: 2px solid {c['hdrLine']}; }}")
+            f" border-bottom: 2px solid {c['hdrLine']}; }}"
+            f" QLineEdit {{ background: {c['surface']}; color: {c['ink']};"
+            f" border: 2px solid {c['blue']}; border-radius: 4px;"
+            f" font-size: {12.5 * k:.1f}pt; padding: 0 4px; }}")
+        # ارتفاع الصف من الخط نفسه: لا يُقصّ حرفٌ مهما كبر الخط أو المقياس
+        cell, _h = self.fonts()
+        self.row_h = max(int(36 * k),
+                         int(QtGui.QFontMetrics(cell).lineSpacing() * 1.25) + 14)
         vh = t.verticalHeader()
         vh.setVisible(False)
-        vh.setDefaultSectionSize(int(40 * k))
+        vh.setMinimumSectionSize(10)
+        vh.setDefaultSectionSize(self.row_h)
         vh.setSectionResizeMode(QtWidgets.QHeaderView.Fixed)
         t.horizontalHeader().setDefaultAlignment(QtCore.Qt.AlignCenter)
         t.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         t.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+
+    def header_height(self, labels):
+        """ارتفاع رأس الأعمدة لعدد أسطر أطول عنوان — من خطّه الحقيقي."""
+        _c, h = self.fonts()
+        lines = max([str(x).count("\n") + 1 for x in labels] or [1])
+        ls = QtGui.QFontMetrics(h).lineSpacing()
+        return int(math.ceil(lines * ls * 1.18)) + 22
 
 
 class MfgDeptSummaryTab(QtWidgets.QWidget):
@@ -213,6 +248,7 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
         self._dirty = False
         self._range = None
         self._sys = {}
+        self._sys_d = {}
         self._show_other = False
 
         # ── الفترة ──
@@ -245,13 +281,25 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
         bar.addWidget(self.span)
         bar.addWidget(btn_print)
 
-        # ── ١) فواقد الورشة ──
-        self.t_loss = make_table()
-        self.t_loss.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
-        self.p_loss = _Panel("فواقد الورشة", self.t_loss, "gold")
+        # ── ١) خياس إنتاج العمال (للعرض) · ٢) فواقد الورشة من الدفتر ──
+        self.t_prod = make_table()
+        self.p_prod = _Panel("خياس إنتاج العمال", self.t_prod, "slate")
+        self.t_wl = make_table()
+        self.p_wl = _Panel("فواقد الورشة — من الدفتر", self.t_wl, "gold")
+        for t in (self.t_prod, self.t_wl):
+            t.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
 
-        # ── ٢) رصيد الخزينة في الدفتر + ٣) الرصيد الواقعي للمطابقة ──
+        # ── ٣) رصيد الخزينة في الدفتر + الرصيد الواقعي للمطابقة ──
         self.t_bal = make_table()
+        # (5.12.18) `make_table` يمنع الكتابة — وخانات الرصيد الواقعي تُكتب:
+        # نقرتان، أو نقرةٌ على خانةٍ محدّدة، أو الكتابة مباشرةً، أو F2
+        self.t_bal.setEditTriggers(
+            QtWidgets.QAbstractItemView.DoubleClicked
+            | QtWidgets.QAbstractItemView.SelectedClicked
+            | QtWidgets.QAbstractItemView.EditKeyPressed
+            | QtWidgets.QAbstractItemView.AnyKeyPressed)
+        self.t_bal.setSelectionBehavior(
+            QtWidgets.QAbstractItemView.SelectItems)
         self.t_bal.cellChanged.connect(self._manual_edited)
         self.p_bal = _Panel("رصيد خزينة التصنيع — دفتر الأستاذ", self.t_bal,
                             "teal")
@@ -266,12 +314,11 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
         body = QtWidgets.QWidget()
         bl = QtWidgets.QVBoxLayout(body)
         bl.setContentsMargins(2, 2, 2, 2)
-        bl.setSpacing(14)
-        # جدول الفواقد عمودان: لوحةٌ في نصف العرض من جهة البداية
+        bl.setSpacing(12)
         lrow = QtWidgets.QHBoxLayout()
-        lrow.setSpacing(0)
-        lrow.addWidget(self.p_loss, 1)
-        lrow.addStretch(1)
+        lrow.setSpacing(14)
+        lrow.addWidget(self.p_prod, 1, QtCore.Qt.AlignTop)
+        lrow.addWidget(self.p_wl, 1, QtCore.Qt.AlignTop)
         bl.addLayout(lrow)
         bl.addWidget(self.p_bal)
         bl.addLayout(mrow)
@@ -316,6 +363,7 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
         try:
             with db(readonly=True) as conn:
                 secs, tot = ms.losses(conn, d1, d2)
+                wl_rows, wl_total = ms.ledger_losses(conn, d1, d2)
                 sysv = ms.system(conn, d1, d2)
                 man = ms.manual(conn, d1, d2)
         except Exception as e:
@@ -323,34 +371,51 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
             return
         self._range, self._sys = (d1, d2), sysv
         self.span.setText(self.label())
-        self.p_loss.restyle()
-        self.p_bal.restyle()
-        self._fill_losses(secs, tot)
+        for p in (self.p_prod, self.p_wl, self.p_bal):
+            p.restyle()
+        self._fill_prod(secs, tot)
+        self._fill_ledger(wl_rows, wl_total, sysv)
         self._fill_balance(sysv, man)
         self._dirty = False
 
-    def _fill_losses(self, secs, tot):
-        """عمودان: اسم الفاقد وكمّه — فاقد المصنعين وفاقد المركبين (من
-        «إنتاج العمال»)، وفواقد الورشة المسجّلة في الدفتر، ثم الإجمالي."""
-        rows18, total18 = ms.loss_rows(secs, self._sys)
-        hdr = ["الفاقد", f"الكمية ({kv.unit()})"]
-        rows = [[r["label"], _fmt(kv.g(r["v18"]))] for r in rows18]
-        rows.append([ms.LOSS_TOTAL, _fmt(kv.g(total18))])
-        self._grid(self.p_loss, hdr, rows, total_last=True,
-                   weights=[60, 40])
-        c = self.p_loss.c
-        for i, r in enumerate(rows18):
-            it = self.t_loss.item(i, 1)
+    def _emphasize(self, panel, n):
+        """الكميات عريضةٌ بلون اللوحة (عدا صفّ الإجمالي)."""
+        for i in range(n):
+            it = panel.table.item(i, 1)
             f = it.font()
             f.setBold(True)
             it.setFont(f)
-            it.setForeground(QtGui.QBrush(QtGui.QColor(c["em"])))
-            tip = ("من عملية «فواقد الورشة» في الدفتر — "
-                   f"{r.get('count', 0)} سند" if r["key"] == "ledger" else
-                   "خياس القسم من «إنتاج العمال»")
-            self.t_loss.item(i, 0).setToolTip(tip)
-            it.setToolTip(tip)
-        self.p_loss.tag.setText(f"{tot['workers']} عامل")
+            it.setForeground(QtGui.QBrush(QtGui.QColor(panel.c["em"])))
+
+    def _fill_prod(self, secs, tot):
+        """خياس «إنتاج العمال» للعرض فقط — كما في قسم الإنتاج نفسه."""
+        rows_, total = ms.prod_rows(secs)
+        rows = [[r["label"], _fmt(r["value"])] for r in rows_]
+        rows.append([ms.PROD_TOTAL, _fmt(total)])
+        self._grid(self.p_prod, ["الفاقد", "الخياس"], rows,
+                   total_last=True, weights=[58, 42])
+        self._emphasize(self.p_prod, len(rows_))
+        tip = "من «إنتاج العمال» — للعرض فقط، لا يُرحَّل إلى الدفتر"
+        for i in range(len(rows)):
+            for j in (0, 1):
+                self.t_prod.item(i, j).setToolTip(tip)
+        self.p_prod.tag.setText(f"للعرض فقط · {tot['workers']} عامل")
+
+    def _fill_ledger(self, wl_rows, wl_total, sysv):
+        """فواقد الورشة من الدفتر: لكل حساب فاقد، وإجماليها."""
+        unit = kv.unit()
+        rows = [[r["label"], _fmt(kv.g(r["v18"]))] for r in wl_rows]
+        rows.append([ms.LEDGER_TOTAL, _fmt(kv.g(wl_total))])
+        self._grid(self.p_wl, ["الحساب", f"الكمية ({unit})"], rows,
+                   total_last=True, weights=[58, 42])
+        self._emphasize(self.p_wl, len(wl_rows))
+        for i, r in enumerate(wl_rows):
+            tip = (f"{r['code']} · {r['count']} سند في الفترة"
+                   if r["count"] else f"{r['code']} · لا حركة في الفترة")
+            self.t_wl.item(i, 0).setToolTip(tip)
+            self.t_wl.item(i, 1).setToolTip(tip)
+        n = (sysv.get("counts") or {}).get("losses", 0)
+        self.p_wl.tag.setText(f"{n} سند · {unit}")
 
     def _bal_cols(self):
         keys = [k for k in BAL_KEYS if k != "other" or self._show_other]
@@ -363,12 +428,12 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
         self._show_other = abs(float(sysv.get("other") or 0)) >= 0.0005 \
             or bool((man or {}).get("other"))
         keys, hdr = self._bal_cols()
-        sys_d = {k: kv.g(sysv.get(k, 0)) for k in BAL_KEYS}
+        self._sys_d = sys_d = {k: kv.g(sysv.get(k, 0)) for k in BAL_KEYS}
         man = dict(man or {k: 0.0 for k in ms.COLS})
         man["closing"] = ms.closing_of(man)
         rows = [["النظام (دفتر الأستاذ)"] + [_fmt(sys_d[k]) for k in keys],
                 [REAL] + [_fmt(man.get(k, 0)) for k in keys],
-                ["الفرق"] + [_fmt(man.get(k, 0) - sys_d[k]) for k in keys]]
+                ["الفرق"] + [""] * len(keys)]
         self._loading = True
         try:
             self._grid(self.p_bal, hdr, rows, wrap=True)
@@ -376,14 +441,11 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
             brush = lambda x: QtGui.QBrush(QtGui.QColor(x))  # noqa: E731
             real_bg = brush(_mix(pc["surface"], pc["blue"], 0.09))
             cl_bg = brush(_mix(pc["surface"], pc["acc"], 0.13))
-            ok_bg = brush(_mix(pc["surface"], pc["green"], 0.10))
-            bad_bg = brush(_mix(pc["surface"], pc["red"], 0.11))
             head = self.t_bal.item(1, 0)
             head.setBackground(real_bg)
             head.setForeground(brush(_mix(pc["blue"], pc["ink"], 0.25)))
             head.setToolTip("اكتب الرصيد الواقعي لكل عمود — يُقارَن بالنظام")
             for c, k in enumerate(keys, start=1):
-                it = self.t_bal.item(1, c)
                 if k == "closing":
                     for r in (0, 1):
                         cell = self.t_bal.item(r, c)
@@ -392,11 +454,39 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
                         f.setBold(True)
                         cell.setFont(f)
                 else:
+                    it = self.t_bal.item(1, c)
                     it.setFlags(it.flags() | QtCore.Qt.ItemIsEditable)
                     it.setBackground(real_bg)
-                    it.setToolTip("اكتب الرصيد الواقعي")
+                    it.setToolTip("اكتب الرصيد الواقعي (نقرتان أو اكتب مباشرة)")
+        finally:
+            self._loading = False
+        self.p_bal.tag.setText(f"الأرقام بـ {kv.unit()}")
+        self._apply_manual(man)
+
+    def _apply_manual(self, man):
+        """يحدّث رصيد النهاية الواقعي والفروق وشارة الحكم مكانها — بلا
+        إعادة بناء الجدول، فتبقى الكتابة سلسة من خانةٍ إلى خانة."""
+        keys, _h = self._bal_cols()
+        sys_d = self._sys_d
+        man = dict(man)
+        man["closing"] = ms.closing_of(man)
+        pc = self.p_bal.c
+        brush = lambda x: QtGui.QBrush(QtGui.QColor(x))  # noqa: E731
+        ok_bg = brush(_mix(pc["surface"], pc["green"], 0.10))
+        bad_bg = brush(_mix(pc["surface"], pc["red"], 0.11))
+        self._loading = True
+        try:
+            for c, k in enumerate(keys, start=1):
+                it = self.t_bal.item(1, c)
+                txt = _fmt(man.get(k, 0))
+                if it is not None and it.text() != txt:
+                    it.setText(txt)
                 d = self.t_bal.item(2, c)
-                bad = abs(man.get(k, 0) - sys_d[k]) >= 0.005
+                if d is None:
+                    continue
+                diff = man.get(k, 0) - sys_d.get(k, 0)
+                bad = abs(diff) >= 0.005
+                d.setText(_fmt(diff))
                 d.setBackground(bad_bg if bad else ok_bg)
                 d.setForeground(brush(pc["red"] if bad else pc["green"]))
                 f = d.font()
@@ -404,8 +494,7 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
                 d.setFont(f)
         finally:
             self._loading = False
-        self.p_bal.tag.setText(f"الأرقام بـ {kv.unit()}")
-        diff = man["closing"] - sys_d["closing"]
+        diff = man["closing"] - sys_d.get("closing", 0)
         entered = any(abs(man.get(k, 0)) >= 0.0005 for k in ms.COLS)
         if not entered:
             self._set_match("", None)
@@ -434,13 +523,13 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
               weights=None):
         from ui.widgets.table_fit import fit_columns
         t, c = panel.table, panel.c
+        labels = [_two_lines(h) for h in hdr] if wrap else list(hdr)
         t.blockSignals(True)
         try:
             t.clear()
             t.setColumnCount(len(hdr))
             t.setRowCount(len(rows))
-            t.setHorizontalHeaderLabels(
-                [_two_lines(h) for h in hdr] if wrap else hdr)
+            t.setHorizontalHeaderLabels(labels)
             for i, row in enumerate(rows):
                 tot = total_last and i == len(rows) - 1
                 for j, v in enumerate(row):
@@ -458,16 +547,20 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
                         it.setForeground(QtGui.QBrush(QtGui.QColor(
                             c["totFg"])))
                     t.setItem(i, j, it)
+                t.setRowHeight(i, panel.row_h)
+            # (5.12.18) رأسٌ بارتفاعٍ يتسع لأسطره بخطّه الحقيقي — كان يُقصّ
+            # السطر الثاني على بعض الشاشات فتتداخل الكلمات
             hh = t.horizontalHeader()
-            h = max(hh.sizeHint().height(), hh.height(), 44)
-            t.setFixedHeight(h + sum(t.rowHeight(i) for i in range(len(rows)))
-                             + 4)
+            h = panel.header_height(labels)
+            hh.setMinimumHeight(h)
+            hh.setFixedHeight(h)
+            t.setFixedHeight(h + panel.row_h * len(rows) + 4)
             fit_columns(t, weights or [18] + [10] * (len(hdr) - 1),
                         min_px=60)
         finally:
             t.blockSignals(False)
 
-    # ══ السطر اليدوي ══
+    # ══ الرصيد الواقعي ══
     def _read_manual(self):
         keys, _h = self._bal_cols()
         vals = {k: 0.0 for k in ms.COLS}
@@ -482,7 +575,7 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
         if self._loading or r != 1:
             return
         self._dirty = True
-        self._fill_balance(self._sys, self._read_manual())
+        self._apply_manual(self._read_manual())
 
     def autosave(self):
         if not self._dirty or self._range is None:
