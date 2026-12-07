@@ -83,13 +83,53 @@ class DiagnosticsScreen(QtWidgets.QWidget):
         note.setWordWrap(True)
         lay.addWidget(note)
 
+    # ══ الفحص في خيطٍ جانبي (5.12.22) ══
+    # كان الفحص كله (سلامة ملف القاعدة `quick_check` وإجماليات الفواتير
+    # وسلسلة البصمات) يجري على خيط الواجهة لحظة فتح الشاشة — 3.7 ثانية
+    # على قاعدةٍ بحجم 47 م.ب رصدها تقرير الصحة نفسه «تجمّداً». الآن يجري
+    # في الخلفية والشاشة حيّة تقول «جارٍ الفحص…» ثم تُملأ بنتيجته.
     def run_check(self):
-        try:
-            with db(readonly=True) as conn:
-                h = health.full_health(conn)
-        except Exception as e:
-            err(self, e)
+        if getattr(self, "_checking", False):
             return
+        self._checking = True
+        self.state.setText("⏳ جارٍ فحص النظام…")
+        import threading
+        box = {"done": False, "h": None, "st": None, "err": None}
+
+        def work():
+            try:
+                with db(readonly=True) as conn:
+                    box["h"] = health.full_health(conn)
+                try:
+                    from models import integrity as _ig
+                    with db(readonly=True) as conn:
+                        box["st"] = _ig.status(conn)
+                except Exception:
+                    box["st"] = None
+            except Exception as e:          # noqa: BLE001
+                box["err"] = e
+            box["done"] = True
+
+        threading.Thread(target=work, name="health-check",
+                         daemon=True).start()
+        timer = QtCore.QTimer(self)
+        timer.setInterval(80)
+
+        def poll():
+            if not box["done"]:
+                return
+            timer.stop()
+            timer.deleteLater()
+            self._checking = False
+            if box["err"] is not None:
+                self.state.setText("")
+                err(self, box["err"])
+                return
+            self._render_check(box["h"], box["st"])
+        timer.timeout.connect(poll)
+        timer.start()
+
+    def _render_check(self, h, st=None):
         rows = []
 
         def add(ok, name, detail):
@@ -115,6 +155,32 @@ class DiagnosticsScreen(QtWidgets.QWidget):
                 ("قيد " + "، ".join(b["invoice"] or str(b["id"])
                                     for b in _ij[:5])
                  + " لا يطابق إجمالي فاتورته") if _ij else "") if x))
+
+        # ══ 5.12.22: ميزان المراجعة · دليل الحسابات · قيود التصفير ══
+        _tb = h.get("trial_balance") or []
+        add(not _tb, "ميزان المراجعة",
+            "متوازن: مجموع المدين = مجموع الدائن ذهباً ونقداً" if not _tb
+            else " · ".join(_tb))
+        _ch = h.get("chart") or []
+        add(not _ch, "دليل الحسابات",
+            "لا رقم مكرّر ولا حساب بلا أب" if not _ch
+            else " · ".join(_ch[:4]))
+        _gp = h.get("group_postings") or []
+        if _gp:
+            rows.append(("⚠ يُراجَع", "حسابات مجموعة عليها حركة مباشرة",
+                         " · ".join(_gp[:3])))
+        _rd = h.get("rounding") or []
+        add(not _rd, "قيود تصفير الكسور",
+            "كلها مقابل «فروقات التقريب»" if not _rd else " · ".join(_rd))
+        _fr = h.get("fractions") or []
+        if _fr:
+            rows.append(("⚠ يُراجَع", "كسورٌ باقية في الأرصدة",
+                         f"{len(_fr)} حساباً — مثل "
+                         + " · ".join(f"{x['name']}" for x in _fr[:3])
+                         + " — تُصفَّر من «⚖ تصفير الكسور» في كشف الحساب"
+                         " أو الأرصدة المساعدة"))
+        else:
+            add(True, "كسور الأرصدة", "لا كسر باقٍ يظهر في أي رصيد")
 
         # ══ طقمٌ مفردٌ بِيع مرتين ══
         # خللٌ صريح لا مراجعةٌ: الذهب خرج مرة وحُوسب عليه عميلان.
@@ -147,11 +213,10 @@ class DiagnosticsScreen(QtWidgets.QWidget):
             add(True, "الأرصدة المادية (خزينة · مشغول · كسر · صندوق)",
                 "لا رصيد سالب")
 
-        # سلسلة بصمات القيود
+        # سلسلة بصمات القيود (حُسبت مع الفحص في الخلفية)
         try:
-            from models import integrity as _ig
-            with db(readonly=True) as conn:
-                st = _ig.status(conn)
+            if st is None:
+                raise ValueError
             add(st["ok"], "سلسلة بصمات القيود",
                 f"{st['sealed']:,} مختوم · {st['unsealed']:,} بلا بصمة"
                 + ("" if st["ok"] else f" · {st['breaks']} موضع خلل"))
@@ -204,11 +269,14 @@ class DiagnosticsScreen(QtWidgets.QWidget):
         """تقرير الأداء نصّاً — وزرّ نسخٍ يضعه في الحافظة ليُرسل كما هو."""
         try:
             from services import perf_report
-            QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
-            try:
-                txt = perf_report.build()
-            finally:
-                QtWidgets.QApplication.restoreOverrideCursor()
+            from ui.widgets.common import run_bg
+            # (5.12.22) في الخلفية: يقيس أحجام مجلدات النسخ والصور
+            ok, txt, ex = run_bg(perf_report.build, self,
+                                 "جارٍ إعداد تقرير الأداء…")
+            if ex is not None:
+                raise ex
+            if not ok or txt is None:
+                return
         except Exception as e:
             err(self, e)
             return

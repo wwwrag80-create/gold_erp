@@ -175,9 +175,8 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         # 5.11.18: رصيدٌ بقي فيه كسر (0.01 لا يُصفَّر بخصم) — يُصفَّر تماماً
         btn_frac = kit.PushButton("⚖ تصفير الكسور")
         btn_frac.setToolTip(
-            "يصفّر الكسر الباقي في رصيد هذا الحساب (أقل من عُشر جرام وأقل من"
-            " ريال) بقيدٍ واحد مقابل «فروقات التقريب» — فيصير الرصيد صفراً"
-            " بكل منازله")
+            "تصفير الذهب · تصفير النقد: يصير رصيد هذا الحساب المختار 0.00 تماماً"
+            " بقيدٍ مقابل «فروقات التقريب»")
         btn_frac.clicked.connect(self.zero_fractions)
         actions = QtWidgets.QHBoxLayout()
         btn_print = kit.PushButton("👁 معاينة")
@@ -450,32 +449,26 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
             it.setToolTip((tip + "\n" if tip else "") + f"الأطقم: {k}")
 
     def zero_fractions(self):
-        """يصفّر كسر رصيد الحساب المعروض (5.11.18)."""
+        """«تصفير الكسور» (5.12.22): نافذةٌ بأرصدة الحساب المعروض — أو
+        حسابات المجموعة تحته — وزرّا «تصفير الذهب» و«تصفير النقد»؛ يُصفَّر
+        المختار تماماً حتى 0.00."""
         try:
-            from models import fractions
             code = self.account.currentData()
-            if code is None:
+            if code is None or code == journal.ALL_ACCOUNTS:
                 raise ValueError("اختر حساباً أولاً")
             with db(readonly=True) as conn:
-                row = conn.execute("SELECT id, code, name, is_postable FROM"
-                                   " accounts WHERE code=?", (code,)).fetchone()
-                if not row or not row["is_postable"]:
-                    raise ValueError("تصفير الكسور لحساب حركةٍ واحد — لا"
-                                     " لمجموعة. اختر حساب الجهة نفسه.")
-                g, c = fractions.residual(conn, row["id"])
-            if not g and not c:
-                info(self, "لا كسور في رصيد هذا الحساب — رصيده صفر، أو أكبر"
-                           " من حدّ الكسور (عُشر جرام · ريال واحد).")
+                row = conn.execute("SELECT id, code, name FROM accounts"
+                                   " WHERE code=?", (code,)).fetchone()
+            if not row:
+                raise ValueError("الحساب غير موجود")
+            from ui.widgets import zero_fractions as zf
+            if not zf.open_dialog(self, self.user, [row["id"]],
+                                  f"{row['code']} — {row['name']}"):
                 return
-            if not ask(self, f"تصفير كسور «{row['code']} — {row['name']}»؟\n\n"
-                             f"ذهب: {_nf.f2(kv.g(g), sign=True)} {kv.unit()} · "
-                             f"نقد: {_nf.f2(c, sign=True)} ريال\n\n"
-                             "يُرحَّل قيدٌ واحد مقابل «فروقات التقريب» فيصير "
-                             "الرصيد صفراً تماماً."):
-                return
-            with db() as conn:
-                fractions.zero_account(conn, row["id"], self.user["username"])
-            info(self, "صُفِّرت الكسور — الرصيد الآن صفرٌ تماماً.")
+            # قيد التصفير بتاريخ اليوم: كشفٌ ينتهي قبله لا يُظهره
+            today = QtCore.QDate.currentDate()
+            if self.d_to.date() < today:
+                self.d_to.setDate(today)
             self.load()
         except Exception as e:
             err(self, e)

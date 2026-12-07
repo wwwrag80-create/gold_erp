@@ -398,8 +398,12 @@ def _dual_ledger(conn, cat):
                 "id": e["id"] if e is not None else None, "name": name,
                 "phone": (e["phone"] if e is not None else "") or "",
                 "gold": 0.0, "cash": 0.0, "cap_gold": 0.0, "cap_cash": 0.0,
-                "account_id": None, "code": a["code"], "cap_account_id": None}
+                "account_id": None, "code": a["code"], "cap_account_id": None,
+                # (5.12.22) كل الحسابات التي جُمع منها السطر (الجاري · السلف
+                # · المستحقات · رأس المال) — تصفير كسوره يشملها كلها
+                "account_ids": []}
             order.append(key)
+        d["account_ids"].append(a["id"])
         if a["id"] in second:
             d["cap_gold"] = round(d["cap_gold"] + g, 3)
             d["cap_cash"] = round(d["cap_cash"] + c, 2)
@@ -481,7 +485,10 @@ def subledger_summary(conn, entity_type):
         details.append({"id": r["id"], "name": r["name"],
                         "phone": r["phone"], "gold": g, "cash": c,
                         "cap_gold": cap_g, "cap_cash": cap_c,
-                        "account_id": r["account_id"]})
+                        "account_id": r["account_id"],
+                        "account_ids": [x for x in (r["account_id"],
+                                                    r["capital_account_id"])
+                                        if x]})
         tot_cash = round(tot_cash + c + cap_c, 2)
         tot_gold = round(tot_gold + g + cap_g, 3)
     return ({"count": len(details), "total_cash": tot_cash,

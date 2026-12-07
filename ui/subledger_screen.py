@@ -15,7 +15,7 @@ from models import coa, entities
 from PyQt5 import QtCore
 
 
-from ui.widgets.common import (Card, ask, bulk_rows, cell, err, fill, info,
+from ui.widgets.common import (Card, bulk_rows, cell, err, fill, info,
                                make_table, title_label)
 from services import numfmt as _nf
 from ui.widgets.common import guard_click
@@ -95,7 +95,7 @@ class SubLedgerScreen(QtWidgets.QWidget):
         head.addWidget(self.by_branch)
         head.addWidget(self.hide_zero)
 
-        self.c_count = Card("عدد الجهات المسجلة", "في هذه الفئة")
+        self.c_count = Card("عدد الجهات", "في هذه الفئة")
         self.c_cash = Card("إجمالي الرصيد النقدي", "ريال — موجب مدين / سالب دائن")
         self.c_gold = Card("إجمالي الرصيد الوزني", f"جم {kv.label()}")
         cards = QtWidgets.QHBoxLayout()
@@ -115,9 +115,9 @@ class SubLedgerScreen(QtWidgets.QWidget):
         # 5.11.18: كسور الأرصدة (0.01 · 0.03) — تُصفَّر تماماً بنقرة
         btn_frac = kit.PushButton("⚖ تصفير الكسور")
         btn_frac.setToolTip(
-            "يصفّر الكسور الباقية (أقل من عُشر جرام وأقل من ريال) — للحساب"
-            " المحدّد، أو لكل الظاهرة إن لم يُحدَّد شيء — بقيدٍ مقابل"
-            " «فروقات التقريب»")
+            "تصفير الذهب · تصفير النقد — للجهة المحدّدة أو لكل الظاهرة إن لم"
+            " يُحدَّد شيء: يصير رصيدها المختار 0.00 تماماً (بكل حساباتها)"
+            " بقيدٍ مقابل «فروقات التقريب»")
         btn_frac.clicked.connect(self.zero_fractions)
         btn_print = kit.PushButton("🖨 معاينة/طباعة قائمة الأرصدة (PDF)")
         btn_print.clicked.connect(self.print_report)
@@ -257,37 +257,27 @@ class SubLedgerScreen(QtWidgets.QWidget):
             err(self, e)
 
     def zero_fractions(self):
-        """يصفّر كسور المحدَّد — أو كل الظاهر (5.11.18)."""
+        """«تصفير الكسور» (5.12.22): للمحدَّد — أو لكل الظاهر — نافذةٌ بأرصدة
+        حساباته وزرّا «تصفير الذهب» و«تصفير النقد». السطر بكل حساباته
+        (الجاري · السلف · المستحقات · رأس المال)، والفرعُ بحساباته كلها —
+        فيصير ما يُرى في الجدول 0.00 تماماً."""
         try:
-            from models import fractions
             rows = self._visible_rows()
             sel = sorted({i.row() for i in self.table.selectedIndexes()})
             pick = [rows[i] for i in sel if 0 <= i < len(rows)] or rows
-            pick = [d for d in pick if not d.get("branch")]
-            with db(readonly=True) as conn:
-                todo = []
-                for d in pick:
-                    g, c = fractions.residual(conn, d["account_id"])
-                    if g or c:
-                        todo.append((d, g, c))
-            if not todo:
-                info(self, "لا كسور تُصفَّر — كل الأرصدة صفرٌ أو أكبر من حدّ"
-                           " الكسور (عُشر جرام · ريال واحد).")
+            ids = []
+            for d in pick:
+                # الفرع (شركةٌ بفروعها): حسابه الرئيسي يُوسَّع إلى حساباته
+                ids += list(d.get("account_ids") or [d.get("account_id")])
+            ids = [i for i in ids if i]
+            if not ids:
+                info(self, "لا حسابات ظاهرة لتصفير كسورها.")
                 return
-            names = "\n".join(f"• {d['name']}: ذهب {_nf.f2(kv.g(g), sign=True)}"
-                              f" · نقد {_nf.f2(c, sign=True)}"
-                              for d, g, c in todo[:12])
-            more = (f"\n… و{len(todo) - 12} غيرها" if len(todo) > 12 else "")
-            if not ask(self, f"تصفير كسور {len(todo)} حساباً؟\n\n{names}{more}"
-                             "\n\nلكلٍّ قيدٌ مقابل «فروقات التقريب» فيصير "
-                             "رصيده صفراً تماماً."):
-                return
-            with db() as conn:
-                done = fractions.zero_many(conn, [d["account_id"]
-                                                  for d, _g, _c in todo],
-                                           self.user["username"])
-            info(self, f"صُفِّرت كسور {len(done)} حساباً.")
-            self.refresh()
+            title = (pick[0]["name"] if len(pick) == 1 else
+                     f"{len(pick)} من {self.category.currentText()}")
+            from ui.widgets import zero_fractions as zf
+            if zf.open_dialog(self, self.user, ids, title):
+                self.refresh()
         except Exception as e:
             err(self, e)
 
@@ -338,6 +328,7 @@ class SubLedgerScreen(QtWidgets.QWidget):
         cat = self.category.currentData()
         vis = self._visible_rows()
         sg, sc = self._show()
+        self._show_counts(vis)
         if cat == "partner":
             cols = ([("جاري — نقد", lambda d: _nf.f2(d["cash"])),
                      ("رأس المال — نقد", lambda d: _nf.f2(d["cap_cash"]))]
@@ -372,6 +363,27 @@ class SubLedgerScreen(QtWidgets.QWidget):
                     self.table.setItem(i, c, it)
                 self.table.setCellWidget(i, len(headers) - 1,
                                         self._ledger_btn(vis[i]))
+
+    def _show_counts(self, vis):
+        """(5.12.22) العدد والإجماليات بما في الجدول نفسه — بعد «إخفاء
+        الصفرية» والبحث — لا بكل الفئة: «عدد الجهات» = أسطر الجدول."""
+        n_all = len(getattr(self, "_rows", []) or [])
+        cat_name = self.category.currentText()
+        cash = round(sum(float(d.get("cash") or 0)
+                         + float(d.get("cap_cash") or 0) for d in vis), 2)
+        gold = round(sum(float(d.get("gold") or 0)
+                         + float(d.get("cap_gold") or 0) for d in vis), 3)
+        part = len(vis) != n_all
+        self.c_count.set_value(
+            str(len(vis)),
+            f"من أصل {n_all} · فئة: {cat_name}" if part
+            else f"فئة: {cat_name}")
+        self.c_cash.set_value(f"{_nf.f2(cash)}",
+                              ("إجمالي الظاهر" if part else "إجمالي الفئة")
+                              + " — ريال")
+        self.c_gold.set_value(f"{_nf.f2(kv.g(gold))}",
+                              ("إجمالي الظاهر" if part else "إجمالي الفئة")
+                              + f" — جم {kv.label()}")
 
     def _ledger_btn(self, d):
         """زر «كشف حساب» داخل كل صف — والفرع: «فتح الفرع» بحساباته."""
@@ -466,12 +478,7 @@ class SubLedgerScreen(QtWidgets.QWidget):
                 f"{c} {n}" for _i, c, n in path)) if path else "")
             self.btn_up.setVisible(bool(self._back))
             self._rows = details
-            self.c_count.set_value(str(summary["count"]),
-                                  f"فئة: {self.category.currentText()}")
-            self.c_cash.set_value(f"{_nf.f2(summary['total_cash'])}",
-                                 "إجمالي الفئة — ريال")
-            self.c_gold.set_value(f"{_nf.f2(kv.g(summary['total_gold']))}",
-                                 f"إجمالي الفئة — جم {kv.label()}")
+            self._summary = summary
             self._show_cards()
             self.render()
         except Exception as e:

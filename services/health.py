@@ -301,6 +301,92 @@ def check_double_sold(conn):
     return bad
 
 
+def check_trial_balance(conn):
+    """ميزان المراجعة كله متوازن؟ مجموع المدين = مجموع الدائن ذهباً ونقداً
+    في كل الأسطر الحيّة (5.12.22) — حارسٌ فوق توازن كل قيدٍ وحده."""
+    r = conn.execute(
+        "SELECT COALESCE(SUM(l.gold_debit),0) gd, COALESCE(SUM(l.gold_credit),0)"
+        " gc, COALESCE(SUM(l.cash_debit),0) cd, COALESCE(SUM(l.cash_credit),0)"
+        " cc FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id"
+        " WHERE e.is_deleted=0").fetchone()
+    from services import karat_view as kv
+    from services import numfmt as _nf
+    out = []
+    dg = (r["gd"] or 0) - (r["gc"] or 0)
+    if abs(dg) >= 0.0005:
+        shown = _nf.f2(kv.g(dg))
+        out.append(f"الذهب: المدين ≠ الدائن — الفرق {shown} {kv.unit()}"
+                   if shown.strip("-0.,") else
+                   "الذهب: المدين ≠ الدائن — فرقٌ أقل من 0.01")
+    if abs((r["cd"] or 0) - (r["cc"] or 0)) >= 0.005:
+        out.append(f"النقد: المدين {r['cd']:.2f} ≠ الدائن {r['cc']:.2f}")
+    return out
+
+
+def check_chart(conn):
+    """سلامة دليل الحسابات (5.12.22): رقمٌ مكرّر · حسابٌ أبوه غير موجود."""
+    out = []
+    for r in conn.execute("SELECT code, COUNT(*) n FROM accounts GROUP BY"
+                          " code HAVING n>1 LIMIT 5"):
+        out.append(f"الرقم {r['code']} مكرّر ({r['n']} حسابات)")
+    for r in conn.execute(
+            "SELECT a.code, a.name FROM accounts a WHERE a.parent_id IS NOT"
+            " NULL AND NOT EXISTS (SELECT 1 FROM accounts p WHERE"
+            " p.id=a.parent_id) LIMIT 5"):
+        out.append(f"{r['code']} {r['name']}: أبوه غير موجود في الدليل")
+    return out
+
+
+def check_group_postings(conn):
+    """مجموعةٌ (غير قابلة للترحيل) عليها أسطر قيودٍ مباشرة — تُراجَع: تحدث
+    حين يُضاف حسابٌ فرعي تحت حسابٍ كانت عليه حركة (5.12.22)."""
+    out = []
+    for r in conn.execute(
+            "SELECT a.code, a.name, COUNT(*) n FROM journal_lines l"
+            " JOIN journal_entries e ON e.id=l.entry_id AND e.is_deleted=0"
+            " JOIN accounts a ON a.id=l.account_id WHERE a.is_postable=0"
+            " GROUP BY a.id LIMIT 5"):
+        out.append(f"{r['code']} {r['name']}: مجموعةٌ عليها {r['n']} سطر"
+                   " قيدٍ مباشرة")
+    return out
+
+
+def check_rounding_entries(conn):
+    """قيود «تصفير الكسور» طرفها الآخر «فروقات التقريب» وحدها (5.12.22)."""
+    from services.accounting_engine import ROUNDING_CODE
+    rid = conn.execute("SELECT id FROM accounts WHERE code=?",
+                       (ROUNDING_CODE,)).fetchone()
+    if not rid:
+        return []
+    bad = conn.execute(
+        "SELECT COUNT(DISTINCT e.id) FROM journal_entries e WHERE"
+        " e.is_deleted=0 AND e.source_table='rounding' AND (SELECT COUNT(*)"
+        " FROM journal_lines l WHERE l.entry_id=e.id AND l.account_id=?)=0",
+        (rid["id"],)).fetchone()[0]
+    return [f"{bad} قيد تصفيرٍ بلا «فروقات التقريب»"] if bad else []
+
+
+def check_fraction_residues(conn, limit=200):
+    """حساباتٌ بقي في رصيدها كسرٌ يظهر (أقل من عُشر جرام · أقل من ريال) —
+    تُراجَع وتُصفَّر من «تصفير الكسور» (لا خلل في الدفتر)."""
+    from services.accounting_engine import ROUNDING_CODE
+    out = []
+    for r in conn.execute(
+            "SELECT a.code, a.name, SUM(l.gold_debit-l.gold_credit) g,"
+            " SUM(l.cash_debit-l.cash_credit) c FROM journal_lines l"
+            " JOIN journal_entries e ON e.id=l.entry_id AND e.is_deleted=0"
+            " JOIN accounts a ON a.id=l.account_id WHERE a.is_postable=1"
+            " AND a.code<>? GROUP BY a.id", (ROUNDING_CODE,)):
+        g, c = abs(r["g"] or 0), abs(r["c"] or 0)
+        if (0.0005 <= g < 0.1) or (0.005 <= c < 1.0):
+            out.append({"code": r["code"], "name": r["name"],
+                        "gold": round(r["g"] or 0, 3),
+                        "cash": round(r["c"] or 0, 2)})
+            if len(out) >= limit:
+                break
+    return out
+
+
 def full_health(conn):
     """تقرير صحة شامل — يُعرض في شاشة الصيانة."""
     unbalanced = check_double_entry(conn)
@@ -316,11 +402,38 @@ def full_health(conn):
         dbl = check_double_sold(conn)
     except Exception:
         dbl = []
+    # 5.12.22: ميزان المراجعة · دليل الحسابات · قيود التصفير · الكسور
+    try:
+        tb = check_trial_balance(conn)
+    except Exception:
+        tb = []
+    try:
+        chart = check_chart(conn)
+    except Exception:
+        chart = []
+    try:
+        grp = check_group_postings(conn)
+    except Exception:
+        grp = []
+    try:
+        rnd = check_rounding_entries(conn)
+    except Exception:
+        rnd = []
+    try:
+        fracs = check_fraction_residues(conn)
+    except Exception:
+        fracs = []
     # السالب **لا يُفشل** التقرير: حالةٌ تُراجَع لا خللٌ في الدفتر،
     # والدفتر قد يكون متوازناً تماماً ورصيدُه سالب.
     # أما البيع المكرّر فخللٌ صريح: عميلان مدينان بطقمٍ خرج مرة.
-    ok = not (unbalanced or orphans or integrity or inv_bad or dbl)
+    ok = not (unbalanced or orphans or integrity or inv_bad or dbl or tb
+              or chart or rnd)
     return {
+        "trial_balance": tb,
+        "chart": chart,
+        "group_postings": grp,
+        "rounding": rnd,
+        "fractions": fracs,
         "invoice_totals": inv_bad,
         "negatives": negatives,
         "double_sold": dbl,

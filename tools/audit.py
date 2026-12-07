@@ -146,12 +146,30 @@ def check_soft_delete_filters():
 # ══════════════════════════════════════════════════════════════════
 
 def check_unique_codes():
-    """توليد أكواد الحسابات يجب أن يفحص التفرّد عالمياً."""
+    """توليد أكواد الحسابات يجب أن يفحص التفرّد عالمياً.
+
+    5.12.22: في كل النماذج لا في ملفٍ واحد — «أكبر رقمٍ تحت الأب + 1» وحده
+    كان يعطي نوع الفاقد الخامس 5120 المحجوز لحسابٍ آخر (5.12.19). كل توليدٍ
+    كهذا يجب أن يتبعه فحصٌ للرقم في الدليل كله قبل الإدراج."""
+    errs = []
     p = ROOT / "models" / "entities.py"
     src = p.read_text(encoding="utf-8")
     if "SELECT code FROM accounts" not in src:
-        return ["توليد كود الحساب لا يفحص التفرّد في الشجرة كلها"]
-    return []
+        errs.append("توليد كود الحساب لا يفحص التفرّد في الشجرة كلها")
+    # فحصٌ **بعد** حساب الرقم أن الرقم الجديد غير مستعمل (لا مجرّد قراءة
+    # الأب برقمه قبله — وهي ما كان في الدالة المعيبة نفسها)
+    guards = ("SELECT 1 FROM accounts WHERE code", "not in used",
+              "in used", "next_child_code")
+    for f in sorted((ROOT / "models").glob("*.py")):
+        lines = f.read_text(encoding="utf-8").splitlines()
+        for i, ln in enumerate(lines):
+            if "MAX(CAST(code AS INTEGER))" not in ln:
+                continue
+            win = "\n".join(lines[i:i + 14])
+            if not any(g in win for g in guards):
+                errs.append(f"{f.name}:{i + 1}: «أكبر رقم + 1» بلا فحص أن"
+                            " الرقم غير مستعملٍ في الدليل")
+    return errs
 
 
 # ══════════════════════════════════════════════════════════════════
