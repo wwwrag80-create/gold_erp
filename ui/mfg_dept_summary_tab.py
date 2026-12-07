@@ -645,3 +645,69 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
                 period_label=self.label())
         except Exception as e:
             err(self, e)
+
+
+class MfgDeptSummaryScreen(QtWidgets.QWidget):
+    """«ملخص قسم التصنيع» وحده (5.12.21) — يُفتح من سهم «الوارد من التصنيع»
+    بلا أقسام شاشة الرواتب الأخرى: شهرٌ وسنةٌ خاصّان به، ثم الملخص نفسه
+    (وفيه «تخصيص من · إلى» والطباعة كما في شاشة الرواتب)."""
+
+    title = "ملخص قسم التصنيع"
+
+    def __init__(self, user, parent=None):
+        super().__init__(parent)
+        from ui.mfg_costs_screen import MONTHS
+        from ui.widgets.common import title_label
+        self._months = MONTHS
+        today = QtCore.QDate.currentDate()
+        self.month = kit.ComboBox()
+        for i, m in enumerate(MONTHS, 1):
+            self.month.addItem(m, i)
+        self.month.setCurrentIndex(today.month() - 1)
+        self.year = kit.SpinBox()
+        self.year.setRange(2000, 2100)
+        self.year.setValue(today.year())
+        self.tab = MfgDeptSummaryTab(user, self.period, self.period_label)
+        self.month.currentIndexChanged.connect(self._period_changed)
+        self.year.valueChanged.connect(self._period_changed)
+
+        head = QtWidgets.QHBoxLayout()
+        head.setSpacing(6)
+        head.addWidget(title_label(self.title))
+        head.addStretch(1)
+        head.addWidget(QtWidgets.QLabel("الشهر:"))
+        head.addWidget(self.month)
+        head.addWidget(self.year)
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(6, 4, 6, 4)
+        lay.setSpacing(6)
+        lay.addLayout(head)
+        lay.addWidget(self.tab, 1)
+
+    def period(self):
+        return f"{int(self.year.value()):04d}-" \
+               f"{int(self.month.currentData()):02d}"
+
+    def period_label(self):
+        return f"{self._months[self.month.currentIndex()]} " \
+               f"{int(self.year.value())}"
+
+    def _period_changed(self, *_):
+        self.tab.load()
+
+    def refresh(self):
+        self.tab.load()
+
+    def print_current(self):
+        self.tab.print()
+
+    def on_close(self):
+        """يُستدعى عند مغادرة الشاشة — يُحفظ «الرصيد الواقعي» المكتوب."""
+        self.tab.autosave()
+
+    def hideEvent(self, e):
+        try:
+            self.tab.autosave()
+        except Exception:
+            pass
+        super().hideEvent(e)

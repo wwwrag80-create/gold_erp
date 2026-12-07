@@ -82,7 +82,12 @@ NAV_SUBS = {
                         "قائمة الدخل", "التغيرات في حقوق الملكية",
                         "التدفقات النقدية",
                         "تسويات نهاية الفترة والقوائم الختامية"),
+    # 5.12.21: ملخص قسم التصنيع وحده — شاشةٌ مستقلة (`NAV_SUB_SCREENS`)
+    "الوارد من التصنيع": ("ملخص قسم التصنيع",),
 }
+# أقسامٌ في السهم تفتح شاشةً مستقلة وحدها (لا تبويباً في شاشتها الأم):
+# اسم القسم ← (عنوان الشاشة المستقلة)
+NAV_SUB_SCREENS = {"ملخص قسم التصنيع": "ملخص قسم التصنيع"}
 
 # ══ إصدار ترتيب القائمة ══
 # الترتيب المحفوظ على جهاز المستخدم يُطابَق بمفتاح كل شاشة (اسمها
@@ -685,6 +690,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sidebar.model().rowsMoved.connect(
             lambda *_: self._save_nav_layout())
         self._restore_nav_layout()
+        self._add_sub_screens(user)
         self._apply_plan_screens()
         self._add_nav_subs()
         self._apply_nav_icons()
@@ -958,6 +964,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 idx = item.data(0, QtCore.Qt.UserRole)
                 if idx is not None and 0 <= idx < len(self.screens):
                     self._items[self.screens[idx]] = item
+            # الشاشات المستقلة التي تُفتح من السهم وحده (5.12.21)
+            self._items.update(self.__dict__.get("_sub_items", {}))
         finally:
             self._nav_loading = False
 
@@ -1106,6 +1114,32 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception as e:
             err(self, e)
 
+    def _add_sub_screens(self, user):
+        """شاشاتٌ تُفتح من سهم شاشةٍ أخرى وحده — بلا بندٍ في القائمة
+        (5.12.21). «ملخص قسم التصنيع» تحت سهم «الوارد من التصنيع» يفتح
+        الملخص **وحده** بشهره، لا شاشة الرواتب بأقسامها الأخرى.
+
+        لكلٍّ عنصرٌ مستقلٌّ خارج الشجرة (أبوه الشاشة التي في سهمها) — منه
+        عنوان الصفحة ومسارها «الرئيسية ‹ الوارد من التصنيع»."""
+        from ui.mfg_dept_summary_tab import MfgDeptSummaryScreen
+        self._sub_screens, self._sub_items, self._sub_heads = {}, {}, []
+        defs = (("الوارد من التصنيع", "ملخص قسم التصنيع",
+                 Lazy(lambda: MfgDeptSummaryScreen(user),
+                      "ملخص قسم التصنيع")),)
+        for parent_name, name, w in defs:
+            idx = len(self.screens)
+            head = QtWidgets.QTreeWidgetItem([parent_name])
+            node = QtWidgets.QTreeWidgetItem(head, [name])
+            node.setData(0, NAV_KEY_ROLE, name)
+            node.setData(0, QtCore.Qt.UserRole, idx)
+            self._sub_heads.append(head)          # يبقى حيّاً بلا شجرة
+            self._screen_keys[idx] = name
+            self.screens.append(w)
+            self.stack.addWidget(self._scrollable(w))
+            self._items[w] = node
+            self._sub_items[w] = node
+            self._sub_screens[name] = idx
+
     def _add_nav_subs(self):
         """أقسام الشاشات التي في داخلها شاشات — تحتها في القائمة، مطويّةً
         افتراضاً، والسهم الذهبي بجانب الشاشة يُظهرها (5.2.4)."""
@@ -1183,6 +1217,13 @@ class MainWindow(QtWidgets.QMainWindow):
     def _nav_now(self, item, _col=0):
         sub = item.data(0, NAV_SUB_ROLE)
         if sub:
+            # قسمٌ يفتح شاشته المستقلة وحدها (5.12.21)
+            alone = NAV_SUB_SCREENS.get(sub[1])
+            row = self.__dict__.get("_sub_screens", {}).get(alone) \
+                if alone else None
+            if row is not None:
+                self.switch(row)
+                return
             par = item.parent()
             idx = par.data(0, QtCore.Qt.UserRole) if par is not None else None
             if idx is None or idx < 0:
