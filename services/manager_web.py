@@ -1368,8 +1368,7 @@ LIVE_JS = r"""
  function loop(g){if(g!==gen)return;if(document.hidden)return;leaving=false;var to=false;
   var ac=window.AbortController?new AbortController():null,tm=setTimeout(function(){to=true;if(ac)ac.abort();},40000);
   var ts=Date.now(),w=cur;
-  var pid='';try{pid=localStorage.getItem('mw_push_id')||'';}catch(_){}
-  fetch(base+'/ver?w='+encodeURIComponent(cur)+(pid?'&p='+encodeURIComponent(pid):''),{cache:'no-store',credentials:'same-origin',signal:ac?ac.signal:undefined})
+  fetch(base+'/ver?w='+encodeURIComponent(cur),{cache:'no-store',credentials:'same-origin',signal:ac?ac.signal:undefined})
   .then(function(r){var ct=r.headers.get('Content-Type')||'';
    // الجهاز يطلب رمز الدخول، أو أُوقف الرابط/تغيّر: تُفتح الصفحة منه لا من الجوال
    if(r.headers.get('X-MW')==='1'&&(r.headers.get('X-MW-Gone')==='1'||ct.indexOf('text/html')===0)){sw({t:'auth'});throw 'auth';}
@@ -1390,60 +1389,29 @@ LIVE_JS = r"""
  // كل دقيقتين: تذكير العامل بإكمال الحفظ (لا يعيد ما هو محدَّث)
  setInterval(function(){if(!document.hidden&&!off)sw({t:'bg',v:cur});},120000);
  wake();setTimeout(function(){kick();if(!off)sw({t:'bg',v:ver});},300);
- // 5.12.28 · 5.12.29: التحديث في الخلفية — بلا بطاقةٍ ولا زرّ: مع أول لمسةٍ في
- // الرابط يسأل الجوال نفسه «السماح بالإشعارات؟» مرةً واحدة (شرطٌ من نظام الجوال لا
- // يتجاوزه موقع)، ثم كل حركةٍ في المصنع يطرق جهازُ المصنع الجوالَ بها فيحفظها
- // لحظتها ولو كانت شاشته مطفأة والرابط مغلقاً. والرابط مفتوحٌ لا طرقة ولا إشعار:
- // يتحدّث مباشرةً — وحين يُغلق يُبلَّغ الجهاز فتعود الطرقات فوراً
- (function(){if(!ok||!window.PushManager||!window.Notification)return;
-  function k8(s){s=String(s||'').replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';
-   return Uint8Array.from(atob(s),function(c){return c.charCodeAt(0);});}
-  function same(x,k){try{var a=new Uint8Array(x.options.applicationServerKey);if(a.length!==k.length)return false;
-   for(var i=0;i<a.length;i++)if(a[i]!==k[i])return false;return true;}catch(_){return false;}}
-  function reg(force){return navigator.serviceWorker.ready.then(function(g){
-   return fetch(base+'/push/key',{cache:'no-store',credentials:'same-origin'}).then(function(r){
-    if(r.headers.get('X-MW')!=='1'||!r.ok)throw 0;return r.json();}).then(function(j){var k=k8(j.k);
-    return g.pushManager.getSubscription().then(function(x){if(x&&same(x,k))return x;
-     return (x?x.unsubscribe():Promise.resolve()).then(function(){
-      return g.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:k});});});})
-   .then(function(x){var id='mw_push:'+x.endpoint,t=0;try{t=+(localStorage.getItem(id)||0);}catch(_){}
-    if(!force&&Date.now()-t<6*3600000&&localStorage.getItem('mw_push_id'))return x;
-    return fetch(base+'/push/sub',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
-     body:JSON.stringify(x)}).then(function(r){if(!r.ok)throw 0;return r.json();}).then(function(j){
-      try{localStorage.setItem(id,String(Date.now()));if(j&&j.id)localStorage.setItem('mw_push_id',j.id);}catch(_){}return x;});});});}
-  // أُغلق الرابط أو انطفأت الشاشة: يُبلَّغ جهاز المصنع فيطرق هذا الجوال من الحركة التالية
-  function bye(){var p='';try{p=localStorage.getItem('mw_push_id')||'';}catch(_){}
-   if(p&&navigator.sendBeacon)try{navigator.sendBeacon(base+'/bye?p='+encodeURIComponent(p));}catch(_){}}
-  document.addEventListener('visibilitychange',function(){if(document.hidden)bye();});
-  window.addEventListener('pagehide',bye);
-  // حالة الإذن الحقيقية (granted · denied · prompt) — `Notification.permission`
-  // وحده يقول «مرفوض» في بعض المتصفحات وهو لم يُسأل بعد
-  function np(){var p=Notification.permission;return p==='default'?'prompt':p;}
-  var asking;try{asking=navigator.permissions&&navigator.permissions.query?navigator.permissions.query({name:'notifications'})
-   .then(function(x){return x.state;},np):Promise.resolve(np());}catch(_){asking=Promise.resolve(np());}
-  asking.then(function(perm){
-   if(perm==='granted'){if(!off)setTimeout(function(){reg(false).catch(function(){});},1500);return;}
-   if(perm==='denied'||off)return;
-   // لم يُسأل بعد: يسأل الجوال مع أول لمسةٍ في الرابط (المتصفحات تشترط لمسة) —
-   // ومرةً كل 3 أيام على الأكثر إن أُغلق السؤال بلا جواب
-   var nx=0;try{nx=+(localStorage.getItem('mw_push_ask')||0);}catch(_){}
-   if(Date.now()<nx)return;
-   var done=false;
-   // اللمسة الأولى على رابطٍ ينقل إلى صفحةٍ أخرى: ينتظر جواب السؤال ثم ينتقل
-   // إليها (لو انتقل فوراً لضاع السؤال)
-   function ask(e){if(done)return;done=true;
-    ['click','keydown'].forEach(function(ev){document.removeEventListener(ev,ask,true);});
-    var a=e&&e.type==='click'&&e.target&&e.target.closest&&e.target.closest('a[href]'),go='';
-    if(a&&!a.target&&!e.defaultPrevented&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){
-     var h=a.getAttribute('href')||'';if(h&&h.charAt(0)!=='#'&&!/^javascript:/i.test(h)){e.preventDefault();go=a.href;}}
-    var q;try{q=Notification.requestPermission();}catch(_){q=null;}
-    (q&&q.then?q:Promise.resolve(Notification.permission)).then(function(p){
-     if(p==='granted'){if(!go)return reg(true);return;}       // ينتقل: يُكمل التسجيل في الصفحة التالية
-     if(p==='default'){var n=0;try{n=+(localStorage.getItem('mw_push_n')||0)+1;localStorage.setItem('mw_push_n',String(n));
-      if(n>=2)localStorage.setItem('mw_push_ask',String(Date.now()+3*86400000));}catch(_){}}})
-    .catch(function(){}).then(function(){if(go)location.href=go;});}
-   ['click','keydown'].forEach(function(ev){document.addEventListener(ev,ask,true);});
-  });
+ // 5.12.30: يتفعّل وحده بمجرد فتح الرابط (جوالٌ أو كمبيوتر) — بلا سؤالٍ ولا
+ // إشعارٍ أبداً: كلما أُغلق الرابط أو انطفأت الشاشة يطلب من المتصفح إكمال الحفظ
+ // في الخلفية (مزامنة الخلفية: صامتة لا تحتاج إذناً)، ويعيد المتصفح المحاولة وحده
+ // حتى يعود الإنترنت. واشتراك الطرقات القديم (5.12.28–29) يُلغى بصمت
+ (function(){if(!ok)return;
+  try{navigator.serviceWorker.ready.then(function(g){if(!g.pushManager)return;
+   return g.pushManager.getSubscription().then(function(x){if(!x)return;var e=x.endpoint;
+    return x.unsubscribe().then(function(){return fetch(base+'/push/unsub',{method:'POST',credentials:'same-origin',
+     headers:{'Content-Type':'application/json'},body:JSON.stringify({endpoint:e})});});});}).catch(function(){});}catch(_){}
+  try{['mw_push_id','mw_push_n','mw_push_ask','mw_push_later'].forEach(function(k){localStorage.removeItem(k);});}catch(_){}
+  // الحفظ نفسه يجري داخل «مزامنة الخلفية» لا داخل الصفحة: يُطلب مع فتح الرابط
+  // (فيستمرّ ولو أُغلق الرابط في منتصفه — والمتصفح يعيده وحده إن انقطع)، ومع كل
+  // جديدٍ من الجهاز، وحين تنطفئ الشاشة. (طلبه لحظة الإغلاق وحده لا يكفي: الصفحة
+  // تُغلق قبل أن يصل الطلب)
+  var lastL=0;
+  function later(){var n=Date.now();if(n-lastL<4000)return;lastL=n;
+   try{navigator.serviceWorker.ready.then(function(g){if(g.sync)return g.sync.register('mw-pages');})
+   .catch(function(){});}catch(_){}}
+  if(!off)setTimeout(later,1200);
+  document.addEventListener('visibilitychange',function(){if(document.hidden)later();});
+  window.addEventListener('pagehide',later);
+  if(ok)navigator.serviceWorker.addEventListener('message',function(e){var d=e.data||{};
+   if(d.mw==='sync'&&!d.end&&d.total&&!off)later();});
  })();
 })();
 // 5.11.14: صفٌّ أخير بالإجمالي في كل كشفٍ وصندوقٍ وجدول — كالبرنامج المكتبي:

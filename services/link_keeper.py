@@ -645,13 +645,5 @@ def status_text():
             "إغلاق النافذة يبقي البرنامج يعمل بجوار الساعة"]
     if getattr(sys, "frozen", False):
         bits.append("البرنامج يبدأ مع ويندوز والرابط يعمل قبل الدخول")
-    try:
-        from services import link_push
-        n = link_push.count()
-        bits.append(f"التحديث في الخلفية مفعّل على {n} جوال — كل حركةٍ تصله"
-                    " لحظتها ولو كانت شاشته مطفأة" if n else
-                    "التحديث في الخلفية: افتح الرابط على الجوال واسمح"
-                    " بالإشعارات مرةً واحدة حين يسأل الجوال")
-    except Exception:                                  # noqa: BLE001
-        pass
+    bits.append("الرابط على الجوال يتحدّث وحده بصمت — بلا إشعاراتٍ ولا سؤال")
     return " · ".join(bits)

@@ -29,6 +29,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+# 5.12.30: **موقوف** — المدير لا يريد إشعاراتٍ ولا سؤالاً أبداً، والمتصفح يشترط
+# إشعاراً لكل طرقة. فلا يُطرق جوالٌ ولا يُسجَّل، ويُمسح المسجَّل من 5.12.28–29.
+# الرابط يتحدّث في الخلفية بصمت بمزامنة المتصفح (انظر عامل الخدمة). يبقى
+# الكود مُختبراً ليُعاد إن احتيج إليه (ENABLED = True).
+ENABLED = False
 K_VAPID = "link_push_vapid"          # المفتاح الخاص (hex) — لا يغادر الجهاز
 K_SUBS = "link_push_subs"            # جوالات التحديث في الخلفية (JSON)
 MIN_GAP = 20                         # أقلّ مهلةٍ بين طرقتين (ثانية)
@@ -119,6 +124,8 @@ def add(conn, sub, agent=""):
 
     لا يكتب في القاعدة إن كان مسجَّلاً كما هو (فتح الرابط كل مرة لا يغيّر
     بصمة البيانات فلا يطرق الجوالات بلا داع)."""
+    if not ENABLED:
+        raise ValueError("التحديث بالإشعارات موقوف — الرابط يتحدّث بصمت")
     e = str((sub or {}).get("endpoint") or "")
     if not allowed(e):
         raise ValueError("عنوان خدمة الإشعارات غير مقبول")
@@ -234,6 +241,8 @@ def send_all(reason=""):
     الجوال الذي رابطه مفتوحٌ الآن لا يُطرق: يصله الجديد مباشرةً بلا إشعار."""
     from database.database import db
     out = {"sent": 0, "gone": 0, "failed": 0, "live": 0}
+    if not ENABLED:
+        return out
     with db(readonly=True) as conn:
         L = subs(conn)
     if not L:
@@ -291,6 +300,9 @@ def tick(now=None):
     لتاريخ ملفّها وحجمه فقط)."""
     from services import models_web as mw
     now = time.time() if now is None else now
+    if not ENABLED:
+        _forget_all()
+        return ""
     if not count():
         _STATE["v"] = None
         return ""
@@ -320,9 +332,25 @@ def tick(now=None):
     return reason if _send_async(reason) else ""
 
 
+def _forget_all():
+    """الطرقات موقوفة: يُمسح ما سُجّل من جوالاتٍ مرةً واحدة (فلا يُطرق أحد)."""
+    if _STATE.get("forgot"):
+        return
+    try:
+        from database.database import db
+        with db(readonly=True) as conn:
+            has = bool(subs(conn))
+        if has:
+            with db() as conn:
+                _save(conn, [])
+        _STATE["forgot"] = True
+    except Exception:                                  # noqa: BLE001
+        pass
+
+
 def reset():
     """للفحص: يبدأ العدّاد من جديد كأن البرنامج شُغّل الآن."""
     _STATE.update({"v": None, "last": 0.0, "due": 0.0, "start": 0.0,
-                   "again": 0.0, "sending": False})
+                   "again": 0.0, "sending": False, "forgot": False})
     _STATE["jwt"].clear()
     _SEEN.clear()

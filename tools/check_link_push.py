@@ -42,6 +42,9 @@ from services import models_web as mw  # noqa: E402
 from services import p256  # noqa: E402
 
 OK, BAD = [], []
+# 5.12.30: الطرقات موقوفة في البرنامج (لا إشعارات) — تُختبر هنا مفعّلةً ليبقى
+# الكود سليماً إن أُعيد، ثم يُختبر الإيقاف نفسه في آخر الفحص
+lp.ENABLED = True
 
 
 def check(name, cond, info=""):
@@ -289,10 +292,35 @@ lk._STATE.update({"last": time.time(), "route_at": time.time(),
 did = lk.tick()
 wait_send()
 check("حارس الرابط (كل 5 ثوانٍ) يطرق الجوالات مع أول فحص", "push" in did, did)
-check("ونافذة الرابط تقول كم جوالاً يتحدّث في الخلفية",
-      "التحديث في الخلفية مفعّل على 1 جوال" in lk.status_text()
-      or "التحديث في الخلفية مفعّل على 1" in lk.status_text(),
-      lk.status_text())
+
+# ── 6) 5.12.30: موقوفة — لا إشعارات ولا سؤال أبداً ──
+lp.ENABLED = False
+lp.reset()
+with db() as c:
+    lp.ENABLED = True
+    lp.add(c, SUB1)
+    lp.add(c, SUB2)
+    lp.ENABLED = False
+GOT.clear()
+code, j, _h = call("POST", "push/sub", {"endpoint": EP + "/phone9", "keys": {}})
+check("الطرقات موقوفة: لا يُسجَّل جوالٌ جديد", code == 400
+      and lp.count() == 2, (code, j, lp.count()))
+VER["v"] = "z1"
+r = lp.tick(time.time())
+check("ولا طرقة مع التشغيل ولا مع الحركات — ويُمسح ما سُجّل من التحديثين"
+      " السابقين", r == "" and lp.count() == 0 and not GOT, (r, lp.count(), GOT))
+VER["v"] = "z2"
+r2 = lp.tick(time.time() + 100)
+res = lp.send_all("off")
+check("ولو طُلبت طرقة لا يُرسل شيء", r2 == "" and res["sent"] == 0
+      and not GOT, (r2, res, GOT))
+check("ونافذة الرابط تقول: يتحدّث وحده بصمت بلا إشعارات",
+      "بلا إشعاراتٍ ولا سؤال" in lk.status_text(), lk.status_text())
+_ui = (ROOT / "services" / "manager_web.py").read_text(encoding="utf-8")
+_sw = (ROOT / "services" / "models_web.py").read_text(encoding="utf-8")
+check("الرابط لا يسأل عن الإشعارات ولا يشترك فيها أبداً، وعامله لا يُظهر إشعاراً",
+      "requestPermission" not in _ui and "pushManager.subscribe" not in _ui
+      and "showNotification" not in _sw and ".subscribe(" not in _sw)
 
 srv.shutdown()
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
