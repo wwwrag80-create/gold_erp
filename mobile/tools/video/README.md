@@ -22,6 +22,19 @@
 - `player.html`: المسرح وحركته (`renderAt(t)`)؛ الألوان من لوحة التطبيق.
 - `render.js --preview 3.5,40` يرسم لحظاتٍ بعينها صوراً للمراجعة قبل الإنتاج الكامل.
 
+## «شرح التطبيق» (2026-12) — بالترتيب الحالي للواجهة
+
+المقدّمة ← شريط الأونصة ← إنشاء الحسابات (عميل أو مورد · عيار الحساب) ← اللوحات
+لوحةً لوحة (ومثالٌ من داخل لوحة البيع) ← كشف الحساب ← الممتلكات ← الختام. تُعبّأ
+بياناتٌ تجريبية قبل التصوير، وسعر الأونصة ثابت.
+
+    node    mobile/tools/video/guide.js $S/shots
+    TTS_STYLE=natural python3 mobile/tools/video/tts.py $S/shots VOICE_DIR
+    node    mobile/tools/video/render.js $S/shots $S/out/video.mp4 --jobs 4
+    python3 mobile/tools/video/music.py $S/out
+    ffmpeg -i $S/out/video.mp4 -i $S/out/music.wav -c:v copy -af loudnorm=I=-16:TP=-1.5 \
+           -c:a aac -b:a 192k -shortest -movflags +faststart "شرح-التطبيق.mp4"
+
 ## النسختان القصيرتان
 
 من لقطات الدليل الكامل نفسها: تبدآن بشعار التطبيق واسمه ÀUR، ثم لوحة
