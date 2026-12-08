@@ -674,7 +674,9 @@ class RepTaxPanel(QtWidgets.QWidget):
             err(self, e)
 
     # ══════════════════════════ الإشعار الدائن ══════════════════════════
-    CN_COLS = ["م", "البيان", "المباع", "المتبقي", "المرتجع", "صافي المرتجع"]
+    # 5.12.25: الضريبة بعد صافي المرتجع ثم «شامل الضريبة» كسائر الأقسام
+    CN_COLS = ["م", "البيان", "المباع", "المتبقي", "المرتجع", "صافي المرتجع",
+               f"الضريبة {config.VAT_RATE * 100:g}%", "شامل الضريبة"]
 
     def _build_credit_tab(self):
         w = QtWidgets.QWidget()
@@ -706,7 +708,7 @@ class RepTaxPanel(QtWidgets.QWidget):
         self.cn_tbl.setColumnCount(len(self.CN_COLS))
         self.cn_tbl.setHorizontalHeaderLabels(self.CN_COLS)
         self.cn_tbl.setMinimumHeight(220)
-        fit_columns(self.cn_tbl, [5, 37, 13, 13, 17, 15])
+        fit_columns(self.cn_tbl, [5, 29, 11, 11, 14, 12, 9, 12])
         btn_all = kit.PushButton("إرجاع المتبقي كاملاً")
         btn_all.setObjectName("ghost")
         btn_all.clicked.connect(self._cn_all)
@@ -769,7 +771,8 @@ class RepTaxPanel(QtWidgets.QWidget):
             sp.setEnabled(v["qty_left"] > 1e-9)
             sp.valueChanged.connect(self._cn_recalc)
             t.setCellWidget(r, 4, sp)
-            t.setItem(r, 5, num_item(""))
+            for c in (5, 6, 7):
+                t.setItem(r, c, num_item(""))
             self._cn_spins.append((sp, wmode))
         _fix_rows(t, 6)
         self._cn_recalc()
@@ -793,6 +796,8 @@ class RepTaxPanel(QtWidgets.QWidget):
 
     def _cn_recalc(self, *_):
         by_id = {x["src_line_id"]: x["qty"] for x in self._cn_returns()}
+        rate = float(self._cn_orig["vat_rate"]) if self._cn_orig else \
+            config.VAT_RATE
         net = 0.0
         for r, v in enumerate(self._cn_rows):
             li = v["line"]
@@ -802,11 +807,11 @@ class RepTaxPanel(QtWidgets.QWidget):
                 disc = float(li["discount"]) * q / float(li["qty"])
                 n = round(q * float(li["unit_price"]) - disc, 2)
             net += n
-            it = self.cn_tbl.item(r, 5)
-            if it:
-                it.setText(_m(n) if q else "")
-        rate = float(self._cn_orig["vat_rate"]) if self._cn_orig else \
-            config.VAT_RATE
+            lv = round(n * rate, 2)
+            for c, val in ((5, n), (6, lv), (7, n + lv)):
+                it = self.cn_tbl.item(r, c)
+                if it:
+                    it.setText(_m(val) if q else "")
         vat = round(net * rate, 2)
         self.cn_c_net.set_value(_m(net))
         self.cn_c_vat.set_value(_m(vat), (

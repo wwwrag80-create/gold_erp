@@ -195,19 +195,19 @@ BASE_CSS = """
   .ca-value { font-size: 14pt; font-weight: bold; padding-top: 3px; }
   .ca-detail { width: 25%; vertical-align: top; padding-top: 6px; }
   table.ca-tbl { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
-  table.ca-tbl th { background-color: #EFEFEF; border: 1px solid #999;
+  table.ca-tbl th { background-color: #EFEFEF; border: 1px solid #D3CCBC;
                     padding: 3px; font-weight: bold; text-align: center;
                     white-space: nowrap; }
-  table.ca-tbl td { border: 1px solid #999; padding: 3px;
+  table.ca-tbl td { border: 1px solid #D3CCBC; padding: 3px;
                     text-align: center; }
   table.ca-tbl tr.total td { background-color: #EFEFEF; font-weight: bold; }
 
   /* جدولا الرصيد الصغيران أعلى لوحات التحليل (ذهب · نقد) */
   table.ca-bal { border-collapse: collapse; font-size: 9pt; }
-  table.ca-bal th { background-color: #EFEFEF; border: 1px solid #777;
+  table.ca-bal th { background-color: #EFEFEF; border: 1px solid #D3CCBC;
                     padding: 3px; font-weight: bold; text-align: center;
                     white-space: nowrap; }
-  table.ca-bal td { border: 1px solid #777; padding: 3px;
+  table.ca-bal td { border: 1px solid #D3CCBC; padding: 3px;
                     text-align: center; white-space: nowrap; }
 </style>
 """
@@ -758,11 +758,11 @@ def _tpl_invoice(conn, invoice_id):
     </tr></table>
     <table class="wide" width="100%" cellspacing="0" cellpadding="6">
       <tr><td {TH} width="18%">اسم العميل</td>
-          <td style="text-align:right; border:1px solid #999; padding:6px;
+          <td style="text-align:right; border:1px solid #D3CCBC; padding:6px;
                      font-weight:bold; font-size:12pt;">
             {cust['name'] if cust else '—'}</td>
           <td {TH} width="13%">عدد الأطقم</td>
-          <td width="9%" style="text-align:center; border:1px solid #999;
+          <td width="9%" style="text-align:center; border:1px solid #D3CCBC;
                      padding:6px; font-weight:bold; font-size:12pt;">
             {en(n_sets)}</td></tr>
     </table>'''
@@ -1350,11 +1350,11 @@ def _tpl_voucher(conn, voucher_id):
     box_cells = cells(
         f'<td {TH} width="25%">وزن الذهب ({_kunit()})</td>',
         f'''<td align="center" style="text-align:center;
-            border:1px solid #999; padding:4px; font-size:12pt;
+            border:1px solid #D3CCBC; padding:4px; font-size:12pt;
             font-weight:bold; width:25%;">{_gw(v["gold_equiv18"])}</td>''',
         f'<td {TH} width="25%">ريال سعودي</td>',
         f'''<td align="center" style="text-align:center;
-            border:1px solid #999; padding:4px; font-size:12pt;
+            border:1px solid #D3CCBC; padding:4px; font-size:12pt;
             font-weight:bold; width:25%;">{_w(v["cash_amount"], 2)}</td>''')
     sig_cells = cells(
         f'''<td width="50%" align="center"
@@ -1371,14 +1371,14 @@ def _tpl_voucher(conn, voucher_id):
 
     <table class="wide" width="100%" cellspacing="0" cellpadding="6">
       <tr><td {TH} width="22%">{lead}</td>
-          <td style="text-align:right; border:1px solid #999; padding:8px;
+          <td style="text-align:right; border:1px solid #D3CCBC; padding:8px;
                      font-weight:bold; font-size:12pt;">{party}</td></tr>
     </table>
     {gold_block}{cash_block}
 
     <table class="wide" width="100%" cellspacing="0" cellpadding="6">
       <tr><td {TH} width="22%">وذلك مقابل</td>
-          <td style="text-align:right; border:1px solid #999; padding:8px;">
+          <td style="text-align:right; border:1px solid #D3CCBC; padding:8px;">
             {v["notes"] or ""}</td></tr>
     </table>
 
@@ -3311,8 +3311,9 @@ def _tpl_trial_balance(conn, _id=0, date_from=None, date_to=None,
     body = ""
     # الحسابات الرئيسية: عنوانٌ ثم «إجمالي …» بعد فروعها، بلونٍ غامق
     # متدرّج بالمستوى (الأول غامقٌ بخطٍّ أبيض)
-    shade = {1: ("#4A3B17", "#FFFFFF"), 2: ("#D6C391", "#1C1A17"),
-             3: ("#EDE3C8", "#1C1A17")}
+    # 5.12.25: درجاتٌ فاتحة هادئة بخطٍّ داكن (كان الأول بنّياً غامقاً)
+    shade = {1: ("#EFE6CF", "#2B2418"), 2: ("#F5EFE0", "#2B2418"),
+             3: ("#FBF8F1", "#2B2418")}
     for r in tb["rows"]:
         kind = r.get("kind", "account")
         grp = kind in ("header", "total")
@@ -3335,7 +3336,7 @@ def _tpl_trial_balance(conn, _id=0, date_from=None, date_to=None,
     if not body:
         body = f'<tr><td {TD} colspan="8">لا توجد أرصدة ولا حركة</td></tr>'
     t = tb["totals"]
-    tot_st = ' style="background-color:#F2EEE4;border-top:2px solid #333"'
+    tot_st = ' style="background-color:#F2EEE4;border-top:2px solid #C2B48A"'
     body += ("<tr>" + cells(
         f'<td{tot_st}></td>', f'<td class="r"{tot_st}><b>الإجمالي</b></td>',
         *[f'<td class="num"{tot_st}><b>{f(t[k]) or "0"}</b></td>'
@@ -3447,8 +3448,8 @@ def _tpl_income_statement(conn, _id=0, date_from=None, date_to=None,
             tds.insert(0, "<td></td>")
         else:
             sty = (' style="background-color:#F2EEE4;border-top:2px solid'
-                   ' #333;border-bottom:3px double #333"' if k == "grand"
-                   else ' style="border-top:1.5px solid #333"')
+                   ' #C2B48A;border-bottom:3px double #C2B48A"' if k == "grand"
+                   else ' style="border-top:1.5px solid #C2B48A"')
             lbl = f'<td class="r"{sty}><b>{r["label"]}</b></td>'
             tds = [f'<td class="num"{sty}><b>{v}</b></td>' for v in vals]
             tds.insert(0, f'<td{sty}></td>')
@@ -3509,8 +3510,8 @@ def _tpl_cash_flow(conn, _id=0, date_from=None, date_to=None, compare=True,
             tds = [f'<td class="num">{v}</td>' for v in vals]
         else:
             sty = (' style="background-color:#F2EEE4;border-top:2px solid'
-                   ' #333;border-bottom:3px double #333"' if k == "grand"
-                   else ' style="border-top:1.5px solid #333"')
+                   ' #C2B48A;border-bottom:3px double #C2B48A"' if k == "grand"
+                   else ' style="border-top:1.5px solid #C2B48A"')
             lbl = f'<td class="r"{sty}><b>{r["label"]}</b></td>'
             tds = [f'<td class="num"{sty}><b>{v}</b></td>' for v in vals]
         body += "<tr>" + cells(lbl, *tds) + "</tr>"
@@ -3549,7 +3550,7 @@ def _tpl_equity_changes(conn, _id=0, date_from=None, date_to=None,
         k = r["kind"]
         if k == "sec":
             body += (f'<tr><td class="r" colspan="{ncol}"'
-                     f' style="background-color:#2b2723;color:#ffffff">'
+                     f' style="background-color:#EFE6CF;color:#2B2418">'
                      f'<b>{en(r["label"])}</b></td></tr>')
             continue
         vals = [_fp_money(r["values"].get(c, 0.0), gold) for c in keys]
@@ -3560,8 +3561,8 @@ def _tpl_equity_changes(conn, _id=0, date_from=None, date_to=None,
             tds.append(f'<td class="num"><b>{vals[-1]}</b></td>')
         else:
             sty = {"grand": ' style="background-color:#F2EEE4;border-top:2px'
-                            ' solid #333;border-bottom:3px double #333"',
-                   "sub": ' style="border-top:1.5px solid #333"',
+                            ' solid #C2B48A;border-bottom:3px double #C2B48A"',
+                   "sub": ' style="border-top:1.5px solid #C2B48A"',
                    "bal": ' style="background-color:#EFE9DC"'}.get(k, "")
             lbl = f'<td class="r"{sty}><b>{en(r["label"])}</b></td>'
             tds = [f'<td class="num"{sty}><b>{v}</b></td>' for v in vals]
@@ -3624,7 +3625,7 @@ def _notes_html(nb):
                     tds.append(f'<td class="num">{fmt(b)}</td>')
                 rows += "<tr>" + cells(*tds) + "</tr>"
             tl, ta, tb = t["total"]
-            sty = ' style="background-color:#F2EEE4;border-top:1.5px solid #333"'
+            sty = ' style="background-color:#F2EEE4;border-top:1.5px solid #C2B48A"'
             tds = [f'<td class="r"{sty}><b>{tl}</b></td>',
                    f'<td class="num"{sty}><b>{fmt(ta)}</b></td>']
             if has_cmp and not single:
@@ -3641,7 +3642,7 @@ def _notes_html(nb):
                 + "</tr>"
                 for l, v in (("الرصيد أول الفترة", m["opening"]),
                              (add_lbl, m["add"]), (less_lbl, -m["less"])))
-            sty = ' style="background-color:#F2EEE4;border-top:1.5px solid #333"'
+            sty = ' style="background-color:#F2EEE4;border-top:1.5px solid #C2B48A"'
             rows += ("<tr>" + cells(
                 f'<td class="r"{sty}><b>الرصيد آخر الفترة</b></td>',
                 f'<td class="num"{sty}><b>{_fp_money(m["closing"])}</b></td>')
@@ -3729,7 +3730,7 @@ def _tpl_zakat_calc(conn, _id=0, date_from=None, date_to=None,
             rows += ("<tr>" + cells(f'<td class="r">{sign} {l}</td>',
                                     f'<td class="num">{_fp_money(v)}</td>')
                      + "</tr>")
-    sty = ' style="background-color:#F2EEE4;border-top:2px solid #333"'
+    sty = ' style="background-color:#F2EEE4;border-top:2px solid #C2B48A"'
     for l, v in (("الوعاء الزكوي", z["base"]),
                  (f"النسبة ({z['rate'] * 100:.4f}%)", None),
                  ("الزكاة المحتسبة", z["zakat"]),
@@ -3835,7 +3836,7 @@ def _tpl_financial_position(conn, _id=0, as_of=None, compare_to=None):
     for r in rows:
         k = r["kind"]
         if k in ("head", "sec"):
-            st = ("background-color:#2b2723;color:#ffffff" if k == "head"
+            st = ("background-color:#EFE6CF;color:#2B2418" if k == "head"
                   else "background-color:#EFE9DC")
             body += (f'<tr><td class="r" colspan="{ncol}" style="{st}">'
                      f'<b>{r["label"]}</b></td></tr>')
@@ -3855,8 +3856,8 @@ def _tpl_financial_position(conn, _id=0, as_of=None, compare_to=None):
             tds.insert(0, f'<td>{en(ref)}</td>')
         else:
             st = (' style="background-color:#F2EEE4;border-top:2px solid'
-                  ' #333;border-bottom:3px double #333"' if k == "grand"
-                  else ' style="border-top:1.5px solid #333"')
+                  ' #C2B48A;border-bottom:3px double #C2B48A"' if k == "grand"
+                  else ' style="border-top:1.5px solid #C2B48A"')
             lbl = f'<td class="r"{st}><b>{r["label"]}</b></td>'
             tds = [f'<td class="num"{st}><b>{v}</b></td>' for v in vals]
             tds.insert(0, f'<td{st}></td>')
@@ -5502,7 +5503,7 @@ def _tpl_model_order(conn, order_id=0, per_page=4, show_stock=False,
         + "</div>")
     css = f"""
     <style>
-      .ordhead {{ border-bottom: 1.5px solid #B99B33; padding: 1mm 0 1.2mm;
+      .ordhead {{ border-bottom: 1.5px solid #E2CF95; padding: 1mm 0 1.2mm;
                   margin: 0 0 1.5mm; font-size: 10.5pt; }}
       .ordhead .cust {{ font-size: 12pt; }}
       .ordhead .pg {{ float: left; color: #776b5e; font-size: 9pt; }}
@@ -5917,7 +5918,7 @@ def _pg_head():
         thw("الرصيد النقدي (ريال)"), thw("حالته")) + "</tr>"
 
 
-_PG_TOT = ' style="background-color:#F2EEE4;border-top:2px solid #333"'
+_PG_TOT = ' style="background-color:#F2EEE4;border-top:2px solid #C2B48A"'
 
 
 def _tpl_party_group(conn, group_id=0, kind="customer", as_of=None,
@@ -5957,7 +5958,7 @@ def _tpl_party_groups_all(conn, _id=0, kind="customer", as_of=None):
     everyone = pg.everyone(conn, kind, d)
     groups = pg.groups(conn, kind, d)
     body = ""
-    sec = ' style="background-color:#2b2723;color:#ffffff"'
+    sec = ' style="background-color:#EFE6CF;color:#2B2418"'
     for g in groups:
         rows = [r for r in everyone if r["group_id"] == g["id"]]
         gv, gs = _pg_bal(g["gold"], True)
@@ -6022,7 +6023,7 @@ def _tpl_scrap_karat(conn, karat, date_from=None, date_to=None, only=None,
             f'<td class="num">{_w(kv.g(r["bal18"]), 3)}</td>') + "</tr>"
     if not body:
         body = '<tr><td colspan="9">لا حركات</td></tr>'
-    tst = ' style="background-color:#F2EEE4;border-top:2px solid #333"'
+    tst = ' style="background-color:#F2EEE4;border-top:2px solid #C2B48A"'
     body += "<tr>" + cells(
         f'<td{tst} colspan="5" class="r"><b>الإجمالي'
         f'{" (نتيجة البحث)" if keep is not None else ""}</b></td>',
@@ -6680,11 +6681,11 @@ def _tpl_invoices_combined(conn, _id=0, invoice_ids=None):
     info = f'''
     <table class="wide" width="100%" cellspacing="0" cellpadding="6">
       <tr><td {TH} width="16%">اسم العميل</td>
-          <td style="text-align:right; border:1px solid #999; padding:6px;
+          <td style="text-align:right; border:1px solid #D3CCBC; padding:6px;
                      font-weight:bold; font-size:12pt;">
             {"، ".join(parties)}</td>
           <td {TH} width="12%">الفترة</td>
-          <td width="24%" style="text-align:center; border:1px solid #999;
+          <td width="24%" style="text-align:center; border:1px solid #D3CCBC;
                      padding:6px;">{en(d1)} ← {en(d2)}</td></tr>
     </table>
     <div class="note">للعرض فقط — {en(len(invs))} فاتورة:

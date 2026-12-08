@@ -239,6 +239,48 @@ def incl_hint(items, piece):
             + ("" if piece else "، والذهب يُقيَّد على الطرف وزناً"))
 
 
+class _SelectOnFocus(QtCore.QObject):
+    def eventFilter(self, obj, ev):
+        if ev.type() == QtCore.QEvent.FocusIn:
+            QtCore.QTimer.singleShot(0, obj.selectAll)
+        return False
+
+
+def select_on_focus(line_edit):
+    """(5.12.25) دخول الخانة يحدّد نصّها كلّه — فما يُكتب يحلّ محلّه ولا
+    يُلصق بعده (كانت «0.00» تصير «0.001150»)."""
+    f = _SelectOnFocus(line_edit)
+    line_edit.installEventFilter(f)
+    line_edit._sel_focus = f
+    return line_edit
+
+
+def incl_back(incl, w18, t, piece=False):
+    """(5.12.25) «شامل الضريبة» مكتوباً في سطر الإدخال ← ما قبله:
+
+        قبل الضريبة = المبلغ ÷ 1.15 (بالهللة الأقرب — `tx.incl_doc_net`)
+        الأجور = قبل الضريبة − قيمة الذهب (بسعر الجرام) — أو كلّه في «الأجر فقط»
+        الأجر للجرام = الأجور ÷ الوزن
+
+    يعيد (أجر الجرام بمكافئ 18، سعر الطقم، قبل الضريبة، الضريبة، خطأ)."""
+    x = round(max(0.0, float(incl or 0)), 2)
+    net = tx.incl_doc_net(x)
+    vat = tx.doc_vat(net)
+    if piece:
+        return 0.0, net, net, vat, ""
+    w = float(w18 or 0)
+    if w <= 0:
+        return 0.0, 0.0, net, vat, "اكتب الوزن أولاً"
+    if t.get("pricing") in tx.RIYAL and float(t.get("gold_price") or 0) <= 0:
+        return 0.0, 0.0, net, vat, "اكتب سعر الجرام أولاً"
+    gv = tx.gold_value(w, t)
+    wages = round(net - gv, 2)
+    if wages < 0:
+        return 0.0, 0.0, net, vat, (f"المبلغ أقل من قيمة الذهب ({m(gv)}) — "
+                                    "راجع المبلغ أو سعر الجرام")
+    return round(wages / w, 6), 0.0, net, vat, ""
+
+
 def num_text(txt):
     """رقمٌ من نصٍّ يكتبه المستخدم (بالأرقام العربية أو الإنجليزية)."""
     t = str(txt or "").strip().translate(str.maketrans(

@@ -229,20 +229,29 @@ class PurchaseInvoiceTab(QtWidgets.QWidget):
         self.l_gp = tk.sub("سعر الجرام")
         self.e_rate = mspin()
         self.e_rate.valueChanged.connect(self._rate_typed)
+        # 5.12.25: «الضريبة» بعد الأجر، ثم «شامل الضريبة» — يُكتب فيه المبلغ
+        # شاملاً الضريبة بأي طريقة تسعير فيُحسب منه الأجر تلقائياً
+        self.e_vat = kit.LineEdit()
+        self.e_vat.setReadOnly(True)
+        self.e_vat.setToolTip("ضريبة القيمة المضافة على السطر — تُحسب تلقائياً")
+        self.l_vat = tk.sub(f"الضريبة {config.VAT_RATE * 100:g}%")
         self.e_net = kit.LineEdit()
-        self.e_net.setReadOnly(True)
-        # 5.8.5: في «شامل الضريبة» يُكتب فيها إجمالي السطر شاملاً الضريبة
+        self.e_net.setToolTip("اكتب مبلغ السطر شاملاً الضريبة — يُحسب منه "
+                              "الأجر تلقائياً (قبل الضريبة = المبلغ ÷ 1.15)")
         self.e_net.textEdited.connect(self._net_edited)
+        tk.select_on_focus(self.e_net)
+        self.e_net.returnPressed.connect(
+            lambda: self.add_item() and self.e_wo.setFocus())
         self._incl_total = None
         self._was_incl = False
-        self.l_net = tk.sub("صافي السطر")
+        self.l_net = tk.sub("شامل الضريبة")
         self.l_rate = tk.sub("الأجر/جم")
         self.btn_add = kit.PushButton("+ إضافة سطر")
         self.btn_add.clicked.connect(self.add_item)
         fields = [(tk.ITEM_NO, self.e_wo, 4), ("العدد", self.e_pieces, 1),
                   ("الوزن", self.e_reg, 2), ("العيار", self.e_karat, 2),
                   ("gp", self.e_gp, 2), (None, self.e_rate, 2),
-                  ("صافي السطر", self.e_net, 2)]
+                  ("vat", self.e_vat, 2), ("net", self.e_net, 2)]
         g = QtWidgets.QGridLayout(box)
         g.setHorizontalSpacing(8)
         g.setVerticalSpacing(2)
@@ -252,7 +261,8 @@ class PurchaseInvoiceTab(QtWidgets.QWidget):
             wd.setMinimumWidth(88)
             lbl = (self.l_rate if label is None else
                    self.l_gp if label == "gp" else
-                   self.l_net if label == "صافي السطر" else tk.sub(label))
+                   self.l_vat if label == "vat" else
+                   self.l_net if label == "net" else tk.sub(label))
             g.addWidget(lbl, 0, c)
             g.addWidget(wd, 1, c)
             g.setColumnStretch(c, st)
@@ -318,11 +328,8 @@ class PurchaseInvoiceTab(QtWidgets.QWidget):
         tail = " شامل الضريبة" if incl else ""
         self.l_rate.setText(("سعر الطقم" + (tail or " (ريال)")) if piece
                             else "الأجر/جم" + tail)
-        self.l_net.setText("إجمالي السطر شامل الضريبة" if incl and not piece
-                           else "صافي السطر")
-        self.e_net.setReadOnly(not (incl and not piece))
-        self.e_net.setToolTip("اكتب إجمالي السطر شاملاً الضريبة — يُحسب الأجر"
-                              " للجرام منه" if incl and not piece else "")
+        self.l_net.setText("شامل الضريبة")
+        self.e_net.setReadOnly(False)
         if incl and self.disc.value():
             self.disc.setValue(0)
         self.disc.setEnabled(not incl)
@@ -380,45 +387,80 @@ class PurchaseInvoiceTab(QtWidgets.QWidget):
         return gold_math.total_wages(self._wage18, self._w18(self.e_reg))
 
     def _net_edited(self, txt):
-        if not self._incl() or self.pricing.is_piece():
-            return
+        """كُتب مبلغ السطر شاملاً الضريبة — يُشتقّ منه الأجر (أو سعر الطقم).
+        5.12.25: في كل طريقة — و«سعر الجرام + الأجر» تُطرح منه قيمة الذهب."""
         x = tk.num_text(txt)
-        self._incl_total = round(x, 2)
-        w18 = self._w18(self.e_reg)
-        if w18 > 0:
-            self._wage18 = round(x / w18, 6)
-            self.e_rate.blockSignals(True)
-            self.e_rate.setValue(kv.rate(self._wage18, self._k()))
-            self.e_rate.blockSignals(False)
+        piece = self.pricing.is_piece()
+        if self._incl():
+            if piece:
+                self.e_rate.blockSignals(True)
+                self.e_rate.setValue(x)
+                self.e_rate.blockSignals(False)
+            else:
+                self._incl_total = round(x, 2)
+                w18 = self._w18(self.e_reg)
+                if w18 > 0:
+                    self._wage18 = round(x / w18, 6)
+                    self.e_rate.blockSignals(True)
+                    self.e_rate.setValue(kv.rate(self._wage18, self._k()))
+                    self.e_rate.blockSignals(False)
+            self.e_vat.setText(tk.m(x - tx.incl_doc_net(x)) if x else "")
+            return
+        wage18, price, _net, vat, why = tk.incl_back(
+            x, self._w18(self.e_reg), self._line_pricing(), piece)
+        self.e_net.setToolTip(why or "الأجر حُسب من هذا المبلغ تلقائياً")
+        if why:
+            self.e_vat.setText("—")
+            return
+        self.e_rate.blockSignals(True)
+        if piece:
+            self.e_rate.setValue(price)
+        else:
+            self._wage18 = wage18
+            self.e_rate.setValue(kv.rate(wage18, self._k()))
+        self.e_rate.blockSignals(False)
+        self.e_vat.setText(tk.m(vat) if x else "")
 
     def _line_changed(self, *_):
         if self.e_reg.value() <= 0 and not self.pricing.is_piece():
             if not self.e_net.hasFocus():
                 self.e_net.clear()
+                self.e_vat.clear()
             return
+        if self.e_net.hasFocus():
+            return                       # يكتب المبلغ الآن — لا يُكتب فوقه
         if self._incl():
-            if self.e_net.hasFocus() and not self.pricing.is_piece():
-                return
             x = self._incl_line()
-            f = 1 + config.VAT_RATE
+            net = tx.incl_doc_net(x)
             self.e_net.setText(tk.m(x))
-            self.e_net.setToolTip(f"الصافي ≈ {tk.m(x / f)} + الضريبة ≈ "
-                                  f"{tk.m(x - x / f)}")
+            self.e_vat.setText(tk.m(x - net))
+            self.e_net.setToolTip(f"قبل الضريبة {tk.m(net)} + الضريبة "
+                                  f"{tk.m(x - net)}")
             return
         if self.e_reg.value() <= 0:
             self.e_net.clear()
+            self.e_vat.clear()
             return
         t = self._line_pricing()
         piece = self.e_rate.value() if self.pricing.is_piece() else 0
         _a, _b, net, why = tk.line_calc(self._w18(self.e_reg), self._wage18,
                                         piece, t)
-        self.e_net.setText(tk.m(net) if not why else "—")
-        self.e_net.setToolTip(why)
+        vat = tx.doc_vat(net) if not why else 0.0
+        if not why and net <= 0:
+            self.e_net.clear()          # لا مبلغ بعد — الخانة فارغةٌ للكتابة
+            self.e_vat.clear()
+            return
+        self.e_net.setText(tk.m(net + vat) if not why else "—")
+        self.e_vat.setText(tk.m(vat) if not why else "—")
+        self.e_net.setToolTip(why or f"قبل الضريبة {tk.m(net)} + الضريبة "
+                                     f"{tk.m(vat)} — اكتب المبلغ شاملاً "
+                                     "الضريبة ليُحسب منه الأجر")
 
     def _clear_entry(self):
         self.e_wo.clear()
         self.e_model.clear()
         self.e_net.clear()
+        self.e_vat.clear()
         self.e_pieces.setValue(1)
         for s in (self.e_reg, self.e_rate):
             s.blockSignals(True)

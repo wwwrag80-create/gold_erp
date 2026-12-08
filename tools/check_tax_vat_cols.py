@@ -209,5 +209,83 @@ from services import browser_print as bp  # noqa: E402
 check("ألوان الطباعة فاتحة: لا إطار داكن ولا حدود رمادية غامقة",
       "#3A342A" not in bp.PRINT_CSS and "solid #999" not in bp.PRINT_CSS)
 
+# ── 5.12.25: سطر الإدخال — «الضريبة» ثم «شامل الضريبة» يُكتب فيُحسب الأجر ──
+from PyQt5 import QtTest  # noqa: E402
+from ui import tax_trade_kit as tk  # noqa: E402
+import ui.tax_sets_sales as _ss  # noqa: E402
+import ui.tax_purchases_screen as _ps  # noqa: E402
+for _m in (_ss, _ps):
+    _m.err = lambda *a, **k: ERRS.append(str(a[1:]))
+ERRS = []
+
+
+def type_incl(tab, mode, karat, gp, amount):
+    tab.items = []
+    tab._render()
+    tab.pricing.mode.setCurrentIndex(tab.pricing.mode.findData(mode))
+    tab.e_wo.setText("Z-1")
+    tk.set_karat(tab.e_karat, karat)
+    tab.e_reg.setValue(10)
+    if gp:
+        tab.e_gp.setValue(gp)
+    app.processEvents()
+    tab.e_net.setFocus()
+    QtTest.QTest.keyClicks(tab.e_net, amount)
+    app.processEvents()
+    vat, rate = tab.e_vat.text(), tab.e_rate.value()
+    added = tab.add_item()
+    app.processEvents()
+    cells = [tab.tbl.item(0, c).text() for c in (tab.C_NET, tab.C_VAT,
+                                                  tab.C_INCL)]
+    return vat, rate, added, cells
+
+
+for name, tab in (("المبيعات", SetsInvoiceTab(USER)),
+                  ("المشتريات", PurchaseInvoiceTab(USER))):
+    tab.reload()
+    tab.resize(1300, 800)
+    tab.show()
+    app.processEvents()
+    check(f"{name} — سطر الإدخال: «الضريبة 15%» ثم «شامل الضريبة» (لا «صافي"
+          " السطر»)", tab.l_vat.text() == "الضريبة 15%"
+          and tab.l_net.text() == "شامل الضريبة" and not tab.e_net.isReadOnly(),
+          (tab.l_vat.text(), tab.l_net.text()))
+    v, r, a, cells = type_incl(tab, "wage", 18, 0, "1150")
+    check(f"{name} — «الأجر فقط»: كتابة 1150 شاملاً ← الأجر 100/جم والضريبة 150",
+          r == 100.0 and v == "150.00" and a
+          and cells == ["1,000.00", "150.00", "1,150.00"], (v, r, a, cells))
+    v, r, a, cells = type_incl(tab, "gram", 21, 250, "3450")
+    check(f"{name} — «سعر الجرام + الأجر»: 3450 شاملاً ← تُطرح قيمة الذهب "
+          "ويُحسب الأجر، والسطر 3450 بالضبط",
+          a and cells == ["3,000.00", "450.00", "3,450.00"] and 49 < r < 51,
+          (v, r, a, cells))
+    tab.items = []
+    tab._render()
+    tab.pricing.mode.setCurrentIndex(tab.pricing.mode.findData("gram"))
+    tab.e_wo.setText("Z-2")
+    tab.e_reg.setValue(10)
+    tab.e_gp.setValue(250)
+    tab.e_net.setFocus()
+    QtTest.QTest.keyClicks(tab.e_net, "100")
+    app.processEvents()
+    check(f"{name} — مبلغٌ أقل من قيمة الذهب: تنبيهٌ لا أجرٌ سالب",
+          "أقل من قيمة الذهب" in tab.e_net.toolTip(), tab.e_net.toolTip())
+check("بلا رسائل خطأ في سطر الإدخال", not ERRS, ERRS)
+from ui.tax_sales_screen import RepTaxPanel  # noqa: E402
+_cn = RepTaxPanel.CN_COLS
+check("مرتجع لوحة المندوب (الإشعار الدائن): صافي المرتجع ثم الضريبة ثم "
+      "«شامل الضريبة»", _cn[-3:] == ["صافي المرتجع", tk.VAT_HEAD,
+                                     tk.INCL_HEAD], _cn)
+
+# ── 5.12.25: قوالب الطباعة كلها بألوانٍ فاتحة — والقوائم المالية ──
+import re as _re  # noqa: E402
+_src = open(ROOT / "services" / "print_manager.py", encoding="utf-8").read()
+_dark = [c for c in _re.findall(r"background(?:-color)?:\s*(#[0-9A-Fa-f]{6})",
+                                _src)
+         if sum(int(c[i:i + 2], 16) for i in (1, 3, 5)) / 3 < 110]
+check("قوالب الطباعة: لا خلفية داكنة (رؤوس القوائم المالية فاتحة)",
+      not _dark and "#2b2723" not in _src and "#4A3B17" not in _src, _dark)
+check("ولا خطوط سوداء للإجماليات", "#333" not in _src)
+
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)
