@@ -1053,6 +1053,39 @@ self.addEventListener('message',function(e){var d=e.data;
 self.addEventListener('sync',function(e){if(e.tag!=='mw-out')return;
  e.waitUntil(flush().then(waiting).then(function(w){if(w)throw new Error('wait');}));});
 self.addEventListener('periodicsync',function(e){if(e.tag==='mw-pages')e.waitUntil(flush().then(function(){return bgSync('');}));});
+// 5.12.28: «طرقةٌ» فارغة من جهاز المصنع مع كل حركة — توقظ هذا العامل والجوال
+// نائمٌ والرابط مغلق، فيأخذ الجديد من الجهاز مباشرةً ويحفظه (لا بيانات في
+// الطرقة نفسها). يشترط المتصفح إشعاراً لكل طرقة: إشعارٌ صامت «الرابط محدَّث»
+// يختفي وحده بعد ثوانٍ. وإن لم يكن على الجوال إنترنت يُكمل الحفظ وحده فور
+// عودته (مزامنة الخلفية) — بلا زرٍّ ولا فتح الرابط
+var NT='mw-sync';
+function note(ok){var b=self.registration.scope.replace(/\/$/,''),t=fmt(Date.now());
+ return self.registration.showNotification(ok?'الرابط محدَّث ✓':'الرابط ينتظر الاتصال',{tag:NT,
+  body:ok?'آخر تحديث '+t.slice(11)+' — من جهاز المصنع':'يُكمل التحديث وحده حين يتصل الجوال بجهاز المصنع',
+  silent:true,renotify:false,icon:b+'/icon-192.png',badge:b+'/icon-192.png',dir:'rtl',lang:'ar',data:{u:b}})
+  .catch(function(){});}
+function hush(ms){setTimeout(function(){try{self.registration.getNotifications({tag:NT}).then(function(L){
+ L.forEach(function(n){n.close();});});}catch(_){}},ms);}
+function retry(){try{if(self.registration.sync)return self.registration.sync.register('mw-pages').catch(function(){});}catch(_){}
+ return Promise.resolve();}
+self.addEventListener('push',function(e){e.waitUntil(flush().catch(function(){}).then(function(){return bgSync('');})
+ .then(function(){var ok=!!SY.ok;return (ok?Promise.resolve():retry()).then(function(){return note(ok);});})
+ .then(function(){hush(6000);}));});
+self.addEventListener('sync',function(e){if(e.tag!=='mw-pages')return;
+ e.waitUntil(flush().catch(function(){}).then(function(){return bgSync('');}).then(function(){if(!SY.ok)throw new Error('wait');}));});
+self.addEventListener('notificationclick',function(e){e.notification.close();
+ var u=(e.notification.data&&e.notification.data.u)||self.registration.scope;
+ e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(function(cs){
+  for(var i=0;i<cs.length;i++){if(cs[i].url.indexOf(u)===0&&cs[i].focus)return cs[i].focus();}
+  return self.clients.openWindow?self.clients.openWindow(u):null;}));});
+// خدمة الإشعارات جدّدت اشتراك الجوال — يُسجَّل الجديد عند جهاز المصنع وحده
+function b64k(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';
+ return Uint8Array.from(atob(s),function(c){return c.charCodeAt(0);});}
+self.addEventListener('pushsubscriptionchange',function(e){var b=self.registration.scope.replace(/\/$/,'');
+ e.waitUntil(fetch(b+'/push/key',{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.json();})
+  .then(function(j){return self.registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64k(j.k)});})
+  .then(function(s){return fetch(b+'/push/sub',{method:'POST',credentials:'same-origin',
+   headers:{'Content-Type':'application/json'},body:JSON.stringify(s)});}).catch(function(){}));});
 function noedit(){return new Response('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
  '<meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:'+
  'system-ui,Tahoma,sans-serif;text-align:center;padding:40px;color:#555">تعديل هذا المستند يحتاج جهاز المصنع — '+
@@ -1151,7 +1184,7 @@ self.addEventListener('fetch',function(e){
    .catch(function(){return json(am[1]==='wo'?{ok:false,error:'جهاز المصنع غير متصل الآن'}:[]);});};
   e.respondWith(Date.now()-down<60000?offl():timed(fetch(r),6000).then(function(res){
    if(!ours(res))throw 0;down=0;return res;}).catch(function(){down=Date.now();return offl();}));return;}
- if(/\/(sw\.js|ver|imgver)$/.test(p)||/\/offline\/list$/.test(p)||/\/(api|vis)\//.test(p))return;
+ if(/\/(sw\.js|ver|imgver)$/.test(p)||/\/offline\/list$/.test(p)||/\/(api|vis|push)\//.test(p))return;
  // 5.12.5: خطّ المستندات — ملفٌّ ثابت: من الجوال دائماً بعد أول تنزيل
  if(/\/font\/[\w.\-]+\.ttf$/.test(p)){e.respondWith(caches.open(I).then(function(x){return x.match(u.href).then(function(hit){
    return hit||fetch(r).then(function(res){if(ours(res)&&res.ok){var c=res.clone();e.waitUntil(x.put(u.href,c).catch(function(){}));}return res;});});})
@@ -1597,6 +1630,31 @@ def _handle(method, parts, query, headers, body):
         if rest[:1] == ["img"]:
             return _resp(401, b"", "text/plain")
         return _resp(200, login_page(base), headers=_NO_SAVE)
+    # 5.12.28: التحديث في الخلفية — مفتاح الرابط العام، وتسجيل الجوال وإلغاؤه
+    if rest[:1] == ["push"] and len(rest) == 2:
+        from services import link_push as _lp
+        hdr = {"Cache-Control": "no-store", "X-MW-Offline": "no"}
+        try:
+            if rest[1] == "key" and method == "GET":
+                with db() as conn:
+                    k = _lp.public_key(conn)
+                return _resp(200, json.dumps({"k": k}), "application/json",
+                             hdr)
+            if rest[1] in ("sub", "unsub") and method == "POST":
+                j = json.loads((body or b"{}").decode("utf-8") or "{}")
+                with db() as conn:
+                    if rest[1] == "sub":
+                        _lp.add(conn, j, (headers.get("User-Agent")
+                                          if headers is not None else ""))
+                    else:
+                        _lp.remove(conn, str(j.get("endpoint") or ""))
+                return _resp(200, json.dumps({"ok": True}),
+                             "application/json", hdr)
+        except Exception as e:                   # noqa: BLE001
+            return _resp(400, json.dumps({"ok": False, "error": str(e)},
+                                         ensure_ascii=False),
+                         "application/json", hdr)
+        return _resp(404, b"", "text/plain", hdr)
     # 5.11.5: «هل تغيّر شيء؟» — يسأل جوال المدير كل دقيقة (بصمةٌ صغيرة)
     if rest == ["ver"] and method == "GET":
         v = _wait_change(str(query.get("w") or ""))

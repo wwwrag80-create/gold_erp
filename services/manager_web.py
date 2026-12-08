@@ -1389,6 +1389,55 @@ LIVE_JS = r"""
  // كل دقيقتين: تذكير العامل بإكمال الحفظ (لا يعيد ما هو محدَّث)
  setInterval(function(){if(!document.hidden&&!off)sw({t:'bg',v:cur});},120000);
  wake();setTimeout(function(){kick();if(!off)sw({t:'bg',v:ver});},300);
+ // 5.12.28: التحديث في الخلفية — «تفعيل» مرةً واحدة ثم لا زرّ ولا انتظار: كل
+ // حركةٍ في المصنع يطرق جهازُ المصنع الجوالَ بها فيحفظها لحظتها، ولو كانت
+ // شاشته مطفأة والرابط مغلقاً — فيُفتح على آخر البيانات ولو أُطفئ الجهاز
+ (function(){if(!ok||!window.PushManager||!window.Notification)return;
+  function k8(s){s=String(s||'').replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';
+   return Uint8Array.from(atob(s),function(c){return c.charCodeAt(0);});}
+  function same(x,k){try{var a=new Uint8Array(x.options.applicationServerKey);if(a.length!==k.length)return false;
+   for(var i=0;i<a.length;i++)if(a[i]!==k[i])return false;return true;}catch(_){return false;}}
+  function reg(force){return navigator.serviceWorker.ready.then(function(g){
+   return fetch(base+'/push/key',{cache:'no-store',credentials:'same-origin'}).then(function(r){
+    if(r.headers.get('X-MW')!=='1'||!r.ok)throw 0;return r.json();}).then(function(j){var k=k8(j.k);
+    return g.pushManager.getSubscription().then(function(x){if(x&&same(x,k))return x;
+     return (x?x.unsubscribe():Promise.resolve()).then(function(){
+      return g.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:k});});});})
+   .then(function(x){var id='mw_push:'+x.endpoint,t=0;try{t=+(localStorage.getItem(id)||0);}catch(_){}
+    if(!force&&Date.now()-t<6*3600000)return x;
+    return fetch(base+'/push/sub',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify(x)}).then(function(r){if(!r.ok)throw 0;try{localStorage.setItem(id,String(Date.now()));}catch(_){}return x;});});});}
+  // حالة الإذن الحقيقية (granted · denied · prompt) — `Notification.permission`
+  // وحده يقول «مرفوض» في بعض المتصفحات وهو لم يُسأل بعد
+  function np(){var p=Notification.permission;return p==='default'?'prompt':p;}
+  var asking;try{asking=navigator.permissions&&navigator.permissions.query?navigator.permissions.query({name:'notifications'})
+   .then(function(x){return x.state;},np):Promise.resolve(np());}catch(_){asking=Promise.resolve(np());}
+  asking.then(function(perm){
+  if(perm==='granted'){if(!off)setTimeout(function(){reg(false).catch(function(){});},1500);return;}
+  if(perm==='denied'||off)return;
+  var nx=0;try{nx=+(localStorage.getItem('mw_push_later')||0);}catch(_){}
+  if(Date.now()<nx)return;
+  var b=document.createElement('div');b.id='mwpush';
+  b.style.cssText='position:fixed;left:10px;right:10px;bottom:10px;z-index:98;background:#FFFDF7;color:#2B2418;'+
+   'border:1px solid #E2CF95;border-radius:14px;padding:12px 14px;font:14px/1.7 system-ui,Tahoma,sans-serif;'+
+   'box-shadow:0 6px 18px rgba(60,45,10,.18);direction:rtl;max-width:560px;margin:0 auto';
+  b.innerHTML='<div style="font-weight:700">🔔 تحديث الرابط تلقائياً في الخلفية</div>'+
+   '<div class="t" style="color:#6B5B3A;margin:2px 0 9px">اضغط «تفعيل» مرةً واحدة: كل حركةٍ في المصنع تُحفظ على جوالك '+
+   'لحظتها — ولو كانت الشاشة مطفأة والرابط مغلقاً — فتفتحه وتجد آخر البيانات ولو أُطفئ جهاز المصنع.</div>'+
+   '<button type="button" class="y" style="border:0;border-radius:10px;padding:8px 20px;background:#C9A24A;'+
+   'color:#2B2418;font-weight:700;font-size:14px">تفعيل</button> '+
+   '<button type="button" class="n" style="border:1px solid #D8CDB4;border-radius:10px;padding:8px 14px;'+
+   'background:#fff;color:#6B5B3A;font-size:14px">لاحقاً</button>';
+  setTimeout(function(){if(!document.getElementById('mwpush'))document.body.appendChild(b);},2500);
+  b.querySelector('.n').onclick=function(){try{localStorage.setItem('mw_push_later',String(Date.now()+3*86400000));}catch(_){}b.remove();};
+  b.querySelector('.y').onclick=function(){var y=this;y.disabled=true;
+   var asked=Notification.requestPermission(),done=function(p){if(p!=='granted'){b.remove();return;}
+    return reg(true).then(function(){b.innerHTML='<div style="font-weight:700">✓ تم — الرابط يتحدّث وحده في الخلفية</div>';
+     setTimeout(function(){b.remove();},3500);});};
+   (asked&&asked.then?asked:Promise.resolve(Notification.permission)).then(done).catch(function(){y.disabled=false;
+    var t=b.querySelector('.t');if(t)t.textContent='تعذّر التفعيل الآن — حاول ثانيةً وجهاز المصنع متصل';});};
+  });
+ })();
 })();
 // 5.11.14: صفٌّ أخير بالإجمالي في كل كشفٍ وصندوقٍ وجدول — كالبرنامج المكتبي:
 // مجموع كل عمودٍ رقمي (للصفوف الظاهرة وحدها، فيتبع الفترة والفرز)، والرصيد
