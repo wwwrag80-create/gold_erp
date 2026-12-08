@@ -116,12 +116,20 @@ class ItemHistoryScreen(QtWidgets.QWidget):
         self.search.returnPressed.connect(self.load)
         btn = kit.PushButton("بحث")
         btn.clicked.connect(self.load)
+        # 5.12.27: بطاقة الطقم للطباعة — صورته كبيرةً وتحتها لوحة بياناته
+        self.btn_print = kit.PushButton("🖨 طباعة بطاقة الطقم")
+        self.btn_print.setToolTip(
+            "ورقةٌ واحدة: صورة الطقم كبيرةً بارزة، وتحتها لوحة بياناته")
+        self.btn_print.clicked.connect(self.print_card)
+        self.btn_print.setEnabled(False)
+        self._wo_id = None
 
         top = QtWidgets.QHBoxLayout()
         top.addWidget(QtWidgets.QLabel("البحث بـ:"))
         top.addWidget(self.mode)
         top.addWidget(self.search, 1)
         top.addWidget(btn)
+        top.addWidget(self.btn_print)
 
         self.info = big_label()
         # بطاقة تفاصيل الطقم: أوزانه وذهبه وفصوصه وأحجاره ومكانه الآن
@@ -348,7 +356,22 @@ class ItemHistoryScreen(QtWidgets.QWidget):
                 v.setText(f"{_nf.f2(kv.g(d[key]))}")
         self.card.show()
 
+    def _set_printable(self, wo_id=None):
+        self._wo_id = wo_id
+        self.btn_print.setEnabled(bool(wo_id))
+
+    def print_card(self):
+        """بطاقة الطقم المعروض: صورته كبيرةً ثم لوحة بياناته (5.12.27)."""
+        if not self._wo_id:
+            return
+        try:
+            from services import print_manager
+            print_manager.preview_document(self, "set_card", self._wo_id)
+        except Exception as e:
+            err(self, e)
+
     def load(self):
+        self._set_printable(None)
         if self.mode.currentData() != "no":
             return self.load_near()
         no = self.search.text().strip()
@@ -378,6 +401,7 @@ class ItemHistoryScreen(QtWidgets.QWidget):
             self._near = []
             self._fill_card(det)
             self._fill_batch(rows)
+            self._set_printable(wo["id"])
             where = ""
             if st is not None:
                 # 4.82: كم منه في الخزنة وكم عند الجهات — بيعُ جزءٍ يُرى

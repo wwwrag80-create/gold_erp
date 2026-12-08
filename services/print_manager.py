@@ -3004,6 +3004,196 @@ def _tpl_work_order(conn, wo_id):
             + meta + table + _footer(desc))
 
 
+# ══ 5.12.27: بطاقة الطقم — صورته كبيرةً بارزة وتحتها لوحة بياناته ══
+# من «حركة الطقم»: ورقةٌ واحدة كبطاقة منتجٍ عالمية — رقم التشغيل بارزاً،
+# ثم صورة الطقم بأكبر ما تتسع له الصفحة، ثم لوحة البيانات نفسها التي على
+# الشاشة (الأوزان · الذهب · الفصوص · الأحجار · الموديل · مكانه الآن · دفعة
+# التوريد ومرجعها). ألوانٌ فاتحة هادئة، وتخطيطٌ بالجداول فيصحّ في المحرّكين.
+SET_CARD_PHOTO_MM = (182.0, 128.0)        # أقصى عرضٍ وارتفاعٍ للصورة
+
+SET_CARD_CSS = """
+<style>
+  .sc-hero { width:100%; border-collapse:collapse; margin:2mm 0 3mm; }
+  .sc-hero td { vertical-align:bottom; padding:0 1mm; }
+  .sc-k { font-size:9pt; color:#8A7A55; }
+  .sc-no { font-size:26pt; font-weight:bold; color:#2B2418;
+           letter-spacing:0.5px; line-height:1.1; }
+  .sc-chip { display:inline-block; border:1px solid #E2D6B8;
+             background:#FBF7EE; color:#4A3A1E; border-radius:12px;
+             padding:1mm 3.5mm; margin:0 0 0 1.5mm; font-size:10pt; }
+  .sc-photo { width:100%; border-collapse:separate; border:1px solid #E6DCC3;
+              border-radius:6px; background:#FFFFFF; }
+  .sc-photo td { text-align:center; vertical-align:middle; padding:3mm; }
+  .sc-photo img { object-fit:contain; max-height:none;
+                  max-width:100%; }
+  .sc-none { color:#A3967A; font-size:12pt; }
+  .sc-title { font-size:11pt; font-weight:bold; color:#4A3A1E;
+              border-bottom:2px solid #E2CF95; padding:0 1mm 1mm;
+              margin:4mm 0 2mm; }
+  table.sc-grid { width:100%; border-collapse:separate;
+                  border-spacing:1.6mm; table-layout:fixed; }
+  table.sc-grid td { border:1px solid #E6DFCB; border-radius:5px;
+                     background:#FCFAF5; padding:2mm 1.5mm;
+                     text-align:center; vertical-align:middle; }
+  table.sc-grid td.key { background:#F6EFD9; border-color:#E2CF95; }
+  .sc-l { font-size:8.6pt; color:#7A6A48; }
+  .sc-v { font-size:15pt; font-weight:bold; color:#2B2418;
+          margin-top:0.8mm; }
+  .sc-v.t { font-size:11.5pt; }
+  .sc-u { font-size:8pt; color:#8A7A55; font-weight:normal; }
+  .sc-foot { margin-top:3mm; font-size:8pt; color:#9A8C6E;
+             text-align:center; }
+</style>
+"""
+
+
+def _set_card_photo(model_no):
+    """(data-uri، عرض مم، ارتفاع مم) — الصورة بأكبر ما يتسع له مربعها مع
+    حفظ نسبتها، أو ("", 0, 0) بلا صورة."""
+    import base64
+    try:
+        from models import models_catalog as mc
+        path = mc.image_path(model_no) if model_no else None
+    except Exception:
+        path = None
+    if not path:
+        return "", 0.0, 0.0
+    data, ctype = b"", "image/jpeg"
+    try:
+        from services import models_web as _mw
+        data, ctype = _mw.thumb(str(path), _mw.FULL_W)
+    except Exception:
+        data = b""
+    if not data:
+        try:
+            data = open(str(path), "rb").read()
+            ctype = "image/" + {"jpg": "jpeg"}.get(
+                str(path).rsplit(".", 1)[-1].lower(),
+                str(path).rsplit(".", 1)[-1].lower())
+        except Exception:
+            return "", 0.0, 0.0
+    pw, ph = 4.0, 3.0
+    try:
+        from PyQt5 import QtGui
+        im = QtGui.QImage()
+        if im.loadFromData(data) and im.width() and im.height():
+            pw, ph = float(im.width()), float(im.height())
+    except Exception:
+        pass
+    mw, mh = SET_CARD_PHOTO_MM
+    k = min(mw / pw, mh / ph)
+    uri = ("data:" + (ctype or "image/jpeg") + ";base64,"
+           + base64.b64encode(data).decode("ascii"))
+    return uri, round(pw * k, 1), round(ph * k, 1)
+
+
+def _tpl_set_card(conn, wo_id=0, wo_no=""):
+    """بطاقة الطقم: صورته كبيرةً ثم لوحة بياناته (5.12.27)."""
+    import datetime as _dt
+    wo = None
+    if wo_id:
+        wo = conn.execute("SELECT * FROM work_orders WHERE id=?",
+                          (wo_id,)).fetchone()
+    if wo is None and wo_no:
+        from models import inventory as _inv
+        wo = _inv.get_wo_by_no(conn, wo_no)
+    if wo is None:
+        raise ValueError("رقم التشغيل غير موجود")
+    from models import set_lookup
+    d = set_lookup.details(conn, wo)
+    bi = None
+    if wo["entry_id"]:
+        try:
+            from models import supply_docs as _sd
+            bi = _sd.batch_info(conn, wo["entry_id"])
+        except Exception:
+            bi = None
+    unit = _kunit()
+    model = d["model_no"] or ""
+
+    uri, w_mm, h_mm = _set_card_photo(model)
+    if uri:
+        px = 3.78                                  # 96 نقطة/بوصة
+        photo = (f'<img src="{uri}" width="{int(w_mm * px)}" '
+                 f'height="{int(h_mm * px)}" style="width:{w_mm}mm;'
+                 f'height:{h_mm}mm;" alt=""/>')
+        box_h = SET_CARD_PHOTO_MM[1] + 6
+    else:
+        photo = ('<div class="sc-none">لا توجد صورة لهذا الموديل'
+                 + (f" ({_esc(model)})" if model else "") + "</div>")
+        box_h = 40
+    chips = "".join(
+        f'<span class="sc-chip">{lbl}: <b>{_esc(val)}</b></span>'
+        for lbl, val in (("الموديل", model), ("النوع", d["item_type"]))
+        if val)
+    hero = (f'<table class="sc-hero"><tr>'
+            f'<td align="right" style="text-align:right;">'
+            f'<div class="sc-k">رقم التشغيل</div>'
+            f'<div class="sc-no">{en(_esc(d["work_order_no"]))}</div></td>'
+            f'<td align="left" style="text-align:left;">{chips}</td>'
+            f'</tr></table>')
+    photo_tbl = (f'<table class="sc-photo" width="100%" cellspacing="0">'
+                 f'<tr><td height="{int(box_h * 3.78)}" style="height:'
+                 f'{box_h}mm;" align="center">{photo}</td></tr></table>')
+
+    def tile(label, value, num=True, key=False, span=1, raw=False):
+        v = (f'{value} <span class="sc-u">{unit}</span>' if num
+             else value if raw else _esc(value or "—"))
+        cls = ' class="key"' if key else ""
+        return (f'<td colspan="{span}"{cls}>'
+                f'<div class="sc-l">{label}</div>'
+                f'<div class="sc-v{"" if num else " t"}">{en(v)}</div></td>')
+
+    where = d["where"] or {}
+    # الأرقام اللاتينية بين العربية في عزلٍ (bdi) فلا ينقلب ترتيب السطر
+    wtxt = _esc(where.get("label") or "—")
+    if where.get("invoice_no"):
+        wtxt += f" · <bdi>{_esc(where['invoice_no'])}</bdi>"
+    status = "بالمخزون" if wo["status"] == "in_stock" else "خارج / مباع"
+    row1 = "".join((
+        tile("الوزن المقيد", _gw(d["reg"]), key=True),
+        tile("الوزن القائم", _gw(d["standing"])),
+        tile("الذهب", _gw(d["gold"])),
+        tile("الفصوص", _gw(d["small"])),
+        tile("الأحجار", _gw(d["big"]))))
+    row2 = "".join((
+        tile("الحالة", status, num=False),
+        tile("مكانه الآن", wtxt, num=False, span=2, raw=True),
+        tile("الموديل", model or "—", num=False),
+        tile("نوع الطقم", d["item_type"] or "—", num=False)))
+    if bi and bi.get("no"):
+        from models import supply_docs as _sd
+        batch_l, batch = _sd.NAME, f"<bdi>{_esc(bi['no'])}</bdi>"
+        count = f"{bi.get('count', 0)} طقم"
+        bdate, ref = bi.get("date") or "—", bi.get("ref") or "— بلا مرجع —"
+    else:
+        sup = conn.execute(
+            "SELECT entry_date FROM journal_entries WHERE id=?",
+            (wo["entry_id"],)).fetchone() if wo["entry_id"] else None
+        batch_l, batch = "التوريد", _esc((bi or {}).get("label") or "—")
+        count = "—"
+        bdate = (sup["entry_date"] if sup else "") or "—"
+        ref = "—"
+    row3 = "".join((
+        tile(batch_l, batch, num=False, raw=True),
+        tile("أطقم الدفعة", count, num=False),
+        tile("تاريخ التوريد", bdate, num=False),
+        tile("اسم المرجع", ref, num=False, span=2)))
+    grid = (f'<table class="sc-grid" width="100%" cellspacing="6" '
+            f'cellpadding="6"><colgroup>' + '<col width="20%"/>' * 5
+            + f'</colgroup><tr>{row1}</tr><tr>{row2}</tr><tr>{row3}</tr>'
+            f'</table>')
+    now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    return (SET_CARD_CSS + letterhead()
+            + '<table class="titlebar" width="100%" cellspacing="0" '
+              'cellpadding="6"><tr><td width="100%">بطاقة الطقم</td></tr>'
+              '</table>'
+            + hero + photo_tbl
+            + '<div class="sc-title">بيانات الطقم</div>' + grid
+            + f'<div class="sc-foot">الأوزان بعيار {en(_kactive())} · '
+              f'طُبعت في {en(now)}</div>')
+
+
 def _tpl_workshop_losses(conn, _id=0, date_from=None, date_to=None):
     """سجل فواقد الورشة خلال الفترة."""
     from models import workshop_losses as wl
@@ -6764,6 +6954,8 @@ BUILDERS = {
     "invoices_models_combined": _tpl_invoices_models_combined,
     # 5.12.12: إنتاج العمال — المصنّعون والمركّبون
     "worker_production": _tpl_worker_production,
+    # 5.12.27: بطاقة الطقم — صورته كبيرةً وتحتها لوحة بياناته
+    "set_card": _tpl_set_card,
     # 5.12.15: ملخص قسم التصنيع
     "mfg_dept_summary": _tpl_mfg_dept_summary,
 }
