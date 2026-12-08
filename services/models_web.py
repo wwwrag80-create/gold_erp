@@ -1068,9 +1068,16 @@ function hush(ms){setTimeout(function(){try{self.registration.getNotifications({
  L.forEach(function(n){n.close();});});}catch(_){}},ms);}
 function retry(){try{if(self.registration.sync)return self.registration.sync.register('mw-pages').catch(function(){});}catch(_){}
  return Promise.resolve();}
-self.addEventListener('push',function(e){e.waitUntil(flush().catch(function(){}).then(function(){return bgSync('');})
- .then(function(){var ok=!!SY.ok;return (ok?Promise.resolve():retry()).then(function(){return note(ok);});})
- .then(function(){hush(6000);}));});
+// 5.12.29: لا يُرى شيء قدر ما يسمح الجوال — الرابط مفتوحٌ ظاهرٌ: لا إشعار أبداً
+// (المتصفح لا يشترطه حينها). وإلا فإشعارٌ صامت يظهر بعد انتهاء الحفظ ويُغلق
+// بعد لحظةٍ ونصف (المتصفح يتحقّق من ظهوره لحظة انتهاء الطرقة، فلا يُغلق قبلها)
+function seen(){return self.clients.matchAll({type:'window',includeUncontrolled:true}).then(function(cs){
+ return cs.some(function(c){return c.visibilityState==='visible'&&c.url.indexOf(self.registration.scope.replace(/\/$/,''))===0;});})
+ .catch(function(){return false;});}
+self.addEventListener('push',function(e){var shown=false;e.waitUntil(flush().catch(function(){}).then(function(){return bgSync('');})
+ .then(function(){var ok=!!SY.ok;return (ok?Promise.resolve():retry()).then(seen).then(function(v){
+  if(v)return;shown=true;return note(ok);});})
+ .then(function(){if(shown)hush(1500);}));});
 self.addEventListener('sync',function(e){if(e.tag!=='mw-pages')return;
  e.waitUntil(flush().catch(function(){}).then(function(){return bgSync('');}).then(function(){if(!SY.ok)throw new Error('wait');}));});
 self.addEventListener('notificationclick',function(e){e.notification.close();
@@ -1648,15 +1655,26 @@ def _handle(method, parts, query, headers, body):
                                           if headers is not None else ""))
                     else:
                         _lp.remove(conn, str(j.get("endpoint") or ""))
-                return _resp(200, json.dumps({"ok": True}),
-                             "application/json", hdr)
+                # 5.12.29: معرّف الجوال — يرسله مع «هل تغيّر شيء؟» فلا يُطرق
+                # ورابطه مفتوح
+                return _resp(200, json.dumps({
+                    "ok": True, "id": _lp.sub_id(j.get("endpoint"))}),
+                    "application/json", hdr)
         except Exception as e:                   # noqa: BLE001
             return _resp(400, json.dumps({"ok": False, "error": str(e)},
                                          ensure_ascii=False),
                          "application/json", hdr)
         return _resp(404, b"", "text/plain", hdr)
     # 5.11.5: «هل تغيّر شيء؟» — يسأل جوال المدير كل دقيقة (بصمةٌ صغيرة)
+    if rest == ["bye"] and method == "POST":
+        # 5.12.29: أُغلق الرابط على الجوال — تعود الطرقات إليه فوراً
+        from services import link_push as _lp
+        _lp.left(query.get("p"))
+        return _resp(204, b"", "text/plain", {"Cache-Control": "no-store"})
     if rest == ["ver"] and method == "GET":
+        if query.get("p"):
+            from services import link_push as _lp
+            _lp.seen(query.get("p"))         # 5.12.29: رابطه مفتوح الآن
         v = _wait_change(str(query.get("w") or ""))
         return _resp(200, json.dumps({"v": v, "a": _version(),
                                       "t": time.strftime("%Y-%m-%d %H:%M")}),

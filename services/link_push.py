@@ -45,6 +45,10 @@ HOSTS = ("fcm.googleapis.com", "android.googleapis.com",
 TEST_HOSTS = set()                   # للفحص وحده (خادم طرقٍ محلي)
 # صاحب المفتاح — عنوانٌ عام لا يدلّ على المصنع (تشترطه بعض الخدمات)
 SUBJECT = "mailto:noreply@example.com"
+# 5.12.29: جوالٌ رابطه مفتوحٌ الآن يتحدّث مباشرةً (سؤال «هل تغيّر شيء؟»
+# المعلّق) — فلا يُطرق ولا يرى إشعاراً. يُعرف بمعرّفه مع كل سؤال
+LIVE_SKIP = 60
+_SEEN = {}
 
 _STATE = {"v": None, "last": 0.0, "due": 0.0, "start": 0.0, "again": 0.0,
           "sending": False, "log": [], "jwt": {}}
@@ -133,6 +137,32 @@ def add(conn, sub, agent=""):
     return True
 
 
+def sub_id(endpoint):
+    """معرّفٌ قصير للجوال (لا يكشف عنوان اشتراكه) — يرسله مع كل سؤال."""
+    import hashlib
+    return hashlib.sha256(str(endpoint or "").encode()).hexdigest()[:16]
+
+
+def seen(sid, now=None):
+    """الجوال صاحب المعرّف رابطه مفتوحٌ الآن (سأل «هل تغيّر شيء؟»)."""
+    sid = str(sid or "")[:32]
+    if sid:
+        _SEEN[sid] = time.time() if now is None else now
+        if len(_SEEN) > 64:
+            for k in sorted(_SEEN, key=_SEEN.get)[:len(_SEEN) - 64]:
+                _SEEN.pop(k, None)
+
+
+def left(sid):
+    """أُغلق الرابط على الجوال (أو انطفأت شاشته) — يُطرق من الحركة التالية."""
+    _SEEN.pop(str(sid or "")[:32], None)
+
+
+def live(endpoint, now=None):
+    now = time.time() if now is None else now
+    return now - _SEEN.get(sub_id(endpoint), 0) < LIVE_SKIP
+
+
 def remove(conn, endpoint):
     L = subs(conn)
     keep = [x for x in L if x.get("e") != endpoint]
@@ -199,11 +229,18 @@ def log():
 
 
 def send_all(reason=""):
-    """يطرق كل الجوالات الآن — {sent, gone, failed}."""
+    """يطرق كل الجوالات الآن — {sent, gone, failed, live}.
+
+    الجوال الذي رابطه مفتوحٌ الآن لا يُطرق: يصله الجديد مباشرةً بلا إشعار."""
     from database.database import db
-    out = {"sent": 0, "gone": 0, "failed": 0}
+    out = {"sent": 0, "gone": 0, "failed": 0, "live": 0}
     with db(readonly=True) as conn:
         L = subs(conn)
+    if not L:
+        return out
+    n0 = len(L)
+    L = [x for x in L if not live(x["e"])]
+    out["live"] = n0 - len(L)
     if not L:
         return out
     with db() as conn:
@@ -288,3 +325,4 @@ def reset():
     _STATE.update({"v": None, "last": 0.0, "due": 0.0, "start": 0.0,
                    "again": 0.0, "sending": False})
     _STATE["jwt"].clear()
+    _SEEN.clear()

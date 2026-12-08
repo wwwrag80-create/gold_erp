@@ -40,18 +40,24 @@ async function until(fn, ms, every) { const end = Date.now() + ms; let v;
   const base = cfg.url, origin = new URL(base).origin, stmtUrl = base + '/stmt?acc=' + cfg.acc;
   const browser = await chromium.launch({ headless: !process.env.DISPLAY });
 
-  console.log('── 1) «تفعيل» مرةً واحدة');
+  console.log('── 1) بلا بطاقةٍ ولا زرّ: الجوال يسأل مع أول لمسة');
   const c0 = await browser.newContext({ viewport: { width: 390, height: 800 } });
+  // سؤال الجوال نفسه (نافذة النظام) لا يُرى في الفحص — يُسجَّل متى طُلب
+  await c0.addInitScript(() => { window.__asked = 0; const f = () => { window.__asked++; return Promise.resolve('default'); };
+    try { Notification.requestPermission = f; } catch (_) {} });
   const p0 = await c0.newPage();
-  await p0.goto(base); await p0.evaluate(() => navigator.serviceWorker.ready);
-  const ban = await until(async () => (await p0.locator('#mwpush').count()) > 0, 6000);
-  const btxt = ban ? await p0.locator('#mwpush').innerText() : '';
-  check('جوالٌ لم يفعّل بعد: بطاقةٌ صغيرة «تحديث الرابط تلقائياً في الخلفية» بزرّ «تفعيل»',
-    ban && /تفعيل/.test(btxt) && /الشاشة مطفأة/.test(btxt), btxt);
-  await p0.locator('#mwpush .n').click();
-  check('«لاحقاً» يخفيها', (await p0.locator('#mwpush').count()) === 0);
-  await p0.reload(); await sleep(3200);
-  check('ولا تعود في الأيام الثلاثة التالية', (await p0.locator('#mwpush').count()) === 0);
+  await p0.goto(base); await p0.evaluate(() => navigator.serviceWorker.ready); await p0.reload();
+  await sleep(3200);
+  check('لا بطاقة ولا زرّ «تفعيل» في الرابط', (await p0.locator('#mwpush, button:has-text("تفعيل")').count()) === 0);
+  check('ولا يسأل الجوال قبل أن يلمس المستخدم شيئاً', (await p0.evaluate(() => window.__asked)) === 0);
+  const link = p0.locator('a[href*="/boxes"]').first();
+  const to = await link.evaluate(a => a.href);
+  await link.click();
+  await p0.waitForURL(u => String(u).indexOf('/boxes') >= 0, { timeout: 10000 }).catch(() => {});
+  check('أول لمسة (ولو على رابط) تُظهر سؤال الجوال «السماح بالإشعارات؟» — ثم ينتقل إلى ما لمسه',
+    p0.url() === to, { url: p0.url(), to });
+  const asked1 = await p0.evaluate(() => +(localStorage.getItem('mw_push_n') || 0));
+  check('سُئل مرةً واحدة', asked1 === 1, asked1);
   await c0.close();
 
   console.log('── 2) جوالٌ فعّل التحديث: الرابط مغلق والشاشة مطفأة');
@@ -60,7 +66,6 @@ async function until(fn, ms, every) { const end = Date.now() + ms; let v;
   const page = await ctx.newPage();
   await page.goto(base); await page.evaluate(() => navigator.serviceWorker.ready); await page.reload();
   await sleep(3200);
-  check('بعد التفعيل لا بطاقة ولا زرّ', (await page.locator('#mwpush').count()) === 0);
   // النسخة الأولى كاملة
   const full = await until(async () => page.evaluate(async b => {
     const L = (await (await fetch(b + '/offline/list', { cache: 'no-store' })).json()).pages;
@@ -78,6 +83,12 @@ async function until(fn, ms, every) { const end = Date.now() + ms; let v;
   await cdp.send('ServiceWorker.enable');
   const reg = await until(async () => regs.find(r => r.scopeURL.indexOf(base) === 0 && !r.isDeleted), 5000);
   check('عامل الرابط مسجَّل على الجوال', !!reg, regs);
+  // الرابط مفتوحٌ ظاهر: طرقةٌ (إن وصلت) تحفظ بلا أي إشعار
+  await cdp.send('ServiceWorker.deliverPushMessage', { origin, registrationId: reg.registrationId, data: '' });
+  let seenNote = 0;
+  for (let k = 0; k < 40; k++) { seenNote += await page.evaluate(async b => (await (await navigator.serviceWorker.getRegistration(b + '/'))
+    .getNotifications({ tag: 'mw-sync' })).length, base); await sleep(100); }
+  check('والرابط مفتوحٌ أمامه: لا إشعار أبداً', seenNote === 0, seenNote);
   await page.goto('about:blank');                       // الرابط مغلق
   await cdp.send('ServiceWorker.stopAllWorkers');        // والعامل نائم (الشاشة مطفأة)
   await post();                                          // حركةٌ جديدة في المصنع
@@ -89,18 +100,19 @@ async function until(fn, ms, every) { const end = Date.now() + ms; let v;
     if (!r) return 'no-reg'; return (await r.getNotifications({ tag: 'mw-sync' })).map(n => ({ t: n.title, b: n.body, s: n.silent })); }, base);
   const runs0 = await SWE(() => 0);
   await cdp.send('ServiceWorker.deliverPushMessage', { origin, registrationId: reg.registrationId, data: '' });
-  const woke = await until(async () => { const L = await NOTES(); return Array.isArray(L) && L.length ? L : null; }, 20000);
+  const t0 = Date.now();
+  const woke = await until(async () => { const L = await NOTES(); return Array.isArray(L) && L.length ? L : null; }, 20000, 100);
+  const tShown = Date.now();
+  const goneAt = await until(async () => { const L = await NOTES(); return Array.isArray(L) && !L.length ? Date.now() : null; }, 10000, 100);
   check('الطرقة توقظ عامل الرابط وهو نائم والرابط مغلق', !!woke && runs0 === 0, woke);
   const saved = await until(async () => SWE(async u => {
     const r = await (await caches.open('mw-pages-v1')).match(u); if (!r) return false;
     const t = await r.text(); return (t.match(/777\.00/g) || []).length > 0; }, stmtUrl), 20000);
   check('فيأخذ الحركة الجديدة من جهاز المصنع ويحفظها على الجوال — بلا فتح الرابط', saved === true, saved);
-  const notes = await NOTES();
-  check('إشعارٌ صامت «الرابط محدَّث ✓» بوقت التحديث', Array.isArray(notes) && notes.length === 1
-    && notes[0].t === 'الرابط محدَّث ✓' && /آخر تحديث \d\d:\d\d/.test(notes[0].b) && notes[0].s === true, notes);
-  await sleep(7000);
-  const left = await SWE(async b => (await (await navigator.serviceWorker.getRegistration(b + '/')).getNotifications({ tag: 'mw-sync' })).length, base);
-  check('ويختفي وحده بعد ثوانٍ', left === 0, left);
+  const notes = woke;
+  check('والرابط مغلق: إشعارٌ صامت (يشترطه الجوال لكل تحديثٍ في الخلفية)', Array.isArray(notes) && notes.length === 1
+    && notes[0].t === 'الرابط محدَّث ✓' && notes[0].s === true, notes);
+  check('ويُغلق وحده بعد لحظةٍ ونصف', goneAt && goneAt - tShown <= 2600, { ms: goneAt ? goneAt - tShown : null });
 
   console.log('── 3) أُطفئ جهاز المصنع: الرابط يُفتح على آخر حركة');
   await stop(srv);

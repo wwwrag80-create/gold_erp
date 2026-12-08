@@ -148,6 +148,10 @@ SUB2 = {"endpoint": EP + "/phone2", "keys": {"p256dh": "BP2", "auth": "A2"}}
 code, j, _h = call("POST", "push/sub", SUB1)
 check("تسجيل جوال: يُحفظ عند جهاز المصنع", code == 200 and lp.count() == 1,
       (code, j))
+ID1 = (j or {}).get("id", "")
+check("ويعود للجوال معرّفٌ قصير (لا عنوان اشتراكه)",
+      len(ID1) == 16 and ID1 == lp.sub_id(SUB1["endpoint"])
+      and "127.0.0.1" not in ID1, j)
 v0 = mw.data_version()
 time.sleep(0.05)
 call("POST", "push/sub", SUB1)
@@ -188,12 +192,38 @@ REPLY["code"] = lambda p: 410 if p.endswith("phone2") else 201
 GOT.clear()
 res = lp.send_all("gone")
 check("جوالٌ ألغى التحديث (410) يُزال، والآخر يبقى",
-      res == {"sent": 1, "gone": 1, "failed": 0} and lp.count() == 1, res)
+      res == {"sent": 1, "gone": 1, "failed": 0, "live": 0}
+      and lp.count() == 1, res)
 REPLY["code"] = 500
 res = lp.send_all("down")
 check("خدمةٌ لا تردّ (500) لا تُسقط الجوال — يُطرق في المرة التالية",
       res["failed"] == 1 and lp.count() == 1, res)
 REPLY["code"] = 201
+
+# ── 3ب) الرابط مفتوح على الجوال: لا طرقة ولا إشعار — يتحدّث مباشرةً ──
+call("POST", "push/sub", SUB2)
+ID2 = lp.sub_id(SUB2["endpoint"])
+mw._wait_change = lambda w: "x"          # لا ينتظر السؤال المعلّق في الفحص
+code, _j, _h = mw._handle("GET", [TOK, "ver"], {"w": "a", "p": ID1},
+                          {}, None)["code"], None, None
+GOT.clear()
+res = lp.send_all("live")
+check("جوالٌ رابطه مفتوح (سأل «هل تغيّر شيء؟» بمعرّفه): لا يُطرق — يصله الجديد "
+      "مباشرةً بلا إشعار، والآخر يُطرق",
+      code == 200 and res["live"] == 1 and res["sent"] == 1
+      and [g["path"] for g in GOT] == ["/phone2"], (res, GOT))
+r = mw._handle("POST", [TOK, "bye"], {"p": ID1}, {}, b"")
+GOT.clear()
+res = lp.send_all("left")
+check("أُغلق الرابط على الجوال (أو انطفأت الشاشة): يُبلَّغ الجهاز فيُطرق من الحركة "
+      "التالية فوراً", r["code"] == 204 and res["sent"] == 2
+      and res["live"] == 0, (r["code"], res))
+mw._handle("GET", [TOK, "ver"], {"w": "a", "p": ID1}, {}, None)
+lp._SEEN[ID1] = time.time() - lp.LIVE_SKIP - 1
+check("ولو لم يُبلَّغ (انقطع فجأة): يعود يُطرق بعد دقيقةٍ من آخر سؤال",
+      not lp.live(SUB1["endpoint"]))
+with db() as c:
+    lp.remove(c, SUB2["endpoint"])
 
 # ── 4) التوقيت ──
 VER = {"v": "a"}
