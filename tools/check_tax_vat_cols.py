@@ -270,6 +270,18 @@ for name, tab in (("المبيعات", SetsInvoiceTab(USER)),
     app.processEvents()
     check(f"{name} — مبلغٌ أقل من قيمة الذهب: تنبيهٌ لا أجرٌ سالب",
           "أقل من قيمة الذهب" in tab.e_net.toolTip(), tab.e_net.toolTip())
+for name, tab in (("المبيعات", SetsInvoiceTab(USER)),
+                  ("المشتريات", PurchaseInvoiceTab(USER))):
+    tab.reload()
+    got = {}
+    for mode in ("wage_incl", "piece_incl", "wage", "piece"):
+        tab.pricing.mode.setCurrentIndex(tab.pricing.mode.findData(mode))
+        app.processEvents()
+        got[mode] = tab.l_rate.text()
+    check(f"{name} — اسم الخانة «الأجر/جم» و«سعر الطقم» بلا «شامل الضريبة» "
+          "في الطريقتين", got == {"wage_incl": "الأجر/جم", "wage": "الأجر/جم",
+                                  "piece_incl": "سعر الطقم (ريال)",
+                                  "piece": "سعر الطقم (ريال)"}, got)
 check("بلا رسائل خطأ في سطر الإدخال", not ERRS, ERRS)
 from ui.tax_sales_screen import RepTaxPanel  # noqa: E402
 _cn = RepTaxPanel.CN_COLS

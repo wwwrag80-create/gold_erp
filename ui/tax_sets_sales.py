@@ -420,9 +420,12 @@ class SetsInvoiceTab(QtWidgets.QWidget):
                     it.pop("incl", None)
             self._was_incl = incl
         self._incl_total = None
-        tail = " شامل الضريبة" if incl else ""
-        self.l_rate.setText(("سعر الطقم" + (tail or " (ريال)")) if piece
-                            else "الأجر/جم" + tail)
+        # 5.12.26: «الأجر/جم» و«سعر الطقم» بلا «شامل الضريبة» في الطريقتين —
+        # «شامل الضريبة» خانةٌ مستقلة في آخر السطر
+        self.l_rate.setText("سعر الطقم (ريال)" if piece else "الأجر/جم")
+        self.e_rate.setToolTip(
+            ("يُكتب كما اتُّفق عليه شاملاً الضريبة — ويُفصل تلقائياً"
+             if incl else ""))
         self.l_net.setText("شامل الضريبة")
         self.e_net.setReadOnly(False)
         # الخصم النقدي لا يلزم مع المبلغ المتفق عليه شاملاً

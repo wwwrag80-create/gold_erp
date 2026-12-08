@@ -230,8 +230,8 @@ ok("طريقتا «شامل الضريبة» في قائمة التسعير (ب�
    and inv.pricing.mode.findData("wage_incl") >= 0, modes)
 si.pricing.mode.setCurrentIndex(si.pricing.mode.findData("wage_incl"))
 app.processEvents()
-ok("العنوانان: «الأجر/جم شامل الضريبة» و«إجمالي السطر شامل الضريبة»",
-   "شامل الضريبة" in si.l_rate.text() and "شامل" in si.l_net.text()
+ok("العنوانان (5.12.26): «الأجر/جم» وحده و«شامل الضريبة» في آخر السطر",
+   si.l_rate.text() == "الأجر/جم" and si.l_net.text() == "شامل الضريبة"
    and not si.e_net.isReadOnly() and not si.disc.isEnabled(),
    (si.l_rate.text(), si.l_net.text()))
 si.customer.setCurrentIndex(si.customer.findData(M1))

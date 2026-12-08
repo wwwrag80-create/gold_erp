@@ -1046,7 +1046,7 @@ _TAX_JS = r"""
   function applyIncl(){if(!incl())return;var nets=inclNets(lines.map(function(l){return l.incl;}));
    lines.forEach(function(l,i){if(piece())l.price=nets[i];else l.wage=l.weight>0?nets[i]/l.weight:0;});}
   function setLabels(){var p=piece(),inc=incl();
-   $('lrate').textContent=(p?'سعر الطقم':'الأجر/جم')+(inc?' شامل الضريبة':(p?' (ريال)':''));
+   $('lrate').textContent=p?'سعر الطقم (ريال)':'الأجر/جم';
    $('lnet').textContent=inc&&!p?'إجمالي السطر شامل الضريبة':(inc?'شامل الضريبة':'صافي السطر');
    $('enet').readOnly=!(inc&&!p);$('gpw').style.display=riyal()?'':'none';
    if($('discw')){$('disc').disabled=inc;if(inc)$('disc').value='';}
