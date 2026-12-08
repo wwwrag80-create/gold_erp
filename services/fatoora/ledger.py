@@ -384,6 +384,12 @@ def submit_one(doc_row, env):
         st, payload = api.submit(env, token, secret, doc_row["invoice_hash"],
                                  doc_row["uuid"], doc_row["xml"],
                                  doc_row["subtype"] == "standard")
+        if st == 303 and doc_row["subtype"] == "standard":
+            # 5.12.24: الهيئة أوقفت الاعتماد مؤقتاً (303 See Other) — دليل
+            # الربط: تُبلَّغ الفاتورة الضريبية حينها بواجهة الإبلاغ نفسها
+            st, payload = api.submit(env, token, secret,
+                                     doc_row["invoice_hash"],
+                                     doc_row["uuid"], doc_row["xml"], False)
     except api.ApiError as e:
         return "error", {}, str(e)
     status, error = interpret(st, payload)

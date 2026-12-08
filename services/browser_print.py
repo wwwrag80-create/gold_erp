@@ -55,7 +55,7 @@ PRINT_CSS = """
   .sheet {
     width: 100%%;
     min-height: %(minheight)s;
-    border: 1.5px solid #3A342A;
+    border: 1px solid #CFC6B2;
     border-radius: 6px;
     padding: 10px;
     display: flex;
@@ -80,7 +80,7 @@ PRINT_CSS = """
 
   table.items th, table.items td,
   table.wide td, table.boxes td, table.titlebar td {
-    border: 1px solid #999;
+    border: 1px solid #D3CCBC;
     padding: 6px 5px;
     text-align: center;
     vertical-align: middle;
@@ -90,7 +90,8 @@ PRINT_CSS = """
   thead { display: table-header-group; }
   tr { break-inside: avoid; page-break-inside: avoid; }
   table.items th, table.titlebar td, .lbl, th {
-    background: #F1ECE0;
+    background: #F7F3EA;
+    color: #3B3326;
     font-weight: bold;
     white-space: nowrap;
   }
@@ -99,17 +100,17 @@ PRINT_CSS = """
   /* تظليلٌ خفيفٌ لسطرٍ ويُترك سطر: العين لا تقفز إلى السطر المجاور
      في الكشوف الطويلة. يطبع رمادياً باهتاً على الطابعة الأحادية. */
   /* أسطر البيانات وحدها — لا جداول «عنوان: قيمة» الصغيرة (فيها th) */
-  table.items tr:nth-child(even):not(:has(th)) td { background: #FAF8F3; }
-  tr.total td, table.items tr.total td { background: #F3EBD3;
-    font-weight: bold; border-top: 1.5px solid #8A6D1D; }
+  table.items tr:nth-child(even):not(:has(th)) td { background: #FCFBF8; }
+  tr.total td, table.items tr.total td { background: #F6F1E3;
+    font-weight: bold; border-top: 1px solid #D2BD84; }
 
   /* الترويسة */
-  table.lh { border-bottom: 2px solid #999; }
+  table.lh { border-bottom: 1.5px solid #E0D8C6; }
   table.lh td { border: none; padding: 4px; vertical-align: middle; }
   table.plain td { border: none; padding: 2px; vertical-align: top; }
   table.sig td { border: none; padding: 8px; text-align: center; }
   table.titlebar td { font-size: 15pt; letter-spacing: 0.2px;
-                      border-bottom: 2px solid #B99B33; }
+                      border-bottom: 2px solid #E2CF95; }
 
   .co     { font-size: 14pt; font-weight: bold; white-space: nowrap; }
   .co-sub { font-size: 9.5pt; white-space: nowrap; }
@@ -117,7 +118,7 @@ PRINT_CSS = """
   .num    { unicode-bidi: isolate; }
 
   /* صف الإجماليات البارز أسفل كشف الأرصدة */
-  table.totals th, table.totals td { background: #F2EEE4; font-size: 9pt; }
+  table.totals th, table.totals td { background: #F9F6EF; font-size: 9pt; }
   table.totals td b { font-size: 10pt; }
 
   /* جداول قسم التصنيع: كل الأعمدة في صفحة واحدة */
@@ -140,23 +141,23 @@ PRINT_CSS = """
 
   /* لوحات تحليل المبيعات */
   table.ca-wrap { border-spacing: 6px 0; border-collapse: separate; }
-  .ca-head  { width: 25%%; border: 2px solid #333; padding: 9px 4px;
+  .ca-head  { width: 25%%; border: 1.5px solid #CDC3AA; padding: 9px 4px;
               text-align: center; }
   .ca-title { font-size: 10pt; white-space: nowrap; }
   .ca-value { font-size: 15pt; font-weight: bold; }
   .ca-detail{ width: 25%%; vertical-align: top; padding-top: 6px; }
-  table.ca-tbl th, table.ca-tbl td { border: 1px solid #999; padding: 3px;
+  table.ca-tbl th, table.ca-tbl td { border: 1px solid #D3CCBC; padding: 3px;
                                      text-align: center; font-size: 9pt; }
 
   /* جدولا الرصيد الصغيران أعلى اللوحات (ذهب · نقد) */
   table.ca-bal { border-collapse: collapse; font-size: 9.5pt; }
-  table.ca-bal th, table.ca-bal td { border: 1px solid #777; padding: 4px;
+  table.ca-bal th, table.ca-bal td { border: 1px solid #D3CCBC; padding: 4px;
                                      text-align: center; white-space: nowrap; }
-  table.ca-bal th { background: #EFEFEF; font-weight: bold; }
+  table.ca-bal th { background: #F7F3EA; font-weight: bold; }
 
   @media print {
     .noprint { display: none !important; }
-    .sheet { border: 1.5px solid #333; }
+    .sheet { border: 1px solid #C9C0AC; }
   }
 
   /* شريط الأدوات على الشاشة فقط */

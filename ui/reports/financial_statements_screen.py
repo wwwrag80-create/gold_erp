@@ -38,6 +38,17 @@ SHORT = {
 }
 
 
+def soften(scr):
+    """يعلّم جداول القائمة بـ`softTotals` ثم يعيد عرضها بالألوان الفاتحة."""
+    for t in scr.findChildren(QtWidgets.QTableWidget):
+        t.setProperty("softTotals", True)
+    try:
+        if hasattr(scr, "refresh"):
+            scr.refresh()
+    except Exception:
+        pass
+
+
 class FinancialStatementsScreen(QtWidgets.QWidget):
     def __init__(self, user):
         super().__init__()
@@ -66,6 +77,8 @@ class FinancialStatementsScreen(QtWidgets.QWidget):
             return self.screens.get(i)
         _title, cls = TABS[i]
         scr = cls(self.user)
+        # 5.12.24: ألوانٌ هادئة فاتحة لإجماليات القوائم ومستوياتها — لا أسود
+        soften(scr)
         # عنوان الشاشة الداخلية يكرّر اسم التبويب — يُخفى
         for lb in scr.findChildren(QtWidgets.QLabel, "title"):
             lb.hide()

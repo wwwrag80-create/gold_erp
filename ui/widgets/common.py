@@ -689,9 +689,30 @@ def style_total_item(it):
     it.setForeground(QtGui.QBrush(fg))
 
 
+# ══ 5.12.24: «القوائم المالية» بألوانٍ هادئة فاتحة ══
+# جدولٌ يحمل الخاصية `softTotals` (جداول القوائم المالية) يُلوَّن إجماليه
+# ومستويات حساباته بدرجاتٍ رملية فاتحة وخطٍّ داكن — لا أسود ولا بنّي
+# غامق. وفي السمة الداكنة تبقى ألوانها كما هي.
+SOFT_TOTAL = ("#E9DFC4", "#2B2418")
+SOFT_GROUP = {1: ("#F1E9D5", "#2B2418"), 2: ("#F7F3E8", "#2B2418"),
+              3: ("#FCFAF5", "#2B2418")}
+
+
+def _soft(table):
+    try:
+        if not table.property("softTotals"):
+            return False
+        from ui import theme
+        return not theme.is_dark(theme.current_theme())
+    except Exception:
+        return False
+
+
 def style_total_row(table, r):
     """يلوّن صفَّ الإجمالي: خلفيةٌ سوداء وخطٌّ أبيض عريض — كل الأعمدة،
-    وتُملأ الخانات الفارغة فيه بخليةٍ فارغةٍ ملوّنة فلا ينقطع الشريط."""
+    وتُملأ الخانات الفارغة فيه بخليةٍ فارغةٍ ملوّنة فلا ينقطع الشريط.
+    (5.12.24: جداول القوائم المالية بدرجةٍ رملية فاتحة — `softTotals`.)"""
+    soft = _soft(table)
     for c in range(table.columnCount()):
         it = table.item(r, c)
         if it is None:
@@ -699,7 +720,14 @@ def style_total_row(table, r):
                 continue
             it = QtWidgets.QTableWidgetItem("")
             table.setItem(r, c, it)
-        style_total_item(it)
+        if soft:
+            f = it.font()
+            f.setBold(True)
+            it.setFont(f)
+            it.setBackground(QtGui.QBrush(QtGui.QColor(SOFT_TOTAL[0])))
+            it.setForeground(QtGui.QBrush(QtGui.QColor(SOFT_TOTAL[1])))
+        else:
+            style_total_item(it)
 
 
 # ══════════ الحسابات الرئيسية في القوائم: ألوانٌ متدرّجة غامقة ══════════
@@ -729,6 +757,9 @@ def group_colors(level):
 def style_group_row(table, r, level):
     """يلوّن صفَّ حسابٍ رئيسي (عنوانه أو إجماليه) بعرض الجدول كاملاً."""
     bg, fg = group_colors(level)
+    if _soft(table):
+        bg, fg = (QtGui.QColor(x) for x in
+                  SOFT_GROUP[min(max(int(level or 1), 1), 3)])
     for c in range(table.columnCount()):
         it = table.item(r, c)
         if it is None:
@@ -989,6 +1020,60 @@ def _norm(text):
     return "".join(m.get(c, c) for c in (text or "")).strip().lower()
 
 
+class _ArabicFilter(QtCore.QSortFilterProxyModel):
+    """تصفيةٌ عربية لقائمة الاقتراح: كل كلمةٍ مكتوبة موجودةٌ في الاسم بعد
+    توحيد الهمزات والتاء المربوطة والألف المقصورة (`_norm`)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._words = []
+        self._cache = {}
+
+    def set_query(self, text):
+        self._words = _norm(text).split()
+        self._q = " ".join(self._words)
+        self.invalidateFilter()
+        # الأقرب أولاً: الاسم الذي يبدأ بما كُتب، ثم ما فيه كلمةٌ تبدأ به
+        self.invalidate()
+        self.sort(0 if self._words else -1)
+
+    def _n(self, s):
+        v = self._cache.get(s)
+        if v is None:
+            if len(self._cache) > 20000:
+                self._cache.clear()
+            v = self._cache[s] = _norm(s)
+        return v
+
+    def _text(self, idx):
+        return self._n(str(self.sourceModel().data(idx) or ""))
+
+    def filterAcceptsRow(self, row, parent):
+        if not self._words:
+            return True
+        src = self.sourceModel()
+        if src is None:
+            return False
+        n = self._n(str(src.data(src.index(row, 0, parent)) or ""))
+        return all(w in n for w in self._words)
+
+    def _rank(self, n):
+        """0 يبدأ الاسم بما كُتب · 1 كلمةٌ في الاسم تبدأ به · 2 داخله."""
+        name = n.split("·")[0].strip(" 👤")
+        q = getattr(self, "_q", "")
+        if name.startswith(q):
+            return 0
+        if any(w.startswith(self._words[0]) for w in name.split()):
+            return 1
+        return 2
+
+    def lessThan(self, left, right):
+        if not self._words:
+            return left.row() < right.row()
+        a, b = self._rank(self._text(left)), self._rank(self._text(right))
+        return (a, left.row()) < (b, right.row())
+
+
 class SearchCombo(kit.ComboBox):
     """حقل اختيار ذكي: يبدأ فارغاً بلا اسم افتراضي، يقبل الكتابة اليدوية،
     ويقترح الأسماء/الحسابات المتقاربة فور كتابة أول الحروف. إن لم يُطابق
@@ -1014,13 +1099,36 @@ class SearchCombo(kit.ComboBox):
         except Exception:
             pass
         self.lineEdit().setPlaceholderText(placeholder)
+        # 5.12.24: الاقتراح بمطابقةٍ عربية — «ا» تجد «أحمد» و«إبراهيم»،
+        # و«ه» تجد «ة»، وكلماتٌ بأي ترتيب («الامل مؤسسة»). كان المكمّل
+        # يطابق الحروف حرفاً بحرف، فمن كتب أول اسمٍ مهموز بلا همزة (كما
+        # يكتب أكثر الناس) لم يظهر له شيء. التصفية هنا ونافذة المكمّل
+        # تعرض ما صفّيناه كما هو.
+        self._proxy = _ArabicFilter(self)
+        self._proxy.setSourceModel(self.model())
         comp = QtWidgets.QCompleter(self)
-        comp.setCompletionMode(QtWidgets.QCompleter.PopupCompletion)
+        comp.setModel(self._proxy)
+        comp.setCompletionMode(
+            QtWidgets.QCompleter.UnfilteredPopupCompletion)
         comp.setCaseSensitivity(QtCore.Qt.CaseInsensitive)
-        comp.setFilterMode(QtCore.Qt.MatchContains)
-        comp.setModel(self.model())
+        comp.setMaxVisibleItems(12)
         self.setCompleter(comp)
+        self.lineEdit().textEdited.connect(self._typed)
         self.lineEdit().editingFinished.connect(self._resolve)
+
+    def _typed(self, text):
+        """مع كل حرف: تُصفّى الأسماء وتنفتح قائمة الاقتراح — من أول حرف."""
+        try:
+            self._proxy.set_query(text)
+            c = self.completer()
+            if c is None:
+                return
+            if str(text or "").strip() and self._proxy.rowCount() > 0:
+                c.complete()
+            else:
+                c.popup().hide()
+        except Exception:
+            pass
 
     def setModel(self, model):
         """يُعيد ربط المكمّل بالنموذج الجديد.
@@ -1034,9 +1142,10 @@ class SearchCombo(kit.ComboBox):
         except AttributeError:
             pass          # بيئة اختبار بلا Qt حقيقي
         try:
+            self._proxy.setSourceModel(model)
             c = self.completer()
             if c is not None:
-                c.setModel(model)
+                c.setModel(self._proxy)
                 c.setCompletionColumn(0)
         except Exception:
             pass
@@ -1061,6 +1170,11 @@ class SearchCombo(kit.ComboBox):
                 return
         for i, t in enumerate(items):
             if n in _norm(t):
+                self.setCurrentIndex(i)
+                return
+        words = n.split()
+        for i, t in enumerate(items):        # كلماتٌ بأي ترتيب
+            if words and all(w in _norm(t) for w in words):
                 self.setCurrentIndex(i)
                 return
         self.setCurrentIndex(-1)          # لا مطابقة — يبقى فارغاً

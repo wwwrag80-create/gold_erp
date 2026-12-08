@@ -112,21 +112,21 @@ BASE_CSS = """
 
   /* الإطار الخارجي يمتد بعرض الورقة كاملاً */
   table.frame { width: 100%; height: 100%; border-collapse: collapse;
-                border: 1.5px solid #333; margin: 0; }
-  table.frame td.framecell { border: 1.5px solid #333; padding: 10px;
+                border: 1px solid #C9C0AC; margin: 0; }
+  table.frame td.framecell { border: 1px solid #C9C0AC; padding: 10px;
                 width: 100%; vertical-align: top; }
 
   /* ── الجداول: عرض كامل إجباري وبلا حد أقصى ── */
   table.items { width: 100%; border-collapse: collapse; font-size: 10pt;
                 margin: 6px 0; }
   table.items th, table.items td {
-                border: 1px solid #999; padding: 5px 4px;
+                border: 1px solid #D3CCBC; padding: 5px 4px;
                 text-align: center; vertical-align: middle; }
-  table.items th { background-color: #F1ECE0; font-weight: bold;
+  table.items th { background-color: #F7F3EA; color: #3B3326; font-weight: bold;
                    white-space: nowrap; }   /* لا تُكسر العناوين لسطرين */
   table.items td.nw { white-space: nowrap; }
   table.items td.r  { text-align: right; }
-  table.items tr.total td { background-color: #F3EBD3; font-weight: bold; }
+  table.items tr.total td { background-color: #F6F1E3; font-weight: bold; }
 
   /* جدول تخطيط بلا حدود (للترويسة والصفوف الجانبية) */
   table.plain { width: 100%; border-collapse: collapse; margin: 0; }
@@ -134,28 +134,28 @@ BASE_CSS = """
 
   /* عنوان المستند: شريط ممتد بعرض الصفحة */
   table.titlebar { width: 100%; border-collapse: collapse; margin: 6px 0; }
-  table.titlebar td { border: 1px solid #999; background-color: #F1ECE0;
+  table.titlebar td { border: 1px solid #DCD4C2; background-color: #F7F3EA;
                       text-align: center; font-size: 14pt;
                       font-weight: bold; padding: 7px; white-space: nowrap; }
 
   /* الترويسة */
   table.lh { width: 100%; border-collapse: collapse;
-             border-bottom: 2px solid #999; margin: 0; }
+             border-bottom: 1.5px solid #E0D8C6; margin: 0; }
   table.lh td { padding: 4px; vertical-align: middle; }
   .co    { font-size: 13pt; font-weight: bold; white-space: nowrap; }
   .co-sub{ font-size: 9pt; white-space: nowrap; }
 
   /* مربعا الذهب والنقد */
   table.boxes { width: 100%; border-collapse: collapse; margin: 6px 0; }
-  table.boxes td { border: 1px solid #999; padding: 5px;
+  table.boxes td { border: 1px solid #D3CCBC; padding: 5px;
                    text-align: center; white-space: nowrap; }
-  table.boxes td.lbl { background-color: #EFEFEF; font-weight: bold; }
+  table.boxes td.lbl { background-color: #F7F3EA; font-weight: bold; }
   table.boxes td.val { font-size: 12pt; font-weight: bold; }
 
   /* سطر عريض */
   table.wide { width: 100%; border-collapse: collapse; margin: 6px 0; }
-  table.wide td { border: 1px solid #999; padding: 7px; }
-  table.wide td.lbl { background-color: #EFEFEF; font-weight: bold;
+  table.wide td { border: 1px solid #D3CCBC; padding: 7px; }
+  table.wide td.lbl { background-color: #F7F3EA; font-weight: bold;
                       text-align: center; white-space: nowrap; }
   table.wide td.val { text-align: right; font-weight: bold; }
 
@@ -168,7 +168,7 @@ BASE_CSS = """
   .num  { unicode-bidi: isolate; }
 
   /* صف الإجماليات البارز أسفل كشف الأرصدة */
-  table.totals th, table.totals td { background: #F2EEE4; font-size: 9pt; }
+  table.totals th, table.totals td { background: #F9F6EF; font-size: 9pt; }
   table.totals td b { font-size: 10pt; }
 
   /* جداول قسم التصنيع: كل الأعمدة في صفحة واحدة */
@@ -189,7 +189,7 @@ BASE_CSS = """
   /* لوحات تحليل المبيعات */
   table.ca-wrap { width: 100%; border-collapse: separate;
                   border-spacing: 5px 0; }
-  .ca-head { width: 25%; border: 2px solid #2b2723; padding: 8px 4px;
+  .ca-head { width: 25%; border: 1.5px solid #CDC3AA; padding: 8px 4px;
              text-align: center; vertical-align: middle; }
   .ca-title { font-size: 9.5pt; white-space: nowrap; }
   .ca-value { font-size: 14pt; font-weight: bold; padding-top: 3px; }
@@ -796,6 +796,71 @@ def _ent(conn, entity_id):
     return dict(e) if e else {}
 
 
+# 5.12.24: بيانات الفاتورة فوق جدول الأصناف — جدولان صغيران خفيفان (عنوانٌ
+# وقيمته) كجدولَي «رقم السند · التاريخ» في السند، وبجانبهما رمز QR
+_MT_TH = ('style="background-color:#FAF7F0; color:#4A4031; font-weight:bold;'
+          ' white-space:nowrap; padding:4px 8px; border:1px solid #E3DCCB;'
+          ' text-align:right;"')
+_MT_TD = ('style="text-align:right; padding:4px 8px; border:1px solid #E3DCCB;'
+          ' color:#1f1f1f;"')
+
+
+def _meta_tables(doc_pairs, party_pairs, side=""):
+    """جدولا تفاصيل المستند جنباً إلى جنب — المستند (الرقم · التاريخ ·
+    الوقت · الدفع) والأطراف (المشتري · الأرقام الضريبية) — بخلفيةٍ فاتحة
+    وحدودٍ رقيقة، ورمز QR في عمودٍ جانبي."""
+    def tbl(pairs):
+        pairs = [(k, v) for k, v in pairs if v not in (None, "")]
+        trs = "".join(f"<tr><td {_MT_TH} width=\"38%\">{k}</td>"
+                      f"<td {_MT_TD}>{v}</td></tr>" for k, v in pairs)
+        return ('<table width="100%" cellspacing="0" cellpadding="3"'
+                ' style="border-collapse:collapse; font-size:9.5pt;'
+                f' margin:0;">{trs}</table>')
+    w = "43%" if side else "49%"
+    side_td = (f'<td width="12%" align="center" style="vertical-align:middle;'
+               f' text-align:center; padding:0 4px;">{side}</td>'
+               if side else "")
+    return (f'{TBL_PLAIN}<tr>'
+            f'<td width="{w}" valign="top" style="vertical-align:top;">'
+            f'{tbl(doc_pairs)}</td><td width="2%"></td>'
+            f'<td width="{w}" valign="top" style="vertical-align:top;">'
+            f'{tbl(party_pairs)}</td>{side_td}</tr></table>'
+            '<div style="height:6px"></div>')
+
+
+def _seller_vat(conn):
+    """الرقم الضريبي للبائع: من بيانات المنشأة في «الربط مع الهيئة» — وإلا
+    من الإعدادات. الفاتورة الضريبية لا تُطبع بلا رقم البائع الضريبي."""
+    try:
+        from services.fatoora import profile as _pf
+        v = str(_pf.load(conn).get("vat") or "").strip()
+        if v:
+            return v
+    except Exception:
+        pass
+    return str(getattr(config, "COMPANY_VAT_NUMBER", "") or "").strip()
+
+
+def _clearance_note(edoc):
+    """فاتورةٌ ضريبية (للشركات) لم تعتمدها الهيئة بعد: الهيئة تشترط أن
+    تُسلَّم للمشتري بعد اعتمادها — فتُطبع النسخة قبلها بتنبيهٍ واضح."""
+    try:
+        if edoc is None or edoc["subtype"] != "standard":
+            return ""
+        st = edoc["status"]
+    except Exception:
+        return ""
+    if st in ("cleared", "warning"):
+        return ""
+    msg = ("مرفوضة من الهيئة — لا تُسلَّم للمشتري؛ صحّحها بإشعار دائن"
+           if st == "rejected" else
+           "نسخةٌ قبل اعتماد الهيئة — تُسلَّم للمشتري بعد اعتمادها"
+           " (تُعاد طباعتها برمز الهيئة)")
+    return (f'<div style="border:1px solid #E0C48A; background:#FFF8E8;'
+            f' color:#6B4E12; padding:5px 8px; margin:4px 0; font-size:9.5pt;'
+            f' text-align:center;">⚠ {msg}</div>')
+
+
 def _meta_grid(pairs, side=""):
     """تفاصيل المستند في جدولٍ واحدٍ صغير (5.5.1): زوجان في كل صف —
     بدل صناديق كبيرة متفرّقة أعلى الورقة. و`side` (رمز QR) في عمودٍ جانبي
@@ -825,9 +890,9 @@ def _meta_grid(pairs, side=""):
 
 def _totals_box(rows, words=""):
     """الإجماليات في مربعٍ صغير على اليسار — والمبلغ كتابةً بجانبه."""
-    th = ('style="background-color:#F1ECE0; font-weight:bold;'
-          ' text-align:right; padding:4px 8px; border:1px solid #c9c2b0;"')
-    td = 'style="padding:4px 8px; border:1px solid #c9c2b0;"'
+    th = ('style="background-color:#FAF7F0; color:#4A4031; font-weight:bold;'
+          ' text-align:right; padding:4px 8px; border:1px solid #E3DCCB;"')
+    td = 'style="padding:4px 8px; border:1px solid #E3DCCB;"'
     trs = ""
     for k, v, strong in rows:
         val = f"<b>{v}</b>" if strong else v
@@ -940,55 +1005,71 @@ def _tpl_tax_invoice(conn, inv, items, cust):
             *([tdw(_w(_line_gram_price(it, inv, k), 2))] if riyal else []),
             tdw(rate),
             *([tdw(_w(gv, 2))] if riyal else []),
-            tdw(_w(gv + wg, 2))) + "</tr>"
+            tdw(_w(gv + wg, 2)),
+            tdw(_w(_ti.doc_vat(gv + wg), 2)),
+            tdw(_w(round(gv + wg + _ti.doc_vat(gv + wg), 2), 2))) + "</tr>"
 
     def _th(label, pct):
         return f'<th width="{pct}%" style="width:{pct}%;">{label}</th>'
     # 5.8.1: «رقم الباركود/الصنف» ولا عمود موديل
-    head = cells(
-        _th("م", 4), _th("رقم الباركود/الصنف", 20),
-        _th("العدد", 7), _th("وزن المرتجع" if credit else "الوزن", 10),
-        _th("العيار", 7),
-        *([_th("سعر الجرام", 11)] if riyal else []),
-        _th("سعر الطقم" if piece else "الأجر/جم", 11),
-        *([_th("قيمة الذهب", 12)] if riyal else []),
-        _th("الصافي", 14))
-    tot = cells(thw(""), thw("الإجمالي"), thw(en(n_pcs or "—")),
-                thw(_gw(t_w) + f"<br/><small>{u}</small>"), thw(""),
-                *([thw("")] if riyal else []), thw(""),
-                *([thw(_w(t_gv, 2))] if riyal else []),
-                thw(_w(t_gv + t_wg, 2)))
+    # 5.12.24: الضريبة بعد الأجور ثم «شامل الضريبة» — كما في الشاشة
+    rate_h = en(f"{float(inv.get('vat_rate') or config.VAT_RATE) * 100:g}")
+    if riyal:
+        wd = (4, 13, 6, 9, 6, 9, 9, 10, 11, 10, 13)
+    else:
+        wd = (4, 18, 7, 10, 7, 11, 13, 13, 17)
+    labels = (["م", "رقم الباركود/الصنف", "العدد",
+               "وزن المرتجع" if credit else "الوزن", "العيار"]
+              + (["سعر الجرام"] if riyal else [])
+              + ["سعر الطقم" if piece else "الأجر/جم"]
+              + (["قيمة الذهب"] if riyal else [])
+              + ["قبل الضريبة" if riyal else "الأجور",
+                 f"الضريبة {rate_h}%", "شامل الضريبة"])
+    head = cells(*[_th(lb, w_) for lb, w_ in zip(labels, wd)])
     net = round(float(inv["total_wages"] or 0)
                 + float(inv.get("gold_value") or 0), 2)
     disc = round(float(inv.get("discount") or 0), 2)
     vat = float(inv["vat_amount"] or 0)
     grand = float(inv["grand_total"] or 0)
+    # سطر الإجمالي: ضريبة المستند وشامله (بلا خصمٍ نقدي) — ومع الخصم تظهر
+    # في مربع الإجماليات أسفل الجدول لا هنا
+    tot = cells(thw(""), thw("الإجمالي"), thw(en(n_pcs or "—")),
+                thw(_gw(t_w) + f"<br/><small>{u}</small>"), thw(""),
+                *([thw("")] if riyal else []), thw(""),
+                *([thw(_w(t_gv, 2))] if riyal else []),
+                thw(_w(t_gv + t_wg, 2)),
+                thw(_w(vat, 2) if not disc else ""),
+                thw(_w(grand, 2) if not disc else ""))
     time_str = (inv.get("created_at") or "")[11:16]
     # سعر الجرام صار لكل سطرٍ بعياره (5.5.2) — في عمود الجدول لا في الرأس.
     # 5.8.5: نوع التسعير لا يُطبع على الفاتورة (طلب المالك) — شأنٌ داخلي
     pay = inv.get("pay_mode") or ""
-    pairs = [("رقم المستند", en(inv["invoice_no"])),
-             ("التاريخ", en(f"{inv['invoice_date']} {time_str}".strip())),
-             ("المشتري", buyer)]
+    # 5.12.24: جدولان خفيفان — المستند (الرقم · التاريخ · الوقت · الدفع)
+    # والأطراف (المشتري · رقمه الضريبي · رقم البائع الضريبي)
+    doc_pairs = [("رقم الفاتورة", en(inv["invoice_no"])),
+                 ("التاريخ", en(inv["invoice_date"])),
+                 ("الوقت", en(time_str or "—"))]
+    party_pairs = [("المشتري", buyer)]
     if std:
-        pairs.append(("الرقم الضريبي للمشتري", en(e.get("vat_number") or "—")))
+        party_pairs.append(("الرقم الضريبي للمشتري",
+                            en(e.get("vat_number") or "—")))
     elif (inv.get("buyer_phone") or "").strip():
-        pairs.append(("الجوال", en(inv["buyer_phone"])))
-    pairs.append(("الرقم الضريبي للبائع",
-                  en(getattr(config, "COMPANY_VAT_NUMBER", "") or "—")))
+        party_pairs.append(("الجوال", en(inv["buyer_phone"])))
+    party_pairs.append(("الرقم الضريبي للبائع",
+                        en(_seller_vat(conn) or "—")))
     if credit:
         ref = conn.execute("SELECT invoice_no, invoice_date FROM invoices"
                            " WHERE id=?", (inv.get("ref_invoice_id"),)
                            ).fetchone()
-        pairs.append(("على الفاتورة",
-                      en(f"{ref[0]} — {ref[1]}") if ref else "—"))
-        pairs.append(("سبب الإشعار", inv.get("tax_reason")
-                      or inv.get("description") or "—"))
+        doc_pairs.append(("على الفاتورة",
+                          en(f"{ref[0]} — {ref[1]}") if ref else "—"))
+        party_pairs.append(("سبب الإشعار", inv.get("tax_reason")
+                            or inv.get("description") or "—"))
     if pay:
         # 5.8.1: الدفع بالصندوق أو البنك الذي قُبض فيه
         from models.accounts import pay_label
-        pairs.append(("الدفع", pay_label(conn, pay,
-                                         inv.get("pay_account_id"))))
+        doc_pairs.append(("الدفع", pay_label(conn, pay,
+                                             inv.get("pay_account_id"))))
     qr = ""
     if edoc is None and (inv.get("qr_base64") or ""):
         uri = photo_qr.qr_png_data_uri(inv["qr_base64"], box_size=3,
@@ -1008,7 +1089,8 @@ def _tpl_tax_invoice(conn, inv, items, cust):
         rows += [(f"الذهب بالوزن على الحساب ({u})", _gw(t_w), False),
                  ("رصيد الذهب بعد الفاتورة", _gw(g), False),
                  ("رصيد النقد بعد الفاتورة", _w(c, 2), False)]
-    body = (_meta_grid(pairs, qr) + _fatoora_block(conn, inv, cust, edoc)
+    body = (_meta_tables(doc_pairs, party_pairs, qr)
+            + _clearance_note(edoc) + _fatoora_block(conn, inv, cust, edoc)
             + f"{TBL}<tr>{head}</tr>{body_rows}<tr>{tot}</tr></table>"
             + _totals_box(rows, tafqeet(grand)))
     note = (inv.get("description") or "").strip()
@@ -1048,36 +1130,46 @@ def _tpl_set_purchase(conn, doc_id):
             *([tdw(_w(_line_gram_price(li, d, k), 2))] if riyal else []),
             tdw(rate),
             *([tdw(_w(li["gold_value"], 2))] if riyal else []),
-            tdw(_w(li["net"], 2))) + "</tr>"
+            tdw(_w(li["net"], 2)),
+            tdw(_w(_ti.doc_vat(li["net"]), 2)),
+            tdw(_w(round(float(li["net"] or 0)
+                         + _ti.doc_vat(li["net"]), 2), 2))) + "</tr>"
     # 5.8.1: «رقم الباركود/الصنف» ولا عمود موديل
+    # 5.12.24: الضريبة بعد الأجور ثم «شامل الضريبة»
+    rate_h = en(f"{float(d['vat_rate'] or config.VAT_RATE) * 100:g}")
     head = cells(thw("م"), thw("رقم الباركود/الصنف"), thw("العدد"),
                  thw("وزن المرتجع" if ret else "الوزن"),
                  thw("العيار"),
                  *([thw("سعر الجرام")] if riyal else []),
                  thw("سعر الطقم" if piece else "الأجر/جم"),
                  *([thw("قيمة الذهب")] if riyal else []),
-                 thw("الصافي"))
+                 thw("قبل الضريبة" if riyal else "الأجور"),
+                 thw(f"الضريبة {rate_h}%"), thw("شامل الضريبة"))
     tot = cells(thw(""), thw("الإجمالي"), thw(en(n_pcs or "—")),
                 thw(_gw(t_w) + f"<br/><small>{u}</small>"), thw(""),
                 *([thw("")] if riyal else []), thw(""),
                 *([thw(_w(d["gold_value"], 2))] if riyal else []),
-                thw(_w(d["net"], 2)))
+                thw(_w(d["net"], 2)),
+                thw(_w(d["vat"], 2) if not float(d.get("discount") or 0)
+                    else ""),
+                thw(_w(d["total"], 2) if not float(d.get("discount") or 0)
+                    else ""))
     e = _ent(conn, d["supplier_id"])
-    pairs = [("رقم المستند", en(d["doc_no"] or f"#{doc_id}")),
-             ("التاريخ", en(d["doc_date"])),
-             ("المورد", e.get("name") or "—"),
-             ("الرقم الضريبي للمورد", en(e.get("vat_number") or "—")),
-             ("فاتورة المورد", en(d["supplier_inv_no"] or "—")),
-             ("الرقم الضريبي للمنشأة",
-              en(getattr(config, "COMPANY_VAT_NUMBER", "") or "—"))]
+    # 5.12.24: جدولان خفيفان — المستند والأطراف
+    doc_pairs = [("رقم المستند", en(d["doc_no"] or f"#{doc_id}")),
+                 ("التاريخ", en(d["doc_date"])),
+                 ("فاتورة المورد", en(d["supplier_inv_no"] or "—"))]
+    party_pairs = [("المورد", e.get("name") or "—"),
+                   ("الرقم الضريبي للمورد", en(e.get("vat_number") or "—")),
+                   ("الرقم الضريبي للمنشأة", en(_seller_vat(conn) or "—"))]
     # 5.8.5: نوع التسعير لا يُطبع على الفاتورة (طلب المالك)
     # 5.8.1: طريقة الدفع (آجل · الصندوق · البنك) — لا «من/إلى حساب»
     from models.accounts import pay_label
-    pairs.append(("الدفع", pay_label(conn, d.get("pay_mode") or "credit",
-                                     d.get("pay_account_id"))))
+    doc_pairs.append(("الدفع", pay_label(conn, d.get("pay_mode") or "credit",
+                                         d.get("pay_account_id"))))
     if ret:
-        pairs += [("على الفاتورة", en(d.get("ref_no") or "—")),
-                  ("سبب المرتجع", d.get("reason") or "—")]
+        doc_pairs.append(("على الفاتورة", en(d.get("ref_no") or "—")))
+        party_pairs.append(("سبب المرتجع", d.get("reason") or "—"))
     sup_acc = conn.execute("SELECT account_id FROM entities WHERE id=?",
                            (d["supplier_id"],)).fetchone()
     rate_pct = en(f"{float(d['vat_rate'] or config.VAT_RATE) * 100:g}")
@@ -1094,7 +1186,7 @@ def _tpl_set_purchase(conn, doc_id):
                _w(d["total"], 2), True)]
     title = "مرتجع مشتريات ضريبي" if ret else "فاتورة مشتريات ضريبية"
     return (_header(title, d["doc_no"] or f"#{doc_id}", d["doc_date"],
-                    show_meta=False) + _meta_grid(pairs)
+                    show_meta=False) + _meta_tables(doc_pairs, party_pairs)
             + f"{TBL}<tr>{head}</tr>{rows}<tr>{tot}</tr></table>"
             + _totals_box(trows, tafqeet(d["total"]))
             + _balances_after(conn, d["entry_id"],
@@ -1568,8 +1660,7 @@ def _tpl_tax_sale(conn, sid):
         meta += [("إشعارٌ على الفاتورة", en(s["ref_no"] or "—")),
                  ("سبب الإشعار", s["reason"] or "—")]
     seller = [("البائع", prof.get("name") or config.COMPANY_NAME),
-              ("الرقم الضريبي للبائع",
-               en(prof.get("vat") or config.COMPANY_VAT_NUMBER or "—")),
+              ("الرقم الضريبي للبائع", en(_seller_vat(conn) or "—")),
               ("السجل التجاري", en(prof.get("crn") or config.COMPANY_CR))]
     buyer = [("المشتري", s["customer_name"])]
     if std:
@@ -1583,16 +1674,8 @@ def _tpl_tax_sale(conn, sid):
                   ("حالتها لدى الهيئة",
                    _ft.STATUS_LABELS.get(edoc["status"], edoc["status"]))]
 
-    def _kv(rows):
-        return "".join(f"<tr><th>{k}</th><td>{v}</td></tr>" for k, v in rows)
-
-    info = f'''
-    {TBL_PLAIN}<tr>
-      <td width="36%" valign="top">{TBL}{_kv(meta)}</table></td>
-      <td width="38%" valign="top">{TBL}{_kv(seller + buyer)}</table></td>
-      <td width="26%" align="center" valign="middle"
-          style="text-align:center;">{img}</td>
-    </tr></table>'''
+    # 5.12.24: جدولان خفيفان كجدولَي السند — وتنبيه ما قبل اعتماد الهيئة
+    info = _meta_tables(meta, seller + buyer, img) + _clearance_note(edoc)
     rate = float(s["vat_rate"] or 0) * 100
     body_rows = ""
     wo_mode = any(li["wo_no"] for li in lines)

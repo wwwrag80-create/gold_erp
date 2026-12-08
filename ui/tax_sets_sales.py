@@ -60,8 +60,11 @@ class SetsInvoiceTab(QtWidgets.QWidget):
 
     # 5.8.1: «رقم الباركود/الصنف» بدل رقم التشغيل، ولا عمود موديل
     COLS = ["", "م", tk.ITEM_NO, "العدد", "الوزن", "العيار",
-            "سعر الجرام", "الأجر/جم", "قيمة الذهب", "الصافي"]
+            "سعر الجرام", "الأجر/جم", "قيمة الذهب", "قبل الضريبة",
+            tk.VAT_HEAD, tk.INCL_HEAD]
     C_GP, C_RATE, C_GV, C_NET = 6, 7, 8, 9
+    # 5.12.24: الضريبة بعد الأجور ثم «شامل الضريبة» — الصافي النهائي
+    C_VAT, C_INCL = 10, 11
 
     def __init__(self, user, new_customer=None):
         super().__init__()
@@ -269,7 +272,7 @@ class SetsInvoiceTab(QtWidgets.QWidget):
         self.tbl.setColumnCount(len(self.COLS))
         self.tbl.setHorizontalHeaderLabels(self.COLS)
         self.tbl.setMinimumHeight(220)
-        fit_columns(self.tbl, [8, 4, 16, 6, 10, 7, 10, 10, 11, 12])
+        fit_columns(self.tbl, [7, 4, 14, 5, 9, 6, 9, 9, 10, 10, 9, 11])
         self.totals = tk.TotalsRow("ضريبة المخرجات")
         self.hint = QtWidgets.QLabel("")
         self.hint.setObjectName("cardSub")
@@ -313,11 +316,23 @@ class SetsInvoiceTab(QtWidgets.QWidget):
         from services.fatoora import profile as pf
         rows = self._parties
         if self._std():
-            shown = [r for r in rows if pf.valid_vat(r.get("vat") or "")]
+            # 5.12.24: كل الحسابات تظهر عند الكتابة — ذات الرقم الضريبي
+            # أولاً، وما لا رقم له يُعلَّم ويرفضه الترحيل برسالةٍ تقول ما
+            # يُفعل. كانت تُحذف من القائمة فيظنّ المستخدم أن البحث معطّل
+            # («لا يظهر اسم الحساب عند كتابة أول حرف»)
+            shown = sorted(rows, key=lambda r: not pf.valid_vat(
+                r.get("vat") or ""))
         else:
             shown = [{"id": WALKIN, "name": "👤 عميل نقدي — بلا حساب"}] + rows
-        reload_combo(self.customer, shown,
-                     lambda r: tk.party_text(r) if r.get("type") else r["name"])
+
+        def label(r):
+            if not r.get("type"):
+                return r["name"]
+            t = tk.party_text(r)
+            if self._std() and not pf.valid_vat(r.get("vat") or ""):
+                t += "  ·  بلا رقم ضريبي"
+            return t
+        reload_combo(self.customer, shown, label)
         if not self._std() and self.customer.currentData() is None:
             self.customer.setCurrentIndex(0)
 
@@ -353,7 +368,10 @@ class SetsInvoiceTab(QtWidgets.QWidget):
             with db(readonly=True) as conn:
                 b = pf.buyer(conn, cid) or {}
                 live = ledger.enabled(conn)
-            if self._std():
+            if self._std() and not pf.valid_vat(b.get("vat") or ""):
+                txt = ("⚠ بلا رقم ضريبي — أضفه من «التكويد الموحّد» أو اختر"
+                       " «مبسطة (فرد)»")
+            elif self._std():
                 txt = f"✔ الرقم الضريبي {b.get('vat') or '—'}"
                 # العنوان يلزم المستند الإلكتروني وحده (الربط مع الهيئة)
                 miss = pf.buyer_problems(b) if live else []
@@ -413,6 +431,7 @@ class SetsInvoiceTab(QtWidgets.QWidget):
         self.l_gp.setText("سعر الجرام" + (" (للفصل)" if piece else ""))
         hdr = list(self.COLS)
         hdr[self.C_RATE] = "سعر الطقم" if piece else "الأجر/جم"
+        hdr[self.C_NET] = "قبل الضريبة" if riyal else "الأجور"
         self.tbl.setHorizontalHeaderLabels(hdr)
         self.tbl.setColumnHidden(self.C_GP, not riyal)
         self.tbl.setColumnHidden(self.C_GV, not riyal)
@@ -694,7 +713,8 @@ class SetsInvoiceTab(QtWidgets.QWidget):
                     tk.m(it["piece_price"]) if piece
                     else tk.m(kv.rate(it["wage18"], k)),
                     tk.m(gv) if riyal else "—",
-                    tk.m(net) if not why else "—"]
+                    tk.m(net) if not why else "—",
+                    *(tk.vat_cells(net) if not why else ("—", "—"))]
             for c, v in enumerate(vals, 1):
                 cell = (text_item(v) if c == 2 else num_item(v))
                 if why and c == self.C_NET:
@@ -847,8 +867,9 @@ class SetsCreditTab(QtWidgets.QWidget):
 
     # 5.8.0: «وزن المرتجع» باسمه، ونوع تسعير السطر وسعره كما بِيع
     COLS = ["", tk.ITEM_NO, "العدد", "الوزن المباع", "الباقي", "العيار",
-            "نوع التسعير", "السعر", "وزن المرتجع", "صافي المرتجع"]
-    C_SPIN, C_NET = 8, 9
+            "نوع التسعير", "السعر", "وزن المرتجع", "قبل الضريبة",
+            tk.VAT_HEAD, tk.INCL_HEAD]
+    C_SPIN, C_NET, C_VAT, C_INCL = 8, 9, 10, 11
 
     def __init__(self, user):
         super().__init__()
@@ -879,7 +900,7 @@ class SetsCreditTab(QtWidgets.QWidget):
         self.tbl.setColumnCount(len(self.COLS))
         self.tbl.setHorizontalHeaderLabels(self.COLS)
         self.tbl.setMinimumHeight(220)
-        fit_columns(self.tbl, [4, 13, 5, 9, 9, 6, 10, 16, 11, 10])
+        fit_columns(self.tbl, [4, 12, 5, 8, 8, 5, 9, 14, 10, 9, 8, 10])
         self.tbl.itemChanged.connect(self._checked)
         b_all = kit.PushButton("إرجاع الباقي كله")
         b_all.setObjectName("ghost")
@@ -966,7 +987,8 @@ class SetsCreditTab(QtWidgets.QWidget):
             sp.setToolTip("وزن المرتجع بعيار السطر — الباقي كله أو جزءٌ منه")
             sp.valueChanged.connect(lambda _v, i=r: self._spin_moved(i))
             t.setCellWidget(r, self.C_SPIN, sp)
-            t.setItem(r, self.C_NET, num_item(""))
+            for c in (self.C_NET, self.C_VAT, self.C_INCL):
+                t.setItem(r, c, num_item(""))
             self._spins.append(sp)
         t.blockSignals(False)
         tk.fix_rows(t, 6)
@@ -1027,16 +1049,26 @@ class SetsCreditTab(QtWidgets.QWidget):
             out.append({"item_id": x["item_id"], "weight": w18})
         return out
 
+    def _net_cells(self, r, net):
+        """(5.12.24) صافي المرتجع ثم ضريبته ثم شامله — أو فراغٌ لسطرٍ لا
+        يُرجَع منه شيء."""
+        vals = ("", "", "") if net is None else (tk.m(net),
+                                                  *tk.vat_cells(net))
+        for c, v in zip((self.C_NET, self.C_VAT, self.C_INCL), vals):
+            cell = self.tbl.item(r, c)
+            if cell is None:
+                cell = num_item("")
+                self.tbl.setItem(r, c, cell)
+            cell.setText(v)
+
     def _recalc(self, *_):
         by = {r["item_id"]: r["weight"] for r in self._returns()}
         tw = tgv = twg = 0.0
         n = npcs = 0
         for r, x in enumerate(self._rows):
             w18 = by.get(x["item_id"], 0.0)
-            cell = self.tbl.item(r, self.C_NET)
             if not w18:
-                if cell:
-                    cell.setText("")
+                self._net_cells(r, None)
                 continue
             frac = w18 / x["weight"] if x["weight"] > 0 else 1.0
             gv = round(x["gold_value"] * frac, 2)
@@ -1046,8 +1078,7 @@ class SetsCreditTab(QtWidgets.QWidget):
             twg += wg
             n += 1
             npcs += int(x["pieces"] or 0) if frac >= 0.999 else 0
-            if cell:
-                cell.setText(tk.m(gv + wg))
+            self._net_cells(r, round(gv + wg, 2))
         riyal = bool(self._orig and self._orig["pricing"] in tx.RIYAL)
         # 5.8.0: يُردّ من خصم الأصل بنسبة صافي المرتجع
         disc = 0.0
@@ -1104,7 +1135,7 @@ class SetsRegisterTab(QtWidgets.QWidget):
     الخصم · الضريبة · الإجمالي · «عرض»."""
 
     COLS = ["رقم الفاتورة", "التاريخ", "النوع", "العميل", "الوزن", "الأجور",
-            "قيمة الذهب", "الخصم", "الضريبة", "الإجمالي", ""]
+            "قيمة الذهب", "الخصم", "الضريبة", "شامل الضريبة", ""]
     C_GV, C_VIEW = 6, 10
 
     def __init__(self, user):

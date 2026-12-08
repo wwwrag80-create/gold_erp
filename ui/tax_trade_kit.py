@@ -31,6 +31,20 @@ def m(v):
     return _nf.f2(float(v or 0))
 
 
+# 5.12.24: كل جدول أصنافٍ ضريبي — الضريبة بعد الأجور ثم «شامل الضريبة»
+VAT_HEAD = f"الضريبة {config.VAT_RATE * 100:g}%"
+INCL_HEAD = "شامل الضريبة"
+
+
+def vat_cells(net):
+    """(ضريبة السطر، السطر شاملاً الضريبة) نصّاً — بتقريب الهيئة نفسه.
+    ضريبة المستند تُحسب على صافيه كلّه مرةً واحدة (البطاقات أسفل)، وهذا
+    عرضٌ لكل سطر كما في الفاتورة المطبوعة."""
+    from models import tax_invoices as _tx
+    v = _tx.doc_vat(float(net or 0))
+    return m(v), m(round(float(net or 0) + v, 2))
+
+
 def w(v18):
     return _nf.f2(kv.g(v18))
 

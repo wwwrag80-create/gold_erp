@@ -38,6 +38,11 @@ def check_document(doc):
 
     # ── المشتري ──
     if std:
+        # 5.12.24: رقمٌ ضريبي مكتوبٌ بصيغةٍ خاطئة يُرفض لدى الهيئة ولو وُجد
+        # معرّفٌ آخر — يُكشف هنا قبل أن يدخل المستند السلسلة
+        if str(b.get("vat", "")).strip() and not pf.valid_vat(b.get("vat")):
+            errors.append("BR-KSA-44: الرقم الضريبي للمشتري 15 رقماً يبدأ "
+                          "وينتهي بـ3")
         if not (pf.valid_vat(b.get("vat")) or str(b.get("crn", "")).strip()):
             errors.append("BR-KSA-81: الفاتورة الضريبية تتطلّب رقم المشتري "
                           "الضريبي أو معرّفاً آخر")
@@ -53,6 +58,17 @@ def check_document(doc):
         errors.append("BR-KSA-05: نوع المستند غير معروف")
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(doc.get("issue_date", ""))):
         errors.append("BR-KSA-04: تاريخ الإصدار بصيغة YYYY-MM-DD")
+    else:
+        # 5.12.24: الهيئة ترفض مستنداً تاريخه بعد يومها (BR-KSA-04) — يومٌ
+        # واحد سماحاً لفرق التوقيت بين الجهاز وخادم الهيئة
+        import datetime as _dt
+        try:
+            d = _dt.date.fromisoformat(str(doc["issue_date"]))
+            if d > _dt.date.today() + _dt.timedelta(days=1):
+                errors.append("BR-KSA-04: تاريخ الإصدار بعد اليوم — الهيئة"
+                              " لا تقبل فاتورةً مؤرّخةً في المستقبل")
+        except ValueError:
+            errors.append("BR-KSA-04: تاريخ الإصدار غير صحيح")
     if not re.fullmatch(r"\d{2}:\d{2}:\d{2}", str(doc.get("issue_time", ""))):
         errors.append("BR-KSA-70: وقت الإصدار بصيغة HH:MM:SS")
     try:
