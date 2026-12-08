@@ -105,12 +105,38 @@ async function until(fn, ms, every) { const end = Date.now() + ms; let v;
   clearInterval(watch);
   check('لم يظهر أي إشعارٍ طوال الفحص', maxNotes === 0, maxNotes);
 
-  console.log('── 5) أُطفئ جهاز المصنع: الرابط يُفتح على آخر حركة');
+  console.log('── 5) اللابتوب: الرابط مفتوحٌ في تبويبٍ خلفيّ أو نافذةٍ مصغّرة');
+  await page.goto(base);
+  await sleep(2500);
+  // نافذةٌ مصغّرة / تبويبٌ آخر: حالة «مخفيّ» كما يضعها المتصفح (Playwright يُبقي كل
+  // تبويباته «ظاهرة» فتُضبط هنا بنفسها) — والعلامة تكشف إن تجدّدت الصفحة بعدها
+  const setHidden = h => page.evaluate(h => { window.__mark = window.__mark || 'kept';
+    Object.defineProperty(Document.prototype, 'hidden', { configurable: true, get() { return h; } });
+    Object.defineProperty(Document.prototype, 'visibilityState', { configurable: true, get() { return h ? 'hidden' : 'visible'; } });
+    document.dispatchEvent(new Event('visibilitychange')); }, h);
+  await setHidden(true);
+  const hidden = await page.evaluate(() => document.hidden && window.__mark === 'kept');
+  check('الرابط مخفيّ (نافذةٌ مصغّرة أو تبويبٌ آخر)', hidden === true);
+  let ok2 = true; const seq = [];
+  for (let k = 3; k <= 5; k++) {                                       // ثلاث حركاتٍ متتالية
+    await post();
+    const g = await until(async () => (await n777(stmtUrl)) === before + k, 45000, 1000);
+    seq.push(await n777(stmtUrl)); if (g !== true) { ok2 = false; break; }
+  }
+  check('كل حركةٍ تُحفظ لحظتها والرابط في الخلفية — بلا الرجوع إليه', ok2, { before, seq });
+  const stillHidden = await page.evaluate(() => document.hidden && window.__mark === 'kept');
+  await setHidden(false);                                              // عاد إلى الرابط
+  const fresh = await until(async () => page.evaluate(() => window.__mark === undefined).catch(() => false), 8000, 300);
+  await page.goto(stmtUrl);
+  const rowsStmt = await page.evaluate(() => [].filter.call(document.querySelectorAll('#stmtbox tr[data-s]'), r => /777\.00/.test(r.textContent)).length);
+  check('وحين يعود إليه يتجدّد وحده ويجده محدَّثاً', stillHidden && fresh === true && rowsStmt === before + 5, { stillHidden, fresh, rowsStmt });
+
+  console.log('── 6) أُطفئ جهاز المصنع: الرابط يُفتح على آخر حركة');
   await stop(srv);
   await page.goto(stmtUrl);
   const off = await page.evaluate(() => !!document.getElementById('mwoff'));
   const rows = await page.evaluate(() => [].filter.call(document.querySelectorAll('#stmtbox tr[data-s]'), r => /777\.00/.test(r.textContent)).length);
-  check('الكشف من الجوال (الجهاز مطفأ) وفيه الحركتان اللتان حدثتا والرابط مغلق', off && rows === before + 2, { off, rows, before });
+  check('الكشف من الجوال (الجهاز مطفأ) وفيه كل الحركات التي حدثت والرابط مغلقٌ أو في الخلفية', off && rows === before + 5, { off, rows, before });
 
   await browser.close();
   console.log(`\nالنتيجة: ${ok} ✔   ${bad} ✘`);

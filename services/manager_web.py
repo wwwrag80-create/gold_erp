@@ -1365,7 +1365,10 @@ LIVE_JS = r"""
  // مغادرة الصفحة تقطع سؤالها المعلّق — ليس انقطاعاً عن الجهاز
  var leaving=false;window.addEventListener('pagehide',function(){leaving=true;});
  window.addEventListener('beforeunload',function(){leaving=true;});
- function loop(g){if(g!==gen)return;if(document.hidden)return;leaving=false;var to=false;
+ // 5.12.31: والرابط مخفيّ (اللابتوب: نافذةٌ مصغّرة أو تبويبٌ آخر) يبقى يسأل —
+ // بمهلةٍ أطول — فتُحفظ كل حركةٍ لحظتها ولو لم يكن الرابط أمامه، والصفحة نفسها
+ // تتجدّد حين يعود إليها. (الجوال يجمّد المتصفح المخفيّ وحده — لا كلفة عليه)
+ function loop(g){if(g!==gen)return;var hid=document.hidden;leaving=false;var to=false;
   var ac=window.AbortController?new AbortController():null,tm=setTimeout(function(){to=true;if(ac)ac.abort();},40000);
   var ts=Date.now(),w=cur;
   fetch(base+'/ver?w='+encodeURIComponent(cur),{cache:'no-store',credentials:'same-origin',signal:ac?ac.signal:undefined})
@@ -1377,11 +1380,11 @@ LIVE_JS = r"""
    if(j.a&&app&&j.a!==app)newApp(j.a);      // 5.12.2: البرنامج تحدّث على الجهاز
    if(off){sw({t:'v',v:j.v});location.reload();return;}
    // ردٌّ سريعٌ بلا جديد (الجهاز مشغولٌ بمنتظرين كثيرين): مهلةٌ قبل السؤال التالي
-   got(j.v);setTimeout(function(){loop(g);},(j.v===w&&Date.now()-ts<2000)?4000:150);
+   got(j.v);setTimeout(function(){loop(g);},hid?(j.v===w&&Date.now()-ts<2000?30000:5000):((j.v===w&&Date.now()-ts<2000)?4000:150));
   }).catch(function(x){clearTimeout(tm);if(g!==gen||leaving)return;
    if(x&&x.name==='AbortError'&&!to)return;
    if(x==='auth'){reload();return;}
-   fails++;goOff();setTimeout(function(){loop(g);},Math.min(5000,800*fails));});}
+   fails++;goOff();setTimeout(function(){loop(g);},hid?30000:Math.min(5000,800*fails));});}
  function wake(){gen++;loop(gen);}
  document.addEventListener('visibilitychange',function(){if(!document.hidden)wake();});
  window.addEventListener('online',function(){setTimeout(wake,500);});
