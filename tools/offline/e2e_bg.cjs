@@ -124,19 +124,25 @@ async function until(fn, ms, every) { const end = Date.now() + ms; let v;
     seq.push(await n777(stmtUrl)); if (g !== true) { ok2 = false; break; }
   }
   check('كل حركةٍ تُحفظ لحظتها والرابط في الخلفية — بلا الرجوع إليه', ok2, { before, seq });
+  // سكونٌ أطول من السؤال المعلّق (25 ثانية) ثم حركة: تُحفظ خلال ثوانٍ لا نصف دقيقة
+  await sleep(27000);
+  const tq = Date.now(); await post();
+  const g6 = await until(async () => (await n777(stmtUrl)) === before + 6, 45000, 250);
+  const lag = Date.now() - tq;
+  check('وبعد سكونٍ طويل: الحركة تُحفظ خلال ثوانٍ (لحظةً بلحظة) والرابط مخفيّ', g6 === true && lag < 8000, { lag });
   const stillHidden = await page.evaluate(() => document.hidden && window.__mark === 'kept');
   await setHidden(false);                                              // عاد إلى الرابط
   const fresh = await until(async () => page.evaluate(() => window.__mark === undefined).catch(() => false), 8000, 300);
   await page.goto(stmtUrl);
   const rowsStmt = await page.evaluate(() => [].filter.call(document.querySelectorAll('#stmtbox tr[data-s]'), r => /777\.00/.test(r.textContent)).length);
-  check('وحين يعود إليه يتجدّد وحده ويجده محدَّثاً', stillHidden && fresh === true && rowsStmt === before + 5, { stillHidden, fresh, rowsStmt });
+  check('وحين يعود إليه يتجدّد وحده ويجده محدَّثاً', stillHidden && fresh === true && rowsStmt === before + 6, { stillHidden, fresh, rowsStmt });
 
   console.log('── 6) أُطفئ جهاز المصنع: الرابط يُفتح على آخر حركة');
   await stop(srv);
   await page.goto(stmtUrl);
   const off = await page.evaluate(() => !!document.getElementById('mwoff'));
   const rows = await page.evaluate(() => [].filter.call(document.querySelectorAll('#stmtbox tr[data-s]'), r => /777\.00/.test(r.textContent)).length);
-  check('الكشف من الجوال (الجهاز مطفأ) وفيه كل الحركات التي حدثت والرابط مغلقٌ أو في الخلفية', off && rows === before + 5, { off, rows, before });
+  check('الكشف من الجوال (الجهاز مطفأ) وفيه كل الحركات التي حدثت والرابط مغلقٌ أو في الخلفية', off && rows === before + 6, { off, rows, before });
 
   await browser.close();
   console.log(`\nالنتيجة: ${ok} ✔   ${bad} ✘`);

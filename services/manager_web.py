@@ -1380,7 +1380,13 @@ LIVE_JS = r"""
    if(j.a&&app&&j.a!==app)newApp(j.a);      // 5.12.2: البرنامج تحدّث على الجهاز
    if(off){sw({t:'v',v:j.v});location.reload();return;}
    // ردٌّ سريعٌ بلا جديد (الجهاز مشغولٌ بمنتظرين كثيرين): مهلةٌ قبل السؤال التالي
-   got(j.v);setTimeout(function(){loop(g);},hid?(j.v===w&&Date.now()-ts<2000?30000:5000):((j.v===w&&Date.now()-ts<2000)?4000:150));
+   // 5.12.32: والرابط مخفيّ (الشاشة مطفأة · نافذةٌ مصغّرة) يُعاد السؤال المعلّق فوراً
+   // بلا مؤقّت — المتصفح يؤخّر المؤقّتات في الخلفية حتى دقيقة، ولا يؤخّر ما يأتي من
+   // الشبكة. فتصل الحركة خلال ثوانٍ لا نصف دقيقة. والردّ السريع بلا جديد (الجهاز
+   // مشغول) أو الخطأ: مهلةٌ قبل السؤال التالي
+   got(j.v);var quick=j.v===w&&Date.now()-ts<2000;
+   if(quick)setTimeout(function(){loop(g);},hid?30000:4000);else if(hid)loop(g);
+   else setTimeout(function(){loop(g);},150);
   }).catch(function(x){clearTimeout(tm);if(g!==gen||leaving)return;
    if(x&&x.name==='AbortError'&&!to)return;
    if(x==='auth'){reload();return;}
