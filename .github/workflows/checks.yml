@@ -91,6 +91,12 @@ jobs:
       - name: 4.65) التحديث عبر الإنترنت — النشر والمساحة والتنبيه (5.12.33)
         run: python tools/check_update_publish.py
 
+      - name: 4.66) نسخة الفلاشة التلقائية — لا يضيع شيء (5.12.37)
+        run: python tools/check_usb_mirror.py
+
+      - name: 4.67) ملف تثبيت لعميل جديد — الختم والتحميل والتحقق (5.12.37)
+        run: python tools/check_customer_setup.py
+
       - name: 4.7) حذف المستند وعكس قيده وتحرير رقمه · الدمج (5.7)
         run: |
           python tools/check_doc_delete.py

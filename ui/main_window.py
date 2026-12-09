@@ -453,10 +453,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_update = btn_update
         # 5.12.34: «📤 نشر» — لنسخة المدير العام وحدها (فيها مفتاح الخدمة):
         # يرفع ملف التحديث الذي جرّبه على جهازه لكل المصانع
-        btn_pub = kit.PushButton("📤 نشر")
+        btn_pub = QtWidgets.QToolButton()
+        btn_pub.setText("📤 نشر")
         btn_pub.setToolTip("نشر التحديث لكل المصانع — اختر ملف التحديث الذي "
-                           "ثبّته على هذا الجهاز وجرّبته")
+                           "ثبّته على هذا الجهاز وجرّبته. والسهم: ملف تثبيت "
+                           "لعميل جديد")
+        btn_pub.setPopupMode(QtWidgets.QToolButton.MenuButtonPopup)
         btn_pub.clicked.connect(self.do_publish_update)
+        # 5.12.37: ملف تثبيتٍ واحد لعميلٍ جديد — بإعدادات الاتصال العامة
+        m_pub = QtWidgets.QMenu(btn_pub)
+        m_pub.addAction("📤 نشر التحديث لكل المصانع").triggered.connect(
+            self.do_publish_update)
+        m_pub.addAction("📦 ملف تثبيت لعميل جديد…").triggered.connect(
+            self.do_customer_setup)
+        btn_pub.setMenu(m_pub)
         self.btn_publish = btn_pub
         # 5.12.35: يظهر للمدير العام دائماً (ولو لم يُحفظ مفتاح الخدمة بعد —
         # يطلبه البرنامج نفسه مرةً واحدة)، ولأي نسخةٍ فيها المفتاح
@@ -480,6 +490,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self.do_backup)
         m_bk.addAction("♻ النسخ الاحتياطية والاسترجاع…").triggered.connect(
             self.open_backups)
+        # 5.12.37: نسخةٌ حيّة على الفلاشة تُفتح على أي جهاز
+        m_bk.addSeparator()
+        m_bk.addAction("🛡 نسخة الفلاشة التلقائية…").triggered.connect(
+            self.open_usb_mirror)
         btn_backup.setMenu(m_bk)
         self._backup_menu = m_bk
         # ══ 5.12.33: فحص التحديثات كل ساعة (بموافقة المدير) ══
@@ -1900,6 +1914,47 @@ class MainWindow(QtWidgets.QMainWindow):
                    "كما يحمّله كل مصنع.\n"
                    f"مساحة التحديثات في السحابة ≈ {res['left'] / 1048576:.0f}"
                    " م.ب (آخر تحديثين فقط)." + extra, "تم النشر")
+
+    def do_customer_setup(self):
+        """«📦 ملف تثبيت لعميل جديد» (5.12.37): ملفٌّ واحد يثبّت البرنامج
+        ويحمل رابط السحابة والمفتاح العام — فيدخل العميل بحسابه مباشرة."""
+        from services import customer_setup as cs
+        try:
+            url, key, upd = cs.public_creds()
+            cs.payload(url, key, upd)
+        except cs.SetupError as e:
+            err(self, f"لا يمكن تجهيز ملف التثبيت من هذا الجهاز:\n{e}\n\n"
+                      "جهّزه من جهازٍ يدخل فيه العملاء بحساباتهم.")
+            return None
+        except Exception as e:                   # noqa: BLE001
+            err(self, f"تعذّر قراءة إعدادات الاتصال: {e}")
+            return None
+        if not ask(self, "سيُحمَّل آخر ملف تثبيت منشور (نحو 100 م.ب) ويُضاف "
+                         "إليه رابط السحابة والمفتاح العام فقط (لا مفاتيح "
+                         "سرية)، ويُحفظ على سطح المكتب.\n\nأرسله للعميل "
+                         "الجديد: يضغطه مرتين فيُثبَّت البرنامج ويفتح، ثم يدخل "
+                         "بالحساب الذي أنشأته له.\n\nمتابعة؟",
+                   "ملف تثبيت لعميل جديد"):
+            return None
+        ok, res, ex = run_bg(lambda: cs.make_for_customer(
+            creds=(url, key, upd)), parent=self,
+            text="جارٍ تحميل ملف التثبيت وتجهيزه… (دقائق حسب سرعة الإنترنت)",
+            stage="ملف تثبيت لعميل", timeout=3600.0)
+        if ex or not ok or not res:
+            err(self, f"لم يكتمل تجهيز الملف: {ex or 'انتهت المهلة'}")
+            return None
+        info(self, f"تم ✓ — ملف التثبيت جاهز على سطح المكتب:\n\n"
+                   f"{res['path']}\n\nالإصدار {res['version']}. أرسله للعميل "
+                   "كما هو (واتساب أو فلاشة). إن ظهرت رسالة «Windows protected "
+                   "your PC» يضغط «More info» ثم «Run anyway».",
+             "ملف تثبيت لعميل جديد")
+        try:
+            from pathlib import Path
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(
+                str(Path(res["path"]).parent)))
+        except Exception:
+            pass
+        return res
 
     def _link_publish_key(self, url):
         """مفتاح الخدمة (ورابط المشروع إن لم يُعرف) غير محفوظ: يلصقهما المدير
@@ -3578,6 +3633,22 @@ class MainWindow(QtWidgets.QMainWindow):
             self._sb_link.clicked.connect(self._open_link_dialog)
             self._sb_link.hide()
             sb.addWidget(self._sb_link)
+            # 5.12.37: نسخة الفلاشة — حالتها دائماً، والنقر يفتحها
+            self._sb_usb = kit.PushButton("")
+            self._sb_usb.setObjectName("statusLink")
+            self._sb_usb.setFlat(True)
+            self._sb_usb.setCursor(QtCore.Qt.PointingHandCursor)
+            self._sb_usb.clicked.connect(self.open_usb_mirror)
+            sb.addWidget(self._sb_usb)
+            try:
+                from services import usb_mirror as _um
+                _um.start_worker()
+            except Exception:
+                pass
+            self._usb_timer = QtCore.QTimer(self)
+            self._usb_timer.timeout.connect(self._tick_usb)
+            self._usb_timer.start(2_000)
+            QtCore.QTimer.singleShot(800, self._tick_usb)
             self._link_timer = QtCore.QTimer(self)
             self._link_timer.timeout.connect(self._tick_link)
             self._link_timer.start(5_000)      # الحارس يفحص كل 5 ثوانٍ
@@ -3820,6 +3891,36 @@ class MainWindow(QtWidgets.QMainWindow):
         if row:
             self.open_ledger(row["code"])
 
+    def open_usb_mirror(self):
+        """«🛡 نسخة الفلاشة التلقائية» — اختيار الفلاشة ومتابعتها."""
+        from ui import usb_mirror_dialog
+        try:
+            fac = self._factory_name()
+        except Exception:
+            fac = ""
+        usb_mirror_dialog.open_dialog(self, factory=fac)
+        self._tick_usb()
+
+    def _tick_usb(self):
+        b = getattr(self, "_sb_usb", None)
+        if b is None:
+            return
+        try:
+            from services import usb_mirror
+            from ui.usb_mirror_dialog import COLORS
+            text, kind = usb_mirror.describe()
+        except Exception:
+            return
+        if b.text() != text:
+            b.setText(text)
+        tip = {"ok": "نسخة الفلاشة محدَّثة — تُفتح على أي جهاز",
+               "off": "اضغط لاختيار فلاشة تُحفظ عليها نسخة حيّة من "
+                      "البرنامج والبيانات"}.get(kind, "اضغط للتفاصيل")
+        b.setToolTip(tip)
+        css = f"color: {COLORS.get(kind, '#333')};"
+        if b.styleSheet() != css:
+            b.setStyleSheet(css)
+
     def do_backup(self):
         try:
             backup.backup_now()
@@ -4016,6 +4117,13 @@ class MainWindow(QtWidgets.QMainWindow):
             if not self.__dict__.get("_fast_exit"):
                 from services import storage
                 storage.make_backup("exit")
+        except Exception:
+            pass
+        try:
+            # 5.12.37: آخر ما أُدخل يصل الفلاشة قبل الإغلاق
+            if not self.__dict__.get("_fast_exit"):
+                from services import usb_mirror
+                usb_mirror.sync_now(timeout=20.0)
         except Exception:
             pass
         try:

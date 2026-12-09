@@ -1,0 +1,303 @@
+# -*- coding: utf-8 -*-
+"""«📦 عميل جديد» (5.12.37) — ملف تثبيتٍ واحد لعميلٍ جديد من جهاز المدير.
+
+ملف التثبيت العام (`Gold_ERP_Setup_<v>.exe`) يُبنى على GitHub من المصدر
+بلا أي إعداد اتصال (لا أسرار في المستودع)؛ فمن يثبّته وحده لا يستطيع
+تسجيل الدخول: الدخول يتحقّق من الحساب عبر السحابة. هنا يُكمَّل على جهاز
+المدير — حيث إعدادات الاتصال معروفة — فيخرج ملفٌّ واحد جاهز للعميل:
+
+  1. يُقرأ إصدار «desktop-folder» على GitHub ويُحمَّل منه ملف التثبيت
+     العام، وتُطابَق بصمته (sha256) المنشورة بجواره.
+  2. يُلحق بآخره «ختم» فيه **رابط المشروع والمفتاح العام فقط** (وعنوان
+     التحديثات) — المفتاح العام مصمَّمٌ ليكون في كل نسخة عميل؛ ومفتاح
+     الخدمة (السري) يُرفض صراحةً ولا يُختم أبداً.
+  3. ملف التثبيت عند العميل (setup.iss) يقرأ الختم من آخر ملفه ويكتبه
+     `%APPDATA%/JadeiteERP/cloud_public.env` (ولا يغلب ملفاً موجوداً) —
+     وهو الملف الذي تقرأ منه نسخة المجلد إعدادات الاتصال أصلاً.
+
+شكل الختم في آخر الملف: <نص الإعدادات UTF-8> + طوله (8 خانات hex)
++ العلامة `MAGIC` (16 حرفاً). الملف الأصلي قبله لا يتغيّر بايتاً.
+"""
+import base64
+import hashlib
+import json
+import re
+import shutil
+import tempfile
+import urllib.request
+from pathlib import Path
+
+MAGIC = b"GOLDERPSTAMPv001"          # يطابق StampMagic في setup.iss
+TAIL = 8 + len(MAGIC)
+MAX_PAYLOAD = 4096
+REPO = "wwwrag80-create/gold_erp"
+RELEASE_TAG = "desktop-folder"
+API = f"https://api.github.com/repos/{REPO}/releases/tags/{RELEASE_TAG}"
+ASSET_RE = re.compile(r"^Gold_ERP_Setup_(\d+(?:\.\d+)*)\.exe$")
+OUT_NAME = "نظام محاسبة الذهب - تثبيت {v}.exe"
+UA = "gold-erp-desktop"
+
+
+class SetupError(Exception):
+    """سببٌ مفهوم للمدير بالعربية."""
+
+
+# ── الختم ──────────────────────────────────────────────────────────────
+
+def is_secret_key(key):
+    """مفتاح خدمة (سري)؟ — لا يُختم في ملفٍ يُعطى لعميل أبداً."""
+    k = str(key or "").strip()
+    if not k:
+        return False
+    if k.startswith("sb_secret_"):
+        return True
+    parts = k.split(".")
+    if len(parts) == 3:                      # مفتاح JWT القديم: الدور فيه
+        try:
+            pad = parts[1] + "=" * (-len(parts[1]) % 4)
+            body = json.loads(base64.urlsafe_b64decode(pad.encode()))
+            return str(body.get("role") or "") not in ("anon", "")
+        except Exception:
+            return False
+    return False
+
+
+def payload(url, key, update_url=""):
+    """نص الإعدادات المختوم — بالصيغة نفسها التي يكتبها البرنامج احتياطاً."""
+    url = str(url or "").strip().rstrip("/")
+    key = str(key or "").strip()
+    update_url = str(update_url or "").strip().rstrip("/")
+    if not url.startswith("https://"):
+        raise SetupError("رابط السحابة على هذا الجهاز غير صحيح أو غير موجود")
+    if not key:
+        raise SetupError("المفتاح العام للسحابة غير موجود على هذا الجهاز")
+    if is_secret_key(key):
+        raise SetupError("المفتاح الموجود مفتاح خدمة سري — لا يوضع في ملف "
+                         "عميل أبداً")
+    for v in (url, key, update_url):
+        if any(c in v for c in "\r\n\0") or not v.isascii():
+            raise SetupError("إعدادات الاتصال فيها رموز غير متوقعة")
+    txt = ("# public connection settings (installer stamp) - no service keys\n"
+           f"SUPABASE_URL={url}\nSUPABASE_PUBLISHABLE_KEY={key}\n")
+    if update_url.startswith("https://"):
+        txt += f"UPDATE_URL={update_url}\n"
+    data = txt.encode("utf-8")
+    if len(data) > MAX_PAYLOAD:
+        raise SetupError("إعدادات الاتصال أطول من المتوقع")
+    return data
+
+
+def _split(blob):
+    """(الأصل, نص الختم أو None) من محتوى ملف."""
+    if len(blob) < TAIL or not blob.endswith(MAGIC):
+        return blob, None
+    try:
+        n = int(blob[-TAIL:-len(MAGIC)].decode("ascii"), 16)
+    except Exception:
+        return blob, None
+    if n <= 0 or n > MAX_PAYLOAD or n + TAIL > len(blob):
+        return blob, None
+    return blob[:-(n + TAIL)], blob[-(n + TAIL):-TAIL]
+
+
+def read_stamp(path):
+    """ما خُتم في آخر ملف التثبيت: {"SUPABASE_URL":..., ...} — أو None."""
+    p = Path(path)
+    with p.open("rb") as f:
+        f.seek(0, 2)
+        size = f.tell()
+        f.seek(max(0, size - (MAX_PAYLOAD + TAIL)))
+        tail = f.read()
+    _base, raw = _split(tail)
+    if raw is None:
+        return None
+    out = {}
+    for line in raw.decode("utf-8").splitlines():
+        if "=" in line and not line.startswith("#"):
+            k, v = line.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def stamp(src, dst, url, key, update_url=""):
+    """ينسخ ملف التثبيت العام إلى `dst` ويختم آخره بإعدادات الاتصال.
+
+    ختمٌ سابق في الأصل يُزال أولاً (لا ختمان)، والأصل نفسه لا يُمسّ.
+    """
+    data = payload(url, key, update_url)
+    src, dst = Path(src), Path(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(dst.name + ".part")
+    with src.open("rb") as f:
+        f.seek(0, 2)
+        size = f.tell()
+        cut = max(0, size - (MAX_PAYLOAD + TAIL))
+        f.seek(cut)
+        base_tail, old = _split(f.read())
+    keep = size if old is None else cut + len(base_tail)
+    with src.open("rb") as fi, tmp.open("wb") as fo:
+        left = keep
+        while left > 0:
+            chunk = fi.read(min(1 << 20, left))
+            if not chunk:
+                break
+            fo.write(chunk)
+            left -= len(chunk)
+        fo.write(data + b"%08x" % len(data) + MAGIC)
+    tmp.replace(dst)
+    return dst
+
+
+# ── إعدادات هذا الجهاز ────────────────────────────────────────────────
+
+def public_creds():
+    """(رابط المشروع, المفتاح العام, عنوان التحديثات) كما يدخل بها هذا الجهاز.
+
+    بالترتيب نفسه الذي يستعمله الدخول (`cloud_auth._rpc`): الإعدادات
+    المركزية ثم إعدادات المصنع المحفوظة في مجلد بياناته.
+    """
+    import app_config
+    url = (app_config.supabase_url() or "").strip()
+    key = (app_config.supabase_key() or "").strip()
+    if not (url and key):
+        try:
+            from services import tenant
+            cfg = tenant.cloud_config()
+            url = url or str(cfg.get("url") or "").strip()
+            key = key or str(cfg.get("key") or "").strip()
+        except Exception:
+            pass
+    upd = ""
+    try:
+        from services import update_channel
+        upd = update_channel._base_url() or ""
+    except Exception:
+        upd = ""
+    if not upd:
+        try:
+            upd = app_config.publish_url() or ""
+        except Exception:
+            upd = ""
+    url = url.rstrip("/")
+    for tail in ("/rest/v1", "/rest", "/auth/v1"):
+        if url.endswith(tail):
+            url = url[: -len(tail)]
+    return url, key, (upd or url).rstrip("/")
+
+
+# ── ملف التثبيت العام من GitHub ────────────────────────────────────────
+
+def _vt(v):
+    return tuple(int(x) for x in re.findall(r"\d+", str(v or "")))
+
+
+def _get(url, timeout=30):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": UA, "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def find_setup(api=None):
+    """أحدث ملف تثبيت منشور: {"version","name","url","size","sha_url"}."""
+    try:
+        rel = json.loads(_get(api or API).decode("utf-8"))
+    except Exception as e:
+        raise SetupError(f"تعذّر الوصول إلى صفحة النسخ على GitHub: {e}")
+    best = None
+    assets = {a.get("name"): a for a in rel.get("assets") or []}
+    for name, a in assets.items():
+        m = ASSET_RE.match(str(name or ""))
+        if not m:
+            continue
+        if best is None or _vt(m.group(1)) > _vt(best["version"]):
+            sha = assets.get(f"{name}.sha256") or {}
+            best = {"version": m.group(1), "name": name,
+                    "url": a.get("browser_download_url"),
+                    "size": int(a.get("size") or 0),
+                    "sha_url": sha.get("browser_download_url")}
+    if not best or not best["url"]:
+        raise SetupError("لا يوجد ملف تثبيت منشور بعد على GitHub")
+    if not best["sha_url"]:
+        raise SetupError("ملف التثبيت المنشور بلا بصمة للتحقق — لن يُستعمل")
+    return best
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def download(info, cache_dir):
+    """يحمّل ملف التثبيت العام إلى مجلدٍ مؤقت دائم ويطابق بصمته.
+
+    نسخةٌ سابقة بالبصمة نفسها تُستعمل بلا تحميل.
+    """
+    try:
+        want = _get(info["sha_url"]).decode("ascii", "replace").split()[0]
+    except Exception as e:
+        raise SetupError(f"تعذّر تحميل بصمة ملف التثبيت: {e}")
+    want = want.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", want):
+        raise SetupError("بصمة ملف التثبيت المنشورة غير صالحة")
+    cache = Path(cache_dir)
+    cache.mkdir(parents=True, exist_ok=True)
+    dst = cache / info["name"]
+    if dst.exists() and _sha256(dst) == want:
+        return dst
+    part = cache / (info["name"] + ".part")
+    try:
+        req = urllib.request.Request(info["url"], headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=60) as r, \
+                part.open("wb") as f:
+            shutil.copyfileobj(r, f, 1 << 20)
+    except Exception as e:
+        try:
+            part.unlink()
+        except Exception:
+            pass
+        raise SetupError(f"انقطع تحميل ملف التثبيت: {e}")
+    if _sha256(part) != want:
+        part.unlink()
+        raise SetupError("ملف التثبيت المحمَّل لا يطابق بصمته المنشورة — "
+                         "لم يُستعمل. أعد المحاولة")
+    part.replace(dst)
+    for old in cache.glob("Gold_ERP_Setup_*.exe"):
+        if old != dst:
+            try:
+                old.unlink()
+            except Exception:
+                pass
+    return dst
+
+
+def cache_dir():
+    import app_config
+    return Path(str(app_config.USER_DIR)) / "setup_cache"
+
+
+def default_out_dir():
+    d = Path.home() / "Desktop"
+    return d if d.is_dir() else Path(tempfile.gettempdir())
+
+
+def make_for_customer(out_dir=None, api=None, creds=None):
+    """الطريق كاملاً: إعدادات هذا الجهاز ← التحميل والتحقق ← الختم.
+
+    يُعيد {"path","version","url"}؛ أو يرفع `SetupError` بسببٍ مفهوم.
+    """
+    url, key, upd = creds or public_creds()
+    payload(url, key, upd)                    # يفشل مبكراً قبل أي تحميل
+    info = find_setup(api)
+    src = download(info, cache_dir())
+    out = Path(out_dir or default_out_dir()) / OUT_NAME.format(
+        v=info["version"])
+    stamp(src, out, url, key, upd)
+    got = read_stamp(out) or {}
+    if got.get("SUPABASE_URL") != url.rstrip("/") \
+            or got.get("SUPABASE_PUBLISHABLE_KEY") != key:
+        raise SetupError("تعذّر التحقق من الملف الناتج")
+    return {"path": str(out), "version": info["version"], "url": url}

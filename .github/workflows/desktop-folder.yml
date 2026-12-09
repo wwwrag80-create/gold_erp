@@ -16,6 +16,8 @@ on:
     paths:
       - ".github/workflows/desktop-folder.yml"
       - "tools/folder_pack/**"
+      - "services/usb_mirror.py"
+      - "services/customer_setup.py"
 
 permissions:
   contents: write
@@ -122,6 +124,35 @@ jobs:
           if (-not $ok) { exit 1 }
           Write-Host "✔ folder build: same data folder, folder mode, reads the cloud settings backup"
 
+      - name: نسخة الفلاشة على ويندوز (الفحص الكامل)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tools/check_usb_mirror.py
+
+      - name: الفلاشة بالبرنامج المبني — المشغّل الحقيقي يفتح بياناتها
+        shell: pwsh
+        run: |
+          $usb = Join-Path $env:RUNNER_TEMP "fake_flash"
+          python tools/ci_flash_prepare.py dist\gold_erp $usb
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $l = Get-ChildItem $usb -Filter *.bat | Select-Object -First 1
+          Write-Host "launcher: $($l.Name)"
+          $out = "$PWD\out\about_flash.json"
+          Remove-Item $out -ErrorAction SilentlyContinue
+          Start-Process -FilePath $l.FullName -ArgumentList "--about", "`"$out`"" -Wait
+          foreach ($s in 1..90) { if (Test-Path $out) { break }; Start-Sleep -Milliseconds 500 }
+          Start-Sleep -Seconds 1
+          if (-not (Test-Path $out)) { Write-Host "✘ the launcher did not open the program"; exit 1 }
+          $j = Get-Content $out -Encoding UTF8 -Raw | ConvertFrom-Json
+          Write-Host ($j | ConvertTo-Json -Depth 4)
+          $want = Join-Path $usb "TreeSoft_Mirror\Data"
+          $ok = $true
+          if ((Resolve-Path $j.data_dir).Path -ne (Resolve-Path $want).Path) { Write-Host "✘ data dir: $($j.data_dir)"; $ok = $false }
+          if (-not (Test-Path (Join-Path $usb "TreeSoft_Mirror\OPENED_FROM_FLASH.txt"))) { Write-Host "✘ no opened marker"; $ok = $false }
+          if (-not $ok) { exit 1 }
+          Write-Host "✔ the flash launcher opens the built program on the flash data"
+
       - name: الحزمة (المجلد + INSTALL.bat + README)
         shell: pwsh
         run: |
@@ -137,6 +168,62 @@ jobs:
           "ZIP=$name.zip" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           "VER=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
+      - name: ملف التثبيت الواحد (Inno Setup)
+        shell: pwsh
+        run: |
+          choco upgrade innosetup -y --no-progress | Select-Object -Last 3
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source }
+          & $iscc "/DMyVersion=$env:VER" "/DSrcDir=$PWD\dist\gold_erp" "/DOutDir=$PWD\setup_out" tools\folder_pack\setup.iss
+          if ($LASTEXITCODE -ne 0) { Write-Host "✘ ISCC failed"; exit 1 }
+          $name = "Gold_ERP_Setup_$env:VER.exe"
+          $f = Get-Item "setup_out\$name"
+          $h = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+          "$h  $name" | Set-Content -Encoding ascii "setup_out\$name.sha256"
+          "{0}: {1:N1} MB  sha256 {2}" -f $name, ($f.Length / 1MB), $h
+          "SETUP_NAME=$name" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: فحص ملف التثبيت (مختوم · صامت · ترقية · إزالة)
+        shell: pwsh
+        run: |
+          Get-Process gold_erp, QtWebEngineProcess -ErrorAction SilentlyContinue | Stop-Process -Force
+          $seed = Join-Path $env:APPDATA "JadeiteERP"
+          $envf = Join-Path $seed "cloud_public.env"; $srcf = Join-Path $seed "update_source.json"
+          Remove-Item $envf, $srcf -ErrorAction SilentlyContinue
+          # الختم كما يفعله زرّ المدير — بقيمٍ وهمية للفحص وحده
+          python -c "from services import customer_setup as cs; cs.stamp(r'setup_out\$env:SETUP_NAME', r'setup_out\stamped.exe', 'https://ci-placeholder.example', 'sb_publishable_ci_placeholder', 'https://ci-updates.example')"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $app = if (Test-Path "D:\TreeSoft_System") { "D:\TreeSoft_System\Program" } else { "$env:LOCALAPPDATA\JadeiteERP\Program" }
+          $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) "نظام محاسبة الذهب.lnk"
+          $ok = $true
+          $p = Start-Process "$PWD\setup_out\stamped.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$PWD\out\setup.log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Host "✘ setup exit $($p.ExitCode)"; Get-Content out\setup.log -Tail 40; exit 1 }
+          if (-not (Test-Path "$app\gold_erp.exe")) { Write-Host "✘ not installed in $app"; $ok = $false }
+          if (-not (Test-Path $lnk)) { Write-Host "✘ no desktop shortcut"; $ok = $false }
+          if (-not ((Get-Content $envf -Raw -ErrorAction SilentlyContinue) -match "ci-placeholder")) { Write-Host "✘ stamp: cloud_public.env not written"; $ok = $false }
+          if (-not ((Get-Content $srcf -Raw -ErrorAction SilentlyContinue) -match "ci-updates")) { Write-Host "✘ stamp: update_source.json not written"; $ok = $false }
+          Start-Process "$app\gold_erp.exe" -ArgumentList "--about", "$PWD\out\about_setup.json" -Wait
+          $j = Get-Content out\about_setup.json -Encoding UTF8 -Raw | ConvertFrom-Json
+          Write-Host ($j | ConvertTo-Json -Depth 4)
+          if ($j.version -ne $env:VER) { Write-Host "✘ version $($j.version)"; $ok = $false }
+          if (-not ($j.cloud.url -and $j.cloud.key)) { Write-Host "✘ installed program does not see the stamped settings"; $ok = $false }
+          if ($j.data_dir -notmatch "TreeSoft_System\\Data") { Write-Host "✘ data dir $($j.data_dir)"; $ok = $false }
+          # ترقية بملف غير مختوم: لا تكتب فوق الإعداد الموجود
+          "SUPABASE_URL=https://customer-own.example" | Set-Content -Encoding UTF8 $envf
+          $p = Start-Process "$PWD\setup_out\$env:SETUP_NAME" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Host "✘ upgrade exit $($p.ExitCode)"; $ok = $false }
+          if (-not ((Get-Content $envf -Raw) -match "customer-own")) { Write-Host "✘ upgrade overwrote the customer's settings"; $ok = $false }
+          # الإزالة: البرنامج يُحذف والبيانات تبقى
+          $u = Get-ChildItem $app -Filter "unins*.exe" | Select-Object -First 1
+          Start-Process $u.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+          foreach ($s in 1..60) { if (-not (Test-Path "$app\gold_erp.exe")) { break }; Start-Sleep -Seconds 1 }
+          if (Test-Path "$app\gold_erp.exe") { Write-Host "✘ uninstall left the program"; $ok = $false }
+          if (Test-Path $lnk) { Write-Host "✘ uninstall left the shortcut"; $ok = $false }
+          if (-not (Test-Path "D:\TreeSoft_System\Data")) { Write-Host "✘ uninstall touched the data folder"; $ok = $false }
+          Remove-Item $envf, $srcf -ErrorAction SilentlyContinue
+          if (-not $ok) { exit 1 }
+          Write-Host "✔ setup: one file installs, opens, keeps settings on upgrade, uninstalls without touching data"
+
       - name: النشر في إصدار desktop-folder
         shell: bash
         env:
@@ -145,9 +232,10 @@ jobs:
           T=$(cat out/timing.txt | tr '\n' ' ')
           gh release delete desktop-folder --yes --cleanup-tag || true
           gh release create desktop-folder "$ZIP" "$ZIP.sha256" \
+            "setup_out/$SETUP_NAME" "setup_out/$SETUP_NAME.sha256" \
             --prerelease --target "$GITHUB_SHA" \
-            --title "Jadeite $VER — نسخة المجلد (ويندوز)" \
-            --notes "نسخة المجلد: لا تُفكّ مع كل تشغيل. فكّ الضغط ثم شغّل INSTALL.bat — التفاصيل في README.txt. قياس زمن ظهور البوابة على خادم البناء: $T"
+            --title "نظام محاسبة الذهب $VER — ويندوز" \
+            --notes "ملف التثبيت الواحد: $SETUP_NAME (لعميلٍ جديد يُجهَّز من برنامج المدير: سهم «📤 نشر» ← «📦 ملف تثبيت لعميل جديد» فيحمل إعدادات الاتصال). ونسخة المجلد: فكّ الضغط ثم INSTALL.bat. قياس زمن ظهور البوابة على خادم البناء: $T"
 
       - uses: actions/upload-artifact@v4
         if: always()
