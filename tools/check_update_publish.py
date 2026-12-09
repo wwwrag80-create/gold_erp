@@ -43,7 +43,8 @@ STORE = {}
 META = {}                      # الاسم ← cache-control المرفوع
 KEY = "service-key-for-test"
 FAULT = {"bucket": False, "drop_jup": False, "delete": False}
-STALE = {"latest.json": None}  # نسخةٌ قديمة في «ذاكرة شبكة التوزيع» (بلا ?t=)
+STALE = {"latest.json": None}
+CREATED = []                   # مساحاتٌ أُنشئت من البرنامج  # نسخةٌ قديمة في «ذاكرة شبكة التوزيع» (بلا ?t=)
 
 
 class Storage(BaseHTTPRequestHandler):
@@ -63,6 +64,14 @@ class Storage(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         p, _, q = self.path.partition("?")
+        if p == "/storage/v1/bucket/app-updates":
+            if not self._auth():
+                return self._send(400, b'{"statusCode":"403","error":'
+                                       b'"Unauthorized","message":"invalid signature"}')
+            if FAULT["bucket"]:
+                return self._send(400, b'{"statusCode":"404","error":'
+                                       b'"Bucket not found"}')
+            return self._send(200, b'{"id":"app-updates","public":true}')
         pre = "/storage/v1/object/public/app-updates/"
         name = p[len(pre):] if p.startswith(pre) else ""
         if name == "latest.json" and STALE["latest.json"] is not None \
@@ -76,6 +85,13 @@ class Storage(BaseHTTPRequestHandler):
         body = self._body()
         if not self._auth():
             return self._send(403, b'{"error":"denied"}')
+        if self.path == "/storage/v1/bucket":
+            b = json.loads(body or b"{}")
+            if b.get("id") == "app-updates" and b.get("public") is True:
+                FAULT["bucket"] = False
+                CREATED.append(b)
+                return self._send(200, b'{"name":"app-updates"}')
+            return self._send(400)
         if self.path == "/storage/v1/object/list/app-updates":
             return self._send(200, json.dumps([
                 {"name": n, "metadata": {"size": len(b)}}
@@ -350,24 +366,74 @@ MSG.clear()
 win.do_publish_update()
 check("الضغط مرةً ثانية: «منشورٌ أصلاً» ولا شيء يُرفع", MSG
       and MSG[-1][0] == "info" and "منشورٌ أصلاً" in MSG[-1][1], MSG)
-FAULT["bucket"] = True
+FAULT["drop_jup"] = True                     # انقطع الاتصال أثناء الرفع
 updater.current_version = lambda: "9.0.7"
 PICK["p"] = pkg("9.0.7")
 MSG.clear()
 win.do_publish_update()
-FAULT["bucket"] = False
-check("عطلٌ في السحابة: رسالة خطأ واضحة والمصانع لم تُبلَّغ بشيء",
+FAULT["drop_jup"] = False
+check("انقطع الاتصال أثناء الرفع: رسالة خطأ واضحة والمصانع لم تُبلَّغ بشيء",
       MSG and MSG[-1][0] == "err" and "لم يكتمل النشر" in MSG[-1][1]
       and live() == "9.0.5", MSG)
 PICK["p"] = ""
 MSG.clear()
 win.do_publish_update()
 check("إلغاء اختيار الملف: لا شيء", MSG == [])
-os.environ["SUPABASE_SERVICE_KEY"] = ""
+os.environ.pop("SUPABASE_SERVICE_KEY", None)  # كجهاز مصنع: لا مفتاح أبداً
 from core import app_config  # noqa: E402
+EMPTY = pathlib.Path(T) / "factory.env"
+EMPTY.write_text(f"SUPABASE_URL={URL}\n", encoding="utf-8")
+app_config.ENV_FILE = EMPTY
 app_config._cache = None
 win2 = MainWindow({"username": "u", "full_name": "مصنع", "role": "admin"})
 check("نسخة المصنع (بلا مفتاح الخدمة): لا زرّ نشر", win2.btn_publish.isHidden())
+
+# ── 7) المدير العام بلا مفتاح محفوظ: يلصقه في برنامجه مرةً ويُحفظ على جهازه ──
+ENVF = pathlib.Path(T) / "manager.env"
+ENVF.write_text(f"SUPABASE_URL={URL}\n", encoding="utf-8")
+app_config.env_write_target = lambda: ENVF
+app_config.ENV_FILE = ENVF
+KEYF = pathlib.Path(T) / "user" / "publish.key"
+app_config.PUBLISH_KEY_FILE = KEYF
+app_config._cache = None
+win3 = MainWindow({"username": "boss", "full_name": "المدير العام",
+                   "role": "super_admin", "is_super": True})
+check("المدير العام: زرّ «📤 نشر» ظاهرٌ ولو لم يُحفظ المفتاح بعد",
+      not win3.btn_publish.isHidden())
+import ui.publish_key_dialog as pkd  # noqa: E402
+TYPED = ["wrong-key-xxxxxxxxxxxxxxxxxxxxxxx", KEY]
+pkd.ask_service_key = lambda parent=None: TYPED.pop(0) if TYPED else ""
+FAULT["bucket"] = True                       # والمساحة غير موجودة بعد
+updater.current_version = lambda: "9.0.8"
+PICK["p"] = pkg("9.0.8")
+MSG.clear()
+win3.do_publish_update()
+kinds = [m[0] for m in MSG]
+check("مفتاحٌ خاطئ: «غير صحيح» ويُطلب ثانيةً — ثم الصحيح: «تم ربط النشر» ويُحفظ"
+      " على هذا الجهاز وحده (ملفٌّ مستقل لا يمسّ إعدادات السحابة)",
+      kinds[:2] == ["warn", "info"]
+      and "غير صحيح" in MSG[0][1] and "تم ربط النشر" in MSG[1][1]
+      and KEYF.read_text(encoding="utf-8").strip() == KEY
+      and "SERVICE" not in ENVF.read_text(encoding="utf-8"), MSG)
+check("المساحة غير موجودة: يعرض إنشاءها ويُنشئها عامّة القراءة",
+      CREATED and CREATED[-1]["public"] is True and "ask" in kinds
+      and "غير موجودة" in MSG[kinds.index("ask")][1], (CREATED, MSG))
+check("ثم ينشر الملف المجرَّب لكل المصانع", live() == "9.0.8"
+      and MSG[-1][0] == "info" and "تم نشر الإصدار 9.0.8" in MSG[-1][1], MSG)
+MSG.clear()
+TYPED[:] = ["should-not-be-asked-xxxxxxxxxxxx"]
+updater.current_version = lambda: "9.0.9"
+PICK["p"] = pkg("9.0.9")
+win3.do_publish_update()
+check("المرة التالية: لا يُطلب المفتاح ثانيةً — ينشر مباشرة", TYPED
+      and [m[0] for m in MSG] == ["ask", "info"] and live() == "9.0.9", MSG)
+TYPED[:] = []
+MSG.clear()
+app_config.save_publish_key("")
+PICK["p"] = pkg("9.0.9")
+win3.do_publish_update()
+check("إلغاء لصق المفتاح: لا شيء يُنشر ولا يُحفظ", live() == "9.0.9"
+      and not any(m[0] == "info" for m in MSG), MSG)
 
 srv.shutdown()
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")

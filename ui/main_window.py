@@ -458,9 +458,12 @@ class MainWindow(QtWidgets.QMainWindow):
                            "ثبّته على هذا الجهاز وجرّبته")
         btn_pub.clicked.connect(self.do_publish_update)
         self.btn_publish = btn_pub
+        # 5.12.35: يظهر للمدير العام دائماً (ولو لم يُحفظ مفتاح الخدمة بعد —
+        # يطلبه البرنامج نفسه مرةً واحدة)، ولأي نسخةٍ فيها المفتاح
         try:
             from services import update_publish as _upub
-            btn_pub.setVisible(_upub.available())
+            btn_pub.setVisible(bool((user or {}).get("is_super"))
+                               or _upub.available())
         except Exception:
             btn_pub.setVisible(False)
         # «💾 نسخة»: الضغط ينسخ الآن، وسهمه يفتح النسخ والاسترجاع.
@@ -1840,9 +1843,14 @@ class MainWindow(QtWidgets.QMainWindow):
         """«📤 نشر التحديث لكل المصانع» (5.12.34) — من جهاز المدير وبمفتاحه."""
         from pathlib import Path
         from services import update_publish as up, updater
-        if not up.available():
-            warn(self, "النشر يحتاج رابط السحابة ومفتاح الخدمة في ملف .env على "
-                       "هذا الجهاز (نسخة المدير العام)")
+        url, key = up.creds()
+        if not url:
+            warn(self, "رابط السحابة غير موجود في إعدادات هذا الجهاز — النشر "
+                       "يحتاج نسخة البرنامج المرتبطة بالسحابة")
+            return
+        if not key and not self._link_publish_key(url):
+            return
+        if not self._ensure_update_bucket():
             return
         start = str(Path.home() / "Downloads")
         path, _f = QtWidgets.QFileDialog.getOpenFileName(
@@ -1890,6 +1898,67 @@ class MainWindow(QtWidgets.QMainWindow):
                    "كما يحمّله كل مصنع.\n"
                    f"مساحة التحديثات في السحابة ≈ {res['left'] / 1048576:.0f}"
                    " م.ب (آخر تحديثين فقط)." + extra, "تم النشر")
+
+    def _link_publish_key(self, url):
+        """مفتاح الخدمة غير محفوظ: يلصقه المدير مرةً في برنامجه ويُحفظ هنا."""
+        from services import update_publish as up
+        from ui import publish_key_dialog as pkd
+        while True:
+            key = pkd.ask_service_key(self)
+            if not key:
+                return False
+            ok, st, ex = run_bg(lambda: up.check_key(url, key), parent=self,
+                                text="التحقق من المفتاح…", stage="نشر التحديث",
+                                timeout=40.0)
+            if ex or not ok:
+                err(self, f"تعذّر الاتصال بالسحابة للتحقق: {ex or 'انتهت المهلة'}")
+                return False
+            if st == "bad_key":
+                warn(self, "المفتاح غير صحيح أو بلا صلاحية — انسخ مفتاح "
+                           "«service_role» (أو «secret») كاملاً وحاول ثانيةً")
+                continue
+            if st not in ("ok", "no_bucket"):
+                err(self, f"ردٌّ غير متوقع من السحابة ({st}) — حاول لاحقاً")
+                return False
+            try:
+                up.save_key(key)
+            except Exception as e:
+                err(self, f"تعذّر حفظ المفتاح على هذا الجهاز: {e}")
+                return False
+            info(self, "تم ربط النشر بحسابك ✓ — المفتاح محفوظٌ على هذا الجهاز "
+                       "وحده، ولن يُطلب ثانيةً.", "تم الربط")
+            return True
+
+    def _ensure_update_bucket(self):
+        """مساحة «app-updates» غير موجودة: تُنشأ عامّة القراءة بموافقته."""
+        from services import update_publish as up
+        url, key = up.creds()
+        ok, st, ex = run_bg(lambda: up.check_key(url, key), parent=self,
+                            text="التحقق من مساحة التحديثات…",
+                            stage="نشر التحديث", timeout=40.0)
+        if ex or not ok:
+            err(self, f"تعذّر الاتصال بالسحابة: {ex or 'انتهت المهلة'}")
+            return False
+        if st == "ok":
+            return True
+        if st == "bad_key":
+            warn(self, "مفتاح الخدمة المحفوظ على هذا الجهاز لم يعد صالحاً — "
+                       "الصق المفتاح الجديد")
+            return self._link_publish_key(url) and self._ensure_update_bucket()
+        if st != "no_bucket":
+            err(self, f"ردٌّ غير متوقع من السحابة ({st}) — حاول لاحقاً")
+            return False
+        if not ask(self, f"مساحة التحديثات «{up.BUCKET}» غير موجودة في حسابك.\n"
+                         "أُنشئها الآن (مرةً واحدة)؟ تقرأ منها المصانع التحديثات "
+                         "ولا يكتب فيها غيرك.", "مساحة التحديثات"):
+            return False
+        ok, _r, ex = run_bg(lambda: up.create_bucket(url, key), parent=self,
+                            text="إنشاء مساحة التحديثات…", stage="نشر التحديث",
+                            timeout=40.0)
+        if ex or not ok:
+            err(self, f"تعذّر إنشاء مساحة التحديثات: {ex or 'انتهت المهلة'}")
+            return False
+        return True
 
     def _update_from_banner(self):
         """«⬆ تحديث الآن» من الشريط: التحميل والتثبيت مباشرةً."""

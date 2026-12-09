@@ -235,6 +235,41 @@ def supabase_key():
     return get("SUPABASE_PUBLISHABLE_KEY") or get("SUPABASE_ANON_KEY", "")
 
 
+# 5.12.35: مفتاح النشر الذي يلصقه المدير العام في برنامجه (زرّ «📤 نشر») —
+# في ملفٍ مستقلّ بمجلد المستخدم، لا في .env: كتابة .env تنسخ إعدادات السحابة
+# كلها بجوار البرنامج فتغلب إعدادات أي نسخةٍ مبنية بعدها
+PUBLISH_KEY_FILE = USER_DIR / "publish.key"
+
+
 def supabase_service_key():
     """مفتاح الخدمة — **لنسخة المدير الأعلى فقط** ولا يُوزَّع للمصانع."""
-    return get("SUPABASE_SERVICE_KEY", "")
+    k = get("SUPABASE_SERVICE_KEY", "")
+    if k:
+        return k
+    try:
+        p = Path(str(PUBLISH_KEY_FILE))
+        if p.exists():
+            return p.read_text(encoding="utf-8").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def save_publish_key(key):
+    """يحفظ مفتاح النشر على هذا الجهاز وحده (ملفٌّ لصاحب الحساب فقط) —
+    و"" يمسحه."""
+    p = Path(str(PUBLISH_KEY_FILE))
+    key = str(key or "").strip()
+    if not key:
+        try:
+            p.unlink()
+        except FileNotFoundError:
+            pass
+        return str(p)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(key + "\n", encoding="utf-8")
+    try:
+        os.chmod(str(p), 0o600)
+    except Exception:
+        pass
+    return str(p)

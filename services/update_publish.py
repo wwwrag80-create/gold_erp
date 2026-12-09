@@ -44,6 +44,42 @@ def available():
     return bool(url and key)
 
 
+def check_key(url, key, timeout=30):
+    """يجرّب مفتاح الخدمة على التخزين: "ok" · "no_bucket" · "bad_key"."""
+    req = urllib.request.Request(
+        f"{url}/storage/v1/bucket/{BUCKET}",
+        headers={"Authorization": f"Bearer {key}", "apikey": key})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return "ok" if r.status == 200 else "bad_key"
+    except urllib.error.HTTPError as e:
+        body = ""
+        try:
+            body = e.read().decode("utf-8", "replace")
+        except Exception:                              # noqa: BLE001
+            pass
+        low = body.lower()
+        if e.code in (401, 403) or any(w in low for w in (
+                "unauthorized", "signature", "invalid api key", "jwt")):
+            return "bad_key"
+        if e.code in (400, 404) and "not found" in low:
+            return "no_bucket"
+        return f"error:{e.code}"
+
+
+def create_bucket(url, key):
+    """ينشئ مساحة التحديثات «app-updates» عامّة القراءة (مرةً واحدة)."""
+    _api(url, key, "POST", "bucket",
+         {"id": BUCKET, "name": BUCKET, "public": True})
+    return True
+
+
+def save_key(key):
+    """يحفظ مفتاح الخدمة على هذا الجهاز وحده (ملف «publish.key» في مجلد المستخدم)."""
+    from core import app_config
+    return app_config.save_publish_key(key)
+
+
 def _vt(v):
     out = []
     for part in str(v).split("."):
