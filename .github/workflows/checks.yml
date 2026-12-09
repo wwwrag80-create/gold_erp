@@ -88,6 +88,9 @@ jobs:
           python tools/check_manager_web.py
           python tools/check_day_feed.py
 
+      - name: 4.65) التحديث عبر الإنترنت — النشر والمساحة والتنبيه (5.12.33)
+        run: python tools/check_update_publish.py
+
       - name: 4.7) حذف المستند وعكس قيده وتحرير رقمه · الدمج (5.7)
         run: |
           python tools/check_doc_delete.py

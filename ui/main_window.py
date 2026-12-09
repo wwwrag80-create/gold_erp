@@ -467,9 +467,11 @@ class MainWindow(QtWidgets.QMainWindow):
             self.open_backups)
         btn_backup.setMenu(m_bk)
         self._backup_menu = m_bk
-        # ══ لا فحص تحديثات صامت (4.29) ══
-        # برنامج المصنع لا يتصل بالسحابة إلا ليسأل عن حالة حسابه.
-        # التحديث عند الطلب من زر «⬆ تحديث» (أو حزمة محفوظة).
+        # ══ 5.12.33: فحص التحديثات كل ساعة (بموافقة المدير) ══
+        # كان موقوفاً منذ 4.29. الآن يقرأ البرنامج رقم آخر إصدارٍ منشور
+        # كل ساعة — لا يرسل شيئاً من بيانات المصنع — فإن وُجد أحدث ظهر
+        # شريط «يتوفّر تحديث جديد» وإشعار ويندوز وتلوّن هذا الزر، ويبقى
+        # يذكّر حتى يُحدَّث. والتثبيت بضغطة المستخدم وحدها.
         for b in (btn_view, btn_update, btn_backup):
             b.setSizePolicy(QtWidgets.QSizePolicy.Fixed,
                             QtWidgets.QSizePolicy.Fixed)
@@ -724,6 +726,10 @@ class MainWindow(QtWidgets.QMainWindow):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
         v.addWidget(header)
+        # 5.12.33: شريط «يتوفّر تحديث جديد» تحت الشريط العلوي — مخفيٌّ حتى يُنشر
+        from ui.widgets.update_banner import UpdateBanner
+        self.update_banner = UpdateBanner(self._update_from_banner)
+        v.addWidget(self.update_banner)
         v.addWidget(subbar)
         v.addLayout(body, 1)
         self.setCentralWidget(central)
@@ -733,6 +739,7 @@ class MainWindow(QtWidgets.QMainWindow):
         kit.install_root(self.stack)
         self._build_status_bar()
         self._start_account_guard()
+        self._start_update_watch()
 
     # ══════════ دخولُ الواجهة ══════════
     def play_entrance(self):
@@ -1749,6 +1756,86 @@ class MainWindow(QtWidgets.QMainWindow):
             self._schedule_refresh()
         elif fresh:
             self._mark_read(target)
+
+    # ══ 5.12.33: فحص التحديثات كل ساعة وتنبيهٌ حتى يُحدَّث ══
+    def _start_update_watch(self):
+        from ui.widgets import update_banner as _ub
+        self._upd_last = 0.0        # آخر فحصٍ أُطلق
+        self._upd_tray_at = {}      # الإصدار ← آخر إشعار ويندوز
+        t = QtCore.QTimer(self)
+        t.timeout.connect(self._update_tick)
+        t.start(15 * 1000)          # قراءة النتيجة (لا اتصال) كل 15 ثانية
+        self._upd_timer = t
+        QtCore.QTimer.singleShot(_ub.FIRST_CHECK_S * 1000,
+                                 self._update_check_now)
+
+    def _update_check_now(self):
+        """فحصٌ في خيطٍ جانبي — بلا إنترنت أو بلا سحابة مضبوطة: لا شيء."""
+        import time as _t
+        self._upd_last = _t.time()
+        try:
+            from services import update_channel
+            if update_channel.manifest_url():
+                update_channel.start_background_check(delay=0.0)
+        except Exception:
+            pass
+
+    def _update_tick(self):
+        import time as _t
+        from ui.widgets import update_banner as _ub
+        if _t.time() - getattr(self, "_upd_last", 0) >= _ub.CHECK_EVERY_MIN * 60:
+            self._update_check_now()
+        try:
+            from services import update_channel
+            st = update_channel.status()
+        except Exception:
+            return
+        info = st.get("info") or {}
+        if not (st.get("available") and info.get("newer")):
+            self.update_banner.hide()
+            return
+        v = str(info.get("version") or "")
+        if getattr(self, "_upd_lit", "") != v:   # الزر يتلوّن مرةً لكل إصدار
+            self._upd_lit = v
+            self._on_update_checked()
+        if not self.update_banner.isHidden() and self.update_banner.version == v:
+            return
+        if self.update_banner.show_for(v, info.get("date", "")):
+            self._update_tray(v)
+
+    def _update_tray(self, v):
+        """إشعار ويندوز بجوار الساعة — مرةً كل بضع ساعات للإصدار نفسه."""
+        import time as _t
+        from ui.widgets import update_banner as _ub
+        now = _t.time()
+        if now - self._upd_tray_at.get(v, 0) < _ub.TRAY_EVERY_H * 3600:
+            return
+        self._upd_tray_at[v] = now
+        try:
+            tray = self._ensure_tray()
+            if tray is not None:
+                if not tray.isVisible():
+                    tray.show()
+                tray.showMessage("يتوفّر تحديث جديد",
+                                 f"الإصدار {v} جاهز — افتح البرنامج واضغط"
+                                 " «⬆ تحديث الآن»",
+                                 QtWidgets.QSystemTrayIcon.Information, 15000)
+        except Exception:
+            pass
+
+    def _update_from_banner(self):
+        """«⬆ تحديث الآن» من الشريط: التحميل والتثبيت مباشرةً."""
+        try:
+            from services import update_channel
+            st = update_channel.status()
+            info = st.get("info") if st.get("available") else None
+            if info and info.get("newer"):
+                self.update_banner.hide()
+                self._online_update(info)
+                return
+        except Exception:
+            pass
+        self.do_update()
 
     def _on_update_checked(self):
         """يضيء زر التحديثات إن كان هناك إصدار أحدث منشور."""
