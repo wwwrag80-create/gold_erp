@@ -1845,27 +1845,48 @@ def _tpl_purchases_register(conn, _id=0, date_from=None, date_to=None):
 
 
 def _tpl_fixing(conn, op_id):
+    """سند التسكير (5.12.38): قسمه (ذهب · نقداً)، والوزن بعياره ومكافئه."""
+    from models import fixing as _fx
     f = conn.execute("SELECT * FROM fixing_ops WHERE id=?", (op_id,)).fetchone()
     if not f:
         raise ValueError("العملية غير موجودة")
-    ent = conn.execute("SELECT name FROM entities WHERE id=?",
+    f = dict(f)
+    ent = conn.execute("SELECT name, account_id FROM entities WHERE id=?",
                        (f["customer_id"],)).fetchone()
-    rows = [(_gw(f["weight"]), _w(_krate(f["price"]), 2),
-             _w(f["amount"], 2))]
-    cacc = conn.execute("SELECT account_id FROM entities WHERE id=?",
-                        (f["customer_id"],)).fetchone()
+    kind = _fx.kind_of(f)
+    ow = f.get("orig_weight")
+    if ow is not None:                       # 5.12.38: الوزن كما أُدخل بعياره
+        k, wtxt = int(f.get("karat") or 18), _w(float(ow), 2)
+    else:                                    # عملية قديمة: بعيار العرض
+        from services import karat_view as _kv
+        k, wtxt = _kv.active(), _gw(f["weight"])
+    amt = float(f["amount"] or 0)
+    price = float(f["price"] or 0)
+    effect = {"gold": "ينقص رصيد الذهب — الرصيد النقدي لا يتغيّر",
+              "cash": "يُخصم المبلغ من الأجور/الرصيد النقدي — رصيد الذهب "
+                      "لا يتغيّر",
+              "both": "ينقص رصيد الذهب ويُخصم المبلغ نقداً"}[kind]
+    head = ["الوزن", "العيار", f"المكافئ ({_kunit()})"]
+    row = [wtxt, f"{k}", _gw(f["weight"])]
+    if price > 0:
+        head += ["سعر الجرام", "القيمة (ريال)" if kind != "gold"
+                 else "القيمة للعلم (ريال)"]
+        row += [_w(_krate(price), 2), _w(amt, 2)]
+    ths = "".join(f"<th>{h}</th>" for h in head)
+    taf = (f'<div class="tafqeet">فقط: {tafqeet(amt)}</div>'
+           if kind != "gold" and amt > 0 else "")
     body = f"""
     <div class="party">الجهة:
-      <span class="party-name">{ent['name'] if ent else '—'}</span></div><br/>
+      <span class="party-name">{ent['name'] if ent else '—'}</span></div>
+    <div class="party">النوع: <b>{_fx.LABELS[kind]}</b> — {effect}</div><br/>
     <table class="items">
-      <tr><th>الوزن ({_kunit()})</th><th>سعر الجرام</th>
-          <th>القيمة (ريال)</th></tr>
-      {_rows(rows)}
+      <tr>{ths}</tr>
+      {_rows([tuple(row)])}
     </table><br/>
-    <div class="tafqeet">فقط: {tafqeet(f['amount'])}</div>
-    {_balances_after(conn, f["entry_id"], [cacc[0]] if cacc else [])}
+    {taf}
+    {_balances_after(conn, f["entry_id"], [ent["account_id"]] if ent else [])}
     """
-    return (_header("سند تسكير (تسعير ذهب)", f["op_no"] or f"#{op_id}",
+    return (_header(f"سند {_fx.LABELS[kind]}", f["op_no"] or f"#{op_id}",
                     f["op_date"]) + body + _footer(""))
 
 

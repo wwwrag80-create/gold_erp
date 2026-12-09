@@ -90,6 +90,7 @@ jobs:
           python tools/check_update_publish.py
           python tools/check_usb_mirror.py
           python tools/check_customer_setup.py
+          python tools/check_fixing.py
           python tools/check_update_restart.py
           python tools/check_link_offline.py
           python tools/check_link_push.py

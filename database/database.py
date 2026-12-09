@@ -921,6 +921,13 @@ def migrate_schema() -> None:
                 " CASE WHEN registered_weight>0 THEN"
                 " ROUND(wages/registered_weight, 2) ELSE 0 END")
 
+        # 6d2) 5.12.38: التسكير بقسمين (ذهب · نقداً) والوزن بعياره
+        try:
+            from models import fixing as _fx
+            _fx.ensure_columns(conn)
+        except Exception:
+            pass
+
         # 6e) إلغاء الإهلاك: إسقاط جدول قيود الإهلاك إن كان فارغاً،
         #     وإسقاط حقلي القيمة التخريدية والعمر الإنتاجي دائماً.
         try:
