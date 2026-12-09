@@ -451,6 +451,18 @@ class MainWindow(QtWidgets.QMainWindow):
             "تحقّق من التحديثات عبر الإنترنت، أو ثبّت حزمة محفوظة")
         btn_update.clicked.connect(self.do_update)
         self.btn_update = btn_update
+        # 5.12.34: «📤 نشر» — لنسخة المدير العام وحدها (فيها مفتاح الخدمة):
+        # يرفع ملف التحديث الذي جرّبه على جهازه لكل المصانع
+        btn_pub = kit.PushButton("📤 نشر")
+        btn_pub.setToolTip("نشر التحديث لكل المصانع — اختر ملف التحديث الذي "
+                           "ثبّته على هذا الجهاز وجرّبته")
+        btn_pub.clicked.connect(self.do_publish_update)
+        self.btn_publish = btn_pub
+        try:
+            from services import update_publish as _upub
+            btn_pub.setVisible(_upub.available())
+        except Exception:
+            btn_pub.setVisible(False)
         # «💾 نسخة»: الضغط ينسخ الآن، وسهمه يفتح النسخ والاسترجاع.
         # البيانات على الجهاز وحده (لا سحابة 4.29)، فالاسترجاع لكل
         # مستخدمٍ على جهازه لا للمدير وحده.
@@ -472,7 +484,7 @@ class MainWindow(QtWidgets.QMainWindow):
         # كل ساعة — لا يرسل شيئاً من بيانات المصنع — فإن وُجد أحدث ظهر
         # شريط «يتوفّر تحديث جديد» وإشعار ويندوز وتلوّن هذا الزر، ويبقى
         # يذكّر حتى يُحدَّث. والتثبيت بضغطة المستخدم وحدها.
-        for b in (btn_view, btn_update, btn_backup):
+        for b in (btn_view, btn_update, btn_pub, btn_backup):
             b.setSizePolicy(QtWidgets.QSizePolicy.Fixed,
                             QtWidgets.QSizePolicy.Fixed)
 
@@ -488,6 +500,7 @@ class MainWindow(QtWidgets.QMainWindow):
         h.addSpacing(4)
         h.addWidget(btn_view)
         h.addWidget(btn_update)
+        h.addWidget(btn_pub)
         h.addWidget(btn_backup)
 
         # ── شريط الأوامر الموحّد ──
@@ -1822,6 +1835,61 @@ class MainWindow(QtWidgets.QMainWindow):
                                  QtWidgets.QSystemTrayIcon.Information, 15000)
         except Exception:
             pass
+
+    def do_publish_update(self):
+        """«📤 نشر التحديث لكل المصانع» (5.12.34) — من جهاز المدير وبمفتاحه."""
+        from pathlib import Path
+        from services import update_publish as up, updater
+        if not up.available():
+            warn(self, "النشر يحتاج رابط السحابة ومفتاح الخدمة في ملف .env على "
+                       "هذا الجهاز (نسخة المدير العام)")
+            return
+        start = str(Path.home() / "Downloads")
+        path, _f = QtWidgets.QFileDialog.getOpenFileName(
+            self, "اختر ملف التحديث الذي ثبّته وجرّبته", start,
+            "حزمة تحديث (*.jup)")
+        if not path:
+            return
+        ok, pkg, ex = run_bg(lambda: updater.inspect(path), parent=self,
+                             text="فحص ملف التحديث…", stage="نشر التحديث")
+        if ex or not ok or not pkg:
+            err(self, f"ملف التحديث غير صالح: {ex or 'تعذّر فحصه'}")
+            return
+        if not pkg.get("is_same"):
+            warn(self, f"هذا الملف إصداره {pkg['version']}، والمثبَّت على هذا "
+                       f"الجهاز {pkg['current']}.\n\nثبّته على هذا الجهاز وجرّبه "
+                       "أولاً، ثم انشره — فلا يصل المصانعَ إلا ما جرّبته.")
+            return
+        ok, pub, ex = run_bg(up.published, parent=self,
+                             text="قراءة الإصدار المنشور…", stage="نشر التحديث",
+                             timeout=40.0)
+        if ex or not ok:
+            err(self, f"تعذّر الاتصال بالسحابة: {ex or 'انتهت المهلة'}")
+            return
+        if pub and up._vt(pub.get("version")) >= up._vt(pkg["version"]):
+            info(self, f"الإصدار {pub.get('version')} منشورٌ أصلاً لكل المصانع "
+                       "— لا شيء جديد للنشر.", "لا جديد")
+            return
+        if not ask(self,
+                   f"سيُنشر الإصدار {pkg['version']} لكل المصانع.\n"
+                   f"المنشور الآن: {(pub or {}).get('version') or 'لا شيء'}\n\n"
+                   "خلال ساعة يرى كل برنامج «يتوفّر تحديث جديد — ⬆ تحديث الآن».\n"
+                   "متأكد؟", "نشر التحديث لكل المصانع"):
+            return
+        ok, res, ex = run_bg(
+            lambda: up.publish_package(path, require_running=True),
+            parent=self, text="جارٍ نشر التحديث لكل المصانع… (دقيقة تقريباً)",
+            stage="نشر التحديث", timeout=900.0)
+        if ex or not ok or not res:
+            err(self, f"لم يكتمل النشر: {ex or 'انتهت المهلة'}\n\nالمصانع لم "
+                      "تُبلَّغ بشيءٍ ناقص — أعد المحاولة بعد التأكد من الإنترنت.")
+            return
+        extra = f"\n⚠ {res['warn']}" if res.get("warn") else ""
+        info(self, f"تم نشر الإصدار {res['version']} لكل المصانع ✓\n\n"
+                   f"تحقّقتُ من الملف المنشور ({res['size'] / 1048576:.1f} م.ب) "
+                   "كما يحمّله كل مصنع.\n"
+                   f"مساحة التحديثات في السحابة ≈ {res['left'] / 1048576:.0f}"
+                   " م.ب (آخر تحديثين فقط)." + extra, "تم النشر")
 
     def _update_from_banner(self):
         """«⬆ تحديث الآن» من الشريط: التحميل والتثبيت مباشرةً."""

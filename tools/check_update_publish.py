@@ -40,7 +40,10 @@ def check(name, cond, info=""):
 
 # ── خادمٌ محلي يقوم مقام تخزين Supabase ──
 STORE = {}
+META = {}                      # الاسم ← cache-control المرفوع
 KEY = "service-key-for-test"
+FAULT = {"bucket": False, "drop_jup": False, "delete": False}
+STALE = {"latest.json": None}  # نسخةٌ قديمة في «ذاكرة شبكة التوزيع» (بلا ?t=)
 
 
 class Storage(BaseHTTPRequestHandler):
@@ -59,10 +62,14 @@ class Storage(BaseHTTPRequestHandler):
         return self.rfile.read(n) if n else b""
 
     def do_GET(self):  # noqa: N802
-        p = self.path.split("?", 1)[0]
+        p, _, q = self.path.partition("?")
         pre = "/storage/v1/object/public/app-updates/"
-        if p.startswith(pre) and p[len(pre):] in STORE:
-            return self._send(200, STORE[p[len(pre):]])
+        name = p[len(pre):] if p.startswith(pre) else ""
+        if name == "latest.json" and STALE["latest.json"] is not None \
+                and "t=" not in q:
+            return self._send(200, STALE["latest.json"])   # نسخة الذاكرة القديمة
+        if name in STORE:
+            return self._send(200, STORE[name])
         return self._send(400, b'{"error":"not_found"}')
 
     def do_POST(self):  # noqa: N802
@@ -75,7 +82,15 @@ class Storage(BaseHTTPRequestHandler):
                 for n, b in STORE.items()]).encode())
         pre = "/storage/v1/object/app-updates/"
         if self.path.startswith(pre):
-            STORE[self.path[len(pre):]] = body
+            name = self.path[len(pre):]
+            if FAULT["bucket"]:
+                return self._send(400, b'{"statusCode":"404","error":'
+                                       b'"Bucket not found"}')
+            if FAULT["drop_jup"] and name.endswith(".jup"):
+                self.connection.close()            # انقطع الاتصال أثناء الرفع
+                return None
+            STORE[name] = body
+            META[name] = self.headers.get("cache-control") or ""
             return self._send(200, b'{"Key":"ok"}')
         return self._send(404)
 
@@ -83,6 +98,8 @@ class Storage(BaseHTTPRequestHandler):
         body = json.loads(self._body() or b"{}")
         if not self._auth():
             return self._send(403)
+        if FAULT["delete"]:
+            return self._send(500, b'{"error":"boom"}')
         for n in body.get("prefixes") or []:
             STORE.pop(n, None)
         return self._send(200, b"[]")
@@ -175,6 +192,87 @@ except ValueError as e:
     rejected = "لا تطابق" in str(e)
 check("وحزمةٌ معدَّلة تُرفض ولا تُثبَّت", rejected)
 
+check("البيان بلا ذاكرة في شبكة التوزيع (يُرى فور نشره)، والحزمة تُحفظ طويلاً",
+      META.get("latest.json") == "max-age=0"
+      and META.get("jadeite_update_9.0.2.jup") == "max-age=31536000", META)
+STALE["latest.json"] = json.dumps({"version": "9.0.1",
+                                   "url": "jadeite_update_9.0.1.jup",
+                                   "sha256": "x"}).encode()
+info2 = uc.check()
+check("نسخةٌ قديمة من البيان في ذاكرة شبكة التوزيع لا تُخفي التحديث عن المصنع",
+      info2["version"] == "9.0.2" and info2["newer"], info2)
+STALE["latest.json"] = None
+
+# ── 4ب) أعطال النشر: لا يصل المصانعَ شيءٌ ناقص أبداً ──
+from services import update_publish as up  # noqa: E402
+PKG = {}
+
+
+def pkg(v):
+    """ملف تحديثٍ حقيقي بإصدار v (يُبنى مرةً)."""
+    if v not in PKG:
+        VER["v"] = v
+        PKG[v] = make_update.build(str(OUT))["path"]
+    return PKG[v]
+
+
+def live():
+    return json.loads(STORE["latest.json"])["version"]
+
+
+updater.current_version = lambda: "9.0.3"
+before = live()
+FAULT["bucket"] = True
+try:
+    up.publish_package(pkg("9.0.3"), URL, KEY)
+    e1 = ""
+except ValueError as e:
+    e1 = str(e)
+FAULT["bucket"] = False
+check("مساحة التخزين غير موجودة: رسالة واضحة بالحل، والمصانع لا تُبلَّغ بشيء",
+      "غير موجودة" in e1 and "Public" in e1 and live() == before, e1)
+try:
+    up.publish_package(pkg("9.0.3"), URL, "wrong-key")
+    e2 = ""
+except ValueError as e:
+    e2 = str(e)
+check("مفتاح الخدمة خاطئ: رسالة واضحة، ولا شيء يُنشر",
+      "مفتاح الخدمة" in e2 and live() == before, e2)
+FAULT["drop_jup"] = True
+try:
+    up.publish_package(pkg("9.0.3"), URL, KEY)
+    e3 = ""
+except Exception as e:  # noqa: BLE001
+    e3 = f"{type(e).__name__}: {e}"
+FAULT["drop_jup"] = False
+check("انقطع الإنترنت أثناء رفع الحزمة: يتوقف النشر قبل الإعلان — المصانع لا"
+      " ترى تحديثاً ناقصاً", e3 != "" and live() == before, e3)
+FAULT["delete"] = True
+r4 = up.publish_package(pkg("9.0.3"), URL, KEY)
+FAULT["delete"] = False
+check("تعذّر حذف الحزم القديمة وحده: النشر يتمّ وتُذكر ملاحظة (يُحذف في النشر التالي)",
+      live() == "9.0.3" and "تعذّر حذف" in r4.get("warn", ""), r4)
+updater.current_version = lambda: "9.0.4"
+try:
+    up.publish_package(pkg("9.0.3"), URL, KEY)
+    e5 = ""
+except ValueError as e:
+    e5 = str(e)
+check("ملفٌ غير المثبَّت على الجهاز (لم يُجرَّب): يُرفض", "ثبّته وجرّبه" in e5, e5)
+updater.current_version = lambda: "9.0.3"
+try:
+    up.publish_package(pkg("9.0.3"), URL, KEY)
+    e6 = ""
+except ValueError as e:
+    e6 = str(e)
+check("نشر الإصدار نفسه مرتين: يُرفض", "لا يُنشر شيء" in e6, e6)
+r7 = up.publish_package(pkg("9.0.4"), URL, KEY, require_running=False)
+jups = sorted(n for n in STORE if n.endswith(".jup"))
+check("بعد الأعطال: النشر التالي سليم وتبقى آخر حزمتين", live() == "9.0.4"
+      and jups == ["jadeite_update_9.0.3.jup", "jadeite_update_9.0.4.jup"],
+      (r7, jups))
+updater.current_version = lambda: "9.0.1"
+
 # ── 5) الشريط في النافذة الرئيسية ──
 from ui.widgets import update_banner as ub  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
@@ -222,6 +320,54 @@ uc.start_background_check = lambda delay=0.0, on_done=None: FIRED.append(delay)
 win._upd_last = time.time() - ub.CHECK_EVERY_MIN * 60 - 1
 win._update_tick()
 check("يفحص وحده كل ساعة", FIRED == [0.0], FIRED)
+
+# ── 6) زرّ «📤 نشر» في برنامج المدير ──
+import ui.main_window as mwin  # noqa: E402
+MSG = []
+mwin.ask = lambda *a, **k: MSG.append(("ask", a[1])) or True
+mwin.info = lambda *a, **k: MSG.append(("info", a[1]))
+mwin.err = lambda *a, **k: MSG.append(("err", a[1]))
+mwin.warn = lambda *a, **k: MSG.append(("warn", a[1]))
+check("الزرّ ظاهرٌ في نسخة المدير (فيها مفتاح الخدمة)",
+      not win.btn_publish.isHidden())
+PICK = {"p": ""}
+QtWidgets.QFileDialog.getOpenFileName = staticmethod(
+    lambda *a, **k: (PICK["p"], ""))
+updater.current_version = lambda: "9.0.5"
+PICK["p"] = pkg("9.0.6")
+MSG.clear()
+win.do_publish_update()
+check("ملفٌ غير المثبَّت: تنبيه «ثبّته وجرّبه أولاً» ولا نشر",
+      MSG and MSG[-1][0] == "warn" and "ثبّته على هذا الجهاز" in MSG[-1][1]
+      and live() == "9.0.4", MSG)
+PICK["p"] = pkg("9.0.5")
+MSG.clear()
+win.do_publish_update()
+check("الملف المجرَّب: تأكيدٌ ثم نشرٌ لكل المصانع ورسالة «تم النشر» بالحجم والمساحة",
+      [m[0] for m in MSG] == ["ask", "info"] and "9.0.5" in MSG[0][1]
+      and "تم نشر الإصدار 9.0.5" in MSG[1][1] and live() == "9.0.5", MSG)
+MSG.clear()
+win.do_publish_update()
+check("الضغط مرةً ثانية: «منشورٌ أصلاً» ولا شيء يُرفع", MSG
+      and MSG[-1][0] == "info" and "منشورٌ أصلاً" in MSG[-1][1], MSG)
+FAULT["bucket"] = True
+updater.current_version = lambda: "9.0.7"
+PICK["p"] = pkg("9.0.7")
+MSG.clear()
+win.do_publish_update()
+FAULT["bucket"] = False
+check("عطلٌ في السحابة: رسالة خطأ واضحة والمصانع لم تُبلَّغ بشيء",
+      MSG and MSG[-1][0] == "err" and "لم يكتمل النشر" in MSG[-1][1]
+      and live() == "9.0.5", MSG)
+PICK["p"] = ""
+MSG.clear()
+win.do_publish_update()
+check("إلغاء اختيار الملف: لا شيء", MSG == [])
+os.environ["SUPABASE_SERVICE_KEY"] = ""
+from core import app_config  # noqa: E402
+app_config._cache = None
+win2 = MainWindow({"username": "u", "full_name": "مصنع", "role": "admin"})
+check("نسخة المصنع (بلا مفتاح الخدمة): لا زرّ نشر", win2.btn_publish.isHidden())
 
 srv.shutdown()
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")

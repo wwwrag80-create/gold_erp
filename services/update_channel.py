@@ -110,8 +110,11 @@ def check(timeout=TIMEOUT):
     if not ok:
         raise ValueError(why)
 
+    # 5.12.34: «?t=» يتجاوز أي نسخةٍ قديمة في ذاكرة شبكة التوزيع — فيرى
+    # المصنع التحديث فور نشره لا بعد ساعة
+    import time as _time
     req = urllib.request.Request(
-        url, headers={"Cache-Control": "no-cache"})
+        f"{url}?t={int(_time.time())}", headers={"Cache-Control": "no-cache"})
     with urllib.request.urlopen(req, timeout=timeout,
                                 context=_ctx()) as r:
         raw = r.read(1 << 20).decode("utf-8", "replace")

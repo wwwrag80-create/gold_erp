@@ -59,104 +59,10 @@ def _cfg():
     return url, key
 
 
-def _upload(url, key, name, data, content_type):
-    """يرفع ملفاً — يستبدل الموجود إن وُجد."""
-    endpoint = f"{url}/storage/v1/object/{BUCKET}/{name}"
-    req = urllib.request.Request(
-        endpoint, data=data, method="POST",
-        headers={
-            "Authorization": f"Bearer {key}",
-            "apikey": key,
-            "Content-Type": content_type,
-            "x-upsert": "true",
-        })
-    try:
-        with urllib.request.urlopen(req, timeout=180) as r:
-            return r.status in (200, 201)
-    except urllib.error.HTTPError as e:
-        detail = ""
-        try:
-            detail = e.read().decode("utf-8", "replace")[:300]
-        except Exception:
-            pass
-        if e.code == 404:
-            raise SystemExit(
-                f"مساحة التخزين «{BUCKET}» غير موجودة.\n"
-                f"أنشئها في Supabase ← Storage باسم {BUCKET} "
-                f"واجعلها عامة (public).")
-        raise SystemExit(f"فشل الرفع ({e.code}): {detail}")
-
-
-def _vt(v):
-    out = []
-    for part in str(v).split("."):
-        d = "".join(c for c in part if c.isdigit())
-        out.append(int(d) if d else 0)
-    return tuple((out + [0, 0, 0, 0])[:4])
-
-
-def _get(u, key=None, timeout=60):
-    h = {"Cache-Control": "no-cache"}
-    if key:
-        h.update({"Authorization": f"Bearer {key}", "apikey": key})
-    with urllib.request.urlopen(urllib.request.Request(u, headers=h),
-                                timeout=timeout) as r:
-        return r.read()
-
-
-def published(url):
-    """البيان المنشور الآن (dict) — أو None إن لم يُنشر شيءٌ بعد."""
-    try:
-        return json.loads(_get(
-            f"{url}/storage/v1/object/public/{BUCKET}/{MANIFEST}"
-            f"?t={int(datetime.now().timestamp())}").decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        if e.code in (400, 404):
-            return None
-        raise
-
-
-def _api(url, key, method, path, body):
-    req = urllib.request.Request(
-        f"{url}/storage/v1/{path}", method=method,
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Authorization": f"Bearer {key}", "apikey": key,
-                 "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        raw = r.read()
-    return json.loads(raw.decode("utf-8")) if raw else None
-
-
-def prune(url, key, keep=2):
-    """يحذف حزم التحديث القديمة ويُبقي أحدث `keep` — (المحذوف، الحجم الباقي)."""
-    items = _api(url, key, "POST", f"object/list/{BUCKET}",
-                 {"prefix": "", "limit": 1000, "offset": 0}) or []
-    pk = []
-    for it in items:
-        n = str(it.get("name") or "")
-        if n.startswith("jadeite_update_") and n.endswith(".jup"):
-            pk.append((_vt(n[len("jadeite_update_"):-4]), n,
-                       int(((it.get("metadata") or {}).get("size")) or 0)))
-    pk.sort(reverse=True)
-    old = [n for _v, n, _s in pk[max(1, int(keep)):]]
-    if old:
-        _api(url, key, "DELETE", f"object/{BUCKET}", {"prefixes": old})
-    left = sum(sz for _v, _n, sz in pk[:max(1, int(keep))])
-    return old, left
-
-
-def verify(url, version, sha256):
-    """كما يفعل برنامج كل مصنع: يقرأ البيان العام ويحمّل الحزمة ويطابق بصمتها."""
-    import hashlib
-    man = published(url)
-    if not man or str(man.get("version")) != str(version):
-        raise SystemExit(f"التحقق فشل: البيان المنشور {man and man.get('version')}"
-                         f" لا {version}")
-    data = _get(f"{url}/storage/v1/object/public/{BUCKET}/{man['url']}",
-                timeout=300)
-    if hashlib.sha256(data).hexdigest() != sha256 or man.get("sha256") != sha256:
-        raise SystemExit("التحقق فشل: بصمة الحزمة المنشورة لا تطابق")
-    return len(data)
+# 5.12.34: النشر نفسه في `services.update_publish` — يستعمله زرّ «📤 نشر التحديث
+# لكل المصانع» في برنامج المدير وهذا الملف (سطر الأوامر و GitHub) معاً
+from services.update_publish import (published, prune, verify,  # noqa: E402,F401
+                                     publish_package, _vt)
 
 
 def main(argv=None):
@@ -179,55 +85,24 @@ def main(argv=None):
     print("بناء الحزمة…")
     from tools.make_update import build
     r = build(str(ROOT.parent))
-    pkg = Path(r["path"])
     print(f"  الإصدار {r['version']} · {r['files']} ملف · "
           f"{r['size_mb']} ميجابايت")
-
-    # 1) الحزمة أولاً
-    print("رفع الحزمة…")
-    _upload(url, key, pkg.name, pkg.read_bytes(),
-            "application/octet-stream")
-    print(f"  ✔ {pkg.name}")
-
-    # 2) ثم البيان — فلا يرى العميل إشعاراً برابط ناقص
-    notes = ""
-    for name in ("الجديد.txt", "WHATSNEW.txt"):
-        p = ROOT / name
-        if p.exists():
-            notes = p.read_text(encoding="utf-8-sig")[:4000]
-            break
-    manifest = {
-        "product": "Jadeite Gold ERP",
-        "version": r["version"],
-        "date": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "url": pkg.name,
-        "sha256": r["sha256"],
-        "size": pkg.stat().st_size,
-        "notes": notes,
-    }
-    print("نشر البيان…")
-    _upload(url, key, MANIFEST,
-            json.dumps(manifest, ensure_ascii=False, indent=1)
-            .encode("utf-8"),
-            "application/json")
-    print(f"  ✔ {MANIFEST}")
-
-    # 3) المساحة: آخر حزمتين فقط
-    gone, left = prune(url, key, args.keep)
-    if gone:
-        print(f"  ✔ حُذفت الحزم القديمة: {', '.join(gone)}")
-    print(f"  مساحة التحديثات الآن ≈ {left / 1048576:.1f} ميجابايت")
-    # 4) التحقق كما يفعل كل مصنع
-    print("التحقق من النشر…")
-    n = verify(url, r["version"], r["sha256"])
-    print(f"  ✔ البيان والحزمة ({n / 1048576:.1f} م.ب) ببصمتها")
-
-    pub = f"{url}/storage/v1/object/public/{BUCKET}/{MANIFEST}"
+    try:
+        res = publish_package(r["path"], url, key, keep=args.keep,
+                              force=args.force, require_running=False,
+                              on_step=lambda t: print("  " + t))
+    except ValueError as e:
+        raise SystemExit(str(e))
+    if res["removed"]:
+        print(f"  ✔ حُذفت الحزم القديمة: {', '.join(res['removed'])}")
+    if res.get("warn"):
+        print(f"  ⚠ {res['warn']}")
+    print(f"  مساحة التحديثات الآن ≈ {res['left'] / 1048576:.1f} ميجابايت")
+    print(f"  ✔ البيان والحزمة ({res['size'] / 1048576:.1f} م.ب) ببصمتها")
     print("=" * 56)
     print("  تم النشر — كل برنامجٍ يرى «يتوفّر تحديث جديد» خلال ساعة")
     print("=" * 56)
-    print(f"  البيان: {pub}")
-    print(f"  البصمة: {r['sha256'][:40]}…")
+    print(f"  البيان: {url}/storage/v1/object/public/app-updates/latest.json")
 
 
 if __name__ == "__main__":

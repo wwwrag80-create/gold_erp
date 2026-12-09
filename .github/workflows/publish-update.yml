@@ -88,6 +88,7 @@ jobs:
           python tools/verify_all.py
           python tools/smoke_flow.py
           python tools/check_update_publish.py
+          python tools/check_update_restart.py
           python tools/check_link_offline.py
           python tools/check_link_push.py
           python tools/check_tax_vat_cols.py
