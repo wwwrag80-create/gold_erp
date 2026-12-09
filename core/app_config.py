@@ -241,23 +241,37 @@ def supabase_key():
 PUBLISH_KEY_FILE = USER_DIR / "publish.key"
 
 
-def supabase_service_key():
-    """مفتاح الخدمة — **لنسخة المدير الأعلى فقط** ولا يُوزَّع للمصانع."""
-    k = get("SUPABASE_SERVICE_KEY", "")
-    if k:
-        return k
+def _publish_file():
+    """{url, key} من ملف النشر على هذا الجهاز — أو {}."""
     try:
         p = Path(str(PUBLISH_KEY_FILE))
-        if p.exists():
-            return p.read_text(encoding="utf-8").strip()
+        if not p.exists():
+            return {}
+        raw = p.read_text(encoding="utf-8").strip()
+        if raw.startswith("{"):
+            import json
+            d = json.loads(raw)
+            return {"url": str(d.get("url") or "").strip(),
+                    "key": str(d.get("key") or "").strip()}
+        return {"url": "", "key": raw}            # 5.12.35: المفتاح وحده
     except Exception:
-        pass
-    return ""
+        return {}
 
 
-def save_publish_key(key):
-    """يحفظ مفتاح النشر على هذا الجهاز وحده (ملفٌّ لصاحب الحساب فقط) —
-    و"" يمسحه."""
+def supabase_service_key():
+    """مفتاح الخدمة — **لنسخة المدير الأعلى فقط** ولا يُوزَّع للمصانع."""
+    return get("SUPABASE_SERVICE_KEY", "") or _publish_file().get("key", "")
+
+
+def publish_url():
+    """رابط مشروع Supabase للنشر: إعدادات السحابة، وإلا ما حفظه المدير مع
+    مفتاح النشر (جهازٌ يدخل بالحساب المحلي بلا إعدادات سحابة)."""
+    return supabase_url() or _publish_file().get("url", "").rstrip("/")
+
+
+def save_publish_key(key, url=None):
+    """يحفظ مفتاح النشر (ورابط المشروع) على هذا الجهاز وحده — و"" يمسحهما."""
+    import json
     p = Path(str(PUBLISH_KEY_FILE))
     key = str(key or "").strip()
     if not key:
@@ -266,6 +280,15 @@ def save_publish_key(key):
         except FileNotFoundError:
             pass
         return str(p)
+    url = str(url if url is not None else _publish_file().get("url", "")
+              ).strip().rstrip("/")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"url": url, "key": key}), encoding="utf-8")
+    try:
+        os.chmod(str(p), 0o600)
+    except Exception:
+        pass
+    return str(p)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(key + "\n", encoding="utf-8")
     try:

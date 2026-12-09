@@ -29,10 +29,12 @@ KEEP = 2
 
 
 def creds():
-    """(رابط المشروع، مفتاح الخدمة) من إعدادات هذا الجهاز — أو فارغان."""
+    """(رابط المشروع، مفتاح الخدمة) من إعدادات هذا الجهاز — أو فارغان.
+    5.12.36: والجهاز الذي يدخل بالحساب المحلي (بلا إعدادات سحابة) يقرؤهما مما
+    حفظه المدير في نافذة الربط."""
     try:
         from core import app_config
-        return ((app_config.supabase_url() or "").strip().rstrip("/"),
+        return ((app_config.publish_url() or "").strip().rstrip("/"),
                 (app_config.supabase_service_key() or "").strip())
     except Exception:                                  # noqa: BLE001
         return "", ""
@@ -74,10 +76,44 @@ def create_bucket(url, key):
     return True
 
 
-def save_key(key):
-    """يحفظ مفتاح الخدمة على هذا الجهاز وحده (ملف «publish.key» في مجلد المستخدم)."""
+def save_key(key, url=None):
+    """يحفظ مفتاح الخدمة (ورابط المشروع) على هذا الجهاز وحده (ملف «publish.key»
+    في مجلد المستخدم)."""
     from core import app_config
-    return app_config.save_publish_key(key)
+    return app_config.save_publish_key(key, url)
+
+
+def normalize_url(u):
+    """رابط المشروع كما يُلصق (بمسارٍ زائد أو بلا https) ← https://xxxx.supabase.co"""
+    u = str(u or "").strip().rstrip("/")
+    for tail in ("/rest/v1", "/rest", "/auth/v1", "/storage/v1"):
+        if u.endswith(tail):
+            u = u[: -len(tail)]
+    if u and not u.startswith(("http://", "https://")):
+        u = "https://" + u
+    return u.rstrip("/")
+
+
+SOURCE_NAME = "update_source.json"
+
+
+def with_source(data, url, root=""):
+    """الحزمة نفسها ومعها «عنوان التحديثات» (`services/update_source.json`):
+    رابط المشروع **وحده** (لا مفاتيح) — فكل مصنعٍ ثبّتها يعرف من أين يقرأ
+    التحديثات التالية ولو لم يكن برنامجه مربوطاً بالسحابة."""
+    import io
+    import zipfile
+    name = (f"{root}/" if root else "") + f"services/{SOURCE_NAME}"
+    src = io.BytesIO(data)
+    out = io.BytesIO()
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(
+            out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for it in zin.infolist():
+            if it.filename == name:
+                continue
+            zout.writestr(it, zin.read(it.filename))
+        zout.writestr(name, json.dumps({"url": url}, ensure_ascii=False))
+    return out.getvalue()
 
 
 def _vt(v):
@@ -232,9 +268,18 @@ def publish_package(path, url=None, key=None, keep=KEEP, force=False,
             f"الإصدار المنشور {pub.get('version')} ليس أقدم من {ver} — "
             "لا يُنشر شيء")
     p = Path(str(path))
-    data = p.read_bytes()
+    # 5.12.36: «عنوان التحديثات» داخل الحزمة المنشورة — ونسخةٌ منها بجوار
+    # الملف تُرسل مرةً للمصانع التي لم تُربط بعد
+    data = with_source(p.read_bytes(), url, info.get("root") or "")
     sha = hashlib.sha256(data).hexdigest()
     name = f"jadeite_update_{ver}.jup"
+    factory_copy = ""
+    try:
+        fc = p.with_name(f"jadeite_update_{ver}_factories.jup")
+        fc.write_bytes(data)
+        factory_copy = str(fc)
+    except Exception:                                  # noqa: BLE001
+        factory_copy = ""
     step(f"رفع الحزمة ({len(data) / 1048576:.1f} م.ب)…")
     _upload(url, key, name, data, "application/octet-stream",
             cache="max-age=31536000")
@@ -256,4 +301,5 @@ def publish_package(path, url=None, key=None, keep=KEEP, force=False,
     step("التحقق كما يفعل كل مصنع…")
     size = verify(url, ver, sha)
     return {"version": ver, "size": size, "removed": removed, "left": left,
-            "previous": (pub or {}).get("version") or "", "warn": warn}
+            "previous": (pub or {}).get("version") or "", "warn": warn,
+            "factory_copy": factory_copy}

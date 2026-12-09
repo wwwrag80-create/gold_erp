@@ -58,7 +58,51 @@ def _base_url():
         u = ""
     if not u:
         u = (os.environ.get("SUPABASE_URL") or "").strip()
+    if not u:
+        u = source_url()
     return u.rstrip("/")
+
+
+# 5.12.36: «عنوان التحديثات» لبرنامجٍ غير مربوطٍ بالسحابة (يدخل بالحساب المحلي):
+# تحمله كل حزمةٍ منشورة (`services/update_source.json` — الرابط وحده، بلا
+# مفاتيح)، ويُحفظ في مجلد المستخدم أول ما يُقرأ — فيبقى ولو ثُبّتت بعده حزمةٌ
+# أُرسلت كملفٍ بلا عنوان
+SOURCE_NAME = "update_source.json"
+
+
+def _user_source():
+    try:
+        from core import app_config
+        return Path(str(app_config.USER_DIR)) / SOURCE_NAME
+    except Exception:
+        return None
+
+
+def source_url():
+    """رابط مشروع التحديثات من الحزمة المثبّتة أو من مجلد المستخدم — أو ""."""
+    here = Path(__file__).resolve().with_name(SOURCE_NAME)
+    keep = _user_source()
+    for p in (here, keep):
+        try:
+            if p is None or not p.exists():
+                continue
+            u = str(json.loads(p.read_text(encoding="utf-8")).get("url")
+                    or "").strip().rstrip("/")
+            if not u.startswith("https://"):
+                continue
+            if p == here and keep is not None:
+                try:
+                    if not keep.exists() or keep.read_text(
+                            encoding="utf-8") != p.read_text(encoding="utf-8"):
+                        keep.parent.mkdir(parents=True, exist_ok=True)
+                        keep.write_text(p.read_text(encoding="utf-8"),
+                                        encoding="utf-8")
+                except Exception:
+                    pass
+            return u
+        except Exception:
+            continue
+    return ""
 
 
 def manifest_url():

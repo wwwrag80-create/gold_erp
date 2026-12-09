@@ -1844,11 +1844,9 @@ class MainWindow(QtWidgets.QMainWindow):
         from pathlib import Path
         from services import update_publish as up, updater
         url, key = up.creds()
-        if not url:
-            warn(self, "رابط السحابة غير موجود في إعدادات هذا الجهاز — النشر "
-                       "يحتاج نسخة البرنامج المرتبطة بالسحابة")
-            return
-        if not key and not self._link_publish_key(url):
+        # 5.12.36: جهازٌ يدخل بالحساب المحلي بلا إعدادات سحابة: يُلصق رابط
+        # المشروع مع المفتاح مرةً واحدة
+        if not (url and key) and not self._link_publish_key(url):
             return
         if not self._ensure_update_bucket():
             return
@@ -1893,6 +1891,10 @@ class MainWindow(QtWidgets.QMainWindow):
                       "تُبلَّغ بشيءٍ ناقص — أعد المحاولة بعد التأكد من الإنترنت.")
             return
         extra = f"\n⚠ {res['warn']}" if res.get("warn") else ""
+        if res.get("factory_copy"):
+            extra += ("\n\nللمصانع غير المربوطة بالسحابة: أرسل لها مرةً واحدة "
+                      f"الملف «{Path(res['factory_copy']).name}» (بجوار ملفك) — "
+                      "بعد تثبيته يصلها كل تحديثٍ قادم تلقائياً.")
         info(self, f"تم نشر الإصدار {res['version']} لكل المصانع ✓\n\n"
                    f"تحقّقتُ من الملف المنشور ({res['size'] / 1048576:.1f} م.ب) "
                    "كما يحمّله كل مصنع.\n"
@@ -1900,13 +1902,21 @@ class MainWindow(QtWidgets.QMainWindow):
                    " م.ب (آخر تحديثين فقط)." + extra, "تم النشر")
 
     def _link_publish_key(self, url):
-        """مفتاح الخدمة غير محفوظ: يلصقه المدير مرةً في برنامجه ويُحفظ هنا."""
+        """مفتاح الخدمة (ورابط المشروع إن لم يُعرف) غير محفوظ: يلصقهما المدير
+        مرةً في برنامجه ويُحفظان على هذا الجهاز وحده."""
         from services import update_publish as up
         from ui import publish_key_dialog as pkd
+        known = url
         while True:
-            key = pkd.ask_service_key(self)
-            if not key:
+            got = pkd.ask_service_key(self, need_url=not known)
+            if not got or not got.get("key"):
                 return False
+            key = got["key"]
+            url = known or up.normalize_url(got.get("url"))
+            if not url.startswith(("https://", "http://127.0.0.1")):
+                warn(self, "رابط المشروع غير صحيح — انسخ «Project URL» كاملاً "
+                           "(يبدأ بـ https://)")
+                continue
             ok, st, ex = run_bg(lambda: up.check_key(url, key), parent=self,
                                 text="التحقق من المفتاح…", stage="نشر التحديث",
                                 timeout=40.0)
@@ -1921,7 +1931,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 err(self, f"ردٌّ غير متوقع من السحابة ({st}) — حاول لاحقاً")
                 return False
             try:
-                up.save_key(key)
+                up.save_key(key, url)
             except Exception as e:
                 err(self, f"تعذّر حفظ المفتاح على هذا الجهاز: {e}")
                 return False

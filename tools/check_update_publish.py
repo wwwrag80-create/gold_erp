@@ -292,8 +292,11 @@ updater.current_version = lambda: "9.0.1"
 # ── 5) الشريط في النافذة الرئيسية ──
 from ui.widgets import update_banner as ub  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
+FIRED = []
+uc.start_background_check = lambda delay=0.0, on_done=None: FIRED.append(delay)
 win = MainWindow({"username": "admin", "full_name": "المدير",
                   "role": "admin", "is_super": True})
+win._upd_last = time.time()        # الفحص الدوري يُختبر وحده في آخر القسم
 win.resize(1400, 900)
 win.show()
 app.processEvents()
@@ -331,8 +334,7 @@ check("«⬆ تحديث الآن» يحمّل ويثبّت الإصدار الج
 uc._state.update({"available": False, "info": dict(info, newer=False)})
 win._update_tick()
 check("بعد التحديث (لا أحدث): يختفي الشريط", banner.isHidden())
-FIRED = []
-uc.start_background_check = lambda delay=0.0, on_done=None: FIRED.append(delay)
+FIRED.clear()
 win._upd_last = time.time() - ub.CHECK_EVERY_MIN * 60 - 1
 win._update_tick()
 check("يفحص وحده كل ساعة", FIRED == [0.0], FIRED)
@@ -401,8 +403,11 @@ win3 = MainWindow({"username": "boss", "full_name": "المدير العام",
 check("المدير العام: زرّ «📤 نشر» ظاهرٌ ولو لم يُحفظ المفتاح بعد",
       not win3.btn_publish.isHidden())
 import ui.publish_key_dialog as pkd  # noqa: E402
-TYPED = ["wrong-key-xxxxxxxxxxxxxxxxxxxxxxx", KEY]
-pkd.ask_service_key = lambda parent=None: TYPED.pop(0) if TYPED else ""
+TYPED = [{"url": "", "key": "wrong-key-xxxxxxxxxxxxxxxxxxxxxxx"},
+         {"url": "", "key": KEY}]
+ASKED_URL = []
+pkd.ask_service_key = lambda parent=None, need_url=False: (
+    ASKED_URL.append(need_url) or (TYPED.pop(0) if TYPED else None))
 FAULT["bucket"] = True                       # والمساحة غير موجودة بعد
 updater.current_version = lambda: "9.0.8"
 PICK["p"] = pkg("9.0.8")
@@ -413,15 +418,16 @@ check("مفتاحٌ خاطئ: «غير صحيح» ويُطلب ثانيةً — 
       " على هذا الجهاز وحده (ملفٌّ مستقل لا يمسّ إعدادات السحابة)",
       kinds[:2] == ["warn", "info"]
       and "غير صحيح" in MSG[0][1] and "تم ربط النشر" in MSG[1][1]
-      and KEYF.read_text(encoding="utf-8").strip() == KEY
-      and "SERVICE" not in ENVF.read_text(encoding="utf-8"), MSG)
+      and json.loads(KEYF.read_text(encoding="utf-8"))["key"] == KEY
+      and "SERVICE" not in ENVF.read_text(encoding="utf-8")
+      and ASKED_URL == [False, False], (MSG, ASKED_URL))
 check("المساحة غير موجودة: يعرض إنشاءها ويُنشئها عامّة القراءة",
       CREATED and CREATED[-1]["public"] is True and "ask" in kinds
       and "غير موجودة" in MSG[kinds.index("ask")][1], (CREATED, MSG))
 check("ثم ينشر الملف المجرَّب لكل المصانع", live() == "9.0.8"
       and MSG[-1][0] == "info" and "تم نشر الإصدار 9.0.8" in MSG[-1][1], MSG)
 MSG.clear()
-TYPED[:] = ["should-not-be-asked-xxxxxxxxxxxx"]
+TYPED[:] = [{"url": "", "key": "should-not-be-asked-xxxxxxxxxxxx"}]
 updater.current_version = lambda: "9.0.9"
 PICK["p"] = pkg("9.0.9")
 win3.do_publish_update()
@@ -434,6 +440,66 @@ PICK["p"] = pkg("9.0.9")
 win3.do_publish_update()
 check("إلغاء لصق المفتاح: لا شيء يُنشر ولا يُحفظ", live() == "9.0.9"
       and not any(m[0] == "info" for m in MSG), MSG)
+
+# ── 8) جهاز المدير يدخل بالحساب المحلي: لا رابط سحابة ولا مفتاح ──
+os.environ.pop("SUPABASE_URL", None)
+LOCALENV = pathlib.Path(T) / "local.env"
+LOCALENV.write_text("# بلا إعدادات سحابة\n", encoding="utf-8")
+app_config.ENV_FILE = LOCALENV
+app_config.save_publish_key("")
+app_config._cache = None
+check("بلا إعدادات سحابة: لا رابط ولا مفتاح", up.creds() == ("", ""),
+      up.creds())
+TYPED[:] = [{"url": URL + "/rest/v1/", "key": KEY}]
+ASKED_URL.clear()
+updater.current_version = lambda: "9.1.0"
+PICK["p"] = pkg("9.1.0")
+MSG.clear()
+win3.do_publish_update()
+check("الربط يطلب رابط المشروع مع المفتاح (مرةً) ويحفظهما على هذا الجهاز وحده",
+      ASKED_URL == [True] and up.creds() == (URL, KEY)
+      and json.loads(KEYF.read_text(encoding="utf-8")) == {"url": URL,
+                                                             "key": KEY},
+      (ASKED_URL, up.creds()))
+check("ثم ينشر", live() == "9.1.0" and MSG and MSG[-1][0] == "info"
+      and "تم نشر الإصدار 9.1.0" in MSG[-1][1], MSG)
+import io  # noqa: E402
+import zipfile  # noqa: E402
+zf = zipfile.ZipFile(io.BytesIO(STORE["jadeite_update_9.1.0.jup"]))
+srcs = [n for n in zf.namelist() if n.endswith("services/update_source.json")]
+src_url = json.loads(zf.read(srcs[0]))["url"] if srcs else ""
+check("الحزمة المنشورة تحمل «عنوان التحديثات» (الرابط وحده بلا أي مفتاح)",
+      src_url == URL and KEY.encode() not in STORE["jadeite_update_9.1.0.jup"],
+      srcs)
+fc = pathlib.Path(PICK["p"]).with_name("jadeite_update_9.1.0_factories.jup")
+check("ونسخةٌ للمصانع غير المربوطة بجوار الملف، وذكرها في رسالة «تم النشر»",
+      fc.exists() and fc.read_bytes() == STORE["jadeite_update_9.1.0.jup"]
+      and fc.name in MSG[-1][1], (fc, MSG[-1][1][-160:]))
+check("وتثبيت الحزمة المنشورة سليم (بنيتها وإصدارها كما هي)",
+      updater.inspect(str(fc))["version"] == "9.1.0"
+      and updater.inspect(str(fc))["files"]
+      == updater.inspect(PICK["p"])["files"] + 1)
+
+# ── 9) مصنعٌ بلا إعدادات سحابة: يعرف عنوان التحديثات من الحزمة المثبّتة ──
+UD = pathlib.Path(T) / "factory_user"
+UD.mkdir(exist_ok=True)
+app_config.USER_DIR = UD
+check("قبل تثبيت حزمةٍ منشورة: لا عنوان (لا فحص)", uc.manifest_url() == "")
+here = pathlib.Path(uc.__file__).resolve().with_name("update_source.json")
+try:
+    here.write_text(json.dumps({"url": "https://abcd.supabase.co"}),
+                    encoding="utf-8")
+    m1 = uc.manifest_url()
+finally:
+    here.unlink()
+check("بعد تثبيتها: يقرأ «يتوفّر تحديث» من عنوانها",
+      m1 == "https://abcd.supabase.co/storage/v1/object/public/app-updates/"
+            "latest.json", m1)
+check("ويحفظ العنوان في مجلد المستخدم — فيبقى ولو ثُبّتت بعده حزمةٌ بلا عنوان",
+      uc.manifest_url() == m1 and (UD / "update_source.json").exists())
+check("ولا يقبل عنواناً غير مشفّر", (UD / "update_source.json").write_text(
+      json.dumps({"url": "http://evil.example"}), encoding="utf-8") > 0
+      and uc.manifest_url() == "")
 
 srv.shutdown()
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")

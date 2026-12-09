@@ -50,3 +50,4 @@ mobile/site-dist/
 
 # أدوات بناء المشهد ثلاثي الأبعاد (تُثبّت بـ npm ci)
 node_modules/
+services/update_source.json
