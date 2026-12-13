@@ -102,14 +102,19 @@ def list_models(conn, date_from=None, date_to=None):
         " ROUND(SUM(CASE WHEN w.status='in_stock'"
         "   THEN COALESCE(w.remaining_weight, w.registered_weight) ELSE 0 END),2) in_w,"
         " ROUND(SUM(CASE WHEN w.status='sold'"
-        "   THEN w.registered_weight ELSE 0 END),2) out_w"
+        "   THEN w.registered_weight ELSE 0 END),2) out_w,"
+        # 5.12.39: «أحجار فقط» — موديلٌ في أحد أطقمه وزن أحجار
+        " MAX(CASE WHEN COALESCE(w.stones_weight,0)>0"
+        "   OR COALESCE(w.small_stones,0)>0 OR COALESCE(w.big_stones,0)>0"
+        "   THEN 1 ELSE 0 END) has_st"
         " FROM work_orders w WHERE w.is_deleted=0"
         " AND COALESCE(w.is_service,0)=0" + clause +
         " GROUP BY mno ORDER BY mno", p).fetchall()
     return [{"model": r["mno"], "count": r["n"],
              "in_count": r["in_n"] or 0, "out_count": r["out_n"] or 0,
              "in_weight": r["in_w"] or 0.0,
-             "out_weight": r["out_w"] or 0.0} for r in rows]
+             "out_weight": r["out_w"] or 0.0,
+             "stones": bool(r["has_st"])} for r in rows]
 
 
 def weight_range(conn, mode="all"):

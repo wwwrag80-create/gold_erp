@@ -139,7 +139,8 @@ class ModelsScreen(QtWidgets.QWidget):
         self.view_mode.setMaximumWidth(210)
         for lbl, val in (("الكل", "all"),
                          ("المتاح للبيع", "in_stock"),
-                         ("طرف المناديب", "sold")):
+                         ("طرف المناديب", "sold"),
+                         ("💎 أحجار فقط", "stones")):
             self.view_mode.addItem(lbl, val)
         self.view_mode.currentIndexChanged.connect(
             lambda: self.refresh(force=True))
@@ -532,7 +533,7 @@ class ModelsScreen(QtWidgets.QWidget):
     def _refresh_received(self, force=False):
         """يبني شجرة الوارد: كل موديلٍ وأرقام تشغيله ومع من هي اليوم."""
         d1, d2 = dstr(self.d_from), dstr(self.d_to)
-        mode = self.view_mode.currentData() or "all"
+        mode = self._view()
         with db() as conn:
             sig = conn.execute(
                 "SELECT COUNT(*) n, COALESCE(MAX(id),0) m,"
@@ -660,7 +661,10 @@ class ModelsScreen(QtWidgets.QWidget):
                 if not force and fp == self._fp:
                     return
                 models = mc.list_models(conn)
-                mode = self.view_mode.currentData() or "all"
+                # 5.12.39: «أحجار فقط» — الموديلات التي فيها أحجار، بكل أطقمها
+                if self.view_mode.currentData() == "stones":
+                    models = [m for m in models if m.get("stones")]
+                mode = self._view()
                 # الموديلات التي لا شيء لها في الفرع المطلوب تُستبعد
                 if mode == "in_stock":
                     models = [m for m in models if m["in_count"]]
@@ -686,6 +690,11 @@ class ModelsScreen(QtWidgets.QWidget):
         except Exception as e:
             err(self, e)
 
+    def _view(self):
+        """وضع العرض للفروع: «أحجار فقط» يعرض الفرعين كـ«الكل»."""
+        v = self.view_mode.currentData() or "all"
+        return "all" if v == "stones" else v
+
     def _sorted(self, models):
         """يرتّب الموديلات بحسب الاختيار.
 
@@ -694,7 +703,7 @@ class ModelsScreen(QtWidgets.QWidget):
         لا الإجمالي — فيكون الترتيب موافقاً لما يراه المستخدم.
         """
         mode = self.sort_mode.currentData() or "az"
-        view = self.view_mode.currentData() or "all"
+        view = self._view()
 
         def _count(m):
             if view == "in_stock":
@@ -723,7 +732,7 @@ class ModelsScreen(QtWidgets.QWidget):
             self._pending = {}
             self.model.setHorizontalHeaderLabels(HEADERS)
             root = self.model.invisibleRootItem()
-            mode = self.view_mode.currentData() or "all"
+            mode = self._view()
             for m in models:
                 # العدد والوزن في رأس الموديل يتبعان الوضع المعروض:
                 # عرض «المتاح» يُظهر عدد المتاح لا الإجمالي — وإلا
@@ -782,7 +791,7 @@ class ModelsScreen(QtWidgets.QWidget):
                 pass
         self._size_columns()
 
-        mode = self.view_mode.currentData() or "all"
+        mode = self._view()
         tot_in = sum(m["in_weight"] for m in models)
         tot_out = sum(m["out_weight"] for m in models)
         n_in = sum(m["in_count"] for m in models)
@@ -1214,7 +1223,7 @@ class ModelsScreen(QtWidgets.QWidget):
                 print_manager.preview_document(
                     self, "models_received_photos", 0,
                     date_from=dstr(self.d_from), date_to=dstr(self.d_to),
-                    mode=self.view_mode.currentData() or "all",
+                    mode=self._view(),
                     sort=self.sort_mode.currentData() or "az",
                     min_count=int(opts[0]), per_page=int(opts[1]),
                     with_bg=opts[2], only=self._shown_models())
@@ -1225,7 +1234,7 @@ class ModelsScreen(QtWidgets.QWidget):
             n, per_page, with_bg = opts
             print_manager.preview_document(
                 self, "model_photos", 0, min_count=int(n),
-                mode=self.view_mode.currentData() or "all",
+                mode=self._view(),
                 sort=self.sort_mode.currentData() or "az",
                 per_page=int(per_page), with_bg=with_bg,
                 only=self._shown_models())
@@ -1309,12 +1318,12 @@ class ModelsScreen(QtWidgets.QWidget):
                 print_manager.preview_document(
                     self, "models_received", 0,
                     date_from=dstr(self.d_from), date_to=dstr(self.d_to),
-                    mode=self.view_mode.currentData() or "all",
+                    mode=self._view(),
                     sort=self.sort_mode.currentData() or "az")
                 return
             print_manager.preview_document(
                 self, "models_catalog", 0,
-                mode=self.view_mode.currentData() or "all",
+                mode=self._view(),
                 sort=self.sort_mode.currentData() or "az",
                 expanded=self._expanded_models())
         except Exception as e:
