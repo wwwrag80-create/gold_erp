@@ -103,9 +103,10 @@ def list_models(conn, date_from=None, date_to=None):
         "   THEN COALESCE(w.remaining_weight, w.registered_weight) ELSE 0 END),2) in_w,"
         " ROUND(SUM(CASE WHEN w.status='sold'"
         "   THEN w.registered_weight ELSE 0 END),2) out_w,"
-        # 5.12.39: «أحجار فقط» — موديلٌ في أحد أطقمه وزن أحجار
-        " MAX(CASE WHEN COALESCE(w.stones_weight,0)>0"
-        "   OR COALESCE(w.small_stones,0)>0 OR COALESCE(w.big_stones,0)>0"
+        # 5.12.40: «أحجار فقط» — طقمٌ فيه أحجار **وأحجار بعد الخصم**؛
+        # الفصوص وحدها لا تُعدّ أحجاراً
+        " MAX(CASE WHEN COALESCE(w.big_stones,0)>0"
+        "   AND COALESCE(w.stones_after_discount,0)>0"
         "   THEN 1 ELSE 0 END) has_st"
         " FROM work_orders w WHERE w.is_deleted=0"
         " AND COALESCE(w.is_service,0)=0" + clause +
@@ -189,7 +190,9 @@ def full_catalog(conn):
         "  ELSE w.registered_weight END) reg,"
         " w.standing_gold standing, w.gold_weight gold, w.status st,"
         " COALESCE(NULLIF(TRIM(w.model_no),''),'— بلا موديل —') mno,"
-        " substr(w.created_at,1,10) created"
+        " substr(w.created_at,1,10) created,"
+        " (COALESCE(w.big_stones,0)>0"
+        "  AND COALESCE(w.stones_after_discount,0)>0) has_st"
         " FROM work_orders w WHERE w.is_deleted=0"
         " AND COALESCE(w.is_service,0)=0"
         " AND w.status IN ('sold','in_stock')"
@@ -216,6 +219,7 @@ def full_catalog(conn):
             "standing": round(r["standing"] or 0, 2),
             "gold": round(r["gold"] or 0, 2),
             "holder": (names.get(r["id"]) or "—") if sold else "—",
+            "stones": bool(r["has_st"]),
             "date": (dates.get(r["id"]) or r["created"] or "") if sold
             else (r["created"] or "")})
     return out

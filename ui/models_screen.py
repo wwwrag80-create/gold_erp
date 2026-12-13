@@ -139,8 +139,7 @@ class ModelsScreen(QtWidgets.QWidget):
         self.view_mode.setMaximumWidth(210)
         for lbl, val in (("الكل", "all"),
                          ("المتاح للبيع", "in_stock"),
-                         ("طرف المناديب", "sold"),
-                         ("💎 أحجار فقط", "stones")):
+                         ("طرف المناديب", "sold")):
             self.view_mode.addItem(lbl, val)
         self.view_mode.currentIndexChanged.connect(
             lambda: self.refresh(force=True))
@@ -150,7 +149,8 @@ class ModelsScreen(QtWidgets.QWidget):
         self.sort_mode.setMaximumWidth(180)
         for lbl, val in (("أ ← ي", "az"), ("ي ← أ", "za"),
                          ("الأكثر عدداً", "most"),
-                         ("الأقل عدداً", "least")):
+                         ("الأقل عدداً", "least"),
+                         ("💎 أحجار فقط", "stones")):
             self.sort_mode.addItem(lbl, val)
         self.sort_mode.currentIndexChanged.connect(
             lambda: self.refresh(force=True))
@@ -661,9 +661,11 @@ class ModelsScreen(QtWidgets.QWidget):
                 if not force and fp == self._fp:
                     return
                 models = mc.list_models(conn)
-                # 5.12.39: «أحجار فقط» — الموديلات التي فيها أحجار، بكل أطقمها
-                if self.view_mode.currentData() == "stones":
-                    models = [m for m in models if m.get("stones")]
+                # 5.12.40: «أحجار فقط» في الفرز — الموديلات والأطقم التي فيها
+                # أحجار وأحجار بعد الخصم (لا الفصوص وحدها)، مع أي «عرض»
+                stones = self.sort_mode.currentData() == "stones"
+                if stones:
+                    models = [dict(m) for m in models if m.get("stones")]
                 mode = self._view()
                 # الموديلات التي لا شيء لها في الفرع المطلوب تُستبعد
                 if mode == "in_stock":
@@ -685,6 +687,19 @@ class ModelsScreen(QtWidgets.QWidget):
                         "in_stock": (c["in_stock"]
                                      if mode in ("all", "in_stock") else []),
                     }
+                    if stones:
+                        d = data[m["model"]]
+                        for br in ("sold", "in_stock"):
+                            d[br] = [i for i in d[br] if i.get("stones")]
+                        m["in_count"] = len(d["in_stock"])
+                        m["in_weight"] = round(sum(i["reg"] for i in
+                                                   d["in_stock"]), 2)
+                        m["out_count"] = len(d["sold"])
+                        m["out_weight"] = round(sum(i["reg"] for i in
+                                                    d["sold"]), 2)
+                if stones:
+                    models = [m for m in models if data[m["model"]]["sold"]
+                              or data[m["model"]]["in_stock"]]
             self._fp = fp
             self._render(models, data)
         except Exception as e:
@@ -694,6 +709,11 @@ class ModelsScreen(QtWidgets.QWidget):
         """وضع العرض للفروع: «أحجار فقط» يعرض الفرعين كـ«الكل»."""
         v = self.view_mode.currentData() or "all"
         return "all" if v == "stones" else v
+
+    def _sort(self):
+        """ترتيب الطباعة: «أحجار فقط» يُطبع أ ← ي."""
+        v = self.sort_mode.currentData() or "az"
+        return "az" if v == "stones" else v
 
     def _sorted(self, models):
         """يرتّب الموديلات بحسب الاختيار.
@@ -714,7 +734,7 @@ class ModelsScreen(QtWidgets.QWidget):
 
         # الترتيب الطبيعي: A1 ← A2 ← A10 ← B1 (الأرقام أرقامٌ لا حروف)
         from models.models_catalog import model_key as _k
-        if mode == "az":
+        if mode in ("az", "stones"):
             return sorted(models, key=lambda m: _k(m["model"]))
         if mode == "za":
             return sorted(models, key=lambda m: _k(m["model"]),
@@ -1224,7 +1244,7 @@ class ModelsScreen(QtWidgets.QWidget):
                     self, "models_received_photos", 0,
                     date_from=dstr(self.d_from), date_to=dstr(self.d_to),
                     mode=self._view(),
-                    sort=self.sort_mode.currentData() or "az",
+                    sort=self._sort(),
                     min_count=int(opts[0]), per_page=int(opts[1]),
                     with_bg=opts[2], only=self._shown_models())
                 return
@@ -1235,7 +1255,7 @@ class ModelsScreen(QtWidgets.QWidget):
             print_manager.preview_document(
                 self, "model_photos", 0, min_count=int(n),
                 mode=self._view(),
-                sort=self.sort_mode.currentData() or "az",
+                sort=self._sort(),
                 per_page=int(per_page), with_bg=with_bg,
                 only=self._shown_models())
         except Exception as e:
@@ -1319,12 +1339,12 @@ class ModelsScreen(QtWidgets.QWidget):
                     self, "models_received", 0,
                     date_from=dstr(self.d_from), date_to=dstr(self.d_to),
                     mode=self._view(),
-                    sort=self.sort_mode.currentData() or "az")
+                    sort=self._sort())
                 return
             print_manager.preview_document(
                 self, "models_catalog", 0,
                 mode=self._view(),
-                sort=self.sort_mode.currentData() or "az",
+                sort=self._sort(),
                 expanded=self._expanded_models())
         except Exception as e:
             err(self, e)
