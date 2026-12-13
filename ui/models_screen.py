@@ -555,12 +555,19 @@ class ModelsScreen(QtWidgets.QWidget):
         فتُقرأ الدفعة كلُّها بنظرةٍ واحدة.
         """
         st = self._styles()
+        # 5.12.41: «💎 أحجار فقط» في عرض الوارد بالتاريخ أيضاً (كان يُتجاهل
+        # فيظهر كل طقمٍ فيه ذهب)
+        stone_ids = None
+        if self.sort_mode.currentData() == "stones":
+            with db() as conn:
+                stone_ids = mc.stone_wo_ids(conn)
         models = []
         for m in res["models"]:
             items = [i for i in m["items"]
-                     if mode == "all"
-                     or (mode == "in_stock" and i["safe"])
-                     or (mode == "sold" and not i["safe"])]
+                     if (mode == "all"
+                         or (mode == "in_stock" and i["safe"])
+                         or (mode == "sold" and not i["safe"]))
+                     and (stone_ids is None or i["id"] in stone_ids)]
             if not items:
                 continue
             g = dict(m)

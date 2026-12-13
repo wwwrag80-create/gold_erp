@@ -84,6 +84,19 @@ def merge_models(rows, sums, key="model", rank=None):
     return list(out.values())
 
 
+# 5.12.41: رقم تشغيلٍ «فيه أحجار» = خانة الأحجار **و**خانة الأحجار بعد الخصم
+# كلتاهما بوزنٍ حقيقي (0.01 فأكثر) — الفصوص وحدها، أو كسرٌ من التقريب، لا يُعدّ
+STONES_SQL = ("(COALESCE(w.big_stones,0)>=0.005"
+              " AND COALESCE(w.stones_after_discount,0)>=0.005)")
+
+
+def stone_wo_ids(conn):
+    """أرقام التشغيل (المعرّفات) التي فيها أحجار وأحجار بعد الخصم."""
+    return {r[0] for r in conn.execute(
+        "SELECT w.id FROM work_orders w WHERE w.is_deleted=0 AND "
+        + STONES_SQL)}
+
+
 def list_models(conn, date_from=None, date_to=None):
     """كل الموديلات المسجّلة مع إجمالياتها."""
     p = []
@@ -105,9 +118,7 @@ def list_models(conn, date_from=None, date_to=None):
         "   THEN w.registered_weight ELSE 0 END),2) out_w,"
         # 5.12.40: «أحجار فقط» — طقمٌ فيه أحجار **وأحجار بعد الخصم**؛
         # الفصوص وحدها لا تُعدّ أحجاراً
-        " MAX(CASE WHEN COALESCE(w.big_stones,0)>0"
-        "   AND COALESCE(w.stones_after_discount,0)>0"
-        "   THEN 1 ELSE 0 END) has_st"
+        " MAX(CASE WHEN " + STONES_SQL + " THEN 1 ELSE 0 END) has_st"
         " FROM work_orders w WHERE w.is_deleted=0"
         " AND COALESCE(w.is_service,0)=0" + clause +
         " GROUP BY mno ORDER BY mno", p).fetchall()
@@ -191,8 +202,7 @@ def full_catalog(conn):
         " w.standing_gold standing, w.gold_weight gold, w.status st,"
         " COALESCE(NULLIF(TRIM(w.model_no),''),'— بلا موديل —') mno,"
         " substr(w.created_at,1,10) created,"
-        " (COALESCE(w.big_stones,0)>0"
-        "  AND COALESCE(w.stones_after_discount,0)>0) has_st"
+        " " + STONES_SQL + " has_st"
         " FROM work_orders w WHERE w.is_deleted=0"
         " AND COALESCE(w.is_service,0)=0"
         " AND w.status IN ('sold','in_stock')"
