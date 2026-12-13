@@ -2835,7 +2835,8 @@ def build_body(doc_type, doc_id, **kw):
                 conn, doc_id, kw.get("date_from"), kw.get("date_to"),
                 kw.get("mode", "all"), kw.get("sort", "az"),
                 kw.get("per_page", 4), kw.get("with_bg", False),
-                kw.get("only"), kw.get("min_count", 1)))
+                kw.get("only"), kw.get("min_count", 1),
+                stones=bool(kw.get("stones"))))
         if doc_type == "panel_photos":
             return en(_tpl_panel_photos(
                 conn, doc_id, kw.get("panel", "sales"), kw.get("date_from"),
@@ -2850,7 +2851,8 @@ def build_body(doc_type, doc_id, **kw):
                                         kw.get("sort", "az"),
                                         kw.get("per_page", 4),
                                         kw.get("with_bg", False),
-                                        kw.get("only")))
+                                        kw.get("only"),
+                                        stones=bool(kw.get("stones"))))
         if doc_type == "italian_statement":
             return en(_tpl_italian(conn, 0, kw.get("date_from"),
                                    kw.get("date_to")))
