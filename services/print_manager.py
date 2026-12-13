@@ -4435,8 +4435,7 @@ def _tpl_models_received_photos(conn, _id=0, date_from=None, date_to=None,
     """
     from models import models_catalog as mc
     res = mc.received(conn, date_from, date_to)
-    # 5.12.42: «💎 أحجار فقط» — أرقام التشغيل التي فيها أحجار وأحجار بعد الخصم
-    st_ids = mc.stone_wo_ids(conn) if stones else None
+
     today = _qd(QtCore.QDate.currentDate())
 
     picked = []
@@ -4445,11 +4444,13 @@ def _tpl_models_received_photos(conn, _id=0, date_from=None, date_to=None,
     for m in res["models"]:
         if keep is not None and str(m["model"]) not in keep:
             continue              # 5.0.1: ما أبقاه بحث الشاشة وحده
+        # 5.12.43: كل أطقم الموديل في الفترة أحجار — وإلا لا يظهر
+        if stones and not mc.all_stones(m["items"]):
+            continue
         items = [i for i in m["items"]
                  if (mode == "all"
                      or (mode == "in_stock" and i["safe"])
-                     or (mode == "sold" and not i["safe"]))
-                 and (st_ids is None or i["id"] in st_ids)]
+                     or (mode == "sold" and not i["safe"]))]
         if not items:
             continue
         n_all += 1
@@ -5514,6 +5515,9 @@ def _tpl_model_photos(conn, _id=0, min_count=3, mode="all", sort="az",
         for m in models:
             c = (cat.get(m["model"]) or cat.get(str(m["model"]).strip())
                  or {"sold": [], "in_stock": []})
+            # 5.12.43: الموديل كلّه أحجار — طقمٌ واحد بلا أحجار يُخرجه
+            if not mc.all_stones(c["in_stock"] + c["sold"]):
+                continue
             ins = [i for i in c["in_stock"] if i.get("stones")]
             outs = [i for i in c["sold"] if i.get("stones")]
             m = dict(m, in_count=len(ins), out_count=len(outs),

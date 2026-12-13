@@ -557,17 +557,16 @@ class ModelsScreen(QtWidgets.QWidget):
         st = self._styles()
         # 5.12.41: «💎 أحجار فقط» في عرض الوارد بالتاريخ أيضاً (كان يُتجاهل
         # فيظهر كل طقمٍ فيه ذهب)
-        stone_ids = None
-        if self.sort_mode.currentData() == "stones":
-            with db() as conn:
-                stone_ids = mc.stone_wo_ids(conn)
+        stones = self.sort_mode.currentData() == "stones"
         models = []
         for m in res["models"]:
+            # 5.12.43: كل أطقم الموديل في الفترة أحجار — وإلا لا يظهر
+            if stones and not mc.all_stones(m["items"]):
+                continue
             items = [i for i in m["items"]
                      if (mode == "all"
                          or (mode == "in_stock" and i["safe"])
-                         or (mode == "sold" and not i["safe"]))
-                     and (stone_ids is None or i["id"] in stone_ids)]
+                         or (mode == "sold" and not i["safe"]))]
             if not items:
                 continue
             g = dict(m)
@@ -696,6 +695,9 @@ class ModelsScreen(QtWidgets.QWidget):
                     }
                     if stones:
                         d = data[m["model"]]
+                        # 5.12.43: الموديل كلّه أحجار (كل أطقمه) — وإلا يُخرج
+                        if not mc.all_stones(c["sold"] + c["in_stock"]):
+                            d["sold"], d["in_stock"] = [], []
                         for br in ("sold", "in_stock"):
                             d[br] = [i for i in d[br] if i.get("stones")]
                         m["in_count"] = len(d["in_stock"])

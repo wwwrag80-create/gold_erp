@@ -90,6 +90,13 @@ STONES_SQL = ("(COALESCE(w.big_stones,0)>=0.005"
               " AND COALESCE(w.stones_after_discount,0)>=0.005)")
 
 
+def all_stones(items):
+    """5.12.43: الموديل «أحجار» إذا كانت **كل** أطقمه أحجاراً — طقمٌ واحد
+    ذهبٌ فقط أو ذهبٌ وفصوص يُخرجه من الأحجار."""
+    items = list(items or [])
+    return bool(items) and all(i.get("stones") for i in items)
+
+
 def stone_wo_ids(conn):
     """أرقام التشغيل (المعرّفات) التي فيها أحجار وأحجار بعد الخصم."""
     return {r[0] for r in conn.execute(
@@ -263,7 +270,10 @@ SELECT e.entry_date d, w.id wid, w.work_order_no wo,
        COALESCE(NULLIF(TRIM(l.model_no),''),
                 NULLIF(TRIM(w.model_no),'')) mno,
        l.registered_weight reg, l.wage_per_gram wage,
-       w.status st, w.is_bulk bulk
+       w.status st, w.is_bulk bulk,
+       (COALESCE(l.big_stones,0)>=0.005
+        AND COALESCE(l.big_stones,0)*(1-COALESCE(l.discount_rate,0))>=0.005)
+         has_st
   FROM wo_batch_lines l
   JOIN journal_entries e ON e.id=l.entry_id AND e.is_deleted=0
   JOIN work_orders w ON w.id=l.work_order_id AND w.is_deleted=0
@@ -272,7 +282,7 @@ UNION ALL
 SELECT e.entry_date d, w.id wid, w.work_order_no wo,
        NULLIF(TRIM(w.model_no),'') mno,
        w.registered_weight reg, w.wage_per_gram wage,
-       w.status st, w.is_bulk bulk
+       w.status st, w.is_bulk bulk, {STONES_SQL} has_st
   FROM work_orders w
   JOIN journal_entries e ON e.id=w.entry_id AND e.is_deleted=0
  WHERE w.is_deleted=0
@@ -344,6 +354,8 @@ def received(conn, date_from, date_to, models=None):
                 "id": r["wid"], "wo": r["wo"], "reg": reg,
                 "wage": round(float(r["wage"] or 0), 2),
                 "date": r["d"] or "", "bulk": bool(r["bulk"]),
+                # 5.12.43: أحجار هذا السطر نفسه (لا مجموع الرقم التجميعي)
+                "stones": bool(r["has_st"]),
                 "safe": safe,
                 "holder": SAFE if safe else (names.get(r["wid"]) or "جهة"),
             })
