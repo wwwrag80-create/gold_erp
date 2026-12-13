@@ -4422,7 +4422,8 @@ def _min_note(min_count, shown, total):
 
 def _tpl_models_received_photos(conn, _id=0, date_from=None, date_to=None,
                                 mode="all", sort="az", per_page=4,
-                                with_bg=False, only=None, min_count=1):
+                                with_bg=False, only=None, min_count=1,
+                                stones=False):
     """صور الوارد من التصنيع — أربع في كل صفحة A4، وتحتها بياناتها.
 
     تحت كل صورة: اسم الموديل وعددُ قطعه ووزنُها، ثم جدولٌ بأرقام
@@ -4434,6 +4435,8 @@ def _tpl_models_received_photos(conn, _id=0, date_from=None, date_to=None,
     """
     from models import models_catalog as mc
     res = mc.received(conn, date_from, date_to)
+    # 5.12.42: «💎 أحجار فقط» — أرقام التشغيل التي فيها أحجار وأحجار بعد الخصم
+    st_ids = mc.stone_wo_ids(conn) if stones else None
     today = _qd(QtCore.QDate.currentDate())
 
     picked = []
@@ -4443,9 +4446,10 @@ def _tpl_models_received_photos(conn, _id=0, date_from=None, date_to=None,
         if keep is not None and str(m["model"]) not in keep:
             continue              # 5.0.1: ما أبقاه بحث الشاشة وحده
         items = [i for i in m["items"]
-                 if mode == "all"
-                 or (mode == "in_stock" and i["safe"])
-                 or (mode == "sold" and not i["safe"])]
+                 if (mode == "all"
+                     or (mode == "in_stock" and i["safe"])
+                     or (mode == "sold" and not i["safe"]))
+                 and (st_ids is None or i["id"] in st_ids)]
         if not items:
             continue
         n_all += 1
@@ -5485,7 +5489,7 @@ def photo_grid(n, width_mm=190.0, height_mm=258.0, caption_mm=14.0):
 
 
 def _tpl_model_photos(conn, _id=0, min_count=3, mode="all", sort="az",
-                      per_page=4, with_bg=False, only=None):
+                      per_page=4, with_bg=False, only=None, stones=False):
     """ورقة صور الموديلات — بالعدد الذي يختاره المستخدم في كل صفحة.
 
     تُطبع صور الموديلات التي بلغ عددها الحدّ المطلوب، و**عدد الصور في
@@ -5501,6 +5505,26 @@ def _tpl_model_photos(conn, _id=0, min_count=3, mode="all", sort="az",
     if only is not None:          # 5.0.1: ما أبقاه بحث الشاشة وحده
         _keep = {str(x) for x in only}
         models = [m for m in models if str(m["model"]) in _keep]
+    # 5.12.42: «💎 أحجار فقط» — الأطقم التي فيها أحجار وأحجار بعد الخصم وحدها:
+    # تُعدّ وتُوزن هي فقط، والموديل الذي ليس فيه طقمٌ منها لا يظهر
+    _st_rng = {}
+    if stones:
+        cat = mc.full_catalog(conn)
+        kept = []
+        for m in models:
+            c = (cat.get(m["model"]) or cat.get(str(m["model"]).strip())
+                 or {"sold": [], "in_stock": []})
+            ins = [i for i in c["in_stock"] if i.get("stones")]
+            outs = [i for i in c["sold"] if i.get("stones")]
+            m = dict(m, in_count=len(ins), out_count=len(outs),
+                     count=len(ins) + len(outs))
+            regs = [i["reg"] for i in (ins if mode == "in_stock" else
+                                       outs if mode == "sold" else ins + outs)]
+            if regs:
+                _st_rng[str(m["model"])] = (min(regs), max(regs))
+            if m["count"]:
+                kept.append(m)
+        models = kept
     if mode == "in_stock":
         models = [m for m in models if m["in_count"]]
     elif mode == "sold":
@@ -5542,7 +5566,7 @@ def _tpl_model_photos(conn, _id=0, min_count=3, mode="all", sort="az",
 
     # 5.3.3: بجانب اسم الموديل أصغر وزنٍ وأكبر وزنٍ بين أطقمه
     try:
-        _rng = mc.weight_range(conn, mode)
+        _rng = _st_rng if stones else mc.weight_range(conn, mode)
     except Exception:
         _rng = {}
 

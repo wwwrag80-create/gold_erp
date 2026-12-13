@@ -1253,7 +1253,8 @@ class ModelsScreen(QtWidgets.QWidget):
                     mode=self._view(),
                     sort=self._sort(),
                     min_count=int(opts[0]), per_page=int(opts[1]),
-                    with_bg=opts[2], only=self._shown_models())
+                    with_bg=opts[2], only=self._shown_models(),
+                    stones=self.sort_mode.currentData() == "stones")
                 return
             opts = self._ask_photo_options()
             if not opts:
@@ -1264,7 +1265,8 @@ class ModelsScreen(QtWidgets.QWidget):
                 mode=self._view(),
                 sort=self._sort(),
                 per_page=int(per_page), with_bg=with_bg,
-                only=self._shown_models())
+                only=self._shown_models(),
+                stones=self.sort_mode.currentData() == "stones")
         except Exception as e:
             err(self, e)
 
