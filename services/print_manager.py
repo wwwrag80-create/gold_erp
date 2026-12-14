@@ -7196,6 +7196,10 @@ def _printer(landscape=False):
     return p
 
 
+_BG_DOCS = {"model_photos", "models_received_photos", "panel_photos",
+            "dossier_models", "model_order"}
+
+
 def preview_document(parent, doc_type, doc_id, landscape=None, **kw):
     """**المعاينة الافتراضية للنظام كله — عبر المتصفح.**
 
@@ -7212,6 +7216,20 @@ def preview_document(parent, doc_type, doc_id, landscape=None, **kw):
     # الاحتياطية داخل النظام (Qt) لا المتصفح الافتراضي
     from services import browser_print, print_viewer
     if print_viewer.available():
+        # 5.12.46: صفحات الصور تُبنى في خيطٍ جانبي — كانت تجمّد الشاشة
+        # ثوانيَ (تقرير الأداء: 4.3 ث في صور الموديلات)
+        if doc_type in _BG_DOCS and parent is not None:
+            try:
+                from pathlib import Path as _P
+                from ui.widgets.common import run_bg
+                ok, path, ex = run_bg(
+                    lambda: browser_print.write_page(doc_type, doc_id, **kw),
+                    parent=parent, text="جارٍ تجهيز صفحة الصور…",
+                    stage="طباعة الصور", timeout=900.0)
+                if ok and path and not ex and print_viewer.launch(_P(path)):
+                    return True
+            except Exception:
+                pass
         try:
             browser_print.open_document(doc_type, doc_id, **kw)
             return True

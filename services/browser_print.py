@@ -302,6 +302,18 @@ def build_page(doc_type, doc_id, auto_print=True, viewer=False, **kw):
         f"{FIT_SCRIPT}{script}</body></html>")
 
 
+def write_page(doc_type, doc_id, auto_print=False, **kw):
+    """5.12.46: يبني صفحة عارض الطباعة ويحفظها — بلا أي عنصر واجهة، فيصلح
+    للخيط الجانبي (صفحات الصور الثقيلة لا تجمّد الشاشة). يعيد المسار."""
+    html = build_page(doc_type, doc_id, auto_print=auto_print, viewer=True,
+                      **kw)
+    out_dir = Path(tempfile.gettempdir()) / "jadeite_print"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"{doc_type}_{doc_id}.html"
+    path.write_text(html, encoding="utf-8")
+    return str(path)
+
+
 def open_document(doc_type, doc_id, auto_print=False, **kw):
     """يحفظ المستند صفحةً مؤقتة ويفتحها في **عارض الطباعة** (4.96) — نافذة
     النظام الخاصة بلا شريط متصفح (`print_viewer`). والمتصفح الافتراضي

@@ -1698,13 +1698,30 @@ def show_model_image(parent, model_no):
     lbl.setMinimumSize(320, 240)
 
     def _show(path):
-        pix = QtGui.QPixmap(str(path))
+        # 5.12.46: الصورة تُقرأ **بحجم العرض** مباشرةً (QImageReader يصغّرها
+        # أثناء فكّ الضغط) — كانت تُحمَّل كاملةً (صور الكاميرا 12 ميجابكسل)
+        # ثم تُصغَّر: 3.6 ثانية تجمّد على جهازٍ ذاكرته شبه ممتلئة
+        pix = QtGui.QPixmap()
         try:
-            if pix.width() > 900 or pix.height() > 700:
-                pix = pix.scaled(900, 700, QtCore.Qt.KeepAspectRatio,
-                                 QtCore.Qt.SmoothTransformation)
+            rd = QtGui.QImageReader(str(path))
+            rd.setAutoTransform(True)
+            sz = rd.size()
+            if sz.isValid() and (sz.width() > 900 or sz.height() > 700):
+                rd.setScaledSize(sz.scaled(900, 700,
+                                           QtCore.Qt.KeepAspectRatio))
+            img = rd.read()
+            if not img.isNull():
+                pix = QtGui.QPixmap.fromImage(img)
         except Exception:
-            pass
+            pix = QtGui.QPixmap()
+        if pix.isNull():
+            pix = QtGui.QPixmap(str(path))
+            try:
+                if pix.width() > 900 or pix.height() > 700:
+                    pix = pix.scaled(900, 700, QtCore.Qt.KeepAspectRatio,
+                                     QtCore.Qt.SmoothTransformation)
+            except Exception:
+                pass
         lbl.setPixmap(pix)
 
     lay = QtWidgets.QVBoxLayout(dlg)

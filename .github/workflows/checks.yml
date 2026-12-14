@@ -100,6 +100,9 @@ jobs:
       - name: 4.68) التسكير بقسمين (ذهب · نقداً) والتعديل برقمه (5.12.38)
         run: python tools/check_fixing.py
 
+      - name: 4.69) دليل الموديلات — «أحجار فقط» وأرقام التشغيل في الطلب (5.12.46)
+        run: python tools/check_models_stones.py
+
       - name: 4.7) حذف المستند وعكس قيده وتحرير رقمه · الدمج (5.7)
         run: |
           python tools/check_doc_delete.py
