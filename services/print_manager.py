@@ -5673,8 +5673,23 @@ def _tpl_model_order(conn, order_id=0, per_page=4, show_stock=False,
     per_page = max(1, min(int(per_page or 4), 60))
     cols, rows, cw, ch = photo_grid(per_page, height_mm=240.0)
     fs = max(8.5, min(13.0, cw / 6.0))
-    cap_mm = max(12.0, fs * 1.5) + (4.0 if show_stock else 0.0)
+    # 5.12.45: تحت كل موديل أرقام تشغيله بالخزنة — بعدد المطلوب منه
+    cap_mm = max(12.0, fs * 1.5) + (4.0 if show_stock else 0.0) + 5.0
     img_h = max(15.0, ch - cap_mm - 4)
+    try:
+        _cat = mc.full_catalog(conn)
+    except Exception:
+        _cat = {}
+
+    def _wos(model, qty):
+        c = _cat.get(model) or _cat.get(str(model).strip()) or {}
+        items = list(c.get("in_stock") or [])[:max(0, int(qty or 0))]
+        if not items:
+            return ('<br/><span class="wo">أرقام التشغيل: لا يوجد بالخزنة'
+                    '</span>')
+        return ('<br/><span class="wo">أرقام التشغيل: '
+                + " · ".join(f'<b>{_x(str(i["wo"]))}</b>' for i in items)
+                + '</span>')
 
     boxes = []
     for ln in o["lines"]:
@@ -5693,7 +5708,8 @@ def _tpl_model_order(conn, order_id=0, per_page=4, show_stock=False,
             '<td class="ph"><div class="phbox">' + img + '</div>'
             '<div class="phcap"><b class="mn">' + _x(str(ln["model"]))
             + '</b> &nbsp;—&nbsp; العدد: <b class="q">'
-            + en(ln["qty"]) + '</b>' + stock + note + '</div></td>')
+            + en(ln["qty"]) + '</b>' + _wos(ln["model"], ln["qty"])
+            + stock + note + '</div></td>')
 
     total_pages = max(1, (len(boxes) + per_page - 1) // per_page)
     head_txt = (f'طلب <b>{en(o["order_no"])}</b> &nbsp;·&nbsp; العميل: '
@@ -5767,6 +5783,7 @@ def _tpl_model_order(conn, order_id=0, per_page=4, show_stock=False,
       .phcap b.q {{ font-size: {fs * 1.3:.1f}pt; color: #8a6d1d; }}
       .phcap .st {{ font-size: {fs * 0.85:.1f}pt; color: #5a5040; }}
       .phcap .nt {{ font-size: {fs * 0.85:.1f}pt; color: #776b5e; }}
+      .phcap .wo {{ font-size: {fs * 0.9:.1f}pt; color: #3a2f1a; }}
     </style>
     """
     today = _qd(QtCore.QDate.currentDate())
