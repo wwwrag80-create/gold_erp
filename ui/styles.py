@@ -169,6 +169,12 @@ QScrollBar::handle:horizontal { background: @scroll; border-radius: 5px;
 QScrollBar::handle:horizontal:hover { background: @scrollHi; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+/* شريط لوحات «لوحة التحكم» (5.12.49): مسارٌ ظاهر ليُعرف أنه يُسحب */
+QScrollBar#panelStripBar:horizontal { background: @surface2; height: 12px;
+  margin: 2px 0 0 0; border: 1px solid @line; border-radius: 6px; }
+QScrollBar#panelStripBar::handle:horizontal { background: @gold;
+  border-radius: 5px; min-width: 48px; margin: 1px; }
+QScrollBar#panelStripBar::handle:horizontal:hover { background: @goldDim; }
 QProgressBar { border: 1px solid @line; border-radius: 7px; height: 12px;
   background: @surface2; text-align: center; color: @ink; }
 QProgressBar::chunk { background: @gold; border-radius: 6px; }

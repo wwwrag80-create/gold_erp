@@ -7,6 +7,8 @@
 «أحجار فقط» إذا كانت **كل** أطقمه أحجاراً. ويُفحص ذلك في الدليل وفي ورقة
 صور الموديلات **بالطريق الذي تطبع به الشاشة** (كان الخيار يسقط في الطريق).
 وورقة الطلب: تحت كل موديل أرقام تشغيله بالخزنة بعدد المطلوب.
+ورابط المدير (5.12.49): الخيار نفسه في فرز الدليل — يُفرز على الجوال نفسه
+(ولو الجهاز مطفأ) والملخّص من الظاهر، وفي «الوارد بالتاريخ» على الجهاز.
 """
 import os
 import pathlib
@@ -142,6 +144,108 @@ seg2 = o_html[o_html.find(">MIX<"):][:400]
 check("طلب 5 من MIX وبالخزنة 2: الرقمان المتاحان فقط", "W4" in seg2
       and "W5" in seg2 and seg2.count("<b>W") == 2, seg2)
 check("موديل ليس بالخزنة: «لا يوجد بالخزنة»", "لا يوجد بالخزنة" in o_html)
+
+print("── 5) رابط المدير: «💎 أحجار فقط» في فرز الدليل (5.12.49)")
+import re  # noqa: E402
+
+from services import models_web as mw  # noqa: E402
+
+BASE = "/m/tok"
+with db() as conn:
+    g_html = mw.page_html(conn, {"tab": "guide"}, BASE)
+    gs_html = mw.page_html(conn, {"tab": "guide", "sort": "stones"}, BASE)
+check("الخيار في فرز الدليل بالرابط",
+      '<option value="stones">💎 أحجار فقط</option>' in g_html)
+check("ومختارٌ حين يُفتح الرابط به",
+      '<option value="stones" selected>' in gs_html)
+cards = dict(re.findall(r'<article class="card"[^>]*data-m="([^"]+)"'
+                        r'([^>]*)>', g_html))
+st_cards = sorted(m for m, a in cards.items() if 'data-st="1"' in a)
+check("البطاقة تحمل «أحجار» لـST وحده (كل أطقمه أحجار)",
+      st_cards == ["st"], st_cards)
+check("وأعدادها لملخّص الجوال: ST بالخزنة 2 · عند المناديب 1",
+      'data-ni="2"' in cards.get("st", "") and
+      'data-no="1"' in cards.get("st", ""), cards.get("st"))
+check("الملخّص يحمل علاماته (يُعاد حسابه على الجوال)",
+      'data-sum="n"' in g_html and 'data-sum="in"' in g_html)
+check("ورسالة «لا موديلات كل أطقمها أحجار» جاهزة",
+      'id="nost"' in g_html)
+day = __import__("datetime").date.today().isoformat()
+with db() as conn:
+    # «الوارد» = قيد توريدٍ من شاشة الوارد لكل طقم (كما يُسجَّل فعلاً)
+    for (wid,) in conn.execute("SELECT id FROM work_orders").fetchall():
+        eid = conn.execute(
+            "INSERT INTO journal_entries(entry_date, description,"
+            " source_table, source_id) VALUES(?,?,?,?)",
+            (day, "توريد", "work_orders", wid)).lastrowid
+        conn.execute("UPDATE work_orders SET entry_id=? WHERE id=?",
+                     (eid, wid))
+with db() as conn:
+    r_all = mw.page_html(conn, {"tab": "received", "from": "2000-01-01",
+                                "to": "2100-01-01"}, BASE)
+    r_st = mw.page_html(conn, {"tab": "received", "from": "2000-01-01",
+                               "to": "2100-01-01", "sort": "stones"}, BASE)
+rm = re.findall(r'<h2>الموديل ([^<]+)</h2>', r_st)
+check("الوارد بالتاريخ + «أحجار فقط»: ST وحده", rm == ["ST"], rm)
+check("وبلا الخيار: كل الموديلات",
+      len(re.findall(r'<h2>الموديل ', r_all)) == 6)
+
+# الجوال نفسه: الفرز يجري في الصفحة (ويعمل والجهاز مطفأ) — في متصفحٍ
+# حقيقي حيث يوجد (Playwright)، ويُتخطّى بإعلانٍ حيث لا يوجد
+def _has_browser():
+    import shutil
+    import subprocess as _sp
+    if not shutil.which("node") or not shutil.which("npm"):
+        return False
+    root = _sp.run(["npm", "root", "-g"], capture_output=True,
+                   text=True).stdout.strip()
+    return _sp.run(["node", "-e", "require('playwright')"], capture_output=True,
+                   env=dict(os.environ, NODE_PATH=root)).returncode == 0
+
+
+if not _has_browser():
+    print("  · تخطّي فحص المتصفح: لا يوجد Playwright على هذا الجهاز")
+else:
+    try:
+        import json as _json
+        import subprocess as _sp
+        pg = T / "guide.html"
+        pg.write_text(g_html, encoding="utf-8")
+        js = r"""
+    const {chromium}=require('playwright');(async()=>{
+     const b=await chromium.launch();const p=await b.newPage();
+     await p.goto('file://'+process.argv[2]);
+     const vis=()=>p.$$eval('article.card',cs=>cs.filter(c=>getComputedStyle(c).display!=='none').map(c=>c.getAttribute('data-m')));
+     const sum=()=>p.$$eval('[data-sum]',bs=>bs.map(b=>b.textContent));
+     const r={all:await vis(),sum0:await sum()};
+     await p.selectOption('select[name=sort]','stones');
+     r.st=await vis();r.sum1=await sum();
+     await p.fill('#q','w1');await p.dispatchEvent('#q','input');
+     r.search=await vis();await p.fill('#q','');await p.dispatchEvent('#q','input');
+     await p.fill('#q','w5');await p.dispatchEvent('#q','input');
+     r.searchMix=await vis();await p.fill('#q','');await p.dispatchEvent('#q','input');
+     await p.selectOption('select[name=sort]','az');
+     r.back=await vis();r.sum2=await sum();
+     console.log(JSON.stringify(r));await b.close();})();
+    """
+        jf = T / "t.js"
+        jf.write_text(js, encoding="utf-8")
+        npm_root = _sp.run(["npm", "root", "-g"], capture_output=True,
+                           text=True).stdout.strip()
+        out = _sp.run(["node", str(jf), str(pg)], capture_output=True, text=True,
+                      timeout=120, env=dict(os.environ, NODE_PATH=npm_root))
+        R = _json.loads(out.stdout.strip().splitlines()[-1])
+        check("الجوال: الكل ظاهر قبل الفرز", len(R["all"]) == 6, R["all"])
+        check("الجوال: «أحجار فقط» يُظهر ST وحده", R["st"] == ["st"], R["st"])
+        check("الجوال: الملخّص من الظاهر (1 موديل · 2 بالخزنة · 1 عند المناديب)",
+              R["sum1"][0] == "1" and R["sum1"][1].startswith("2 طقم")
+              and R["sum1"][2].startswith("1 طقم"), R["sum1"])
+        check("الجوال: البحث داخل الأحجار لا يُظهر غيرها",
+              R["search"] == ["st"] and R["searchMix"] == [], R)
+        check("الجوال: العودة إلى أ ← ي تُرجع الكل وملخّصه",
+              len(R["back"]) == 6 and R["sum2"] == R["sum0"], R)
+    except Exception as e:                       # noqa: BLE001
+        check("فحص الجوال (Playwright)", False, repr(e)[:300])
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

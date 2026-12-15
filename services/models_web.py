@@ -2283,6 +2283,7 @@ overflow:hidden;display:flex;flex-direction:column}
 background-size:contain;background-repeat:no-repeat;background-position:center;
 background-origin:content-box}
 .card{content-visibility:auto;contain-intrinsic-size:auto 380px}
+.card.xst{display:none!important}
 .ph img{width:100%;height:100%;object-fit:contain;display:block}
 .noimg{display:flex;align-items:center;justify-content:center;
 color:var(--muted);font-size:13px;aspect-ratio:1/1;background:#f1ece2}
@@ -2361,7 +2362,7 @@ _JS = """
     var h=t.previousElementSibling;
     if(h&&h.tagName==='H3'){h.style.display=vis?'':'none';}});
    var show=whole||cn>0, pk=c.querySelector('.chip.pick');
-   c.style.display=show?'':'none'; if(show)n++;
+   c.style.display=show?'':'none'; if(show&&!c.classList.contains('xst'))n++;
    var d=c.querySelector('details');
    if(pk){pk.style.display=(!whole&&cn)?'':'none';
     pk.textContent='نتيجة البحث: '+cn+' طقم · '+fmt(cw);}
@@ -2398,11 +2399,25 @@ _JS = """
   function k(c){return +c.getAttribute('data-k');}function n(c){return +c.getAttribute('data-c');}
   cs.sort(function(a,b){if(so==='za')return k(b)-k(a);if(so==='most')return n(b)-n(a)||k(a)-k(b);
    if(so==='least')return n(a)-n(b)||k(a)-k(b);return k(a)-k(b);});
-  var f=document.createDocumentFragment();cs.forEach(function(c){f.appendChild(c);});grid.appendChild(f);}
+  var f=document.createDocumentFragment();cs.forEach(function(c){f.appendChild(c);});grid.appendChild(f);
+  stonesMode(so==='stones');}
+ // 5.12.49: «💎 أحجار فقط» — الموديل الذي كل أطقمه أحجار وحده، والملخّص منه
+ function stonesMode(on){var m=0,ni=0,no=0,wi=0,wo=0;
+  grid.querySelectorAll('article.card[data-k]').forEach(function(c){
+   var x=on&&c.getAttribute('data-st')!=='1';c.classList.toggle('xst',x);if(x)return;
+   m++;ni+=+(c.getAttribute('data-ni')||0);no+=+(c.getAttribute('data-no')||0);
+   wi+=parseFloat(c.getAttribute('data-wi')||0);wo+=parseFloat(c.getAttribute('data-wo')||0);});
+  var S={n:String(m),'in':ni+' طقم · '+fmt(wi),out:no+' طقم · '+fmt(wo)};
+  document.querySelectorAll('[data-sum]').forEach(function(b){
+   if(!b.hasAttribute('data-o'))b.setAttribute('data-o',b.textContent);
+   b.textContent=on?S[b.getAttribute('data-sum')]:b.getAttribute('data-o');});
+  var e=document.getElementById('nost');if(e)e.style.display=on&&!m?'':'none';
+  if(q&&q.value)run();}
  var ss=document.querySelector('select[name=sort][data-auto]');
  if(ss&&grid&&grid.querySelector('article.card[data-k]')){
   var want=new URLSearchParams(location.search).get('sort');
   if(want&&want!==ss.value&&ss.querySelector('option[value="'+want+'"]')){ss.value=want;sortCards(want);}
+  else if(ss.value==='stones'){sortCards('stones');}
   ss.removeAttribute('data-auto');
   ss.addEventListener('change',function(){sortCards(ss.value);try{var u=new URL(location.href);
    u.searchParams.set('sort',ss.value);history.replaceState(null,'',u.toString());}catch(e){}});}
@@ -2568,8 +2583,9 @@ def page_html(conn, query, base):
         tab = "guide"
     view = query.get("view") if query.get("view") in (
         "all", "in_stock", "sold") else "all"
+    # 5.12.49: «💎 أحجار فقط» كالبرنامج — الموديل الذي كل أطقمه أحجار
     sort = query.get("sort") if query.get("sort") in (
-        "az", "za", "most", "least") else "az"
+        "az", "za", "most", "least", "stones") else "az"
     imgs = _img_versions()               # {اسم الملف: إصدار الصورة}
     warm_async()
     unit = _e(kv.unit())
@@ -2584,7 +2600,8 @@ def page_html(conn, query, base):
     sort_sel = "".join(
         f'<option value="{k}"{" selected" if sort == k else ""}>{t}</option>'
         for k, t in (("az", "أ ← ي"), ("za", "ي ← أ"),
-                     ("most", "الأكثر عدداً"), ("least", "الأقل عدداً")))
+                     ("most", "الأكثر عدداً"), ("least", "الأقل عدداً"),
+                     ("stones", "💎 أحجار فقط")))
 
     if tab == "customers":
         body, summary, tools, seg = _board(conn, query, base)
@@ -3146,6 +3163,7 @@ def _aging(conn, query, base, to, keep, tools, seg):
 
 def _guide(conn, base, view, sort, imgs, unit, sort_sel):
     from models import models_catalog as mc
+    from services import karat_view as kv
     models = mc.list_models(conn)
     if view == "in_stock":
         models = [m for m in models if m["in_count"]]
@@ -3195,10 +3213,18 @@ def _guide(conn, base, view, sort, imgs, unit, sort_sel):
                            f'<td class="n">{_e(i["date"])}</td></tr>'
                            for i in stock) + '</table>')
         n = len(sold) + len(stock)
+        # 5.12.49: كل أطقم الموديل أحجارٌ (أحجار وأحجار بعد الخصم) — بكل
+        # أطقمه لا المعروض منها، كالبرنامج تماماً (`mc.all_stones`)
+        st = mc.all_stones(g["sold"] + g["in_stock"])
         cards.append(
             f'<article class="card" data-s="{_e(keys)}"'
             f' data-m="{_e(str(name).lower())}" data-k="{rank.get(name, 0)}"'
-            f' data-c="{int(_cnt(m) or 0)}">'
+            f' data-c="{int(_cnt(m) or 0)}"'
+            + (' data-st="1"' if st else "")
+            + f' data-ni="{int(m["in_count"] or 0)}"'
+            f' data-no="{int(m["out_count"] or 0)}"'
+            f' data-wi="{_nf.f2(kv.g(float(m["in_weight"] or 0)), sep=False)}"'
+            f' data-wo="{_nf.f2(kv.g(float(m["out_weight"] or 0)), sep=False)}">'
             f'{_photo(base, name, imgs.get(_vkey(name)))}'
             f'<div class="b"><h2>الموديل {_e(name)}</h2>'
             f'<div class="chips">{"".join(chips)}'
@@ -3210,17 +3236,20 @@ def _guide(conn, base, view, sort, imgs, unit, sort_sel):
     n_out = sum(m["out_count"] for m in models)
     w_in = sum(m["in_weight"] for m in models)
     w_out = sum(m["out_weight"] for m in models)
-    summary = (f'<div>الموديلات<b>{len(models)}</b></div>'
-               + (f'<div class="in">المتاح للبيع<b>{n_in} طقم · '
-                  f'{_w(w_in)}</b></div>' if view != "sold" else "")
-               + (f'<div class="out">عند المناديب<b>{n_out} طقم · '
-                  f'{_w(w_out)}</b></div>' if view != "in_stock" else ""))
+    summary = (f'<div>الموديلات<b data-sum="n">{len(models)}</b></div>'
+               + (f'<div class="in">المتاح للبيع<b data-sum="in">{n_in} طقم'
+                  f' · {_w(w_in)}</b></div>' if view != "sold" else "")
+               + (f'<div class="out">عند المناديب<b data-sum="out">{n_out}'
+                  f' طقم · {_w(w_out)}</b></div>' if view != "in_stock"
+                  else ""))
     tools = (f'<form class="tools" method="get" action="{_e(base)}">'
              f'<input type="hidden" name="tab" value="guide">'
              f'<input type="hidden" name="view" value="{view}">'
              f'<label>الفرز: <select name="sort" data-auto>{sort_sel}'
              f'</select></label></form>')
-    body = "".join(cards) or '<div class="empty">لا موديلات</div>'
+    body = ("".join(cards) + '<div id="nost" class="empty" style="display:'
+            'none;grid-column:1/-1">لا موديلات كل أطقمها أحجار</div>'
+            if cards else '<div class="empty">لا موديلات</div>')
     return body, summary, tools
 
 
@@ -3253,6 +3282,9 @@ def _received(conn, query, base, view, sort, imgs, unit, sort_sel):
     res = mc.received(conn, d1, d2)
     models = []
     for m in res["models"]:
+        # 5.12.49: «أحجار فقط» — كل أطقم الموديل في الفترة أحجار (كالبرنامج)
+        if sort == "stones" and not mc.all_stones(m["items"]):
+            continue
         items = [i for i in m["items"]
                  if view == "all" or (view == "in_stock" and i["safe"])
                  or (view == "sold" and not i["safe"])]

@@ -96,6 +96,82 @@ class PanelButton(QtWidgets.QPushButton):
         self.setText(f"{self.title}\n{self.value}")
 
 
+class _PanelStrip(QtWidgets.QScrollArea):
+    """صفّ اللوحات داخل شريطٍ يُمرَّر أفقياً (5.12.49).
+
+    كان الصفّ يمتدّ بعدد اللوحات فتُدفع الزائدة خارج الشاشة يساراً ولا
+    يُوصل إليها. الآن تبقى في مكانها، ويظهر تحتها شريطٌ ذهبي يُسحب حين
+    تزيد عن عرض الشاشة — وعجلة الفأرة فوقها تحرّكها يميناً ويساراً.
+    ارتفاعه بقدر اللوحات، ويزيد بقدر الشريط حين يظهر وحده."""
+
+    def __init__(self, inner):
+        super().__init__()
+        self.setWidget(inner)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
+        self.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding,
+                           QtWidgets.QSizePolicy.Fixed)
+        self.setStyleSheet("QScrollArea{background:transparent;}")
+        self.viewport().setAutoFillBackground(False)
+        inner.setAutoFillBackground(False)
+        bar = self.horizontalScrollBar()
+        bar.setObjectName("panelStripBar")
+        bar.setCursor(QtCore.Qt.PointingHandCursor)
+        bar.rangeChanged.connect(lambda *_: self.fit_height())
+        # لوحاتٌ تتغيّر مقاساتها (تكبير الخط من الإعدادات) — يتبعها الارتفاع
+        inner.installEventFilter(self)
+        self.fit_height()
+
+    def eventFilter(self, obj, ev):
+        if obj is self.widget() and ev.type() == QtCore.QEvent.LayoutRequest:
+            QtCore.QTimer.singleShot(0, self.fit_height)
+        return super().eventFilter(obj, ev)
+
+    def bar_shown(self):
+        return self.horizontalScrollBar().maximum() > 0
+
+    def fit_height(self):
+        try:
+            w = self.widget()
+            if w is None:
+                return
+            h = w.sizeHint().height()
+            if self.bar_shown():
+                h += self.horizontalScrollBar().sizeHint().height() + 2
+            if h != self.height() or self.minimumHeight() != h:
+                self.setFixedHeight(h)
+        except RuntimeError:
+            pass                          # الشاشة أُغلقت قبل الموعد
+
+    def reveal(self, w, margin=24):
+        """يمرّر حتى تظهر اللوحة كاملةً. `ensureWidgetVisible` في Qt لا
+        يعرف اتجاه اليمين لليسار (يبقى مكانه) — فالحساب هنا بالبكسل:
+        في RTL زيادة القيمة تزيح اللوحات يميناً، وفي LTR يساراً."""
+        vp = self.viewport()
+        x = w.mapTo(vp, QtCore.QPoint(0, 0)).x()
+        vw, ww = vp.width(), w.width()
+        if x < margin:
+            dx = margin - x
+        elif x + ww > vw - margin:
+            dx = (vw - margin) - (x + ww)
+        else:
+            return
+        bar = self.horizontalScrollBar()
+        bar.setValue(bar.value() + (dx if self.isRightToLeft() else -dx))
+
+    def wheelEvent(self, ev):
+        bar = self.horizontalScrollBar()
+        d = ev.angleDelta()
+        step = d.y() or d.x()
+        if bar.maximum() > 0 and step:
+            bar.setValue(bar.value() - step)
+            ev.accept()
+            return
+        super().wheelEvent(ev)
+
+
 class DashboardScreen(QtWidgets.QWidget):
     def __init__(self, user, on_drill_code=None, on_open_subledger=None):
         super().__init__()
@@ -110,8 +186,10 @@ class DashboardScreen(QtWidgets.QWidget):
         # ── صف اللوحات ──
         self.panel_row = QtWidgets.QHBoxLayout()
         self.panel_row.setSpacing(8)
+        self.panel_row.addStretch(1)      # اللوحات من البداية، والفراغ بعدها
         self.panel_box = QtWidgets.QWidget()
         self.panel_box.setLayout(self.panel_row)
+        self.panel_strip = _PanelStrip(self.panel_box)
 
         btn_add_panel = kit.PushButton("➕ لوحة رئيسية")
         btn_add_panel.setToolTip("ينشئ لوحة جديدة تجمع حسابات تختارها")
@@ -135,8 +213,7 @@ class DashboardScreen(QtWidgets.QWidget):
 
         top = QtWidgets.QHBoxLayout()
         top.setSpacing(6)
-        top.addWidget(self.panel_box, 0)
-        top.addStretch(1)
+        top.addWidget(self.panel_strip, 1)
 
         # ── أدوات الجدول ──
         self.tbl_title = big_label()
@@ -337,13 +414,26 @@ class DashboardScreen(QtWidgets.QWidget):
         for i, p in enumerate(self.panels):
             b = PanelButton(p["title"])
             b.clicked.connect(lambda _=False, k=i: self._select_soon(k))
-            self.panel_row.addWidget(b)
+            # قبل الفراغ الأخير — فتبقى اللوحات متلاصقةً من البداية
+            self.panel_row.insertWidget(len(self.buttons), b)
             self.buttons.append(b)
         self._sync_checked()
 
     def _sync_checked(self):
         for i, b in enumerate(self.buttons):
             b.setChecked(i == self.current)
+        # اللوحة المختارة تبقى ظاهرة في الشريط (بعد الإضافة أو التحريك)
+        QtCore.QTimer.singleShot(0, self._reveal_current)
+
+    def _reveal_current(self):
+        try:
+            strip = self.__dict__.get("panel_strip")
+            if strip is None or not (0 <= self.current < len(self.buttons)):
+                return
+            strip.fit_height()
+            strip.reveal(self.buttons[self.current])
+        except RuntimeError:
+            pass                          # الشاشة أُغلقت قبل الموعد
 
     def select(self, idx):
         if 0 <= idx < len(self.panels):

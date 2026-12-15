@@ -93,6 +93,7 @@ jobs:
           python tools/check_fixing.py
           python tools/check_models_stones.py
           python tools/check_guide_photos.py
+          python tools/check_dash_strip.py
           python tools/check_update_restart.py
           python tools/check_link_offline.py
           python tools/check_link_push.py
