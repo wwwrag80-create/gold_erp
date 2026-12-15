@@ -328,13 +328,14 @@ class ModelsScreen(QtWidgets.QWidget):
             _cols = 4
         self.grid = ModelsGrid(self, cols=_cols, on_cols=lambda n: save_pref(
             "models_grid_cols", str(n), self.user.get("username")))
-        self.grid.model_clicked.connect(self.open_model_details)
+        self.grid.model_clicked.connect(self.open_model_card)
         self.stack = QtWidgets.QStackedWidget()
         self.stack.addWidget(self.tree)
         self.stack.addWidget(self.grid)
         lay.addWidget(self.stack, 1)
         lay.addWidget(self.summary)
         self._grid_src = []
+        self._grid_details = {}
         self.set_face(load_pref("models_face", "guide") or "guide",
                       save=False)
         self._date_widgets(False)
@@ -379,6 +380,24 @@ class ModelsScreen(QtWidgets.QWidget):
             if d:
                 keep.add(str(d[1]))
         self.grid.set_filter(keep)
+
+    def open_model_card(self, model):
+        """النقر على بطاقة في وجه الصور: نافذة تفاصيل الموديل فوق الصور —
+        لا انتقال إلى «الدليل» (5.12.48)."""
+        from ui.models_grid import ModelDetailsDialog
+        d = self._grid_details.get(model) or {}
+        dlg = ModelDetailsDialog(self, model, d.get("in_stock"), d.get("sold"),
+                                 on_guide=self.open_model_details,
+                                 on_wo=self._open_wo_movement)
+        self._last_card = dlg
+        dlg.exec_()
+        return dlg
+
+    def _open_wo_movement(self, wo):
+        win = self.window()
+        fn = getattr(win, "_open_named", None)
+        if callable(fn):
+            fn("حركة الطقم", "open_for_wo", wo)
 
     def open_model_details(self, model):
         """النقر على بطاقة: الموديل في «الدليل» موسَّعاً بأطقمه."""
@@ -707,6 +726,10 @@ class ModelsScreen(QtWidgets.QWidget):
                 pass
         self._size_columns()
 
+        self._grid_details = {
+            m["model"]: {"in_stock": [i for i in m["items"] if i["safe"]],
+                         "sold": [i for i in m["items"] if not i["safe"]]}
+            for m in models}
         self._feed_grid([_mg_card(
             m["model"], mode, m["in_count"],
             round(sum(i["reg"] for i in m["items"] if i["safe"]), 2),
@@ -928,6 +951,8 @@ class ModelsScreen(QtWidgets.QWidget):
                    f"{n_out} طقم · {_nf.f2(kv.g(tot_out))} {kv.unit()}")
         self.summary.setText(txt)
         self._sum_base = txt
+        self._grid_details = {m["model"]: (data.get(m["model"]) or {})
+                              for m in models}
         self._feed_grid([ _mg_card(m["model"], mode, m["in_count"],
                                    m["in_weight"], m["out_count"],
                                    m["out_weight"]) for m in models])

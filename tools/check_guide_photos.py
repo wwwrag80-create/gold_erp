@@ -131,15 +131,47 @@ check("«6 في الصف»: بطاقات أصغر، ويُحفظ الاختيا�
       scr.grid.cell_size().width() < w4 and scr.grid.cols == 6
       and ms.load_pref("models_grid_cols", "") == "6")
 check("ويُحفظ الوجه المختار", ms.load_pref("models_face", "") == "photos")
+import ui.models_grid as mg  # noqa: E402
+
+SHOWN = []
+mg.ModelDetailsDialog.exec_ = lambda self: SHOWN.append(self) or 0
 it = [scr.grid.view.item(i) for i in range(scr.grid.view.count())
       if scr.grid.view.item(i).data(QtCore.Qt.UserRole)["model"] == "A9"][0]
 scr.grid.view.itemClicked.emit(it)
 app.processEvents()
+dlg = SHOWN[-1] if SHOWN else None
+check("النقر على البطاقة: نافذة تفاصيل فوق الصور (لا انتقال إلى الدليل)",
+      dlg is not None and dlg.model == "A9"
+      and scr.stack.currentWidget() is scr.grid)
+rows = [[dlg.table.item(r, c).text() for c in range(4)]
+        for r in range(dlg.table.rowCount())] if dlg else []
+check("فيها أرقام التشغيل ووزنها ومكانها", sorted(r[0] for r in rows)
+      == ["W4", "W5"] and all(r[2] == "بالخزنة" for r in rows)
+      and {r[1] for r in rows} == {"7.00", "7.52"}, rows)
+check("وصورته الكبيرة", dlg is not None and dlg.img.pixmap() is not None
+      and not dlg.img.pixmap().isNull())
+OPENED = []
+scr._open_wo_movement = lambda wo: OPENED.append(wo)
+dlg.on_wo = scr._open_wo_movement
+dlg._open_wo(0)
+check("النقر المزدوج على رقم: يفتحه في «حركة الطقم»", OPENED
+      and OPENED[0] in ("W4", "W5"), OPENED)
+scr.open_model_card("A9")
+SHOWN[-1]._guide()
+app.processEvents()
 cur = scr.tree.currentIndex()
-check("النقر على البطاقة: «الدليل» والموديل موسَّعٌ بأطقمه",
+check("«📋 فتح في الدليل» (اختياري): الموديل موسَّعٌ بأطقمه",
       scr.stack.currentWidget() is scr.tree and cur.isValid()
       and cur.data(QtCore.Qt.UserRole)[1] == "A9"
       and scr.tree.isExpanded(cur))
+if SHOT:
+    scr.set_face("photos")
+    d2 = scr.open_model_card("16064")
+    d2.show()
+    for _ in range(10):
+        app.processEvents()
+        time.sleep(0.03)
+    d2.grab().save(str(pathlib.Path(SHOT) / "model_card.png"))
 
 print("── 2) التاريخ بعد منتصف الليل")
 from ui.widgets import common as cm  # noqa: E402

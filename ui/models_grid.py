@@ -303,3 +303,156 @@ def card(model, mode, in_n, in_w, out_n, out_w):
     return {"model": model, "tone": "in" if in_n else "out",
             "n": in_n + out_n,
             "pill": f"بالخزنة {in_n} · عند المناديب {out_n}"}
+
+
+class ModelDetailsDialog(QtWidgets.QDialog):
+    """تفاصيل الموديل فوق وجه الصور (5.12.48) — بلا مغادرة الصور:
+    صورةٌ كبيرة، وما بالخزنة وما عند المناديب، وجدول أرقام التشغيل كما في
+    «العرض» الحالي. النقر المزدوج على رقمٍ يفتحه في «حركة الطقم»."""
+
+    def __init__(self, parent, model, in_rows, out_rows, on_guide=None,
+                 on_wo=None):
+        super().__init__(parent)
+        self.model = str(model)
+        self.on_guide = on_guide
+        self.on_wo = on_wo
+        self.setWindowTitle(f"الموديل {self.model}")
+        self.setLayoutDirection(QtCore.Qt.RightToLeft)
+        self.resize(980, 600)
+        self.setStyleSheet(
+            "QDialog { background: #F7F3EA; }"
+            "QLabel#mdTitle { font-size: 20px; font-weight: 800;"
+            " color: #3D2B12; }"
+            "QLabel#mdIn { background: #E6F2E8; color: #1E6B33;"
+            " border-radius: 12px; padding: 4px 14px; font-weight: bold; }"
+            "QLabel#mdOut { background: #F6ECD9; color: #8B5E1E;"
+            " border-radius: 12px; padding: 4px 14px; font-weight: bold; }"
+            "QFrame#mdImg { background: #FFFFFF; border: 1px solid #E7DDC6;"
+            " border-radius: 12px; }")
+        in_rows, out_rows = list(in_rows or []), list(out_rows or [])
+
+        title = QtWidgets.QLabel(f"الموديل {self.model}")
+        title.setObjectName("mdTitle")
+        in_w = round(sum(float(r.get("reg") or 0) for r in in_rows), 2)
+        out_w = round(sum(float(r.get("reg") or 0) for r in out_rows), 2)
+        pill_in = QtWidgets.QLabel(
+            f"بالخزنة {len(in_rows)} · {_nf.f2(kv.g(in_w))} {kv.unit()}")
+        pill_in.setObjectName("mdIn")
+        pill_out = QtWidgets.QLabel(
+            f"عند المناديب {len(out_rows)} · {_nf.f2(kv.g(out_w))} {kv.unit()}")
+        pill_out.setObjectName("mdOut")
+        head = QtWidgets.QHBoxLayout()
+        head.addWidget(title)
+        head.addSpacing(10)
+        head.addWidget(pill_in)
+        head.addWidget(pill_out)
+        head.addStretch(1)
+
+        # الصورة — تُقرأ بحجم العرض (لا تجمّد)
+        box = QtWidgets.QFrame()
+        box.setObjectName("mdImg")
+        bl = QtWidgets.QVBoxLayout(box)
+        self.img = QtWidgets.QLabel("لا صورة لهذا الموديل")
+        self.img.setAlignment(QtCore.Qt.AlignCenter)
+        self.img.setMinimumSize(360, 320)
+        bl.addWidget(self.img, 1)
+        self._load_image()
+
+        self.table = QtWidgets.QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(
+            ["رقم التشغيل", f"الوزن المقيد ({kv.unit()})", "المكان",
+             "التاريخ"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.table.setAlternatingRowColors(True)
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(QtWidgets.QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(2, QtWidgets.QHeaderView.Stretch)
+        green, amber = QtGui.QColor("#1E6B33"), QtGui.QColor("#8B5E1E")
+        rows = ([(r, True) for r in in_rows] + [(r, False) for r in out_rows])
+        self.table.setRowCount(len(rows))
+        for i, (r, safe) in enumerate(rows):
+            h = str(r.get("holder") or "").strip()
+            where = "بالخزنة" if safe else (h if h not in ("", "—")
+                                            else "عند المناديب")
+            vals = [str(r.get("wo") or ""), _nf.f2(kv.g(r.get("reg") or 0)),
+                    where, str(r.get("date") or "")]
+            for c, v in enumerate(vals):
+                it = QtWidgets.QTableWidgetItem(v)
+                it.setTextAlignment(QtCore.Qt.AlignCenter)
+                if c == 2:
+                    it.setForeground(green if safe else amber)
+                self.table.setItem(i, c, it)
+        self.table.cellDoubleClicked.connect(self._open_wo)
+        if not rows:
+            self.table.setRowCount(1)
+            self.table.setSpan(0, 0, 1, 4)
+            self.table.setItem(0, 0, QtWidgets.QTableWidgetItem(
+                "لا أرقام تشغيل في «العرض» الحالي"))
+        tip = QtWidgets.QLabel("انقر مرتين على رقم تشغيل لفتحه في «حركة الطقم»")
+        tip.setObjectName("cardSub")
+
+        right = QtWidgets.QVBoxLayout()
+        right.addWidget(self.table, 1)
+        right.addWidget(tip)
+        body = QtWidgets.QHBoxLayout()
+        body.addWidget(box, 5)
+        body.addLayout(right, 6)
+
+        btns = QtWidgets.QHBoxLayout()
+        self.btn_zoom = QtWidgets.QPushButton("🔍 تكبير الصورة")
+        self.btn_zoom.clicked.connect(self._zoom)
+        self.btn_guide = QtWidgets.QPushButton("📋 فتح في الدليل")
+        self.btn_guide.clicked.connect(self._guide)
+        self.btn_zoom.setEnabled(getattr(self, "btn_zoom_enabled", True))
+        close = QtWidgets.QPushButton("إغلاق")
+        close.clicked.connect(self.accept)
+        btns.addWidget(self.btn_zoom)
+        btns.addWidget(self.btn_guide)
+        btns.addStretch(1)
+        btns.addWidget(close)
+
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.addLayout(head)
+        lay.addLayout(body, 1)
+        lay.addLayout(btns)
+
+    def _load_image(self):
+        try:
+            from models import models_catalog as mc
+            p = mc.image_path(self.model)
+        except Exception:
+            p = None
+        if p is None:
+            self.btn_zoom_enabled = False
+            return
+        rd = QtGui.QImageReader(str(p))
+        rd.setAutoTransform(True)
+        sz = rd.size()
+        if sz.isValid() and (sz.width() > 520 or sz.height() > 460):
+            rd.setScaledSize(sz.scaled(520, 460, QtCore.Qt.KeepAspectRatio))
+        img = rd.read()
+        if not img.isNull():
+            self.img.setPixmap(QtGui.QPixmap.fromImage(img))
+            self.img.setText("")
+
+    def _zoom(self):
+        try:
+            from ui.widgets.common import show_model_image
+            show_model_image(self, self.model)
+        except Exception as e:                       # noqa: BLE001
+            QtWidgets.QMessageBox.information(self, "الصورة", str(e))
+
+    def _guide(self):
+        self.accept()
+        if self.on_guide:
+            self.on_guide(self.model)
+
+    def _open_wo(self, row, _col=0):
+        it = self.table.item(row, 0)
+        wo = it.text().strip() if it is not None else ""
+        if not wo or not self.on_wo:
+            return
+        self.accept()
+        self.on_wo(wo)
