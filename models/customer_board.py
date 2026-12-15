@@ -464,8 +464,8 @@ def detail(conn, account_id, date_from=None, date_to=None):
             chunk = eids[k:k + 400]
             q = ",".join("?" * len(chunk))
             for e in conn.execute(
-                    f"SELECT id, source_id FROM journal_entries WHERE id IN"
-                    f" ({q})", chunk):
+                    f"SELECT id, source_id FROM journal_entries WHERE"
+                    f" is_deleted=0 AND id IN ({q})", chunk):
                 inv_of[e["id"]] = e["source_id"]
     out = []
     totals = {k: {"gold": 0.0, "cash": 0.0} for k in KINDS}
