@@ -593,6 +593,17 @@ class MainWindow(QtWidgets.QMainWindow):
         sb.addWidget(self.btn_nav)
         sb.addWidget(self.page_icon)
         sb.addLayout(title_box)
+        # 5.12.50: أزرارٌ تخصّ الشاشة بجوار اسمها (وجها «دليل · صور» في
+        # دليل الموديلات) — من `title_widgets()` في الشاشة نفسها
+        self.title_tools = QtWidgets.QWidget()
+        self.title_tools.setObjectName("titleTools")
+        # على سطح الرأس نفسه — لا مربّعٌ رماديّ خلف الأزرار
+        self.title_tools.setStyleSheet("#titleTools{background:transparent;}")
+        self._title_lay = QtWidgets.QHBoxLayout(self.title_tools)
+        self._title_lay.setContentsMargins(10, 0, 0, 0)
+        self._title_lay.setSpacing(6)
+        self.title_tools.setVisible(False)
+        sb.addWidget(self.title_tools)
         # 5.2.2: شارة العملية بجانب العنوان — «فاتورة بيع» خضراء، «مرتجع بيع» حمراء
         self.tone_badge = QtWidgets.QLabel("")
         self.tone_badge.setObjectName("toneBadge")
@@ -611,6 +622,9 @@ class MainWindow(QtWidgets.QMainWindow):
         # مساحة أدوات تخصّ الشاشة الحالية: تضع كل شاشة أزرارها العامة
         # هنا بجوار «إغلاق الشاشة» بدل ازدحام مساحة العمل بها.
         self.screen_tools = QtWidgets.QWidget()
+        self.screen_tools.setObjectName("screenTools")
+        self.screen_tools.setStyleSheet(
+            "#screenTools{background:transparent;}")
         self._tools_lay = QtWidgets.QHBoxLayout(self.screen_tools)
         self._tools_lay.setContentsMargins(0, 0, 0, 0)
         self._tools_lay.setSpacing(6)
@@ -2413,6 +2427,31 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception:
             try:
                 self.screen_tools.setVisible(False)
+            except Exception:
+                pass
+        self._mount_title_tools(screen)
+
+    def _mount_title_tools(self, screen):
+        """أزرار الشاشة بجوار اسمها في الشريط العلوي (5.12.50) — من
+        `title_widgets()`؛ وتُفرَّغ عند مغادرتها كأدوات «رجوع»."""
+        lay = self.__dict__.get("_title_lay")
+        if lay is None:
+            return
+        try:
+            while lay.count():
+                it = lay.takeAt(0)
+                w = it.widget()
+                if w is not None:
+                    w.setParent(None)
+            real = getattr(screen, "real", screen)
+            fn = getattr(real, "title_widgets", None)
+            widgets = fn() if callable(fn) else []
+            for w in widgets or []:
+                lay.addWidget(w)
+            self.title_tools.setVisible(bool(widgets))
+        except Exception:
+            try:
+                self.title_tools.setVisible(False)
             except Exception:
                 pass
 

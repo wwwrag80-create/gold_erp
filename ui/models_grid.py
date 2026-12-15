@@ -4,7 +4,9 @@
 زرّا «📋 دليل · 🖼 صور» أعلى الشاشة: «صور» يعرض الموديلات بطاقاتٍ (الصورة،
 واسم الموديل، و«بالخزنة n · الوزن»، و«التفاصيل — n قطعة») بعددٍ في الصف
 يختاره المستخدم (4 · 5 · 6)، وبالمرشّحات نفسها (العرض · الفرز · أحجار فقط ·
-البحث · التاريخ). والنقر على بطاقة يفتح الموديل في «الدليل» بأطقمه.
+البحث · التاريخ). وتفاصيل الموديل تُفتح بنقرةٍ واحدة على زرّ «التفاصيل»
+في البطاقة، أو بنقرتين على الصورة (5.12.50) — والنقرة الواحدة على الصورة
+تحدّدها فقط فلا تُفتح نافذةٌ بلمسةٍ عابرة.
 
 الصور تُجهَّز في خيطٍ جانبي (المصغّرات نفسها التي يجهّزها رابط المدير)
 فلا تتجمّد الشاشة ولو كانت مئات الموديلات.
@@ -30,6 +32,32 @@ class _CardDelegate(QtWidgets.QStyledItemDelegate):
 
     def sizeHint(self, option, index):
         return self.grid.cell_size()
+
+    @staticmethod
+    def details_rect(rect, font, n):
+        """مستطيل زرّ «التفاصيل» داخل البطاقة — للرسم وللنقر معاً."""
+        r = rect.adjusted(6, 6, -6, -6)
+        y0 = r.bottom() - TXT_H + 4
+        f = QtGui.QFont(font)
+        f.setBold(True)
+        txt = f"📋 التفاصيل — {n} قطعة"
+        w = min(r.width() - 16,
+                QtGui.QFontMetrics(f).horizontalAdvance(txt) + 30)
+        return QtCore.QRect(r.center().x() - w // 2, y0 + 53, w, 26), txt, f
+
+    def editorEvent(self, event, model, option, index):
+        # نقرةٌ واحدة على زرّ «التفاصيل» تفتح نافذة الموديل
+        if (event.type() == QtCore.QEvent.MouseButtonRelease
+                and event.button() == QtCore.Qt.LeftButton):
+            d = index.data(ROLE) or {}
+            br, _t, _f = self.details_rect(option.rect, option.font,
+                                           d.get("n", 0))
+            if br.contains(event.pos()):
+                QtCore.QTimer.singleShot(
+                    0, lambda m=str(d.get("model", "")):
+                    self.grid.model_clicked.emit(m))
+                return True
+        return super().editorEvent(event, model, option, index)
 
     def _pix(self, model, w, h):
         src = self.grid.pix.get(model)
@@ -95,13 +123,18 @@ class _CardDelegate(QtWidgets.QStyledItemDelegate):
             painter.setPen(QtGui.QColor("#1E6B33" if green else "#8B5E1E"))
             painter.drawText(pr, QtCore.Qt.AlignCenter, pill)
 
-        f3 = QtGui.QFont(option.font)
-        f3.setBold(True)
+        # زرّ «التفاصيل»: يُنقر مرةً واحدة — ويمتلئ ذهباً حين تمرّ عليه
+        br, txt, f3 = self.details_rect(option.rect, option.font,
+                                        d.get("n", 0))
+        on_btn = hover and self.grid.hover_pos is not None and \
+            br.contains(self.grid.hover_pos)
         painter.setFont(f3)
-        painter.setPen(QtGui.QColor("#A07A22"))
-        painter.drawText(QtCore.QRect(r.left() + 6, y0 + 54, r.width() - 12,
-                                      22), QtCore.Qt.AlignCenter,
-                         f"◄ التفاصيل — {d.get('n', 0)} قطعة")
+        painter.setPen(QtGui.QPen(QtGui.QColor("#C9A44C"), 1.2))
+        painter.setBrush(QtGui.QColor("#B8892B" if on_btn else
+                                      "#FBF3DF" if hover else "#FFFFFF"))
+        painter.drawRoundedRect(QtCore.QRectF(br), 13, 13)
+        painter.setPen(QtGui.QColor("#FFFFFF" if on_btn else "#8B5E1E"))
+        painter.drawText(br, QtCore.Qt.AlignCenter, txt)
         painter.restore()
 
 
@@ -119,15 +152,19 @@ class ModelsGrid(QtWidgets.QWidget):
         self._q = queue.Queue()
         self._gen = 0
 
-        top = QtWidgets.QHBoxLayout()
-        top.setContentsMargins(4, 0, 4, 0)
+        # 5.12.50: «الصور في الصف» وعدّها عنصرٌ مستقل (`top_bar`) — تضعه
+        # الشاشة في صفّ مرشّحاتها فلا يأكل سطراً من الصور
+        self.top_bar = QtWidgets.QWidget()
+        top = QtWidgets.QHBoxLayout(self.top_bar)
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(4)
         top.addWidget(QtWidgets.QLabel("الصور في الصف:"))
         self._grp = QtWidgets.QButtonGroup(self)
         self.col_btns = {}
         for n in COLS:
             b = QtWidgets.QPushButton(str(n))
             b.setCheckable(True)
-            b.setFixedWidth(44)
+            b.setFixedWidth(40)
             b.setObjectName("segBtn")
             b.setChecked(n == self.cols)
             self._grp.addButton(b, n)
@@ -135,7 +172,7 @@ class ModelsGrid(QtWidgets.QWidget):
             top.addWidget(b)
         self._grp.buttonClicked.connect(
             lambda b: self.set_cols(self._grp.id(b)))
-        top.addStretch(1)
+        top.addSpacing(6)
         self.count_lbl = QtWidgets.QLabel("")
         self.count_lbl.setObjectName("cardSub")
         top.addWidget(self.count_lbl)
@@ -155,19 +192,49 @@ class ModelsGrid(QtWidgets.QWidget):
         self.view.setItemDelegate(_CardDelegate(self))
         self.view.setStyleSheet("QListWidget { background: #F7F3EA;"
                                 " border: none; }")
-        self.view.itemClicked.connect(
+        # نقرتان على البطاقة تفتحان تفاصيلها؛ والواحدة على زرّ «التفاصيل»
+        # (`_CardDelegate.editorEvent`) — النقرة الواحدة على الصورة تحدّدها
+        self.view.itemDoubleClicked.connect(
             lambda it: self.model_clicked.emit(str(
                 (it.data(ROLE) or {}).get("model", ""))))
+        self.hover_pos = None
+        self.view.viewport().installEventFilter(self)
+        self.view.setToolTip("انقر «📋 التفاصيل» أو انقر الصورة نقرتين"
+                             " لعرض تفاصيل الموديل")
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
-        lay.addLayout(top)
+        lay.addWidget(self.top_bar)
         lay.addWidget(self.view, 1)
 
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(60)
         self._timer.timeout.connect(self._drain)
+
+    def eventFilter(self, obj, ev):
+        """مؤشّر اليد فوق زرّ «التفاصيل»، والزرّ يمتلئ حين تمرّ عليه."""
+        t = ev.type()
+        if obj is self.view.viewport() and t in (QtCore.QEvent.MouseMove,
+                                                 QtCore.QEvent.Leave):
+            pos = ev.pos() if t == QtCore.QEvent.MouseMove else None
+            prev, self.hover_pos = self.hover_pos, pos
+            on = False
+            if pos is not None:
+                idx = self.view.indexAt(pos)
+                if idx.isValid():
+                    d = idx.data(ROLE) or {}
+                    br, _t, _f = _CardDelegate.details_rect(
+                        self.view.visualRect(idx), self.view.font(),
+                        d.get("n", 0))
+                    on = br.contains(pos)
+            obj.setCursor(QtCore.Qt.PointingHandCursor if on
+                          else QtCore.Qt.ArrowCursor)
+            if (prev is None) != (pos is None) or on != getattr(
+                    self, "_on_btn", False):
+                self._on_btn = on
+                obj.update()
+        return super().eventFilter(obj, ev)
 
     # ── المقاسات ──
     def cell_size(self):

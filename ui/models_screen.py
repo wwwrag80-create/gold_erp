@@ -20,8 +20,7 @@ from ui import kit
 from database.database import db
 from services import karat_view as kv
 from models import models_catalog as mc
-from ui.widgets.common import (ask, date_edit, dstr, err, info,
-                               title_label)
+from ui.widgets.common import ask, date_edit, dstr, err, info
 from services import numfmt as _nf
 from ui.widgets.common import live_search, load_pref, save_pref
 from ui.models_grid import card as _mg_card
@@ -50,8 +49,9 @@ class SummaryPanel(QtWidgets.QFrame):
                            QtWidgets.QSizePolicy.Fixed)
         self._text = ""
         self._lay = QtWidgets.QHBoxLayout(self)
-        self._lay.setContentsMargins(10, 8, 10, 8)
-        self._lay.setSpacing(10)
+        # 5.12.50: أصغر قليلاً — المساحة للصور (كان ~90 بكسلاً)
+        self._lay.setContentsMargins(8, 4, 8, 4)
+        self._lay.setSpacing(8)
 
     def text(self):
         return self._text
@@ -97,17 +97,17 @@ class SummaryPanel(QtWidgets.QFrame):
             f" border-radius: 10px; }}"
             f"QFrame#sumCard {{ background: {card}; border: 1px solid {edge};"
             f" border-radius: 8px; }}"
-            f"QLabel#sumLab {{ color: {sub}; font-size: 13px; font-weight: bold;"
+            f"QLabel#sumLab {{ color: {sub}; font-size: 12px; font-weight: bold;"
             f" background: transparent; border: none; }}"
-            f"QLabel#sumVal {{ color: {ink}; font-size: 20px; font-weight: 800;"
+            f"QLabel#sumVal {{ color: {ink}; font-size: 17px; font-weight: 800;"
             f" background: transparent; border: none; }}")
         parts = self._parts(self._text)
         for lab, val in parts:
             c = QtWidgets.QFrame()
             c.setObjectName("sumCard")
             v = QtWidgets.QVBoxLayout(c)
-            v.setContentsMargins(12, 6, 12, 6)
-            v.setSpacing(1)
+            v.setContentsMargins(10, 2, 10, 3)
+            v.setSpacing(0)
             if lab:
                 lb = QtWidgets.QLabel(lab)
                 lb.setObjectName("sumLab")
@@ -240,9 +240,12 @@ class ModelsScreen(QtWidgets.QWidget):
         self.lbl_from = QtWidgets.QLabel("من:")
         self.lbl_to = QtWidgets.QLabel("إلى:")
 
-        drow = QtWidgets.QHBoxLayout()
+        # 5.12.50: الخيار نفسه في صفّ المرشّحات، وحقول التاريخ سطرٌ يظهر
+        # حين يُختار وحده — فلا يأكل سطراً من الصور وهو غير مستعمل
+        self.date_box = QtWidgets.QWidget()
+        drow = QtWidgets.QHBoxLayout(self.date_box)
+        drow.setContentsMargins(0, 0, 0, 0)
         drow.setSpacing(6)
-        drow.addWidget(self.by_date)
         drow.addWidget(self.lbl_day)
         drow.addWidget(self.day, 0)
         drow.addWidget(self.lbl_from)
@@ -251,6 +254,15 @@ class ModelsScreen(QtWidgets.QWidget):
         drow.addWidget(self.d_to)
         drow.addStretch(1)
         self.drow = drow
+
+        from ui.models_grid import ModelsGrid
+        try:
+            _cols = int(load_pref("models_grid_cols", "4") or 4)
+        except (TypeError, ValueError):
+            _cols = 4
+        self.grid = ModelsGrid(self, cols=_cols, on_cols=lambda n: save_pref(
+            "models_grid_cols", str(n), self.user.get("username")))
+        self.grid.model_clicked.connect(self.open_model_card)
 
         head = QtWidgets.QHBoxLayout()
         head.setSpacing(6)
@@ -261,29 +273,35 @@ class ModelsScreen(QtWidgets.QWidget):
         head.addWidget(self.search, 3)
         head.addWidget(btn_refresh)
         head.addWidget(btn_fold)
+        head.addSpacing(6)
+        head.addWidget(self.by_date)
         head.addStretch(1)
-        # أزرار الأوامر بجانب العنوان — فلا يجتمع كل شيءٍ في سطرٍ يمدّ
-        # الشاشة يميناً ويساراً
-        tbar = QtWidgets.QHBoxLayout()
-        tbar.setSpacing(6)
-        tbar.addWidget(title_label("دليل الموديلات"))
+        head.addWidget(self.grid.top_bar)        # في وجه الصور وحده
+        # 5.12.50: صفّ الأوامر كلّه صعد إلى الشريط العلوي — «دليل · صور»
+        # بجوار اسم الشاشة (`title_widgets`)، و«طباعة · الطلبات · رابط
+        # المدير · 🪄» بجوار «رجوع» (`toolbar_widgets`) — فتكبر الصور
         # 5.12.47: وجهان للشاشة — «دليل» (الشجرة) و«صور» (بطاقات بالصور)
         self.btn_vguide = QtWidgets.QPushButton("📋 دليل")
         self.btn_vphotos = QtWidgets.QPushButton("🖼 صور")
+        self.face_box = QtWidgets.QWidget()
+        self.face_box.setObjectName("faceBox")
+        self.face_box.setStyleSheet("#faceBox{background:transparent;}")
+        fb = QtWidgets.QHBoxLayout(self.face_box)
+        fb.setContentsMargins(0, 0, 0, 0)
+        fb.setSpacing(4)
         self._vgrp = QtWidgets.QButtonGroup(self)
         for i, b in enumerate((self.btn_vguide, self.btn_vphotos)):
             b.setCheckable(True)
             b.setObjectName("segBtn")
+            b.setCursor(QtCore.Qt.PointingHandCursor)
             self._vgrp.addButton(b, i)
-            tbar.addWidget(b)
+            fb.addWidget(b)
+        self.btn_vguide.setToolTip("الدليل: شجرة الموديلات وأرقام تشغيلها")
+        self.btn_vphotos.setToolTip("الصور: بطاقات الموديلات بصورها")
         self._vgrp.buttonClicked.connect(
             lambda b: self.set_face("photos" if b is self.btn_vphotos
                                     else "guide"))
-        tbar.addStretch(1)
-        tbar.addWidget(btn_pr)
-        tbar.addWidget(btn_orders)
-        tbar.addWidget(btn_link)
-        tbar.addWidget(btn_cut)
+        self._top_tools = [btn_pr, btn_orders, btn_link, btn_cut]
 
         self.tree = QtWidgets.QTreeView()
         self.tree.expanded.connect(self._fold_label)
@@ -317,18 +335,9 @@ class ModelsScreen(QtWidgets.QWidget):
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(6, 4, 6, 4)
         lay.setSpacing(4)
-        lay.addLayout(tbar)
         lay.addWidget(note)
         lay.addLayout(head)
-        lay.addLayout(drow)
-        from ui.models_grid import ModelsGrid
-        try:
-            _cols = int(load_pref("models_grid_cols", "4") or 4)
-        except (TypeError, ValueError):
-            _cols = 4
-        self.grid = ModelsGrid(self, cols=_cols, on_cols=lambda n: save_pref(
-            "models_grid_cols", str(n), self.user.get("username")))
-        self.grid.model_clicked.connect(self.open_model_card)
+        lay.addWidget(self.date_box)
         self.stack = QtWidgets.QStackedWidget()
         self.stack.addWidget(self.tree)
         self.stack.addWidget(self.grid)
@@ -345,6 +354,15 @@ class ModelsScreen(QtWidgets.QWidget):
             pass
         self.refresh()
 
+    # ══════════ الشريط العلوي (5.12.50) ══════════
+    def title_widgets(self):
+        """«📋 دليل · 🖼 صور» بجوار اسم الشاشة في الشريط العلوي."""
+        return [self.face_box]
+
+    def toolbar_widgets(self):
+        """«طباعة · الطلبات · رابط المدير · 🪄» بجوار «رجوع»."""
+        return list(self._top_tools)
+
     # ══════════ وجه الصور (5.12.47) ══════════
     def set_face(self, face, save=True):
         """«guide» الشجرة · «photos» البطاقات بالصور — بالمرشّحات نفسها."""
@@ -354,6 +372,7 @@ class ModelsScreen(QtWidgets.QWidget):
         self.btn_vphotos.setChecked(face == "photos")
         self.stack.setCurrentIndex(1 if face == "photos" else 0)
         self.btn_fold.setVisible(face == "guide")
+        self.grid.top_bar.setVisible(face == "photos")
         if face == "photos":
             self.grid.set_items(self._grid_src)
             self._sync_grid_filter()
@@ -559,6 +578,10 @@ class ModelsScreen(QtWidgets.QWidget):
         for w in (self.lbl_day, self.day, self.lbl_from, self.d_from,
                   self.lbl_to, self.d_to):
             w.setEnabled(bool(on))
+        # سطر التاريخ يظهر حين يُختار وحده (5.12.50)
+        box = self.__dict__.get("date_box")
+        if box is not None:
+            box.setVisible(bool(on))
 
     def _load_days(self):
         """يملأ قائمة أيام التوريد — مرةً واحدة عند أول تفعيل.

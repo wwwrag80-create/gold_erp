@@ -137,12 +137,35 @@ SHOWN = []
 mg.ModelDetailsDialog.exec_ = lambda self: SHOWN.append(self) or 0
 it = [scr.grid.view.item(i) for i in range(scr.grid.view.count())
       if scr.grid.view.item(i).data(QtCore.Qt.UserRole)["model"] == "A9"][0]
-scr.grid.view.itemClicked.emit(it)
+# 5.12.50: نقرةٌ واحدة على الصورة تحدّدها فقط؛ والتفاصيل بنقرتين على
+# الصورة أو بنقرةٍ واحدة على زرّ «📋 التفاصيل» في البطاقة
+from PyQt5.QtTest import QTest  # noqa: E402
+
+vp = scr.grid.view.viewport()
+scr.grid.view.scrollToItem(it)
 app.processEvents()
+vr = scr.grid.view.visualItemRect(it)
+img_pt = QtCore.QPoint(vr.center().x(), vr.top() + 40)
+br, _t, _f = mg._CardDelegate.details_rect(
+    vr, scr.grid.view.font(), it.data(QtCore.Qt.UserRole)["n"])
+QTest.mouseClick(vp, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier, img_pt)
+for _ in range(5):
+    app.processEvents()
+check("نقرةٌ واحدة على الصورة: لا تفتح التفاصيل (تحدّدها فقط)",
+      not SHOWN, len(SHOWN))
+QTest.mouseClick(vp, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier,
+                 br.center())
+for _ in range(5):
+    app.processEvents()
+check("نقرةٌ واحدة على «📋 التفاصيل»: تفتح التفاصيل",
+      len(SHOWN) == 1 and SHOWN[-1].model == "A9", len(SHOWN))
+QTest.mouseDClick(vp, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier, img_pt)
+for _ in range(5):
+    app.processEvents()
 dlg = SHOWN[-1] if SHOWN else None
-check("النقر على البطاقة: نافذة تفاصيل فوق الصور (لا انتقال إلى الدليل)",
-      dlg is not None and dlg.model == "A9"
-      and scr.stack.currentWidget() is scr.grid)
+check("نقرتان على الصورة: نافذة تفاصيل فوق الصور (لا انتقال إلى الدليل)",
+      len(SHOWN) == 2 and dlg.model == "A9"
+      and scr.stack.currentWidget() is scr.grid, len(SHOWN))
 rows = [[dlg.table.item(r, c).text() for c in range(4)]
         for r in range(dlg.table.rowCount())] if dlg else []
 check("فيها أرقام التشغيل ووزنها ومكانها", sorted(r[0] for r in rows)
@@ -172,6 +195,71 @@ if SHOT:
         app.processEvents()
         time.sleep(0.03)
     d2.grab().save(str(pathlib.Path(SHOT) / "model_card.png"))
+
+print("── 1ب) الترتيب: الأوامر في الشريط العلوي والصور أكبر (5.12.50)")
+tw = scr.title_widgets()
+check("«📋 دليل · 🖼 صور» تُعرض بجوار اسم الشاشة (title_widgets)",
+      tw == [scr.face_box] and scr.btn_vguide.parent() is scr.face_box
+      and scr.btn_vphotos.parent() is scr.face_box)
+check("«طباعة · الطلبات · رابط المدير · 🪄» بجوار «رجوع» (toolbar_widgets)",
+      scr.toolbar_widgets() == [scr.btn_print_menu, scr.btn_orders,
+                                scr.btn_link, scr.btn_cutout])
+check("ولا يبقى في الشاشة صفٌّ لها",
+      not any(scr.isAncestorOf(w) for w in scr.toolbar_widgets() + tw))
+scr.set_face("photos")
+app.processEvents()
+check("«الصور في الصف» في صفّ المرشّحات مع الصور وحدها",
+      scr.isAncestorOf(scr.grid.top_bar) and not scr.grid.top_bar.isHidden()
+      and scr.grid.top_bar.parent() is not scr.grid)
+scr.set_face("guide")
+app.processEvents()
+check("ويختفي في الدليل", scr.grid.top_bar.isHidden())
+check("سطر التاريخ مخفيّ حتى يُختار «البضاعة الواردة بتاريخ»",
+      scr.date_box.isHidden() and scr.isAncestorOf(scr.by_date))
+scr.by_date.setChecked(True)
+app.processEvents()
+check("ويظهر حين يُختار", not scr.date_box.isHidden())
+scr.by_date.setChecked(False)
+app.processEvents()
+check("الملخّص أسفل الشاشة أصغر (≤ 70 بكسلاً)",
+      scr.summary.sizeHint().height() <= 70, scr.summary.sizeHint().height())
+
+print("── 1ج) في النافذة الرئيسية")
+from ui import main_window as mwin  # noqa: E402
+
+mwin.MainWindow._warn_guard_off = lambda self, *a, **k: None
+win = mwin.MainWindow({"id": 1, "username": "admin", "full_name": "المدير",
+                       "role": "admin", "role_local": "accountant"})
+win.resize(1366, 768)
+win.show()
+for _ in range(10):
+    app.processEvents()
+win.goto_by_name("دليل الموديلات")
+for _ in range(20):
+    app.processEvents()
+    time.sleep(0.02)
+real = getattr(win.screens[win._index_of("دليل الموديلات")], "real", None)
+check("الوجهان بجوار اسم الشاشة في الشريط العلوي",
+      real is not None and real.face_box.parent() is win.title_tools
+      and win.title_tools.isVisible())
+check("والأوامر بجوار «رجوع»",
+      real is not None and real.btn_link.parent() is win.screen_tools
+      and real.btn_orders.parent() is win.screen_tools
+      and real.btn_print_menu.parent() is win.screen_tools
+      and win.screen_tools.isVisible())
+x_title = win.crumb.mapTo(win, QtCore.QPoint(0, 0)).x()
+x_face = real.face_box.mapTo(win, QtCore.QPoint(0, 0)).x()
+x_back = win.btn_close.mapTo(win, QtCore.QPoint(0, 0)).x()
+x_link = real.btn_link.mapTo(win, QtCore.QPoint(0, 0)).x()
+check("الترتيب من اليمين: الاسم ثم الوجهان … ثم الأوامر ثم «رجوع»",
+      x_title > x_face > x_link > x_back, (x_title, x_face, x_link, x_back))
+win._close_screen()
+for _ in range(10):
+    app.processEvents()
+check("وعند الرجوع تختفي من الشريط العلوي",
+      win.title_tools.isHidden() and real.face_box.parent() is not
+      win.title_tools)
+win.close()
 
 print("── 2) التاريخ بعد منتصف الليل")
 from ui.widgets import common as cm  # noqa: E402
