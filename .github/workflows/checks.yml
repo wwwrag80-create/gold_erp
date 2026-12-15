@@ -103,6 +103,9 @@ jobs:
       - name: 4.69) دليل الموديلات — «أحجار فقط» وأرقام التشغيل في الطلب (5.12.46)
         run: python tools/check_models_stones.py
 
+      - name: 4.70) دليل الموديلات بالصور + التاريخ بعد منتصف الليل (5.12.47)
+        run: python tools/check_guide_photos.py
+
       - name: 4.7) حذف المستند وعكس قيده وتحرير رقمه · الدمج (5.7)
         run: |
           python tools/check_doc_delete.py

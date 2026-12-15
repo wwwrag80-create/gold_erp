@@ -469,6 +469,14 @@ QPushButton#statusLink { background: transparent; border: none;
   padding: 5px 14px; font-size: 11.5pt; }
 QPushButton#statusLink:hover { background: @hover; }
 
+/* 5.12.47: أزرار الاختيار المتلاصقة («📋 دليل · 🖼 صور» · «4 · 5 · 6») */
+QPushButton#segBtn { background: transparent; color: @goldDim;
+  border: 1px solid @goldEdge2; border-radius: 14px; padding: 5px 16px;
+  font-weight: bold; }
+QPushButton#segBtn:hover { background: @hover; }
+QPushButton#segBtn:checked { background: @gold; color: #FFFFFF;
+  border-color: @gold; }
+
 /* «ⓘ» شرح الشاشة المطويّ — وبطاقته العائمة */
 QToolButton#notesBtn { color: @goldDim; font-size: 15pt; font-weight: bold;
   border: 1px solid transparent; border-radius: 14px; padding: 0 6px;

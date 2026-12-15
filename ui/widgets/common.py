@@ -253,17 +253,102 @@ def mspin(maximum=1_000_000_000.0, minimum=0.0):
     return s
 
 
-def date_edit():
-    # 5.9: «اليوم» داخل السنة التي يعمل فيها المستخدم (زرّ «السنة»): اليوم في
-    # السنة الجارية، وآخر السنة لسنةٍ سابقة
+def _default_qdate():
+    """«اليوم» داخل السنة التي يعمل فيها المستخدم (5.9)."""
     try:
         from services import work_year as _wy
-        start = _wy.qref()
+        return _wy.qref()
     except Exception:
-        start = QtCore.QDate.currentDate()
+        return QtCore.QDate.currentDate()
+
+
+# ══ 5.12.47: التاريخ يتبع منتصف الليل ══
+# الشاشات تُبنى مرةً وتبقى مفتوحة، فخانة «التاريخ» كانت تبقى على يوم فتحها
+# حتى يُغلق البرنامج. الآن كل خانةٍ ما زالت على «اليوم» تنتقل وحدها إلى اليوم
+# الجديد بعد الساعة 12 — إلا خانةً غيّرها المستخدم، أو خانةَ مستندٍ مفتوحٍ
+# للتعديل، أو خانةً داخل نافذة حوار: تلك لا تُمسّ أبداً (لا يتغيّر تاريخ مستند).
+import weakref as _weakref
+
+_DATE_EDITS = _weakref.WeakSet()
+_ROLL = {"day": None, "timer": None, "busy": False}
+ROLL_EVERY_MS = 20_000
+
+
+def _date_changed(d, qd):
+    if _ROLL["busy"]:
+        return
+    try:
+        d._auto_today = (qd == _default_qdate())
+    except Exception:
+        d._auto_today = False
+
+
+def _in_edit_or_dialog(w):
+    p = w
+    while p is not None:
+        if isinstance(p, QtWidgets.QDialog):
+            return True
+        try:
+            if getattr(p, "is_editing", False) is True:
+                return True
+        except Exception:
+            return True
+        p = p.parentWidget()
+    return False
+
+
+def roll_dates(today=None):
+    """يحرّك خانات «اليوم» إلى اليوم الجديد — يُستدعى من المؤقّت (أو الفحص)."""
+    today = today or QtCore.QDate.currentDate()
+    if _ROLL["day"] is not None and today == _ROLL["day"]:
+        return 0
+    _ROLL["day"] = today
+    new = _default_qdate()
+    moved = 0
+    _ROLL["busy"] = True
+    try:
+        for d in list(_DATE_EDITS):
+            try:
+                if not getattr(d, "_auto_today", False):
+                    continue
+                if d.date() == new or _in_edit_or_dialog(d):
+                    continue
+                d.setDate(new)
+                moved += 1
+            except RuntimeError:          # حُذفت الخانة مع شاشتها
+                continue
+    finally:
+        _ROLL["busy"] = False
+    return moved
+
+
+def _ensure_rollover():
+    if _ROLL["timer"] is not None:
+        return
+    app = QtWidgets.QApplication.instance()
+    if app is None:
+        return
+    _ROLL["day"] = QtCore.QDate.currentDate()
+    t = QtCore.QTimer(app)
+    t.setInterval(ROLL_EVERY_MS)
+    t.timeout.connect(lambda: roll_dates())
+    t.start()
+    _ROLL["timer"] = t
+
+
+def date_edit():
+    start = _default_qdate()
     d = kit.DateEdit(start)
     d.setCalendarPopup(True)
     d.setDisplayFormat("yyyy-MM-dd")
+    d._auto_today = True
+    try:
+        d.dateChanged.connect(lambda qd, _w=_weakref.ref(d):
+                              _w() is not None and _date_changed(_w(), qd))
+        _DATE_EDITS.add(d)
+        _ensure_rollover()
+    except Exception:
+        pass
     return d
 
 
