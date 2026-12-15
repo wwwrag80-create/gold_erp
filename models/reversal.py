@@ -34,6 +34,67 @@ def ensure_schema(conn):
         " rev_table TEXT, rev_id INTEGER, rev_no TEXT,"
         " created_by TEXT,"
         " created_at TEXT DEFAULT (datetime('now','localtime')))")
+    # 5.12.51: يُسأل عنه في كل تحليلٍ للمبيعات والمرتجع (`live`) — بفهرسين
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_docrev_src"
+                 " ON doc_reversals(src_table, src_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_docrev_rev"
+                 " ON doc_reversals(rev_table, rev_id)")
+
+
+# ══════════════════════════════════════════════════════════════════
+#  الإلغاء ليس بيعاً ولا مرتجعاً (5.12.51)
+# ------------------------------------------------------------------
+#  نقلُ فاتورةٍ إلى جهةٍ أخرى، وتعديلُ بنودها، وعكسُ نوعها، وإلغاؤها:
+#  كلها تُبقي الفاتورة برقمها وتُصدر **فاتورةً مقابلة** تعكس أثرها
+#  (بيعٌ ← مرتجع). هذا صحيحٌ في الكشف والقيود — ولكنه ليس مرتجعاً
+#  تجارياً: الطقم لم يُرَدّ، وإنما أُلغيت فاتورته.
+#  فكان تحليل العملاء يعدّ مستند العكس «مرتجعاً» فيظهر الطقم في لوحة
+#  المرتجع ويختفي من «المباع الفعلي» وهو لم يُرتجع قط.
+#  القاعدة الواحدة هنا: **الفاتورة الملغاة بعكس ومستندُ عكسها لا يدخلان
+#  إحصاءات البيع والمرتجع** (تحليل العملاء · ما كسب · ملف الجهة · دوران
+#  الأطقم · لوحة العملاء · ملخص الأرباح). والكشوف والأرصدة كما هي.
+# ══════════════════════════════════════════════════════════════════
+
+def _has_table(conn):
+    try:
+        return conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table'"
+            " AND name='doc_reversals'").fetchone() is not None
+    except Exception:                            # noqa: BLE001
+        return False
+
+
+def cancelled_sql(conn, alias="i"):
+    """شرط SQL: الفاتورة `alias` أُلغيت بعكس، أو هي نفسها مستندُ عكس.
+
+    بالفاتورة نفسها (`src_id` · `rev_id`) لا بقيدها: القيد يتغيّر عند
+    التعديل، والفاتورة ثابتة. وقاعدةٌ لم يُعكس فيها شيءٌ بعد = "0"."""
+    if not _has_table(conn):
+        return "0"
+    return ("EXISTS (SELECT 1 FROM doc_reversals dr WHERE"
+            f" (dr.src_table='invoices' AND dr.src_id={alias}.id) OR"
+            f" (dr.rev_table='invoices' AND dr.rev_id={alias}.id))")
+
+
+def cancelled_invoice_ids(conn):
+    """{معرّفات الفواتير الملغاة بعكس + مستندات العكس} — لمن يقرأ الكشف
+    قيداً قيداً (تفصيل لوحة العملاء) فيصنّف بالقاعدة نفسها."""
+    if not _has_table(conn):
+        return set()
+    out = set()
+    for r in conn.execute(
+            "SELECT src_table, src_id, rev_table, rev_id FROM doc_reversals"):
+        if r["src_table"] == "invoices" and r["src_id"]:
+            out.add(int(r["src_id"]))
+        if r["rev_table"] == "invoices" and r["rev_id"]:
+            out.add(int(r["rev_id"]))
+    return out
+
+
+def live(conn, alias="i"):
+    """« AND …» تُلحق بأي استعلامٍ يعدّ المبيعات أو المرتجع: تُبقي الفواتير
+    التجارية وحدها — لا الملغاة بعكس ولا مستندات العكس."""
+    return f" AND NOT ({cancelled_sql(conn, alias)})"
 
 
 def supported(conn, entry_id):

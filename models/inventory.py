@@ -1178,7 +1178,7 @@ _MOVES_CTE = """
                MAX(CASE WHEN i.kind='sale' THEN i.invoice_date END) AS last_out
         FROM invoice_items it
         JOIN invoices i ON i.id = it.invoice_id AND i.is_deleted = 0
-        WHERE 1=1 {PERIOD}
+        WHERE 1=1 {LIVE} {PERIOD}
         GROUP BY it.work_order_id
     )
 """
@@ -1212,7 +1212,10 @@ def turnover_panel(conn, panel, date_from=None, date_to=None):
     if date_to:
         period += " AND i.invoice_date <= ?"
         params.append(date_to)
-    cte = _MOVES_CTE.replace("{PERIOD}", period)
+    # 5.12.51: الفاتورة الملغاة بعكس ومستند عكسها ليسا خروجاً ولا رجوعاً
+    from models import reversal as _rv
+    cte = _MOVES_CTE.replace("{PERIOD}", period).replace(
+        "{LIVE}", _rv.live(conn, "i"))
     rows = conn.execute(
         cte +
         " SELECT w.work_order_no AS wo, w.registered_weight AS reg,"
@@ -1223,13 +1226,13 @@ def turnover_panel(conn, panel, date_from=None, date_to=None):
         "   JOIN invoices i2 ON i2.id = it2.invoice_id"
         "   JOIN entities en ON en.id = i2.customer_id"
         "  WHERE it2.work_order_id = w.id AND i2.is_deleted = 0"
-        "    AND i2.kind = 'sale'"
+        "    AND i2.kind = 'sale'" + _rv.live(conn, "i2") +
         "  ORDER BY i2.invoice_date DESC, i2.id DESC LIMIT 1) AS buyer,"
         " (SELECT en.name FROM invoice_items it3"
         "   JOIN invoices i3 ON i3.id = it3.invoice_id"
         "   JOIN entities en ON en.id = i3.customer_id"
         "  WHERE it3.work_order_id = w.id AND i3.is_deleted = 0"
-        "    AND i3.kind = 'sale_return'"
+        "    AND i3.kind = 'sale_return'" + _rv.live(conn, "i3") +
         "  ORDER BY i3.invoice_date DESC, i3.id DESC LIMIT 1) AS returner,"
         " w.is_bulk AS is_bulk"
         " FROM work_orders w"

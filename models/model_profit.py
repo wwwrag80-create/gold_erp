@@ -37,6 +37,7 @@ def by_model(conn, date_from=None, date_to=None):
     البيع موجب والمرتجع سالب في البنود الثلاثة معاً — فالصافي هو ما
     بقي للمصنع فعلاً، لا ما صدرت به فواتير.
     """
+    from models import reversal as _rv
     p = []
     clause = _clause(date_from, date_to, p)
     rows = conn.execute(
@@ -54,7 +55,9 @@ def by_model(conn, date_from=None, date_to=None):
         " FROM invoice_items it"
         " JOIN invoices i ON i.id=it.invoice_id"
         " JOIN work_orders w ON w.id=it.work_order_id"
-        " WHERE i.is_deleted=0 AND COALESCE(w.is_service,0)=0" + clause +
+        " WHERE i.is_deleted=0 AND COALESCE(w.is_service,0)=0"
+        # 5.12.51: الفاتورة الملغاة بعكس ومستند عكسها ليسا بيعاً ولا مرتجعاً
+        + _rv.live(conn) + clause +
         " GROUP BY mno", p).fetchall()
 
     # 5.12.10: موديلٌ واحد مهما اختلفت كتابة رقمه (A12 · a12 · A١٢)
@@ -124,6 +127,7 @@ def _returned_now(conn, date_from=None, date_to=None):
     مرتجعٌ تلته فاتورة بيعٍ للطقم نفسه = «بِيع ثانيةً»، وإلا فالقطعة
     عادت إلى الخزنة وبقيت. فمجموع الاثنين = عدد المرتجع دائماً."""
     from models import models_catalog as mc
+    from models import reversal as _rv
     from models import wo_moves as wm
     p = []
     clause = _clause(date_from, date_to, p)
@@ -135,7 +139,7 @@ def _returned_now(conn, date_from=None, date_to=None):
         " WHERE i.is_deleted=0 AND i.kind<>'sale'"
         # الرقم التجميعي رصيدٌ وزني لا قطعة — لا «بِيع ثانيةً» له
         " AND COALESCE(w.is_service,0)=0 AND COALESCE(w.is_bulk,0)=0"
-        + clause, p).fetchall()
+        + _rv.live(conn) + clause, p).fetchall()
     if not rets:
         return {}
     wids = sorted({r["wid"] for r in rets})

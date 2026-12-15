@@ -9,9 +9,17 @@
   لنفس العميل — يُحسب باستبعاد أرقام تشغيل المرتجعات من المبيعات.
 * **التحصيل**: إجمالي المقبوض نقداً وذهباً من سندات القبض للعميل.
 
+5.12.51: **الإلغاء ليس مرتجعاً**. نقلُ فاتورةٍ إلى جهةٍ أخرى وتعديلُ
+بنودها وعكسُ نوعها وإلغاؤها تُصدر كلها «فاتورةً مقابلة» تعكس أثرها —
+فكان الطقم يظهر في «المرتجع» ويختفي من «المباع الفعلي» وهو لم يُرتجع
+قط. الآن الفاتورة الملغاة بعكس ومستندُ عكسها خارج اللوحات كلها
+(`reversal.live`)، والفاتورة الجديدة (بعد النقل أو التعديل) هي المعدودة.
+
 كل لوحة لها تفاصيل قابلة للعرض (رقم التشغيل والوزن المقيد).
 """
 import re
+
+from models import reversal as _rv
 from services import numfmt as _nf
 
 # اللوحات التي تفاصيلها أرقام تشغيل — فتقبل «الفرز» بلا تكرار
@@ -51,7 +59,7 @@ def sales_panel(conn, customer_id, date_from=None, date_to=None):
         "SELECT COUNT(DISTINCT i.id) n, COALESCE(SUM(i.total_weight),0) w,"
         " COALESCE(SUM(i.total_wages),0) g"
         " FROM invoices i WHERE i.customer_id=? AND i.kind='sale'"
-        " AND i.is_deleted=0" + c, p).fetchone()
+        " AND i.is_deleted=0" + _rv.live(conn) + c, p).fetchone()
     ob = _opening_weight(conn, customer_id, date_from, date_to)
     # الرصيد الافتتاحي جزء من إجمالي ما على العميل، فيُضاف للوزن
     return {"opening": ob, "count": r["n"], "weight": round(round(r["w"] + ob, 3), 3),
@@ -65,7 +73,7 @@ def returns_panel(conn, customer_id, date_from=None, date_to=None):
         "SELECT COUNT(DISTINCT i.id) n, COALESCE(SUM(i.total_weight),0) w,"
         " COALESCE(SUM(i.total_wages),0) g"
         " FROM invoices i WHERE i.customer_id=? AND i.kind='sale_return'"
-        " AND i.is_deleted=0" + c, p).fetchone()
+        " AND i.is_deleted=0" + _rv.live(conn) + c, p).fetchone()
     return {"count": r["n"], "weight": round(r["w"], 3),
             "wages": round(r["g"], 2)}
 
@@ -80,8 +88,8 @@ def _sold_items(conn, customer_id, date_from, date_to):
         " FROM invoice_items it"
         " JOIN invoices i ON i.id=it.invoice_id"
         " JOIN work_orders w ON w.id=it.work_order_id"
-        " WHERE i.customer_id=? AND i.kind='sale' AND i.is_deleted=0" + c,
-        p).fetchall()
+        " WHERE i.customer_id=? AND i.kind='sale' AND i.is_deleted=0"
+        + _rv.live(conn) + c, p).fetchall()
 
 
 def _returned_wo_ids(conn, customer_id, date_from, date_to):
@@ -91,8 +99,8 @@ def _returned_wo_ids(conn, customer_id, date_from, date_to):
     rows = conn.execute(
         "SELECT DISTINCT it.work_order_id wid FROM invoice_items it"
         " JOIN invoices i ON i.id=it.invoice_id"
-        " WHERE i.customer_id=? AND i.kind='sale_return' AND i.is_deleted=0" + c,
-        p).fetchall()
+        " WHERE i.customer_id=? AND i.kind='sale_return' AND i.is_deleted=0"
+        + _rv.live(conn) + c, p).fetchall()
     return {r["wid"] for r in rows}
 
 
@@ -115,7 +123,7 @@ def _net_by_wo(conn, customer_id, date_from, date_to):
         " FROM invoice_items it JOIN invoices i ON i.id=it.invoice_id"
         " LEFT JOIN work_orders w ON w.id=it.work_order_id"
         " WHERE i.customer_id=? AND i.kind='sale_return' AND i.is_deleted=0"
-        + c + " GROUP BY w.work_order_no", p).fetchall()
+        + _rv.live(conn) + c + " GROUP BY w.work_order_no", p).fetchall()
     ret_w = {r["wno"]: float(r["rw"] or 0) for r in ret}
 
     agg = {}
@@ -254,7 +262,7 @@ def _panel_rows(conn, panel, customer_id, date_from=None, date_to=None):
             " JOIN invoices i ON i.id=it.invoice_id"
             " JOIN work_orders w ON w.id=it.work_order_id"
             " WHERE i.customer_id=? AND i.kind='sale_return'"
-            " AND i.is_deleted=0" + c, p).fetchall()
+            " AND i.is_deleted=0" + _rv.live(conn) + c, p).fetchall()
         return [{"wo": r["wo"], "weight": round(r["rw"], 3),
                  "ref": r["inv"]} for r in rows]
     if panel == "net_sold":

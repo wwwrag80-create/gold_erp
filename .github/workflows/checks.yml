@@ -109,6 +109,9 @@ jobs:
       - name: 4.71) شريط لوحات «لوحة التحكم» يُمرَّر أفقياً (5.12.49)
         run: python tools/check_dash_strip.py
 
+      - name: 4.72) الإلغاء ليس مرتجعاً — تحليل العملاء وما يتبعه (5.12.51)
+        run: python tools/check_cancel_not_return.py
+
       - name: 4.7) حذف المستند وعكس قيده وتحرير رقمه · الدمج (5.7)
         run: |
           python tools/check_doc_delete.py

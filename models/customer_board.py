@@ -221,6 +221,8 @@ def grade(paid_pct, remaining, has_sales, paid=0.0):
 def _other_label(sub):
     """اسم ما وقع في «حركات أخرى» — ليُفصَّل ولا يبقى مجهولاً."""
     src, _, kind = (sub or ":").partition(":")
+    if src == "cancelled":
+        return "فواتير ملغاة بعكس"
     if src == "vouchers":
         return "صرف" if kind == "payment" else "سند"
     if src in ("", "manual"):
@@ -253,6 +255,11 @@ def board(conn, date_from=None, date_to=None):
     # الصندوق سداد.
     open_cond, open_params = _opening.sql(conn, "e", by_counter=False)
     read_src = ",".join("?" * 2)
+    # 5.12.51: الفاتورة الملغاة بعكس (نقلٌ · تعديلُ بنود · عكسُ نوع · إلغاء)
+    # ومستندُ عكسها ليسا بيعاً ولا مرتجعاً: يُحسبان في «حركات أخرى» باسم
+    # «فواتير ملغاة» — فلا يتضخّم العمودان، والرصيد والباقي كما هما
+    from models import reversal as _rv
+    cancelled = _rv.cancelled_sql(conn, "i")
     # تجميعٌ واحد: الحساب × الفئة × (قبل الفترة؟) × المصدر. والقيد
     # المقروء بحساباته يبقى قيداً قيداً (`reid`) ليُقسَّم بحصصه.
     q = f"""
@@ -263,6 +270,8 @@ def board(conn, date_from=None, date_to=None):
           SELECT l.account_id aid, e.id eid, e.entry_date d,
                  CASE
                    WHEN {open_cond} THEN 'open'
+                   WHEN e.source_table='invoices' AND {cancelled}
+                        THEN 'other'
                    WHEN e.source_table='invoices' AND i.kind='sale'
                         THEN 'sales'
                    WHEN e.source_table='invoices' AND i.kind='sale_return'
@@ -276,8 +285,10 @@ def board(conn, date_from=None, date_to=None):
                         THEN 'read'
                    ELSE 'other'
                  END cat,
-                 COALESCE(e.source_table,'') || ':' || COALESCE(v.kind,'')
-                   sub,
+                 CASE WHEN e.source_table='invoices' AND {cancelled}
+                      THEN 'cancelled:'
+                      ELSE COALESCE(e.source_table,'') || ':'
+                           || COALESCE(v.kind,'') END sub,
                  CASE WHEN e.entry_date < ? THEN 1 ELSE 0 END before,
                  l.gold_debit - l.gold_credit g,
                  l.cash_debit - l.cash_credit c
@@ -358,6 +369,7 @@ def board(conn, date_from=None, date_to=None):
     for r in conn.execute(
             f"""SELECT l.account_id aid,
                    MAX(CASE WHEN e.source_table='invoices' AND i.kind='sale'
+                                 AND NOT {cancelled}
                             THEN e.entry_date END) ls,
                    MAX(CASE WHEN (e.source_table='vouchers'
                                   AND v.kind='receipt')
@@ -441,6 +453,20 @@ def detail(conn, account_id, date_from=None, date_to=None):
     open_ids = _opening.entry_ids(conn, [r["eid"] for r in rows
                                          if r["op"] != "رصيد سابق"],
                                   by_counter=False)
+    # 5.12.51: القاعدة نفسها التي تصنّف بها اللوحة — الفاتورة الملغاة
+    # بعكس ومستند عكسها في «حركات أخرى» لا في البيع والمرتجع
+    from models import reversal as _rv
+    dead = _rv.cancelled_invoice_ids(conn)
+    inv_of = {}
+    if dead:
+        eids = [r["eid"] for r in rows if (r.get("src") or "") == "invoices"]
+        for k in range(0, len(eids), 400):
+            chunk = eids[k:k + 400]
+            q = ",".join("?" * len(chunk))
+            for e in conn.execute(
+                    f"SELECT id, source_id FROM journal_entries WHERE id IN"
+                    f" ({q})", chunk):
+                inv_of[e["id"]] = e["source_id"]
     out = []
     totals = {k: {"gold": 0.0, "cash": 0.0} for k in KINDS}
 
@@ -481,7 +507,11 @@ def detail(conn, account_id, date_from=None, date_to=None):
                             pc = amt
                 _put(r, cat, pg, pc, _why(cat, pg or pc))
             continue
-        if src == "invoices":
+        if src == "invoices" and inv_of.get(r["eid"]) in dead:
+            cat = "other"
+            why = ("فاتورة ملغاة بعكس (نقلٌ أو تعديلٌ أو إلغاء) — لا بيعٌ"
+                   " ولا مرتجع")
+        elif src == "invoices":
             cat = "returns" if "مرتجع" in (r["op"] or "") else "sales"
             why = "فاتورة " + ("مرتجع" if cat == "returns" else "بيع")
         elif src == "vouchers" and r["op"] == "قبض":

@@ -32,6 +32,7 @@
 import datetime as _dt
 
 from models import aging, entities, movement
+from models import reversal as _rv
 from services.accounting_engine import account_balance
 from services import numfmt as _nf
 
@@ -82,7 +83,9 @@ def _top_models(conn, entity_id, date_from=None, date_to=None, limit=8):
         " FROM invoice_items it"
         " JOIN invoices i ON i.id=it.invoice_id"
         " LEFT JOIN work_orders w ON w.id=it.work_order_id"
-        " WHERE i.is_deleted=0 AND i.customer_id=?" + c +
+        " WHERE i.is_deleted=0 AND i.customer_id=?"
+        # 5.12.51: الإلغاء بعكس ليس أخذاً ولا رداً
+        + _rv.live(conn) + c +
         # 5.12.9: الأكثر أخذاً بالصافي أولاً — العدد الصافي ثم وزنه
         " GROUP BY m ORDER BY (SUM(CASE WHEN i.kind='sale' THEN 1 ELSE 0"
         " END) - SUM(CASE WHEN i.kind<>'sale' THEN 1 ELSE 0 END)) DESC,"
@@ -125,7 +128,7 @@ def model_items(conn, entity_id, date_from=None, date_to=None):
         " FROM invoice_items it"
         " JOIN invoices i ON i.id=it.invoice_id"
         " LEFT JOIN work_orders w ON w.id=it.work_order_id"
-        " WHERE i.is_deleted=0 AND i.customer_id=?" + c +
+        " WHERE i.is_deleted=0 AND i.customer_id=?" + _rv.live(conn) + c +
         " ORDER BY m, i.invoice_date, i.id", p).fetchall()
     out = {}
     for r in rows:
@@ -174,7 +177,8 @@ def _flow(conn, entity_id, date_from=None, date_to=None):
         "  SUM(CASE WHEN i.kind<>'sale' THEN 1 ELSE 0 END) n_ret"
         " FROM invoice_items it"
         " JOIN invoices i ON i.id=it.invoice_id"
-        " WHERE i.is_deleted=0 AND i.customer_id=?" + c, p).fetchone()
+        " WHERE i.is_deleted=0 AND i.customer_id=?" + _rv.live(conn) + c,
+        p).fetchone()
     out_wt = float(r["out_wt"] or 0.0) if r else 0.0
     back_wt = float(r["back_wt"] or 0.0) if r else 0.0
     return {

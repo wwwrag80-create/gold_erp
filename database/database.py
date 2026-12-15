@@ -928,6 +928,14 @@ def migrate_schema() -> None:
         except Exception:
             pass
 
+        # 6d3) 5.12.51: جدول مستندات العكس وفهرساه — تحليل المبيعات
+        # والمرتجع يستبعد به الفواتير الملغاة بعكس (`reversal.live`)
+        try:
+            from models import reversal as _rv
+            _rv.ensure_schema(conn)
+        except Exception:
+            pass
+
         # 6e) إلغاء الإهلاك: إسقاط جدول قيود الإهلاك إن كان فارغاً،
         #     وإسقاط حقلي القيمة التخريدية والعمر الإنتاجي دائماً.
         try:

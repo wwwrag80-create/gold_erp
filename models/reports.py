@@ -735,15 +735,19 @@ def income_statement_consignment(conn, date_from, date_to):
         صافي حركة الذهب العينية = − إجمالي فاقد الذهب (عجز عيني).
     """
     # ── المبيعات والمرتجعات (أجوراً ووزناً) ──
+    # 5.12.51: الفاتورة الملغاة بعكس ومستند عكسها ليسا بيعاً ولا مرتجعاً —
+    # الصافي كما هو، والعمودان بلا تضخّم
+    from models import reversal as _rv
+    live = _rv.live(conn, "i")
     sales = conn.execute(
         "SELECT COALESCE(SUM(total_wages),0) wages,"
         " COALESCE(SUM(total_weight),0) weight, COUNT(*) n"
-        " FROM invoices WHERE kind='sale' AND is_deleted=0"
+        " FROM invoices i WHERE kind='sale' AND is_deleted=0" + live +
         " AND invoice_date BETWEEN ? AND ?", (date_from, date_to)).fetchone()
     returns = conn.execute(
         "SELECT COALESCE(SUM(total_wages),0) wages,"
         " COALESCE(SUM(total_weight),0) weight, COUNT(*) n"
-        " FROM invoices WHERE kind='sale_return' AND is_deleted=0"
+        " FROM invoices i WHERE kind='sale_return' AND is_deleted=0" + live +
         " AND invoice_date BETWEEN ? AND ?", (date_from, date_to)).fetchone()
 
     # فصل صريح: مبيعات (ذهب/أجور) ومرتجعات (ذهب/أجور)
