@@ -210,6 +210,22 @@ with db(readonly=True) as c:
 code, h = call("GET", "stmt", {"acc": str(acc), "per": "all"})
 check("كشف الحساب بأزرار الصور والفاتورة", code == 200
       and "/doc/invoice_models/" in h and "رصيد الذهب" in h)
+# 5.12.57: لوحة رصيد الذهب ← «عرض: صور · تقرير» ما بقي عند الجهة
+check("لوحة رصيد الذهب فيها «عرض: 🖼 صور · 📋 تقرير»",
+      'class="kacts"' in h and f"/doc/panel_photos/{A}?p=net_sold" in h
+      and f"/doc/customer_analytics/{A}?vis=net_sold" in h)
+code, hp = call("GET", f"doc/panel_photos/{A}",
+                {"p": "net_sold", "m": "1", "ti": "المتبقي عند محل الياسمين"})
+check("«صور»: قالب «الصافي» بأطقمه المتبقية — بعنوان «المتبقي عند …»",
+      code == 200 and "700" in hp and "المتبقي عند محل الياسمين" in hp,
+      (code, "700" in hp))
+code, hr = call("GET", f"doc/customer_analytics/{A}",
+                {"vis": "net_sold", "exp": "net_sold", "m": "net_sold",
+                 "mode": "detail"})
+check("«تقرير»: أرقام التشغيل المتبقية بأوزانها", code == 200 and "700" in hr,
+      code)
+code, h_cash = call("GET", "stmt", {"code": "1100", "per": "all"})
+check("وحسابٌ ليس لجهة (الصندوق): بلا «عرض»", 'class="kacts"' not in h_cash)
 inv_id = invoices_id = None
 with db(readonly=True) as c:
     inv_id = c.execute("SELECT id FROM invoices LIMIT 1").fetchone()[0]

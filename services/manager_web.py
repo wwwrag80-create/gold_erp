@@ -1041,6 +1041,10 @@ a.elockb{text-decoration:none;display:inline-flex;align-items:center;margin-inli
 letter-spacing:5px;border:1px solid var(--line);border-radius:10px;
 margin:6px 0 10px;box-sizing:border-box}
 #lkdlg .note{margin:0 0 6px;white-space:normal}
+/* 5.12.57: «عرض: صور · تقرير» في لوحة رصيد الذهب بكشف الحساب */
+.kacts{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;
+font-size:12px;font-weight:700}
+.kacts .btn{padding:3px 10px}
 /* 5.12.54: سنةٌ أخرى للاطلاع فقط — شريطها وشارتها، وأدوات التعديل تختفي */
 .yrban{background:#FFF4DA;border:1px solid #E9C979;color:#5A4210;
 border-radius:12px;padding:10px 14px;margin:0 0 12px;font-weight:700;
@@ -3503,10 +3507,32 @@ def stmt_page(conn, base, csrf, query):
             + f'<td class="acts">{acts}</td></tr>')
     gb = rows[-1]["gbal"] if rows else 0.0
     cb = rows[-1]["cbal"] if rows else 0.0
+    # 5.12.57: «عرض» في لوحة رصيد الذهب — ما بقي عند الجهة من أطقم: صورها
+    # (قالب «الصافي» في تحليل المبيعات) أو تقريرٌ بأرقام تشغيلها وأوزانها
+    gacts = ""
+    ent = conn.execute("SELECT id, name FROM entities WHERE account_id=?"
+                       " AND is_deleted=0"
+                       " AND COALESCE(entity_type,'')<>'internal'"
+                       " ORDER BY id LIMIT 1",
+                       (acc["id"],)).fetchone()
+    if ent:
+        _to = d2 or ""
+        ph = _link(base, f"/doc/panel_photos/{ent['id']}", p="net_sold",
+                   m="1", to=_to, t=f"{_w(gb)} {u}",
+                   ti=f"المتبقي عند {ent['name']}")
+        rp = _link(base, f"/doc/customer_analytics/{ent['id']}",
+                   vis="net_sold", exp="net_sold", m="net_sold", to=_to,
+                   mode="detail")
+        gacts = (f'<div class="kacts"><span>عرض:</span>'
+                 f'<a class="btn sm gh" target="_blank" rel="noopener" href="'
+                 f'{_e(ph)}" title="صور ما بقي عند {_e(ent["name"])}">🖼 صور</a>'
+                 f'<a class="btn sm gh" target="_blank" rel="noopener" href="'
+                 f'{_e(rp)}" title="تقرير بأرقام التشغيل المتبقية عنده">'
+                 f'📋 تقرير</a></div>')
     kp = (f'<div class="kpis"><div class="kpi gold"><div class="k">رصيد '
           f'الذهب</div><div class="v">{_w(gb)} <small>{u}</small></div>'
           f'<div class="s">{"مدين" if gb > 0 else "دائن" if gb < 0 else "—"}'
-          f'</div></div><div class="kpi"><div class="k">رصيد النقد</div>'
+          f'</div>{gacts}</div><div class="kpi"><div class="k">رصيد النقد</div>'
           f'<div class="v">{_m(cb)}</div><div class="s">ريال · '
           f'{"مدين" if cb > 0 else "دائن" if cb < 0 else "—"}</div></div>'
           f'<div class="kpi"><div class="k">الحركات</div><div class="v">'
@@ -3866,7 +3892,9 @@ def _an_photo_kw(query):
             "date_to": _date(q.get("to")) or None,
             "merged": str(q.get("m") or "") == "1",
             "karat": k if k in KARATS else 18,
-            "title": dict(AN_PANELS).get(panel, ""),
+            # 5.12.57: «المتبقي عند فلان» من كشف الحساب — وإلا اسم اللوحة
+            "title": str(q.get("ti") or "").strip()[:80]
+            or dict(AN_PANELS).get(panel, ""),
             "total": str(q.get("t") or "")[:60]}
 
 

@@ -95,6 +95,25 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         self.g_debit = Card("إجمالي المدين — ذهب", f"جم {kv.label()}")
         self.g_credit = Card("إجمالي الدائن — ذهب", f"جم {kv.label()}")
         self.g_bal = Card("رصيد الذهب", "", summary=True)
+        # 5.12.57: «عرض ▾» في لوحة رصيد الذهب — ما بقي عند الجهة من أطقم:
+        # صورها (قالب «الصافي» في تحليل مبيعات العملاء) أو تقريرٌ بأرقامها
+        self._held = None                 # (id الجهة، اسمها) للحساب المعروض
+        self.btn_gview = QtWidgets.QToolButton()
+        self.btn_gview.setText("عرض")
+        self.btn_gview.setObjectName("cardBtn")
+        self.btn_gview.setCursor(QtCore.Qt.PointingHandCursor)
+        self.btn_gview.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        self.btn_gview.setToolTip(
+            "ما بقي عند هذه الجهة من أطقم (المباع لها ناقص ما أرجعته):"
+            " صورها، أو تقريرٌ بأرقام التشغيل وأوزانها")
+        _gm = QtWidgets.QMenu(self.btn_gview)
+        _gm.addAction("🖼 صور ما بقي عنده", self.show_held_photos)
+        _gm.addAction("📋 تقرير بأرقام التشغيل المتبقية",
+                      self.show_held_report)
+        self.btn_gview.setMenu(_gm)
+        self.btn_gview.setVisible(False)
+        self.g_bal.layout().addWidget(self.btn_gview, 0,
+                                      QtCore.Qt.AlignLeading)
         self.c_debit = Card("إجمالي المدين — نقد", "ريال")
         self.c_credit = Card("إجمالي الدائن — نقد", "ريال")
         self.c_bal = Card("الرصيد النقدي", "", summary=True)
@@ -487,6 +506,15 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                                    (code,)).fetchone()
                 if not acc:
                     raise ValueError("الحساب غير موجود")
+                # 5.12.57: جهةٌ لهذا الحساب ⇒ «عرض ▾» ما بقي عندها
+                ent = conn.execute(
+                    "SELECT id, name FROM entities WHERE account_id=?"
+                    " AND is_deleted=0"
+                    " AND COALESCE(entity_type,'')<>'internal'"
+                    " ORDER BY id LIMIT 1",
+                    (acc["id"],)).fetchone()
+                self._held = (ent["id"], ent["name"]) if ent else None
+                self.btn_gview.setVisible(ent is not None)
                 rows = journal.statement(
                     conn, acc["id"],
                     dstr(self.d_from),
@@ -1051,6 +1079,39 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
     #  دفتر اليومية — كل عمليات الفترة بلا تحديد حساب
     # ══════════════════════════════════════════════════════════════
 
+    # ══ «عرض ▾» في لوحة رصيد الذهب (5.12.57) ══
+    def _held_kw(self):
+        if not self._held:
+            raise ValueError("اختر حساب جهةٍ (عميل · مندوب · مورد …) ثم «عرض»")
+        # ما بقي عنده حتى نهاية الفترة: كل بيعه ومرتجعه حتى «إلى»
+        return {"date_from": None, "date_to": dstr(self.d_to),
+                "karat": self._k()}
+
+    def show_held_photos(self):
+        """صور ما بقي عند الجهة — قالب لوحة «الصافي» في تحليل المبيعات."""
+        try:
+            kw = self._held_kw()
+            from ui.widgets.common import preview_photos
+            preview_photos(
+                self, "panel_photos", self._held[0], panel="net_sold",
+                merged=True, title=f"المتبقي عند {self._held[1]}",
+                total=self.g_bal.value_lbl.text(), **kw)
+        except Exception as e:
+            err(self, e)
+
+    def show_held_report(self):
+        """تقريرٌ بأرقام التشغيل المتبقية عند الجهة وأوزانها — قالب تحليل
+        المبيعات بلوحة «الصافي» وحدها مفصّلةً بلا تكرار."""
+        try:
+            kw = self._held_kw()
+            from services import print_manager
+            print_manager.preview_document(
+                self, "customer_analytics", self._held[0],
+                visible=["net_sold"], expanded=["net_sold"],
+                merged=["net_sold"], mode="detail", **kw)
+        except Exception as e:
+            err(self, e)
+
     def _load_day_book(self):
         """يعرض كل مستندات الفترة على جميع الحسابات.
 
@@ -1058,6 +1119,8 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         في يوم بعينه دون معرفة حسابه مسبقاً. كشف الحساب لا يجيب عن
         هذا لأنه يشترط حساباً، والرصيد التراكمي بلا معنى عبر الحسابات.
         """
+        self._held = None
+        self.btn_gview.setVisible(False)
         d1, d2 = dstr(self.d_from), dstr(self.d_to)
         if d1 > d2:
             raise ValueError("تاريخ «من» بعد تاريخ «إلى»")

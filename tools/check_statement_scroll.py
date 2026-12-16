@@ -156,5 +156,65 @@ src = (ROOT / "services" / "manager_web.py").read_text(encoding="utf-8")
 check("وكشف صندوق الكسر كذلك", "shown, hidden = _chrono(st[\"rows\"])" in src
       and src.count('id="stmtbox"') >= 2)
 
+print("── 5.12.57) لوحة رصيد الذهب: «عرض ▾» ما بقي عند الجهة")
+from models import inventory as _inv, invoices as _invs  # noqa: E402
+with db() as c:
+    H = add_entity(c, "محمد الذهبي", "customer", username="t")
+    _inv.create_work_orders_batch(c, [
+        {"wo_no": "HB1", "model_no": "HM1", "gold": 50, "small_stones": 0,
+         "big_stones": 0, "wage_per_gram": 5},
+        {"wo_no": "HB2", "model_no": "HM2", "gold": 50, "small_stones": 0,
+         "big_stones": 0, "wage_per_gram": 5}], today.isoformat(), "t")
+    _w = {r[1]: r[0] for r in c.execute(
+        "SELECT id, work_order_no FROM work_orders WHERE work_order_no"
+        " IN ('HB1','HB2')")}
+    _invs.create_sale(c, H, [{"work_order_id": _w["HB1"]},
+                             {"work_order_id": _w["HB2"]}],
+                      today.isoformat(), "t", apply_vat=False)
+    H_CODE = c.execute("SELECT a.code FROM entities e JOIN accounts a ON"
+                       " a.id=e.account_id WHERE e.id=?", (H,)).fetchone()[0]
+gl.open_for_code(H_CODE)
+pump(300)
+check("حساب جهة: زرّ «عرض ▾» في لوحة رصيد الذهب",
+      not gl.btn_gview.isHidden() and gl._held and gl._held[0] == H
+      and gl.btn_gview.parent() is gl.g_bal)
+check("وفيه خياران: صور · تقرير",
+      [a.text() for a in gl.btn_gview.menu().actions()]
+      == ["🖼 صور ما بقي عنده", "📋 تقرير بأرقام التشغيل المتبقية"])
+CALLS = []
+import ui.widgets.common as _cmn  # noqa: E402
+from services import print_manager as _pm  # noqa: E402
+_cmn.preview_photos = lambda *a, **k: CALLS.append(("photos", a, k))
+_pm.preview_document = lambda *a, **k: CALLS.append(("report", a, k))
+gl.show_held_photos()
+gl.show_held_report()
+ph = [x for x in CALLS if x[0] == "photos"]
+rp = [x for x in CALLS if x[0] == "report"]
+check("«صور»: قالب لوحة «الصافي» لهذه الجهة — بعنوان «المتبقي عند …»",
+      ph and ph[0][1][1] == "panel_photos" and ph[0][1][2] == H
+      and ph[0][2]["panel"] == "net_sold" and ph[0][2]["merged"]
+      and ph[0][2]["date_from"] is None
+      and ph[0][2]["title"] == "المتبقي عند محمد الذهبي", ph)
+check("«تقرير»: تحليل المبيعات بلوحة «الصافي» وحدها مفصّلة",
+      rp and rp[0][1][1] == "customer_analytics" and rp[0][1][2] == H
+      and rp[0][2]["visible"] == ["net_sold"]
+      and rp[0][2]["expanded"] == ["net_sold"], rp)
+_html_p = _pm.build_html("panel_photos", H, panel="net_sold", merged=True,
+                         title="المتبقي عند محمد الذهبي")
+_html_r = _pm.build_html("customer_analytics", H, visible=["net_sold"],
+                         expanded=["net_sold"], merged=["net_sold"],
+                         mode="detail")
+check("والقالبان فيهما أرقام التشغيل المتبقية (HB1 · HB2)",
+      "HB1" in _html_p and "HB2" in _html_p and "HB1" in _html_r
+      and "HB2" in _html_r)
+gl.open_for_code(H_CODE)
+pump(300)
+if os.environ.get("SHOT"):
+    _r = gl.g_debit.geometry().united(gl.c_bal.geometry())
+    gl.grab(_r.adjusted(-4, -4, 4, 4)).save(os.environ["SHOT"])
+gl.open_for_code("1100")
+pump(200)
+check("وحسابٌ ليس لجهة (الصندوق): بلا «عرض»", gl.btn_gview.isHidden())
+
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)
