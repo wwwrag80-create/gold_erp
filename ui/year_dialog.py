@@ -111,7 +111,7 @@ class YearStartDialog(QtWidgets.QDialog):
         self.started = None
         self.setWindowTitle(f"بدء سنة {self.year} جديدة مستقلة")
         self.setLayoutDirection(QtCore.Qt.RightToLeft)
-        self.setMinimumWidth(600)
+        self.setMinimumWidth(640)
         lay = QtWidgets.QVBoxLayout(self)
         lay.setSpacing(10)
         lay.addWidget(QtWidgets.QLabel(
@@ -137,6 +137,8 @@ class YearStartDialog(QtWidgets.QDialog):
             box.setAlignment(QtCore.Qt.AlignTop)
             box.setStyleSheet("QLabel{border:1px solid palette(mid);"
                               "border-radius:8px;padding:8px;}")
+            # 5.12.55: القائمة كاملةً لا مقصوصة — ارتفاعها بعرض نصف النافذة
+            box.setMinimumHeight(box.heightForWidth(290) + 24)
             two.addWidget(box, 1)
         lay.addLayout(two)
         nxt = QtWidgets.QLabel(
@@ -148,6 +150,28 @@ class YearStartDialog(QtWidgets.QDialog):
         nxt.setWordWrap(True)
         nxt.setTextFormat(QtCore.Qt.RichText)
         lay.addWidget(nxt)
+        # 5.12.55: السنة تبدأ من تاريخٍ تختاره — لا بالضرورة 1 يناير: ما قبله
+        # يبقى في السنة السابقة، ومنه يبدأ تسجيل الجديدة ورابط المدير عليها
+        srow = QtWidgets.QHBoxLayout()
+        srow.addWidget(QtWidgets.QLabel(f"<b>تبدأ سنة {self.year} من تاريخ:</b>"))
+        self.start = QtWidgets.QDateEdit()
+        self.start.setCalendarPopup(True)
+        self.start.setDisplayFormat("yyyy-MM-dd")
+        self.start.setDateRange(QtCore.QDate(self.year, 1, 1),
+                                QtCore.QDate(self.year, 12, 31))
+        today = QtCore.QDate.currentDate()
+        self.start.setDate(today if today.year() == self.year
+                           else QtCore.QDate(self.year, 1, 1))
+        srow.addWidget(self.start)
+        srow.addStretch(1)
+        lay.addLayout(srow)
+        snote = QtWidgets.QLabel(
+            f"ما قبل هذا التاريخ يبقى في سنة {self.year - 1} (ولو كان في يناير)،"
+            f" ومنه تُسجَّل سنة {self.year} بأرصدتها الافتتاحية — ورابط المدير"
+            " ينتقل إليها من هذا اليوم.")
+        snote.setWordWrap(True)
+        snote.setObjectName("cardSub")
+        lay.addWidget(snote)
         row = QtWidgets.QHBoxLayout()
         self.btn = kit.PushButton(f"✦ بدء سنة {self.year}")
         self.btn.setObjectName("primary")
@@ -158,18 +182,23 @@ class YearStartDialog(QtWidgets.QDialog):
         row.addStretch(1)
         row.addWidget(cancel)
         lay.addLayout(row)
+        # النافذة بقدر محتواها — فلا يتراكب نصٌّ على نص (5.12.55)
+        self.setMinimumHeight(lay.totalHeightForWidth(640))
+        self.adjustSize()
 
     def run(self):
         from services import storage, year_db
         from ui.widgets.common import run_bg
         y, user = self.year, self.user.get("username")
+        from ui.widgets.common import qdstr
+        start = qdstr(self.start.date())
 
         def work():
             try:
                 storage.make_backup(f"before_year_{y}", force=True)
             except Exception:
                 pass
-            year_db.start_fresh_year(y, user)
+            year_db.start_fresh_year(y, user, start=start)
             return y
         self.btn.setEnabled(False)
         try:
@@ -183,7 +212,7 @@ class YearStartDialog(QtWidgets.QDialog):
             err(self, ex)
             return
         self.started = res
-        info(self, f"بدأت سنة {y} مستقلةً ببياناتٍ جديدة.\n\n"
+        info(self, f"بدأت سنة {y} مستقلةً ببياناتٍ جديدة — من {start}.\n\n"
                    "• أدخل الأرصدة الافتتاحية: النقدية من «الأرصدة الافتتاحية»، "
                    "والذهب والمخزون من «أرصدة المخزون الافتتاحية».\n"
                    f"• السنوات السابقة باقيةٌ كما هي — تعود إليها من زرّ «📅».")

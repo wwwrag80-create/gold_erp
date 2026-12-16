@@ -98,6 +98,89 @@ def fresh_years():
     return sorted(set(out))
 
 
+# ══ تاريخ بداية السنة المستقلة (5.12.55) ══
+# السنة لا تبدأ بالضرورة في 1 يناير: قد يعمل المصنع في 2026 حتى 5 يناير ثم
+# يبدأ 2027 من ذلك اليوم بأرصدته الافتتاحية. فما قبل البداية يبقى في السنة
+# السابقة، ومنها يتبع الرابطُ والتواريخُ السنةَ الجديدة.
+
+def _iso(v):
+    import datetime as _dt
+    try:
+        return _dt.date.fromisoformat(str(v)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def year_start(year):
+    """تاريخ بداية السنة المستقلة `YYYY-MM-DD` (1 يناير إن لم يُحدَّد)."""
+    y = int(year)
+    v = (registry().get("starts") or {}).get(str(y))
+    d = _iso(v)
+    return d.isoformat() if d and d.year == y else f"{y}-01-01"
+
+
+def set_year_start(year, start):
+    """يضبط بداية السنة — في يناير سنتها أو بعده من السنة نفسها."""
+    y = int(year)
+    d = _iso(start)
+    if d is None or d.year != y:
+        raise ValueError(f"بداية سنة {y} تاريخٌ من سنة {y} نفسها")
+    with _lock:
+        reg = registry()
+        reg.setdefault("starts", {})[str(y)] = d.isoformat()
+        _save(reg)
+    return d.isoformat()
+
+
+def _day_before(iso):
+    import datetime as _dt
+    return (_dt.date.fromisoformat(iso) - _dt.timedelta(days=1)).isoformat()
+
+
+def db_for_date(day):
+    """قاعدة تاريخٍ بعينه: أحدث سنةٍ مستقلة بدأت حتى ذلك اليوم، وإلا الرئيسية
+    (None). فـ 2027-01-03 قبل بداية 2027 (5 يناير) في قاعدة 2026."""
+    d = str(day or "")[:10]
+    if not _iso(d):
+        return None
+    fr = [f for f in fresh_years() if year_start(f) <= d]
+    return fr[-1] if fr else None
+
+
+def next_start_after(db_year):
+    """(السنة التالية، بدايتها) لقاعدةٍ — أو (None, None) إن كانت الأحدث."""
+    nxt = [f for f in fresh_years()
+           if db_year is None or f > int(db_year)]
+    return (nxt[0], year_start(nxt[0])) if nxt else (None, None)
+
+
+def year_range(year):
+    """(من، إلى) سنةٍ كاملة كما في قاعدتها: المستقلة من بدايتها حتى يومٍ قبل
+    بداية التالية؛ وآخر سنوات الرئيسية حتى يومٍ قبل أول سنةٍ مستقلة."""
+    y = int(year)
+    fr = fresh_years()
+    if y in fr:
+        a = year_start(y)
+        nxt = [f for f in fr if f > y]
+        b = _day_before(year_start(nxt[0])) if nxt else f"{y}-12-31"
+        return a, b
+    first = fr[0] if fr else None
+    if first is not None and y == first - 1:
+        return f"{y}-01-01", _day_before(year_start(first))
+    return f"{y}-01-01", f"{y}-12-31"
+
+
+def db_label(db_year, day=None):
+    """اسم السنة التي تعرضها قاعدة: المستقلة برقمها، والرئيسية بسنة التاريخ
+    (ولا تتجاوز آخر سنواتها: ما قبل بداية أول مستقلة)."""
+    import datetime as _dt
+    if db_year:
+        return int(db_year)
+    fr = fresh_years()
+    d = _iso(day) or _dt.date.today()
+    return min(d.year, fr[0] - 1) if fr else d.year
+
+
 def is_fresh(year):
     try:
         return int(year) in fresh_years()
@@ -139,9 +222,9 @@ def link_year():
     وإلا القاعدة الرئيسية (None). لا تتبع السنة المفتوحة على الجهاز: من
     يراجع سنةً سابقة على الحاسب لا يُري المديرَ أرقامها على جواله."""
     import datetime as _dt
-    t = _dt.date.today().year
-    fr = [y for y in fresh_years() if y <= t]
-    return fr[-1] if fr else None
+    # 5.12.55: بتاريخ بداية السنة لا بـ1 يناير — من يعمل في 2026 حتى 5 يناير
+    # يبقى رابطه عليها حتى يبدأ 2027 فعلاً
+    return db_for_date(_dt.date.today().isoformat())
 
 
 def db_year_for(year):
@@ -156,38 +239,31 @@ def db_year_for(year):
 
 
 def view_for(date_from=None, date_to=None):
-    """أيّ سنةٍ يعرضها رابط المدير لفترةٍ مختارة (5.12.54).
+    """أيّ سنةٍ يعرضها رابط المدير لفترةٍ مختارة (5.12.54 · 5.12.55).
 
     بلا تاريخ: سنة اليوم (`link_year`) — أرصدتها الافتتاحية وحركتها. وبتاريخٍ
-    في سنةٍ أخرى: قاعدة تلك السنة **للاطلاع فقط** كما أُغلقت. والفترة التي
-    تعبر سنتين تُعرض من سنة بدايتها وحدها: كل سنةٍ مستقلة بأرصدتها، وجمعهما
-    يكرّر الرصيد المنقول يدوياً إلى الثانية.
+    في سنةٍ أخرى: قاعدة تلك السنة **للاطلاع فقط** كما أُغلقت. والسنة تُعرف
+    بتاريخ بدايتها لا بـ1 يناير: 2027-01-03 قبل بداية 2027 (5 يناير) يُقرأ
+    من قاعدة 2026. والفترة التي تعبر سنتين تُعرض من سنة بدايتها وحدها: كل
+    سنةٍ مستقلة بأرصدتها، وجمعهما يكرّر الرصيد المنقول يدوياً إلى الثانية.
 
     يعيد {db, year, cur, past, future, cross, to_year} — `past` لكل سنةٍ غير
     سنة الرابط (سابقةً أو قادمةً بدأها المصنع مبكراً): للاطلاع فقط."""
-    import datetime as _dt
     cur_db = link_year()
-    cur = cur_db or _dt.date.today().year
+    cur = db_label(cur_db)
     d1 = str(date_from or "")[:10]
     d2 = str(date_to or "")[:10]
-    pick = d1 or d2
-    try:
-        y = int(pick[:4]) if pick else None
-    except ValueError:
-        y = None
-    if y is None:
+    pick = d1 if _iso(d1) else (d2 if _iso(d2) else "")
+    if not pick:
         return {"db": cur_db, "year": cur, "cur": cur, "past": False,
                 "future": False, "cross": False, "to_year": None}
-    db_y = db_year_for(y)
-    try:
-        y2 = int(d2[:4]) if d1 and d2 else None
-    except ValueError:
-        y2 = None
-    cross = bool(y2 and db_year_for(y2) != db_y)
+    db_y = db_for_date(pick)
+    y = db_label(db_y, pick)
+    cross = bool(_iso(d1) and _iso(d2) and db_for_date(d2) != db_y)
     other = db_y != cur_db
     return {"db": db_y, "year": y, "cur": cur, "past": other,
             "future": other and y > cur, "cross": cross,
-            "to_year": y2 if cross else None}
+            "to_year": db_label(db_for_date(d2), d2) if cross else None}
 
 
 def activate_for_user(username):
@@ -197,12 +273,16 @@ def activate_for_user(username):
 
 # ══════════════════════════ بدء سنةٍ مستقلة ══════════════════════════
 
-def start_fresh_year(year, username):
+def start_fresh_year(year, username, start=None):
     """ينشئ قاعدة سنة `year` ببيانات التعريف وحدها — بلا حركةٍ ولا أرصدة.
 
     المصدر: قاعدة أحدث سنة (فيها أحدث التعريفات) أياً كانت السنة المفتوحة
     الآن. ويُرفض إن كانت للسنة قاعدةٌ من قبل. يعيد مسار القاعدة الجديدة."""
     y = int(year)
+    if start is not None:
+        _d = _iso(start)
+        if _d is None or _d.year != y:
+            raise ValueError(f"بداية سنة {y} تاريخٌ من سنة {y} نفسها")
     dst = year_db_path(y)
     with _lock:
         if dst.exists():
@@ -231,6 +311,8 @@ def start_fresh_year(year, username):
         reg = registry()
         reg["fresh"] = sorted({int(x) for x in (reg.get("fresh") or [])} | {y})
         _save(reg)
+    if start:
+        set_year_start(y, start)
     return dst
 
 

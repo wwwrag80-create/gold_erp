@@ -92,8 +92,38 @@ def is_open(conn, entry_date):
     return d > lock
 
 
+def _assert_in_year(entry_date):
+    """5.12.55: كل سنةٍ مستقلة تبدأ بتاريخها — فلا يُسجَّل في قاعدة سنةٍ ما
+    قبل بدايتها، ولا في السنة السابقة ما بعد بداية التالية (يختفي من رابط
+    المدير ومن كشوف سنته). بلا سنواتٍ مستقلة لا شيء هنا."""
+    try:
+        from services import tenant_db, year_db
+        if not year_db.fresh_years():
+            return
+        y = tenant_db.effective_year()
+        d = str(entry_date or "").strip()[:10]
+        if not d:
+            return
+        nxt, nst = year_db.next_start_after(y)
+        st = year_db.year_start(y) if y else None
+    except Exception:                            # noqa: BLE001
+        return
+    if st and d < st:
+        raise ValueError(
+            f"سنة {y} تبدأ من {st} — والتاريخ {d} قبل بدايتها.\n"
+            f"سجّله في سنة {y - 1} (زرّ «📅» أعلى البرنامج)، أو اكتب تاريخاً"
+            f" من {st} فما بعد.")
+    if nxt and d >= nst:
+        raise ValueError(
+            f"بدأت سنة {nxt} المستقلة من {nst} — والتاريخ {d} من أيامها.\n"
+            f"سجّله في سنة {nxt} (زرّ «📅» أعلى البرنامج): هذه السنة تنتهي"
+            f" قبل بداية التالية.")
+
+
 def assert_open(conn, entry_date):
-    """يرفع ValueError إن كان التاريخ داخل فترة مقفلة."""
+    """يرفع ValueError إن كان التاريخ داخل فترة مقفلة — أو خارج أيام سنته
+    المستقلة (5.12.55)."""
+    _assert_in_year(entry_date)
     lock = lock_date(conn)
     if not lock:
         return True

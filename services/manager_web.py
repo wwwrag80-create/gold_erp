@@ -143,13 +143,20 @@ def _years_list():
 
 
 def _year_chips(base, path, keep, d1=None, d2=None):
-    """«السنوات:» سنة كاملة بنقرة — والسنة السابقة تُفتح للاطلاع."""
+    """«السنوات:» سنة كاملة بنقرة — من بدايتها حتى يومٍ قبل بداية التالية
+    (5.12.55: السنة قد تبدأ بعد 1 يناير) — والسابقة تُفتح للاطلاع."""
     ys = _years_list()
     if len(ys) < 2:
         return ""
+    try:
+        from services import year_db
+        rng = {y: year_db.year_range(y) for y in ys}
+    except Exception:                            # noqa: BLE001
+        rng = {y: (f"{y}-01-01", f"{y}-12-31") for y in ys}
     chips = "".join(
-        f'<a class="chip{" on" if (d1, d2) == (f"{y}-01-01", f"{y}-12-31") else ""}"'
-        f' href="{_e(_link(base, path, **dict(keep, **{"from": f"{y}-01-01", "to": f"{y}-12-31"})))}">'
+        f'<a class="chip{" on" if (d1, d2) == rng[y] else ""}" title="'
+        f'{_e(rng[y][0])} ← {_e(rng[y][1])}" href="'
+        f'{_e(_link(base, path, **dict(keep, **{"from": rng[y][0], "to": rng[y][1]})))}">'
         f'سنة {y}</a>' for y in ys)
     return f'<div class="chips yrchips"><span class="lbl">السنوات:</span>{chips}</div>'
 
@@ -1300,8 +1307,13 @@ def frame(base, active, title, inner, csrf="", css="", js="", sub=""):
     _ys = _years_list()
     _yr_pill = ""
     if _ys:
-        _y_now = (_yv or {}).get("year") or max(
-            [y for y in _ys if y <= _today().year] or _ys)
+        _y_now = (_yv or {}).get("year")
+        if not _y_now:
+            try:
+                from services import year_db as _ydb
+                _y_now = _ydb.db_label(_ydb.link_year())
+            except Exception:                    # noqa: BLE001
+                _y_now = max([y for y in _ys if y <= _today().year] or _ys)
         _yr_pill = (f'<span class="yrpill{" old" if _yv else ""}" title="كل'
                     f' سنةٍ مستقلة بحساباتها">📅 سنة {_y_now}</span>')
 

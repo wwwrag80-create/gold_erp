@@ -331,6 +331,94 @@ r_post = mweb.route("POST", ["api", "delete"], {}, {},
 check("ولا يُعدَّل ولا يُحذف من صفحة سنةٍ أخرى (الخادم يرفض)",
       "للاطلاع فقط" in r_post["body"], r_post["body"][:200])
 
+print("── 4د) السنة تبدأ من تاريخٍ يُختار — لا 1 يناير بالضرورة (5.12.55)")
+# العمل في Y حتى 4 يناير من NEW، ثم تبدأ NEW من 5 يناير بأرصدتها
+S = f"{NEW}-01-05"
+year_db.set_year_start(NEW, S)
+check("بداية السنة تُحفظ في السجلّ", year_db.year_start(NEW) == S)
+_bad = ""
+try:
+    year_db.set_year_start(NEW, f"{Y}-12-30")
+except ValueError as e:
+    _bad = str(e)
+check("ولا تُقبل بدايةٌ من سنةٍ أخرى", "نفسها" in _bad, _bad)
+check(f"{NEW}-01-03 (قبل البداية) في قاعدة {Y} — و{S} في قاعدة {NEW}",
+      year_db.db_for_date(f"{NEW}-01-03") is None
+      and year_db.db_for_date(S) == NEW)
+check(f"سنة {Y} كاملةً حتى يومٍ قبل بداية {NEW}",
+      year_db.year_range(Y) == (f"{Y}-01-01", f"{NEW}-01-04")
+      and year_db.year_range(NEW)[0] == S,
+      (year_db.year_range(Y), year_db.year_range(NEW)))
+
+
+def _link_on(day):
+    class _DD(datetime.date):
+        @classmethod
+        def today(cls):
+            return datetime.date.fromisoformat(day)
+    keep = datetime.date
+    datetime.date = _DD
+    try:
+        return year_db.link_year()
+    finally:
+        datetime.date = keep
+
+
+check(f"الرابط يوم {NEW}-01-03: ما زال على {Y} (لم تبدأ {NEW} بعد)",
+      _link_on(f"{NEW}-01-03") is None, _link_on(f"{NEW}-01-03"))
+check(f"ومن {S}: على سنة {NEW}", _link_on(S) == NEW, _link_on(S))
+
+year_db.activate(Y)
+with db() as c:
+    vouchers.create_voucher(c, "receipt", f"{NEW}-01-03", "t", entity_id=E,
+                            rows=[{"kind": "cash", "amount": 333}])
+check(f"العمل في {Y} حتى {NEW}-01-04: يُقبل", True)
+_late = ""
+try:
+    with db() as c:
+        vouchers.create_voucher(c, "receipt", f"{NEW}-01-06", "t",
+                                entity_id=E, rows=[{"kind": "cash",
+                                                    "amount": 1}])
+except ValueError as e:
+    _late = str(e)
+check(f"وبعد بداية {NEW}: لا يُسجَّل في {Y} (يدلّ على سنته)",
+      "بدأت سنة" in _late and "📅" in _late, _late)
+year_db.activate(NEW)
+_early = ""
+try:
+    with db() as c:
+        vouchers.create_voucher(c, "receipt", f"{NEW}-01-02", "t",
+                                entity_id=E, rows=[{"kind": "cash",
+                                                    "amount": 1}])
+except ValueError as e:
+    _early = str(e)
+check(f"ولا يُسجَّل في {NEW} ما قبل بدايتها",
+      "تبدأ من" in _early and S in _early, _early)
+year_db.activate(Y)
+
+_ly2 = year_db.link_year
+year_db.link_year = lambda: NEW
+try:
+    v5 = year_db.view_for(f"{NEW}-01-01", f"{NEW}-01-04")
+    v6 = year_db.view_for(S, f"{NEW}-01-31")
+finally:
+    year_db.link_year = _ly2
+check(f"أيام {NEW} قبل بدايتها تُقرأ من {Y} (باسمها) للاطلاع",
+      v5["db"] is None and v5["past"] and v5["year"] == Y, v5)
+check(f"ومن {S}: سنة {NEW} نفسها", v6["db"] == NEW and not v6["past"], v6)
+h_y = _link_get("y_full", {"acc": str(E_ACC), "from": f"{Y}-01-01",
+                           "to": f"{NEW}-01-04"}, now_year=NEW)
+check(f"كشف «سنة {Y}» في الرابط يشمل ما سُجّل حتى {NEW}-01-04",
+      "333" in h_y and "111" in h_y and "222.00" not in h_y,
+      ("333" in h_y, "111" in h_y))
+check("وزرّ السنة يفتح مداها الحقيقي",
+      f"from={Y}-01-01&amp;to={NEW}-01-04" in h_y
+      or f"from={Y}-01-01&to={NEW}-01-04" in h_y)
+from ui import year_dialog as _yd  # noqa: E402
+_src = open(_yd.__file__, encoding="utf-8").read()
+check("نافذة البدء تسأل: «تبدأ السنة من تاريخ»",
+      "من تاريخ:" in _src and "start=start" in _src)
+
 print("── 5) سنةٌ بعد سنة")
 year_db.activate(NEW)
 with db() as c:
