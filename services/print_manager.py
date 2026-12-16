@@ -22,7 +22,7 @@ from pathlib import Path
 from PyQt5 import QtCore, QtGui, QtPrintSupport, QtWidgets
 
 import config
-from models.inventory import is_bulk_no
+from models.inventory import is_bulk_no, shown_no
 from database.database import db
 from models import melting
 from services import numfmt as _nf
@@ -684,7 +684,7 @@ def _tpl_invoice(conn, invoice_id):
             (f'<td align="center" style="padding:1px 2px;'
              f' background-clip:padding-box;">{_pic}</td>'
              if _pic else tdw(en(_mn))),
-            tdw(en(wo["work_order_no"] if wo else "—")),
+            tdw(en(shown_no(wo["work_order_no"]) if wo else "—")),
             tdw(_gw(reg)), tdw(_gw(standing)), tdw(_gw(gold)),
             tdw(_gw(small)), tdw(_gw(big)), tdw(_gw(after)),
             *_dcell(_dv),
@@ -1005,7 +1005,7 @@ def _tpl_tax_invoice(conn, inv, items, cust):
                 else _w(_kv.rate(it["wage_per_gram"], k), 2))
         body_rows += "<tr>" + cells(
             tdw(en(i)),
-            tdw(en(wo["work_order_no"] if wo else "—")),
+            tdw(en(shown_no(wo["work_order_no"]) if wo else "—")),
             tdw(en(pcs) if pcs else "—"), tdw(_w(_kv.g(reg, k), 2)),
             tdw(en(k)),
             *([tdw(_w(_line_gram_price(it, inv, k), 2))] if riyal else []),
@@ -4951,7 +4951,7 @@ def _invoice_model_sets(conn, ids):
         reg = float(r["wt"] or 0)
         bulk = bool(r["bulk"]) or is_bulk_no(r["no"] or "")
         st = reg if bulk or r["st"] is None else float(r["st"] or 0)
-        out.setdefault(r["m"], []).append((r["no"], reg, st))
+        out.setdefault(r["m"], []).append((shown_no(r["no"]), reg, st))
     return out
 
 
@@ -6883,7 +6883,7 @@ def _tpl_invoices_combined(conn, _id=0, invoice_ids=None):
                 rows_html += "<tr>" + cells(
                     (f'<td align="center" style="padding:1px 2px;">{pic}'
                      '</td>' if pic else tdw(en(mn))),
-                    tdw(en(it["work_order_no"] or "—")),
+                    tdw(en(shown_no(it["work_order_no"]) or "—")),
                     tdw(_gw(reg)), tdw(_gw(st)), tdw(_gw(g)),
                     tdw(_gw(sm)), tdw(_gw(bg)), tdw(_gw(af)),
                     tdw(_w(_krate(it["wage_per_gram"]), 2)),

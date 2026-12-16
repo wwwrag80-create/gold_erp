@@ -30,6 +30,12 @@ OPENING_LABEL = "رصيد افتتاحي"
 ITALIAN_LABEL = "00010/0010"
 
 
+
+def _shown(no):
+    """رقم التشغيل كما يُعرض — سطر الذهب بالوزن «بالوزن» (5.12.53)."""
+    from models.inventory import shown_no
+    return shown_no(no)
+
 def _is_bulk(wo_no):
     from models.inventory import is_bulk_no
     return is_bulk_no(wo_no)
@@ -139,7 +145,7 @@ def _net_by_wo(conn, customer_id, date_from, date_to):
     for wno, a in agg.items():
         net = round(a["sold"] - ret_w.get(wno, 0.0), 3)
         if abs(net) > 0.001:
-            out.append({"wo": a["wo"], "weight": net, "ref": a["ref"],
+            out.append({"wo": _shown(a["wo"]), "weight": net, "ref": a["ref"],
                         "sold": round(a["sold"], 3),
                         "returned": round(ret_w.get(wno, 0.0), 3)})
     out.sort(key=lambda x: str(x["wo"]))
@@ -246,7 +252,7 @@ def panel_details(conn, panel, customer_id, date_from=None, date_to=None,
 def _panel_rows(conn, panel, customer_id, date_from=None, date_to=None):
     if panel == "sales":
         rows = _sold_items(conn, customer_id, date_from, date_to)
-        out = [{"wo": r["wo"], "weight": round(r["rw"], 3),
+        out = [{"wo": _shown(r["wo"]), "weight": round(r["rw"], 3),
                 "ref": r["inv"]} for r in rows]
         # الرصيد الافتتاحي سطر واضح في أعلى القائمة
         ob = opening_balance_row(conn, customer_id, date_from, date_to)
@@ -263,7 +269,7 @@ def _panel_rows(conn, panel, customer_id, date_from=None, date_to=None):
             " JOIN work_orders w ON w.id=it.work_order_id"
             " WHERE i.customer_id=? AND i.kind='sale_return'"
             " AND i.is_deleted=0" + _rv.live(conn) + c, p).fetchall()
-        return [{"wo": r["wo"], "weight": round(r["rw"], 3),
+        return [{"wo": _shown(r["wo"]), "weight": round(r["rw"], 3),
                  "ref": r["inv"]} for r in rows]
     if panel == "net_sold":
         return _net_by_wo(conn, customer_id, date_from, date_to)

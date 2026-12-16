@@ -49,6 +49,12 @@ _NONCE_CAP = 600
 #  أدوات
 # ══════════════════════════════════════════════════════════════════
 
+
+def _inv_shown(no):
+    """رقم التشغيل كما يُعرض — سطر الذهب بالوزن «بالوزن» لا مفتاحه."""
+    from models.inventory import shown_no
+    return shown_no(no)
+
 def _mw():
     from services import models_web
     return models_web
@@ -4224,7 +4230,7 @@ _OPS_JS = r"""
     if(l.wage_only)return '<td>'+(i+1)+'</td><td colspan="5">'+
      'أجر فقط'+(l.note?' — '+MW.esc(l.note):'')+'</td><td class="n">'+
      wgIn(i,l.amount,'عدّل مبلغ الأجر')+'</td><td></td><td class="acts">'+X+'</td>';
-    return '<td>'+(i+1)+'</td><td class="n">'+MW.esc(l.no)+'</td><td>'+
+    return '<td>'+(i+1)+'</td><td class="n">'+MW.esc(l.shown||l.no)+'</td><td>'+
      MW.esc(l.model||'—')+'</td><td class="n">'+MW.fmt(l.weight)+'</td><td>'+
      l.karat+'</td><td class="n">'+wgIn(i,l.wage,'عدّل أجر الجرام')+
      '</td><td class="n lwt">'+MW.fmt(l.weight*l.wage)+'</td><td class="n">'+
@@ -4830,6 +4836,8 @@ def edit_payload(conn, kind, eid):
             lk = int(it["karat"] or k) or k
             r18 = float(it["wage_per_gram"] or 0)
             lines.append({"no": it["no"], "id": it["work_order_id"],
+                          # 5.12.53: سطر الذهب بالوزن يُعرض «بالوزن»
+                          "shown": _inv_shown(it["no"]),
                           "model": (it["model"] or "").strip()
                           or ("ايطالي" if it["bulk"] else ""),
                           "weight": kv.g(float(it["registered_weight"] or 0),

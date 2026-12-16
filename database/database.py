@@ -943,6 +943,14 @@ def migrate_schema() -> None:
         except Exception:
             pass
 
+        # 6d5) 5.12.53: سطر الذهب بالوزن بلا رقم تشغيل — «وزن N» الظاهرة
+        #      (5.12.52) تصير مفتاحاً داخلياً «⚖N» لا يُعرض
+        try:
+            from models import inventory as _inv
+            _inv.migrate_weight_labels(conn)
+        except Exception:
+            pass
+
         # 6e) إلغاء الإهلاك: إسقاط جدول قيود الإهلاك إن كان فارغاً،
         #     وإسقاط حقلي القيمة التخريدية والعمر الإنتاجي دائماً.
         try:

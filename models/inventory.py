@@ -1307,25 +1307,108 @@ def create_return_stub(conn, wo_no, gold, small_stones, big_stones,
     return get_wo_by_no(conn, wo_no)
 
 
-WEIGHT_LABEL = "وزن"
+# ══ سطر الذهب بالوزن بلا رقم تشغيل (5.12.53) ══
+# «عميل» و«محلات» يسجّلون الذهب بوزنه وحده (مثلاً 100 في خانة الذهب) بلا
+# رقم تشغيل. والسطر يحتاج بطاقةً يُسجَّل عليها خروجه ومرتجعه وتعديله —
+# فتُعطى بطاقةً **داخلية** مفتاحها «⚖» ورقمٌ لا يتكرّر، ولا يظهر هذا
+# المفتاح للمستخدم في أي مكان: يُعرض بدله «بالوزن» (`shown_no`).
+WEIGHT_PREFIX = "⚖"
+WEIGHT_SHOWN = "بالوزن"
+# 5.12.52 كانت تكتبها «وزن 1» ظاهرةً — تُحوَّل بالترقية (6d5)
+LEGACY_WEIGHT_LABEL = "وزن"
+
+
+def is_weight_no(no):
+    """هل الرقم مفتاح سطرٍ بالوزن بلا رقم تشغيل؟"""
+    return str(no or "").startswith(WEIGHT_PREFIX)
+
+
+def is_weight_wo(wo):
+    try:
+        return is_weight_no(wo["work_order_no"]) if wo is not None else False
+    except (IndexError, KeyError, TypeError):
+        return False
+
+
+def shown_no(no, weight=WEIGHT_SHOWN):
+    """رقم التشغيل كما يُعرض: سطر الوزن بلا رقم ⇒ «بالوزن» (لا مفتاحه)."""
+    return weight if is_weight_no(no) else (no if no is not None else "")
 
 
 def next_weight_label(conn):
-    """رقمٌ لسطرٍ بالوزن وحده بلا رقم تشغيل (5.12.52): «وزن 1» · «وزن 2» …
+    """مفتاح بطاقة سطرٍ بالوزن وحده: «⚖1» · «⚖2» … — داخليٌّ لا يُعرض.
 
-    سطر المبيعات يحتاج بطاقة طقمٍ يُسجَّل عليها خروجه وحركته — فيُعطى
-    السطر بلا رقمٍ رقماً تلقائياً لا يتكرّر (التالي بعد أكبر ما سُجّل)،
-    ويسير على طريق البيع المباشر نفسه بلا أي طريقٍ جديد."""
+    التالي بعد أكبر ما سُجّل، ويشمل المحذوف عمداً: مفتاحُ سطرٍ حُذف لا
+    يُعاد لسطرٍ آخر، فلا تجمع حركةٌ قديمة سطرين مختلفين."""
     n = 0
-    # يشمل المحذوف عمداً: رقمُ سطرٍ حُذف لا يُعاد لسطرٍ آخر، فلا يجمع
-    # الكشف القديم سطرين مختلفين تحت «وزن 3» واحد
     for (no,) in conn.execute(
             "SELECT work_order_no FROM work_orders WHERE work_order_no LIKE ?",
-            (WEIGHT_LABEL + " %",)):
-        tail = str(no or "")[len(WEIGHT_LABEL):].strip()
+            (WEIGHT_PREFIX + "%",)):
+        tail = str(no or "")[len(WEIGHT_PREFIX):].strip()
         if tail.isdigit():
             n = max(n, int(tail))
-    return f"{WEIGHT_LABEL} {n + 1}"
+    return f"{WEIGHT_PREFIX}{n + 1}"
+
+
+def retire_weight_stubs(conn, wo_ids, username):
+    """بطاقات أسطر الوزن التي لم يبقَ لها سطرٌ في فاتورةٍ قائمة (حُذف
+    السطر من فاتورةٍ تُعدَّل، أو حُذفت الفاتورة) تُطوى كأنها لم تكن —
+    فلا يبقى في المخزون ذهبٌ مخفيٌّ بلا رقمٍ يُرى ولا يُباع.
+
+    * بطاقة بيعٍ بالوزن عادت إلى الخزنة: يُعكس قيد إثباتها (مدين الذهب
+      المشغول / دائن الأرصدة الافتتاحية) فتُحذف معه.
+    * بطاقة مرتجعٍ بالوزن صارت «مباعة» ثانيةً: لا قيد لها — تُحذف فقط.
+    وما بقي له سطرٌ في فاتورةٍ قائمة لا يُمسّ (مرتجعٌ أعاده إلى الخزنة ذهبٌ
+    في اليد فعلاً)."""
+    done = 0
+    for wid in dict.fromkeys(i for i in (wo_ids or []) if i):
+        wo = conn.execute("SELECT * FROM work_orders WHERE id=?"
+                          " AND is_deleted=0", (wid,)).fetchone()
+        if not wo or not is_weight_no(wo["work_order_no"]):
+            continue
+        live = conn.execute(
+            "SELECT 1 FROM invoice_items it JOIN invoices i"
+            " ON i.id=it.invoice_id AND i.is_deleted=0"
+            " WHERE it.work_order_id=? LIMIT 1", (wid,)).fetchone()
+        if live:
+            continue
+        if wo["status"] == "in_stock" and wo["entry_id"]:
+            e = conn.execute("SELECT is_deleted FROM journal_entries"
+                             " WHERE id=?", (wo["entry_id"],)).fetchone()
+            if e and not e["is_deleted"]:
+                from services.audit import reverse_entry
+                reverse_entry(conn, wo["entry_id"], username)
+        conn.execute("UPDATE work_orders SET is_deleted=1 WHERE id=?"
+                     " AND is_deleted=0", (wid,))
+        log_action(conn, username, "soft_delete", "work_orders", wid,
+                   "طيّ بطاقة سطرٍ بالوزن لم يبقَ لها سطرٌ في فاتورة")
+        done += 1
+    return done
+
+
+def migrate_weight_labels(conn):
+    """أسطر الوزن التي كتبتها 5.12.52 «وزن N» ظاهرةً ⇒ «⚖N» الداخلي.
+
+    تُعرف بثلاثتها معاً: الصيغة «وزن» ثم رقم، وبلا موديل، وأنشأتها شاشة
+    المبيعات نفسها (بيعاً مباشراً أو مرتجعاً) — لا رقمٌ كتبه المستخدم."""
+    done = 0
+    # يشمل المحذوف عمداً: سطرٌ حُذف برقمه الظاهر يُحوَّل كذلك — فلا يعود
+    # «وزن N» القديم يظهر في سجلٍّ أو حركةٍ سابقة
+    for r in conn.execute(
+            "SELECT id, work_order_no, is_deleted FROM work_orders"
+            " WHERE work_order_no LIKE ?"
+            " AND COALESCE(TRIM(model_no),'')=''"
+            " AND notes IN ('طقم أُدخل مباشرةً من شاشة المبيعات',"
+            " 'طقم غير مسجّل أُدخل عبر مرتجع')",
+            (LEGACY_WEIGHT_LABEL + " %",)).fetchall():
+        tail = str(r["work_order_no"])[len(LEGACY_WEIGHT_LABEL):].strip()
+        if not tail.isdigit():
+            continue
+        new = next_weight_label(conn)
+        conn.execute("UPDATE work_orders SET work_order_no=? WHERE id=?",
+                     (new, r["id"]))
+        done += 1
+    return done
 
 
 def create_direct_stock(conn, wo_no, gold, small_stones, big_stones,

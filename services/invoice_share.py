@@ -65,6 +65,12 @@ SMALL_ENOUGH = 60 * 1024         # دون هذا الحجم لا داعي لإع
 #  بيانات الصفحة
 # ══════════════════════════════════════════════════════════════════
 
+
+def _shown(no):
+    """رقم التشغيل كما يُعرض — سطر الذهب بالوزن «بالوزن» لا مفتاحه."""
+    from models.inventory import shown_no
+    return shown_no(no)
+
 def invoice_data(conn, invoice_id):
     """بيانات الفاتورة كما تُعرض في الصفحة — بعيار المصنع المختار."""
     from models import invoices
@@ -80,7 +86,7 @@ def invoice_data(conn, invoice_id):
             "SELECT work_order_no, model_no FROM work_orders WHERE id=?",
             (it["work_order_id"],)).fetchone()
         lines.append({
-            "wo": (wo["work_order_no"] if wo else "—") or "—",
+            "wo": (_shown(wo["work_order_no"]) if wo else "—") or "—",
             "model": ((wo["model_no"] if wo else "") or "—"),
             "weight": kv.g(it["registered_weight"]),
             "wage": it["wages"] or 0.0,
@@ -141,7 +147,8 @@ def model_lines(conn, invoice_id):
             else ("model", model)
         g = groups.get(key)
         if g is None:
-            label = (str(r["wo"] or "—") if key[0] == "line" else model)
+            label = (str(_shown(r["wo"]) or "—") if key[0] == "line"
+                     else model)
             g = groups[key] = {"model": label, "count": 0, "weight": 0.0,
                                "path": path or (str(lp) if lp else None),
                                "unit": kv.unit()}

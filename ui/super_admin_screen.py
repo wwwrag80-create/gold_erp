@@ -11,7 +11,7 @@
 
 وتبويب «هذا الجهاز» لنسخ المدير المحلية وصيانة قاعدته — كأي مصنع.
 """
-from PyQt5 import QtWidgets
+from PyQt5 import QtCore, QtWidgets
 
 from ui import kit
 
@@ -19,6 +19,7 @@ from database.database import db
 from services import licensing, tenant
 from ui.widgets.common import (ask, big_label, err, fill, info, make_table,
                                title_label)
+from ui.widgets.flow_layout import FlowLayout
 from ui.widgets.table_fit import fit_columns
 
 USER_COLS = ["اسم المستخدم", "المصنع", "هوية المصنع", "الصلاحية",
@@ -173,37 +174,63 @@ class SuperAdminScreen(QtWidgets.QWidget):
                              "من فواتير وقيود وسندات لكل المصانع")
         btn_purge.clicked.connect(self.purge_old_cloud_data)
 
-        row = QtWidgets.QHBoxLayout()
-        row.addWidget(QtWidgets.QLabel("مصنع:"))
-        row.addWidget(self.nu_factory, 2)
-        row.addWidget(QtWidgets.QLabel("مستخدم:"))
-        row.addWidget(self.nu_user, 2)
-        row.addWidget(QtWidgets.QLabel("كلمة المرور:"))
-        row.addWidget(self.nu_pass, 2)
-        row.addWidget(QtWidgets.QLabel("النوع:"))
-        row.addWidget(self.nu_kind)
-        row.addWidget(self.nu_is_admin)
-        row.addWidget(btn_new)
-
         btn_diag2 = kit.PushButton("🔍 فحص الإعدادات")
         btn_diag2.setToolTip("يوضّح ما إذا كانت المفاتيح مقروءة فعلاً")
         btn_diag2.clicked.connect(self.check_keys)
 
-        row2 = QtWidgets.QHBoxLayout()
-        row2.addWidget(btn_load)
-        row2.addWidget(btn_plan)
-        row2.addWidget(btn_prof)
-        row2.addWidget(btn_edit)
-        row2.addWidget(btn_add)
-        row2.addWidget(btn_toggle)
-        row2.addWidget(btn_fac_stop)
-        row2.addWidget(btn_fac_go)
-        row2.addStretch(1)
-        row3 = QtWidgets.QHBoxLayout()
-        row3.addWidget(btn_del)
-        row3.addWidget(btn_purge)
-        row3.addWidget(btn_diag2)
-        row3.addStretch(1)
+        # 5.12.53: كانت الخانات والأزرار صفّين أفقيين (١١ زراً وخانة) يفرضان
+        # على الشاشة ١٣٨٣ بكسلاً على الأقل — فتتمدّد خلف إطار النافذة
+        # وتُسحب. الآن بطاقاتٌ مرتّبة: «حساب جديد» شبكةٌ من سطرين، والأزرار
+        # مجموعةٌ بحسب ما تعمل عليه وتنطوي على سطرٍ جديد إن ضاق العرض.
+        new_box = QtWidgets.QGroupBox("➕ حساب جديد")
+        g = QtWidgets.QGridLayout(new_box)
+        g.setHorizontalSpacing(10)
+        g.setVerticalSpacing(8)
+        g.addWidget(QtWidgets.QLabel("المصنع / المحل:"), 0, 0)
+        g.addWidget(self.nu_factory, 0, 1)
+        g.addWidget(QtWidgets.QLabel("النوع:"), 0, 2)
+        g.addWidget(self.nu_kind, 0, 3)
+        g.addWidget(QtWidgets.QLabel("اسم المستخدم:"), 1, 0)
+        g.addWidget(self.nu_user, 1, 1)
+        g.addWidget(QtWidgets.QLabel("كلمة المرور:"), 1, 2)
+        g.addWidget(self.nu_pass, 1, 3)
+        g.addWidget(self.nu_is_admin, 2, 1, QtCore.Qt.AlignLeading
+                    | QtCore.Qt.AlignVCenter)
+        g.addWidget(btn_new, 2, 3)
+        g.setColumnStretch(1, 3)
+        g.setColumnStretch(3, 2)
+
+        def _group(title, buttons):
+            box = QtWidgets.QGroupBox(title)
+            v = QtWidgets.QVBoxLayout(box)
+            v.setContentsMargins(10, 8, 10, 10)
+            v.setSpacing(6)
+            for b in buttons:
+                b.setSizePolicy(QtWidgets.QSizePolicy.Expanding,
+                                QtWidgets.QSizePolicy.Fixed)
+                v.addWidget(b)
+            return box
+
+        # عمود الأوامر بجوار الجدول: الجدول يأخذ ارتفاع الشاشة كله، والأوامر
+        # مجموعةٌ بحسب ما تعمل عليه — وإن قصُرت النافذة مُرِّر العمود وحده
+        side = QtWidgets.QWidget()
+        sv = QtWidgets.QVBoxLayout(side)
+        sv.setContentsMargins(0, 0, 4, 0)
+        sv.setSpacing(10)
+        sv.addWidget(_group("الحساب المحدَّد في الجدول",
+                            [btn_plan, btn_prof, btn_edit, btn_add,
+                             btn_toggle, btn_del]))
+        sv.addWidget(_group("المصنع المحدَّد كاملاً",
+                            [btn_fac_stop, btn_fac_go]))
+        sv.addWidget(_group("أدوات", [btn_load, btn_diag2, btn_purge]))
+        sv.addStretch(1)
+        self.side_scroll = QtWidgets.QScrollArea()
+        self.side_scroll.setWidgetResizable(True)
+        self.side_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.side_scroll.setHorizontalScrollBarPolicy(
+            QtCore.Qt.ScrollBarAlwaysOff)
+        self.side_scroll.setWidget(side)
+        self.side_scroll.setFixedWidth(side.sizeHint().width() + 16)
 
         self.users_table = make_table()
         note = QtWidgets.QLabel(
@@ -216,11 +243,14 @@ class SuperAdminScreen(QtWidgets.QWidget):
         note.setWordWrap(True)
 
         lay = QtWidgets.QVBoxLayout(w)
+        lay.setSpacing(10)
         lay.addWidget(note)
-        lay.addLayout(row)
-        lay.addLayout(row2)
-        lay.addLayout(row3)
-        lay.addWidget(self.users_table, 1)
+        lay.addWidget(new_box)
+        body = QtWidgets.QHBoxLayout()
+        body.setSpacing(10)
+        body.addWidget(self.users_table, 1)
+        body.addWidget(self.side_scroll)
+        lay.addLayout(body, 1)
         return w
 
     def check_keys(self):
@@ -603,14 +633,14 @@ class SuperAdminScreen(QtWidgets.QWidget):
         btn_dbstats = kit.PushButton("📊 حجم الجداول")
         btn_dbstats.clicked.connect(self.show_db_stats)
 
-        row = QtWidgets.QHBoxLayout()
+        row = FlowLayout(hspacing=8, vspacing=8)
         row.addWidget(btn_now)
         row.addWidget(btn_restore)
         row.addWidget(btn_list)
         row.addWidget(btn_health)
         row.addStretch(1)
 
-        row_maint = QtWidgets.QHBoxLayout()
+        row_maint = FlowLayout(hspacing=8, vspacing=8)
         row_maint.addWidget(btn_tune)
         row_maint.addWidget(btn_compact)
         row_maint.addWidget(btn_dbstats)
@@ -665,7 +695,11 @@ class SuperAdminScreen(QtWidgets.QWidget):
         btn_wipe.setObjectName("dangerBtn")
         btn_wipe.clicked.connect(self.wipe_system)
         dl.addWidget(dnote)
-        dl.addWidget(btn_wipe)
+        # زرٌّ بحجمه لا شريطٌ أحمر بعرض الشاشة كلها (5.12.53)
+        wipe_row = QtWidgets.QHBoxLayout()
+        wipe_row.addWidget(btn_wipe)
+        wipe_row.addStretch(1)
+        dl.addLayout(wipe_row)
         lay.addWidget(danger)
         return w
 

@@ -128,26 +128,64 @@ scr.customer.setCurrentIndex(scr.customer.findData(SHOP_C))
 scr.kind.setCurrentIndex(scr.kind.findData("sale"))
 
 
-def add_line(no="", reg=0.0, wage=0.0, photo=None):
+def add_line(no="", reg=0.0, wage=0.0, photo=None, gold=0.0):
     scr._clear_entry()
     scr.barcode.setText(no)
     scr.line_reg.setValue(reg)
+    scr.line_gold.setValue(gold)
     scr.line_wage.setValue(wage)
     if photo:
         scr._line_photo = photo
     return scr.add_item()
 
 
-add_line("", 5.0, 10, photo=staged)
+def n_weight_cards(deleted=False):
+    with db() as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM work_orders WHERE work_order_no LIKE '⚖%'"
+            + ("" if deleted else " AND is_deleted=0")).fetchone()[0]
+
+
+def bal(code):
+    from services.accounting_engine import account_balance
+    with db() as conn:
+        aid = conn.execute("SELECT id FROM accounts WHERE code=?",
+                           (code,)).fetchone()[0]
+        return round(float(account_balance(conn, aid)[0] or 0), 3)
+
+
+WO_COL = ss.SalesScreen.COLS.index("رقم التشغيل")
+g1200, g3900 = bal("1200"), bal("3900")
+add_line("", 0, 10, photo=staged, gold=100)        # طلب المستخدم: الذهب فقط
 add_line("", 3.25, 10)
 add_line("خاتم أ", 2.5, 10)
-nos = [i["wo"]["work_order_no"] for i in scr.items]
-check("بالوزن وحده: «وزن 1» ثم «وزن 2» — رقمٌ تلقائي لا يتكرّر",
-      nos[:2] == ["وزن 1", "وزن 2"], nos)
+add_line("", 7, 10)
+scr.remove_item(3)                                 # سطرٌ بالوزن يُحذف قبل الترحيل
+nos = [scr.items_table.item(r, WO_COL).text() for r in range(len(scr.items))]
+check("الذهب وحده (100 في خانة الذهب): يُضاف سطراً بوزنه 100",
+      round(scr.items[0]["weight"], 2) == 100.0, scr.items[0]["weight"])
+check("لا رقم تشغيل يظهر لسطر الوزن — «بالوزن» في خانته",
+      nos[:2] == ["بالوزن", "بالوزن"] and not any("⚖" in x or "وزن " in x
+                                                   for x in nos), nos)
 check("ورقم التشغيل كلاماً يُقبل كما كُتب", nos[2:] == ["خاتم أ"], nos)
 check("وأوزانها كما كُتبت", [round(i["weight"], 2) for i in scr.items]
-      == [5.0, 3.25, 2.5], [i["weight"] for i in scr.items])
+      == [100.0, 3.25, 2.5], [i["weight"] for i in scr.items])
+check("لا يُكتب في الدفتر شيءٌ قبل الترحيل (ولا أثر للسطر المحذوف)",
+      n_weight_cards(deleted=True) == 0, n_weight_cards(deleted=True))
+tot_txt = scr.items_table.item(len(scr.items), WO_COL).text()
+check("سطر الإجمالي يعدّ الوزن وحده: «1 طقم + 2 بالوزن»",
+      tot_txt == "1 طقم + 2 بالوزن", tot_txt)
 check("وصورة السطر الأول معه في السلة", scr.items[0].get("photo") == staged)
+# المسوّدة تحفظ سطر الوزن وتعيده كما هو (بلا بطاقة)
+_d = scr.draft_state()
+_s2 = ss.SalesScreen(USER)
+_s2.refresh()
+_s2.apply_draft(_d)
+check("المسوّدة: سطر الوزن يعود بوزنه بلا رقم",
+      [round(i["weight"], 2) for i in _s2.items] == [100.0, 3.25, 2.5]
+      and _s2._is_weight_item(_s2.items[0])
+      and _s2.items[0]["wo"]["id"] is None,
+      [(i["weight"], i["wo"]["id"]) for i in _s2.items])
 scr._fill_pics()
 pic0 = scr.items_table.item(0, scr.C_PIC)
 pic1 = scr.items_table.item(1, scr.C_PIC)
@@ -164,12 +202,16 @@ with db() as conn:
                            " invoice_id=?", (inv["id"],)).fetchone()[0] \
         if inv else 0
     ph = line_photos.for_invoice(conn, inv["id"]) if inv else {}
-    w1 = inventory.get_wo_by_no(conn, "وزن 1")
+    w1 = inventory.get_wo_by_no(conn, "⚖1")
 check("الفاتورة رُحِّلت بأسطرها الثلاثة", inv is not None and n_items == 3,
-      n_items)
-check("الوزن على العميل = مجموع الأسطر",
-      inv is not None and abs(float(inv["total_weight"]) - 10.75) < 0.01,
+      (n_items, MSGS))
+check("الوزن على العميل = مجموع الأسطر (105.75)",
+      inv is not None and abs(float(inv["total_weight"]) - 105.75) < 0.01,
       inv and inv["total_weight"])
+check("بطاقتا الوزن الداخليتان أُنشئتا مع الترحيل وحده (اثنتان)",
+      n_weight_cards() == 2 and w1 is not None, n_weight_cards())
+check("الذهب المشغول بعد البيع كما كان (أُثبت ثم خرج)",
+      bal("1200") == g1200, (g1200, bal("1200")))
 check("وصورة السطر محفوظةٌ للفاتورة نفسها",
       w1 is not None and w1["id"] in ph and ph[w1["id"]].is_file(), ph)
 check("وانتهى انتظارها (لا نسخةٌ باقية في «انتظار الحفظ»)",
@@ -177,13 +219,21 @@ check("وانتهى انتظارها (لا نسخةٌ باقية في «انتظ
 
 with db() as conn:
     lines = _ish.model_lines(conn, inv["id"])
-check("صفحة صور الفاتورة: السطر بصورته باسم رقمه",
-      any(x["model"] == "وزن 1" and x["path"] for x in lines), lines)
+check("صفحة صور الفاتورة: السطر بصورته باسم «بالوزن» لا برقم",
+      any(x["model"] == "بالوزن" and x["path"] for x in lines)
+      and not any("⚖" in str(x["model"]) for x in lines), lines)
 from services import print_manager as pm  # noqa: E402
 
 html = pm.build_html("invoice", inv["id"])
 check("الفاتورة المطبوعة: صورة السطر في خانته",
       html.count("data:image/png;base64") >= 1)
+check("الفاتورة المطبوعة: «بالوزن» ولا رقم تشغيل للوزن",
+      "بالوزن" in html and "⚖" not in html)
+from services import manager_web as _mw  # noqa: E402
+
+check("رابط المدير (تعديل الفاتورة): «بالوزن» للعرض والمفتاح للحفظ",
+      _mw._inv_shown("⚖1") == "بالوزن" and _mw._inv_shown("خاتم أ")
+      == "خاتم أ")
 
 scr2 = ss.SalesScreen(USER)
 scr2.refresh()
@@ -191,22 +241,106 @@ scr2.load_invoice(inv["id"])
 check("فتح الفاتورة للتعديل يُعيد صورة سطرها",
       any(i.get("photo") for i in scr2.items),
       [i.get("photo") for i in scr2.items])
+nos2 = [scr2.items_table.item(r, WO_COL).text()
+        for r in range(len(scr2.items))]
+check("وفي التعديل «بالوزن» كذلك", nos2.count("بالوزن") == 2, nos2)
+
+print("── 3ب) تعديل فاتورةٍ فيها أسطر بالوزن")
+# وزن السطر الثاني 3.25 ← 4 : يصير سطراً جديداً وتُطوى بطاقته القديمة
+r2 = [n for n, i in enumerate(scr2.items) if scr2._is_weight_item(i)][1]
+old_id = scr2.items[r2]["wo"]["id"]
+scr2._edit_weight_item(scr2.items[r2], scr2.items[r2]["karat"],
+                       scr2.items[r2]["karat"], 4.0,
+                       scr2.items[r2]["weight"], 10.0,
+                       {"gold": 3.25, "small": 0.0, "big": 0.0}, 0.0, "")
+check("تغيير وزن سطرٍ محفوظ: يصير سطراً بالوزن جديداً (4)",
+      scr2.items[r2]["wo"]["id"] is None
+      and round(scr2.items[r2]["weight"], 2) == 4.0,
+      (scr2.items[r2]["wo"]["id"], scr2.items[r2]["weight"]))
+scr2.save()
+with db() as conn:
+    old = conn.execute("SELECT is_deleted FROM work_orders WHERE id=?",
+                       (old_id,)).fetchone()
+    inv_b = conn.execute("SELECT * FROM invoices WHERE id=?",
+                         (inv["id"],)).fetchone()
+check("والبطاقة القديمة طُويت (لا ذهب مخفي باقٍ)",
+      old is not None and old["is_deleted"] == 1, old and dict(old))
+check("والفاتورة في مكانها بوزنها الجديد (106.5)",
+      abs(float(inv_b["total_weight"]) - 106.5) < 0.01,
+      inv_b["total_weight"])
+check("والذهب المشغول كما كان بعد التعديل",
+      bal("1200") == g1200, (g1200, bal("1200")))
+scr3 = ss.SalesScreen(USER)
+scr3.refresh()
+scr3.load_invoice(inv["id"])
+rw = [n for n, i in enumerate(scr3.items) if scr3._is_weight_item(i)]
+gone_id = scr3.items[rw[-1]]["wo"]["id"]
+scr3.remove_item(rw[-1])
+scr3.save()
+with db() as conn:
+    gone = conn.execute("SELECT is_deleted FROM work_orders WHERE id=?",
+                        (gone_id,)).fetchone()
+check("حذف سطرٍ بالوزن من فاتورةٍ محفوظة: بطاقته تُطوى",
+      gone is not None and gone["is_deleted"] == 1)
+check("والذهب المشغول كما كان بعد حذف السطر",
+      bal("1200") == g1200, (g1200, bal("1200")))
 
 print("── 4) مرتجعٌ بالوزن وحده («محلات»)")
 scr.kind.setCurrentIndex(scr.kind.findData("sale_return"))
 scr.customer.setCurrentIndex(scr.customer.findData(SHOP_C))
 scr.items = []
+before = n_weight_cards()
 add_line("", 1.5, 10)
-check("مرتجعٌ بلا رقم: «وزن 3» برقمٍ تلقائي",
-      [i["wo"]["work_order_no"] for i in scr.items] == ["وزن 3"],
-      [i["wo"]["work_order_no"] for i in scr.items])
+check("مرتجعٌ بلا رقم: «بالوزن» ولا بطاقة قبل الترحيل",
+      scr.items_table.item(0, WO_COL).text() == "بالوزن"
+      and n_weight_cards() == before)
 scr.save()
 with db() as conn:
     r_inv = conn.execute("SELECT * FROM invoices WHERE customer_id=? AND"
                          " kind='sale_return' AND is_deleted=0",
                          (SHOP_C,)).fetchone()
-check("والمرتجع رُحِّل", r_inv is not None
-      and abs(float(r_inv["total_weight"]) - 1.5) < 0.01)
+check("والمرتجع رُحِّل — وذهبه دخل الخزنة فعلاً (+1.5)",
+      r_inv is not None and abs(float(r_inv["total_weight"]) - 1.5) < 0.01
+      and abs(bal("1200") - (g1200 + 1.5)) < 0.001,
+      (r_inv and r_inv["total_weight"], g1200, bal("1200")))
+
+print("── 4ب) حذف فاتورةٍ فيها أسطر بالوزن")
+from models import doc_delete  # noqa: E402
+
+with db() as conn:
+    eid = conn.execute("SELECT entry_id FROM invoices WHERE id=?",
+                       (inv["id"],)).fetchone()[0]
+    wids = [r[0] for r in conn.execute(
+        "SELECT work_order_id FROM invoice_items WHERE invoice_id=?",
+        (inv["id"],))]
+try:
+    with db() as conn:
+        doc_delete.delete(conn, eid, "admin")
+    _del = ""
+except Exception as e:                           # noqa: BLE001
+    _del = str(e)
+with db() as conn:
+    left = conn.execute(
+        "SELECT COUNT(*) FROM work_orders WHERE is_deleted=0 AND"
+        f" work_order_no LIKE '⚖%' AND id IN ({','.join('?' * len(wids))})",
+        wids).fetchone()[0]
+check("حذف الفاتورة يطوي بطاقات أسطرها بالوزن",
+      not _del and left == 0, (_del, left))
+check("ويبقى في الخزنة ما دخل بالمرتجع (1.5) والطقم «خاتم أ» العائد (2.5)",
+      abs(bal("1200") - (g1200 + 1.5 + 2.5)) < 0.001,
+      (g1200, bal("1200")))
+
+print("── 4ج) ترقية أسطر 5.12.52 («وزن N» الظاهرة)")
+with db() as conn:
+    inventory.create_direct_stock(conn, "وزن 9", 2, 0, 0, None, 0,
+                                  "2026-12-16", "t")
+    inventory.create_direct_stock(conn, "وزن خاص", 2, 0, 0, None, 0,
+                                  "2026-12-16", "t")
+    n_mig = inventory.migrate_weight_labels(conn)
+    still = inventory.get_wo_by_no(conn, "وزن 9")
+    typed = inventory.get_wo_by_no(conn, "وزن خاص")
+check("«وزن 9» تصير مفتاحاً داخلياً لا يُعرض — و«وزن خاص» لا تُمسّ",
+      n_mig == 1 and still is None and typed is not None, n_mig)
 
 print("── 5) صورة الموديل تُضاف من شاشة المبيعات إلى الدليل")
 from ui.widgets import common as cm  # noqa: E402

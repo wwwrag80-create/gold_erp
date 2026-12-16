@@ -180,6 +180,11 @@ def delete(conn, entry_id, username, reason=""):
             reverse_entry(conn, d["eid"], username)
     else:
         reverse_entry(conn, d["eid"], username)
+    if wos:
+        # 5.12.53: أسطر الذهب بالوزن (بلا رقم تشغيل) لا يبقى لبطاقاتها
+        # المخفية ذهبٌ في الخزنة بعد حذف فاتورتها
+        from models import inventory as _inv
+        _inv.retire_weight_stubs(conn, wos, username)
     no = retire(conn, d, username)
     if back:
         # كان مستندَ عكسٍ لغيره: بحذفه يعود الأصل سارياً كما كان

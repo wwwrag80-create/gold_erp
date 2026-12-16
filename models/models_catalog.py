@@ -127,7 +127,7 @@ def list_models(conn, date_from=None, date_to=None):
         # الفصوص وحدها لا تُعدّ أحجاراً
         " MAX(CASE WHEN " + STONES_SQL + " THEN 1 ELSE 0 END) has_st"
         " FROM work_orders w WHERE w.is_deleted=0"
-        " AND COALESCE(w.is_service,0)=0" + clause +
+        " AND COALESCE(w.is_service,0)=0 AND w.work_order_no NOT LIKE '⚖%'" + clause +
         " GROUP BY mno ORDER BY mno", p).fetchall()
     return [{"model": r["mno"], "count": r["n"],
              "in_count": r["in_n"] or 0, "out_count": r["out_n"] or 0,
@@ -149,7 +149,7 @@ def weight_range(conn, mode="all"):
         "SELECT COALESCE(NULLIF(TRIM(w.model_no),''),'— بلا موديل —') mno,"
         f" MIN({w_expr}) lo, MAX({w_expr}) hi"
         " FROM work_orders w WHERE w.is_deleted=0"
-        " AND COALESCE(w.is_service,0)=0 AND COALESCE(w.is_bulk,0)=0"
+        " AND COALESCE(w.is_service,0)=0 AND w.work_order_no NOT LIKE '⚖%' AND COALESCE(w.is_bulk,0)=0"
         f" AND {w_expr} > 0" + st + " GROUP BY mno").fetchall()
     return {r["mno"]: (float(r["lo"] or 0), float(r["hi"] or 0))
             for r in rows}
@@ -184,7 +184,7 @@ def model_items(conn, model_no, branch):
         "    AND i.kind='sale'"
         "  ORDER BY i.invoice_date DESC, i.id DESC LIMIT 1) sold_date"
         f" FROM work_orders w WHERE w.is_deleted=0"
-        f" AND COALESCE(w.is_service,0)=0 AND {where}"
+        f" AND COALESCE(w.is_service,0)=0 AND w.work_order_no NOT LIKE '⚖%' AND {where}"
         f" AND w.status=? ORDER BY w.work_order_no", p + [status]).fetchall()
     return [{"id": r["id"], "wo": r["wo"],
              "reg": round(r["reg"] or 0, 2),
@@ -211,7 +211,7 @@ def full_catalog(conn):
         " substr(w.created_at,1,10) created,"
         " " + STONES_SQL + " has_st"
         " FROM work_orders w WHERE w.is_deleted=0"
-        " AND COALESCE(w.is_service,0)=0"
+        " AND COALESCE(w.is_service,0)=0 AND w.work_order_no NOT LIKE '⚖%'"
         " AND w.status IN ('sold','in_stock')"
         " ORDER BY w.work_order_no").fetchall()
     sold_ids = [r["id"] for r in rows if r["st"] == "sold"]
@@ -286,7 +286,7 @@ SELECT e.entry_date d, w.id wid, w.work_order_no wo,
   FROM work_orders w
   JOIN journal_entries e ON e.id=w.entry_id AND e.is_deleted=0
  WHERE w.is_deleted=0
-   AND COALESCE(w.is_service,0)=0 AND COALESCE(w.is_bulk,0)=0
+   AND COALESCE(w.is_service,0)=0 AND w.work_order_no NOT LIKE '⚖%' AND COALESCE(w.is_bulk,0)=0
    AND NOT EXISTS (SELECT 1 FROM wo_batch_lines l2
                     WHERE l2.work_order_id=w.id)
    AND e.entry_date BETWEEN ? AND ? AND {SUPPLY_ENTRY}
@@ -407,7 +407,7 @@ def received_days(conn, limit=400):
             FROM work_orders w
             JOIN journal_entries e ON e.id=w.entry_id AND e.is_deleted=0
            WHERE w.is_deleted=0
-             AND COALESCE(w.is_service,0)=0 AND COALESCE(w.is_bulk,0)=0
+             AND COALESCE(w.is_service,0)=0 AND w.work_order_no NOT LIKE '⚖%' AND COALESCE(w.is_bulk,0)=0
              AND NOT EXISTS (SELECT 1 FROM wo_batch_lines l2
                               WHERE l2.work_order_id=w.id)
              AND {SUPPLY_ENTRY})

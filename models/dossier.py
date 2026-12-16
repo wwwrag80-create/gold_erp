@@ -43,6 +43,12 @@ EPS_C = 0.005
 LIFE_START = "1900-01-01"
 
 
+
+def _shown(no):
+    """رقم التشغيل كما يُعرض — سطر الذهب بالوزن «بالوزن» (5.12.53)."""
+    from models.inventory import shown_no
+    return shown_no(no)
+
 def _today():
     return _dt.date.today().isoformat()
 
@@ -137,7 +143,7 @@ def model_items(conn, entity_id, date_from=None, date_to=None):
                                     "weight": 0.0})
         sale = r["k"] == "sale"
         wt = float(r["wt"] or 0.0)
-        m["items"].append({"wo": r["wo"] or "—", "weight": wt,
+        m["items"].append({"wo": _shown(r["wo"]) or "—", "weight": wt,
                            "kind": "بيع" if sale else "مرتجع",
                            "date": r["d"], "no": r["no"]})
         if sale:

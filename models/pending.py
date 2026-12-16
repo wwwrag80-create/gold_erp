@@ -194,8 +194,10 @@ def list_held(conn):
         bad = 0
         if st.get("kind", "sale") == "sale":
             for it in items:
-                if it.get("wage_only"):
-                    continue          # سطر أجرٍ فقط: لا طقم يُحجز
+                if it.get("wage_only") or it.get("weight_line"):
+                    # سطر أجرٍ فقط، أو ذهبٌ بالوزن لم يُرحَّل (5.12.53): لا
+                    # طقم يُحجز — بطاقته تُنشأ عند الترحيل
+                    continue
                 wo = conn.execute(
                     "SELECT status, is_deleted FROM work_orders WHERE id=?",
                     (it.get("wo_id"),)).fetchone()

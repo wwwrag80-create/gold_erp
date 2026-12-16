@@ -33,6 +33,12 @@ LINE_LABEL = {"gold": "ذهب", "cash": "نقد", "wage": "أجور",
               "wages": "أجور", "disc": "خصم"}
 
 
+
+def _shown(no):
+    """رقم التشغيل كما يُعرض — سطر الذهب بالوزن «بالوزن» (5.12.53)."""
+    from models.inventory import shown_no
+    return shown_no(no)
+
 def _reversals(conn):
     try:
         rows = conn.execute("SELECT src_entry_id, rev_entry_id, src_no,"
@@ -87,7 +93,7 @@ def _invoice(conn, sid):
             wages_only.append({"note": r["note"],
                                "amount": float(r["wages"] or 0)})
             continue
-        row = {"wo": r["wo"] or "—", "model": r["model"],
+        row = {"wo": _shown(r["wo"]) or "—", "model": r["model"],
                "weight": round(float(r["rw"] or 0), 3),
                "wages": float(r["wages"] or 0)}
         (italian if r["bulk"] else sets).append(row)
@@ -172,7 +178,7 @@ def _supply(conn, eid):
         " registered_weight rw, gold_weight g, small_stones s,"
         " big_stones b, COALESCE(is_bulk,0) bulk FROM work_orders"
         " WHERE entry_id=? AND is_deleted=0 ORDER BY id", (eid,)).fetchall()
-    items = [{"wo": r["wo"], "model": r["model"],
+    items = [{"wo": _shown(r["wo"]), "model": r["model"],
               "weight": round(float(r["rw"] or 0), 3)} for r in rows
              if not r["bulk"]]
     bulk = [{"wo": r["wo"], "model": r["model"],

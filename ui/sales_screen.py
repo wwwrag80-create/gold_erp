@@ -1474,6 +1474,14 @@ class SalesScreen(QtWidgets.QWidget):
                         "note": i.get("note") or "", "weight": 0.0,
                         "wage": 0.0}
                        if i.get("wage_only") else
+                       # 5.12.53: سطرٌ بالوزن لم يُرحَّل — بوزنه ومكوّناته
+                       {"weight_line": True, "weight": i["weight"],
+                        "wage": i["wage"], "karat": i.get("karat") or 0,
+                        "diamond": i.get("diamond") or 0,
+                        "model": i["wo"].get("model_no") or "",
+                        "parts": self._parts_of(i),
+                        "photo": i.get("photo") or ""}
+                       if i.get("weight_line") and i["wo"]["id"] is None else
                        {"wo_id": i["wo"]["id"], "weight": i["weight"],
                         "wage": i["wage"], "karat": i.get("karat") or 0,
                         "diamond": i.get("diamond") or 0,
@@ -1494,6 +1502,21 @@ class SalesScreen(QtWidgets.QWidget):
                             stock_home.service_wo(conn),
                             float(it.get("amount") or 0),
                             it.get("note") or ""))
+                        continue
+                    if it.get("weight_line"):
+                        _k = int(it.get("karat") or 0) or kv.active()
+                        items.append(self._weight_item(
+                            float(it.get("weight") or 0),
+                            float(it.get("wage") or 0), _k,
+                            dict(it.get("parts") or {
+                                "gold": float(it.get("weight") or 0),
+                                "small": 0.0, "big": 0.0, "after": 0.0,
+                                "standing": float(it.get("weight") or 0)}),
+                            model=it.get("model") or "",
+                            diamond=float(it.get("diamond") or 0)))
+                        ph = it.get("photo") or ""
+                        if ph and pathlib.Path(ph).is_file():
+                            items[-1]["photo"] = ph
                         continue
                     wo = conn.execute(
                         "SELECT * FROM work_orders WHERE id=? AND"
@@ -2339,15 +2362,10 @@ class SalesScreen(QtWidgets.QWidget):
         from services import plan as _plan
         if not no and _plan.free_sets() and (
                 self.line_reg.value() > 0 or self.line_gold.value() > 0):
-            # 5.12.52: «عميل» و«محلات» — الذهب بالوزن وحده بلا رقم تشغيل:
-            # يُعطى السطر رقماً تلقائياً («وزن 1»…) ويسير على طريق البيع
-            # المباشر (والمرتجع) نفسه
-            try:
-                with db(readonly=True) as conn:
-                    no = inventory.next_weight_label(conn)
-            except Exception as e:
-                err(self, e)
-                return False
+            # 5.12.53: «عميل» و«محلات» — الذهب بالوزن وحده بلا رقم تشغيل:
+            # سطرٌ بالوزن لا رقم له يُعرض، وبطاقته الداخلية تُنشأ عند
+            # الترحيل وحده (في معاملة الفاتورة نفسها)
+            return self._add_weight_line()
         if not no:
             # رقم تشغيلٍ فارغ ومبلغٌ في خانة الأجر ⇒ سطر «أجر فقط»
             if self.line_wage.value() > 0:
@@ -2500,6 +2518,122 @@ class SalesScreen(QtWidgets.QWidget):
         except Exception as e:
             err(self, e)
             return False
+
+    # ══ سطر الذهب بالوزن بلا رقم تشغيل (5.12.53) ══
+    @staticmethod
+    def _is_weight_item(it):
+        """سطرٌ بالوزن وحده — جديدٌ لم يُرحَّل، أو محفوظٌ ببطاقته الداخلية."""
+        if not it or it.get("wage_only"):
+            return False
+        return bool(it.get("weight_line")) or inventory.is_weight_wo(
+            it.get("wo"))
+
+    def _wo_label(self, it):
+        """ما يُعرض في خانة رقم التشغيل: «بالوزن» لسطر الوزن، والرقم لغيره."""
+        if self._is_weight_item(it):
+            return inventory.WEIGHT_SHOWN
+        wo = it.get("wo") or {}
+        return inventory.shown_no(wo["work_order_no"] if wo else "")
+
+    def _weight_card(self, weight, parts, k, model=""):
+        """بطاقةٌ مؤقتة لسطر الوزن في السلّة — بلا أي كتابةٍ في الدفتر."""
+        st = {key: kv.store(float(parts.get(key) or 0), k)
+              for key in ("gold", "small", "big", "after", "standing")}
+        return {"id": None, "work_order_no": "", "model_no": model or "",
+                "is_bulk": 0, "is_service": 0, "status": "",
+                "gold_weight": st["gold"], "small_stones": st["small"],
+                "big_stones": st["big"], "stones_after_discount": st["after"],
+                "standing_gold": st["standing"],
+                "registered_weight": kv.store(float(weight or 0), k),
+                "discount_rate": float(self._rate), "wage_per_gram": 0.0,
+                "diamond_weight": 0.0}
+
+    def _weight_item(self, weight, wage, k, parts, model="", diamond=0.0,
+                     item_id=None):
+        it = self._item_from_wo(self._weight_card(weight, parts, k, model),
+                                weight, wage, k, item_id=item_id,
+                                parts=dict(parts), diamond=diamond)
+        it["weight_line"] = True
+        return it
+
+    def _add_weight_line(self):
+        """«+ إضافة سطر» برقم تشغيلٍ فارغ ووزنٍ مكتوب («عميل»/«محلات»).
+
+        الوزن المقيد يُحسب من المكوّنات المكتوبة (الذهب · الفصوص · الأحجار)،
+        وإن لم يُكتب إلا «الوزن المقيد» فهو كلّه ذهب. ولا يُكتب في الدفتر
+        شيءٌ حتى الترحيل — فسطرٌ يُحذف قبله لا يترك أثراً."""
+        try:
+            k = self._k()
+            gold = self.line_gold.value()
+            small = self.line_small.value()
+            big = self.line_big.value()
+            if gold + small + big <= 0:
+                gold = self.line_reg.value()
+            if gold <= 0:
+                raise ValueError("أدخل وزن الذهب")
+            after = gold_math.stones_after_discount(big, self._rate)
+            weight = round(gold_math.registered_weight(
+                gold, small, big, self._rate), 3)
+            parts = {"gold": gold, "small": small, "big": big,
+                     "after": after,
+                     "standing": gold_math.standing_gold(gold, small, big)}
+            wage = self.line_wage.value()
+            if wage <= 0 and not self.line_wage.explicit_zero \
+                    and self._agreed_wage > 0:
+                wage = kv.rate(kv.rate_store(self._agreed_wage), k)
+            self._wage_hint(kv.rate(kv.rate_store(wage, k)))
+            model = self.model_no.currentText().strip()
+            self.items.append(self._weight_item(
+                weight, wage, k, parts, model=model,
+                diamond=self.line_diamond.value()))
+            if self.__dict__.get("_line_photo"):
+                self.items[-1]["photo"] = self._line_photo
+            self._clear_entry()
+            self.barcode.setFocus()
+            self.render_items()
+            return True
+        except Exception as e:
+            err(self, e)
+            return False
+
+    def _post_weight_cards(self, conn, cart):
+        """عند الترحيل — داخل معاملة الفاتورة: لكل سطرٍ بالوزن جديد بطاقته
+        الداخلية (مفتاحٌ «⚖» لا يُعرض). البيع يُثبتها في المخزون بتاريخ
+        الفاتورة ثم يُخرجها قيده؛ والمرتجع يُنشئها «مباعة» فيُدخلها قيده.
+        يعيد {موضع السطر: البطاقة} لتُربط بالسلّة بعد نجاح الترحيل."""
+        made = {}
+        is_sale = self.kind.currentData() == "sale"
+        for n, it in enumerate(self.items):
+            if it.get("wage_only") or not it.get("weight_line") \
+                    or it["wo"]["id"] is not None:
+                continue
+            k = int(it.get("karat") or kv.active())
+            p = self._parts_of(it)
+            rate = float(it["wo"].get("discount_rate", self._rate))
+            gold, small, big = (kv.store(p["gold"], k),
+                                kv.store(p["small"], k),
+                                kv.store(p["big"], k))
+            no = inventory.next_weight_label(conn)
+            if is_sale:
+                wo = inventory.create_direct_stock(
+                    conn, no, gold, small, big, rate,
+                    self._wage_store(it), dstr(self.date),
+                    self.user["username"])
+            else:
+                wo = inventory.create_return_stub(
+                    conn, no, gold, small, big, rate,
+                    self._wage_store(it), self.user["username"])
+            model = (it["wo"].get("model_no") or "").strip()
+            if model:
+                from models import models_catalog as mc
+                mc.assign_model(conn, wo["id"], model, self.user["username"])
+                wo = conn.execute("SELECT * FROM work_orders WHERE id=?",
+                                  (wo["id"],)).fetchone()
+            cart[n]["work_order_id"] = wo["id"]
+            # الوزن المرحَّل = وزن بطاقته تماماً (لا فرق تقريبٍ بينهما)
+            cart[n]["weight"] = float(wo["registered_weight"])
+            made[n] = wo
+        return made
 
     def _save_line_photos(self, invoice_id):
         from models import line_photos
@@ -2688,7 +2822,7 @@ class SalesScreen(QtWidgets.QWidget):
         k0 = int(it.get("karat") or kv.active())
         p = self._parts_of(it)
         dlg = QtWidgets.QDialog(self)
-        dlg.setWindowTitle(f"تعديل السطر — {wo['work_order_no']}")
+        dlg.setWindowTitle(f"تعديل السطر — {self._wo_label(it)}")
         dlg.setMinimumWidth(460)
         w_model = kit.LineEdit(
             ((wo["model_no"] if "model_no" in wo.keys() else "") or ""))
@@ -2717,7 +2851,7 @@ class SalesScreen(QtWidgets.QWidget):
 
         f = QtWidgets.QFormLayout()
         f.addRow("رقم الموديل:", w_model)
-        f.addRow("رقم التشغيل:", QtWidgets.QLabel(wo["work_order_no"]))
+        f.addRow("رقم التشغيل:", QtWidgets.QLabel(self._wo_label(it)))
         f.addRow("العيار:", w_karat)
         f.addRow("الوزن المقيد:", w_reg)
         f.addRow("الوزن القائم:", w_stand)
@@ -2746,6 +2880,15 @@ class SalesScreen(QtWidgets.QWidget):
         if reg <= 0:
             err(self, "الوزن المقيد يجب أن يكون أكبر من صفر")
             return
+        if self._is_weight_item(it):
+            # 5.12.53: سطر الذهب بالوزن — لا بطاقة طقمٍ يُقاس عليها: الوزن
+            # المقيد من مكوّناته، أو الذهب من الوزن إن لم يُغيَّر غيره
+            return self._edit_weight_item(
+                it, k, k0, reg, _w0, round(w_wage.value(), 2),
+                {"gold": round(w_gold.value(), 3),
+                 "small": round(w_small.value(), 3),
+                 "big": round(w_big.value(), 3)},
+                round(w_dia.value(), 3), w_model.text().strip())
         # 4.82: وزنٌ أقل من المتاح = جزءٌ يبقى باقيه (في الخزنة للبيع، وعند
         # الجهة للمرتجع) — يُقال صراحةً؛ والأكثر منه يُسأل عنه
         if not wo["is_bulk"]:
@@ -2803,6 +2946,63 @@ class SalesScreen(QtWidgets.QWidget):
                 self._reload_models()
             except Exception:
                 pass      # الموديل وصفي: فشله لا يُبطل تصحيح الأوزان
+        self._wage_hint(kv.rate(kv.rate_store(it["wage"], k)))
+        self.render_items()
+
+    def _edit_weight_item(self, it, k, k0, reg, w0, wage, parts, dia,
+                          model):
+        """تصحيح سطرٍ بالوزن من نافذة التعديل (5.12.53).
+
+        سطرٌ محفوظ تغيّر وزنه أو عياره يصير سطراً جديداً (بطاقةً جديدة
+        عند الترحيل)، وبطاقته القديمة تُطوى بعد الترحيل — فلا يبقى منها
+        ذهبٌ مخفي. وتغيير الأجر أو الموديل وحده لا يمسّ بطاقته."""
+        p0 = self._parts_of(it)
+        rate = float((it["wo"]["discount_rate"]
+                      if "discount_rate" in it["wo"].keys() else None)
+                     or self._rate)
+        g, sm, bg = parts["gold"], parts["small"], parts["big"]
+        changed = any(abs(parts[key] - float(p0.get(key) or 0)) > 0.0005
+                      for key in ("gold", "small", "big"))
+        if not changed and abs(reg - w0) > 0.0005:
+            g = round(reg - sm - gold_math.stones_after_discount(bg, rate), 3)
+        if g <= 0:
+            err(self, "وزن الذهب يجب أن يكون أكبر من صفر")
+            return
+        reg = round(gold_math.registered_weight(g, sm, bg, rate), 3)
+        if k == k0 and abs(reg - w0) <= 0.0005:
+            reg = w0
+        if k == k0 and reg == w0 and \
+                abs(wage - round(float(it.get("wage") or 0), 2)) < 0.005:
+            wage = float(it.get("wage") or 0)
+        new_parts = {"gold": g, "small": sm, "big": bg,
+                     "after": gold_math.stones_after_discount(bg, rate),
+                     "standing": gold_math.standing_gold(g, sm, bg)}
+        saved = it["wo"]["id"] is not None
+        cur_model = ((it["wo"]["model_no"] if "model_no" in it["wo"].keys()
+                      else "") or "").strip()
+        weight_moved = k != k0 or reg != w0 or changed
+        if not saved or weight_moved:
+            # جديدٌ لم يُرحَّل، أو محفوظٌ تغيّر وزنه: بطاقةٌ مؤقتة جديدة
+            new = self._weight_item(reg, wage, k, new_parts,
+                                    model=model or cur_model, diamond=dia)
+            for key in ("photo", "photo_removed"):
+                if it.get(key):
+                    new[key] = it[key]
+            it.clear()
+            it.update(new)
+        else:
+            it.update({"wage": wage, "diamond": dia, **new_parts})
+            if model and model != cur_model:
+                try:
+                    from models import models_catalog as mc
+                    with db() as conn:
+                        mc.assign_model(conn, it["wo"]["id"], model,
+                                        self.user["username"])
+                        it["wo"] = conn.execute(
+                            "SELECT * FROM work_orders WHERE id=?",
+                            (it["wo"]["id"],)).fetchone() or it["wo"]
+                except Exception:
+                    pass
         self._wage_hint(kv.rate(kv.rate_store(it["wage"], k)))
         self.render_items()
 
@@ -3068,8 +3268,11 @@ class SalesScreen(QtWidgets.QWidget):
         t = {"reg": 0.0, "standing": 0.0, "gold": 0.0, "small": 0.0,
              "big": 0.0, "after": 0.0, "wages": 0.0, "diamond": 0.0}
         n_sets = 0
+        n_wt = 0
         for it in self.items:
             wo = it["wo"]
+            if self._is_weight_item(it):
+                n_wt += 1
             if it.get("wage_only"):
                 amt = 0.0 if internal else float(it.get("amount") or 0)
                 rows.append(("", "—", "", "أجر فقط" + (
@@ -3084,7 +3287,7 @@ class SalesScreen(QtWidgets.QWidget):
             p = self._parts_of(it)
             mn = (wo["model_no"] if "model_no" in wo.keys() else "") or "—"
             wages = gold_math.total_wages(wage, weight)
-            rows.append(("", mn, "", wo["work_order_no"], f"عيار {k}",
+            rows.append(("", mn, "", self._wo_label(it), f"عيار {k}",
                          weight,
                          p["standing"], p["gold"], p["small"], p["big"],
                          p["after"], float(it.get("diamond") or 0),
@@ -3097,11 +3300,18 @@ class SalesScreen(QtWidgets.QWidget):
                 t[key] += kv.store(p[key], k)
             t["wages"] += wages
         if hasattr(self, "sets_count"):
-            self.sets_count.setText(f"عدد الأطقم: {n_sets}")
+            self.sets_count.setText(
+                f"عدد الأطقم: {n_sets - n_wt}"
+                + (f" · بالوزن: {n_wt}" if n_wt else ""))
         if rows:
             u = kv.active()
             n_w = len(self.items) - n_sets
-            rows.append(("", "الإجمالي", "", f"{n_sets} طقم"
+            # 5.12.53: سطر الذهب بالوزن ليس طقماً — يُعدّ وحده
+            rows.append(("", "الإجمالي", "",
+                         (f"{n_sets - n_wt} طقم" if n_sets - n_wt or not n_wt
+                          else "")
+                         + (f" + {n_wt} بالوزن" if n_wt and n_sets - n_wt
+                            else (f"{n_wt} بالوزن" if n_wt else ""))
                          + (f" + {n_w} أجر" if n_w else ""),
                          f"عيار {u}", round(kv.g(t['reg']), 3),
                          round(kv.g(t["standing"]), 3),
@@ -3327,8 +3537,16 @@ class SalesScreen(QtWidgets.QWidget):
                     self._update_mode()
             # الترحيل داخل مؤشر انشغال: النافذة تُرسم وتُعطَّل فلا
             # يظهر «لا يستجيب» ولا يُقبل ضغطٌ مكرّر ينتج فاتورة ثانية.
+            made = {}
             with busy(self, "جارٍ ترحيل الفاتورة…", stage="ترحيل فاتورة"):
                 with db() as conn:
+                    # 5.12.53: أسطر الذهب بالوزن الجديدة — بطاقاتها الداخلية
+                    # هنا، في معاملة الفاتورة: يفشل الترحيل فلا يبقى منها شيء
+                    made = self._post_weight_cards(conn, cart)
+                    old_wids = ([r[0] for r in conn.execute(
+                        "SELECT work_order_id FROM invoice_items"
+                        " WHERE invoice_id=?", (self.editing_id,))]
+                        if self.editing_id is not None else [])
                     if self.editing_id is not None:
                         # تعديل **في مكانه**: نفس رقم الفاتورة وتاريخها،
                         # والفرق وحده يُرحَّل — لا فاتورة جديدة ولا قيد
@@ -3356,12 +3574,20 @@ class SalesScreen(QtWidgets.QWidget):
                             self.user["username"], apply_vat, desc,
                             qr_enabled=self.qr_check.isChecked(),
                             source_account_id=src_id, scrap_karat=karat)
+                    # سطرٌ بالوزن حُذف من فاتورةٍ تُعدَّل (أو تغيّر وزنه فصار
+                    # سطراً جديداً): بطاقته المخفية تُطوى بلا ذهبٍ باقٍ
+                    if old_wids:
+                        inventory.retire_weight_stubs(
+                            conn, old_wids, self.user["username"])
                     # المعلّقة المستكملة أُثبتت الآن — تخرج من المعلّقات
                     # في المعاملة نفسها (فلا تبقى معلّقةً فاتورةٌ رُحّلت)
                     if self._held_id and self.editing_id is None:
                         pending.drop_held(
                             conn, self._held_id, self.user["username"],
                             f"أُثبتت بالفاتورة {res.get('invoice_no', '')}")
+            # الترحيل تمّ: أسطر الوزن تحمل بطاقاتها الآن (لصورها وما بعدها)
+            for n, wo in made.items():
+                self.items[n]["wo"] = wo
             # 5.12.52: صور الأسطر تُحفظ للفاتورة نفسها — بعد ترحيلها، وفشلها
             # لا يُبطل ترحيلاً تمّ (تُنبَّه وتبقى الفاتورة كما رُحِّلت)
             if res.get("id"):
