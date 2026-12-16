@@ -13,6 +13,21 @@
 * `kind="both"` (العمليات القديمة قبل 5.12.38 — «تسكير بسعر»): الذهب
   والنقد معاً. يبقى لتعديل العمليات القديمة كما رُحِّلت، ولا يُعرض قسماً.
 
+**5.12.58 — مشتريات تسكير ذهب · مبيعات تسكير ذهب** (القسمان الرئيسيان):
+الوزن × سعر الجرام = **قيمة الذهب**، والوزن × أجر الجرام = **الأجور**
+(اختيارية: فارغةً = صفر، ولا تمنع الحفظ). وكل أثرٍ في ميزانه:
+
+* **مشتريات تسكير** (`kind="buy"`) — على حساب الجهة:
+  الذهب **مدين** بالوزن (صارت مدينةً للمصنع بالذهب)، وقيمة الذهب **دائن**
+  والأجور **دائن** بالريال (صار المصنع مديناً لها بهما).
+* **مبيعات تسكير** (`kind="sell"`) — العكس تماماً: الذهب **دائن**، وقيمة
+  الذهب والأجور **مدين**.
+
+والطرف المقابل «مركز التسكير» 6100 (حسابٌ وسيط لا إيرادٌ ولا مصروف): فلا
+تُحسب العملية ربحاً ولا إيراداً لمجرّد ترحيلها. والذهب بالجرام في ميزان
+الذهب وحده، والقيمة والأجور بالريال في الميزان النقدي وحده — القيمة تقييمٌ
+للوزن لا ذهبٌ زائد. وكلٌّ في سطرٍ مستقلّ ببيانه في كشف الجهة.
+
 الوزن يُدخل بعياره (`orig_weight` + `karat`) ويُقيَّد بمكافئ عيار 18
 (`weight`) كسائر النظام. والسعر لجرام عيار 18 مخزَّناً (`price`)، فالمبلغ
 (الوزن × السعر) لا يتغيّر بعيار العرض.
@@ -26,8 +41,11 @@ from services.accounting_engine import post_entry
 from services.audit import log_action
 from services import numfmt as _nf
 
-KINDS = ("gold", "cash", "both")
-LABELS = {"gold": "تسكير ذهب", "cash": "تسكير نقداً", "both": "تسكير بسعر"}
+KINDS = ("gold", "cash", "both", "buy", "sell")
+LABELS = {"gold": "تسكير ذهب", "cash": "تسكير نقداً", "both": "تسكير بسعر",
+          "buy": "مشتريات تسكير ذهب", "sell": "مبيعات تسكير ذهب"}
+# القسمان الرئيسيان (5.12.58) — وما سواهما «الأنواع السابقة»
+TRADE_KINDS = ("buy", "sell")
 KARATS = (18, 21, 22, 24)
 
 
@@ -35,7 +53,9 @@ def ensure_columns(conn):
     """أعمدة 5.12.38 (النوع والعيار والوزن الأصلي) — تُضاف مرةً لكل قاعدة."""
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(fixing_ops)")}
     for name, ddl in (("kind", "TEXT"), ("karat", "INTEGER"),
-                      ("orig_weight", "REAL"), ("notes", "TEXT")):
+                      ("orig_weight", "REAL"), ("notes", "TEXT"),
+                      # 5.12.58: أجر الجرام (بعيار 18) وإجمالي الأجور
+                      ("wage_rate", "REAL"), ("wages", "REAL")):
         if name not in cols:
             conn.execute(f"ALTER TABLE fixing_ops ADD COLUMN {name} {ddl}")
 
@@ -53,7 +73,7 @@ def kind_of(row):
 
 def create_fixing(conn, entity_id, weight, price, op_date, username,
                   notes="", *, kind=None, karat=None, orig_weight=None,
-                  _number=None):
+                  wage_rate=None, _number=None):
     """ينشئ عملية تسكير.
 
     `weight` بمكافئ عيار 18، و`price` لجرام عيار 18. `kind`:
@@ -82,6 +102,13 @@ def create_fixing(conn, entity_id, weight, price, op_date, username,
     amount = round(exact * price, 2)
     if kind in ("cash", "both") and amount <= 0:
         raise ValueError("أدخل سعر الجرام — التسكير النقدي يحتاج سعراً")
+    if kind in TRADE_KINDS and amount <= 0:
+        raise ValueError("أدخل سعر الجرام — به تُحسب قيمة الذهب")
+    # 5.12.58: الأجور اختيارية — فارغةً أو صفراً تُرحَّل العملية بلا أجور
+    wr = float(wage_rate or 0) if kind in TRADE_KINDS else 0.0
+    if wr < 0:
+        raise ValueError("أجر الجرام لا يقبل السالب")
+    wages = round(exact * wr, 2)
     k = int(karat or 18)
     if k not in KARATS:
         raise ValueError(f"عيار غير مدعوم: {karat}")
@@ -107,12 +134,15 @@ def create_fixing(conn, entity_id, weight, price, op_date, username,
             {"account_id": bridge, "cash_credit": amount,
              "line_desc": "تسكير نقداً"},
         ]
+    if kind in TRADE_KINDS:
+        lines += _trade_lines(kind, ent["account_id"], bridge, weight,
+                              amount, wages, wtxt, price, wr)
     cur = conn.execute(
         "INSERT INTO fixing_ops(op_date,customer_id,weight,price,amount,"
-        "created_by,kind,karat,orig_weight,notes)"
-        " VALUES(?,?,?,?,?,?,?,?,?,?)",
+        "created_by,kind,karat,orig_weight,notes,wage_rate,wages)"
+        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
         (op_date, entity_id, weight, price, amount, username, kind, k, ow,
-         notes or ""))
+         notes or "", wr, wages))
     op_id = cur.lastrowid
     op_no = _number or _numbering.next_no(conn, "F")
     entry_id = post_entry(conn, op_date,
@@ -125,11 +155,46 @@ def create_fixing(conn, entity_id, weight, price, op_date, username,
     return {"id": op_id, "op_no": op_no, "amount": amount,
             "weight": weight, "kind": kind, "karat": k, "orig_weight": ow,
             "gold_only": kind == "gold", "cash_only": kind == "cash",
-            "entry_id": entry_id}
+            "value": amount if kind in TRADE_KINDS else 0.0,
+            "wages": wages, "wage_rate": wr,
+            "total": round(amount + wages, 2) if kind in TRADE_KINDS
+            else amount, "entry_id": entry_id}
+
+
+def _trade_lines(kind, party, bridge, weight, value, wages, wtxt, price,
+                 wage_rate):
+    """أسطر «مشتريات/مبيعات تسكير ذهب» (5.12.58) — كلٌّ في ميزانه وسطره:
+    الذهب بالجرام، وقيمة الذهب والأجور بالريال، والمقابل مركز التسكير."""
+    buy = kind == "buy"
+    label = LABELS[kind]
+    ptxt = f"{_nf.f2(price, sep=False)} ريال/جم 18"
+    gside, cside = ("gold_debit", "cash_credit") if buy else \
+        ("gold_credit", "cash_debit")
+    bg, bc = ("gold_credit", "cash_debit") if buy else \
+        ("gold_debit", "cash_credit")
+    lines = [
+        {"account_id": party, gside: weight,
+         "line_desc": f"{label}: ذهب {wtxt}"},
+        {"account_id": bridge, bg: weight, "line_desc": f"{label}: ذهب"},
+        {"account_id": party, cside: value,
+         "line_desc": f"{label}: قيمة الذهب {wtxt} × {ptxt}"},
+        {"account_id": bridge, bc: value,
+         "line_desc": f"{label}: قيمة الذهب"},
+    ]
+    if wages > 0:
+        lines += [
+            {"account_id": party, cside: wages,
+             "line_desc": f"{label}: الأجور {wtxt} × "
+                          f"{_nf.f2(wage_rate, sep=False)} ريال/جم 18"},
+            {"account_id": bridge, bc: wages,
+             "line_desc": f"{label}: الأجور"},
+        ]
+    return lines
 
 
 def edit_fixing(conn, op_id, username, entity_id, weight, price, op_date,
-                notes="", *, kind=None, karat=None, orig_weight=None):
+                notes="", *, kind=None, karat=None, orig_weight=None,
+                wage_rate=None):
     """تعديل عملية تسكير **برقمها نفسه**: يُعكس القيد القديم ويُلغى، ويأخذ
     القديم اسماً «محذوفاً» فيتحرّر رقمه للعملية المعدَّلة — داخل معاملة واحدة."""
     from models import editing
@@ -152,7 +217,8 @@ def edit_fixing(conn, op_id, username, entity_id, weight, price, op_date,
                          (_numbering.retire_name(keep, eid), eid))
         return create_fixing(conn, entity_id, weight, price, op_date,
                              username, notes, kind=kind, karat=karat,
-                             orig_weight=orig_weight, _number=keep)
+                             orig_weight=orig_weight, wage_rate=wage_rate,
+                             _number=keep)
 
     return editing.repost(conn, eid, username, _create)
 

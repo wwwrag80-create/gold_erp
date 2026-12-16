@@ -1903,6 +1903,9 @@ def _tpl_fixing(conn, op_id):
         k, wtxt = _kv.active(), _gw(f["weight"])
     amt = float(f["amount"] or 0)
     price = float(f["price"] or 0)
+    if kind in _fx.TRADE_KINDS:
+        return _tpl_fixing_trade(conn, f, ent, kind, k, wtxt, amt, price,
+                                 op_id)
     effect = {"gold": "ينقص رصيد الذهب — الرصيد النقدي لا يتغيّر",
               "cash": "يُخصم المبلغ من الأجور/الرصيد النقدي — رصيد الذهب "
                       "لا يتغيّر",
@@ -1929,6 +1932,51 @@ def _tpl_fixing(conn, op_id):
     """
     return (_header(f"سند {_fx.LABELS[kind]}", f["op_no"] or f"#{op_id}",
                     f["op_date"]) + body + _footer(""))
+
+
+def _tpl_fixing_trade(conn, f, ent, kind, k, wtxt, value, price, op_id):
+    """سند «مشتريات/مبيعات تسكير ذهب» (5.12.58): الوزن وسعره وقيمته،
+    والأجور (إن كانت)، وأثر كلٍّ على حساب الجهة في ميزانه."""
+    from models import fixing as _fx
+    wages = float(f.get("wages") or 0)
+    wrate = float(f.get("wage_rate") or 0)
+    buy = kind == "buy"
+    g_side = "مدين — عليه" if buy else "دائن — له"
+    c_side = "دائن — له" if buy else "مدين — عليه"
+    head = ["الوزن", "العيار", f"المكافئ ({_kunit()})", "سعر الجرام",
+            "قيمة الذهب (ريال)"]
+    row = [wtxt, f"{k}", _gw(f["weight"]), _w(_krate(price), 2),
+           _w(value, 2)]
+    if wages > 0:
+        head += ["أجر الجرام", "الأجور (ريال)"]
+        row += [_w(_krate(wrate), 2), _w(wages, 2)]
+    head.append("الإجمالي (ريال)")
+    row.append(_w(value + wages, 2))
+    ths = "".join(f"<th>{h}</th>" for h in head)
+    eff = [("الذهب", f"{_gw(f['weight'])} {_kunit()}", g_side),
+           ("قيمة الذهب", f"{_w(value, 2)} ريال", c_side)]
+    if wages > 0:
+        eff.append(("الأجور", f"{_w(wages, 2)} ريال", c_side))
+    eff_rows = "".join(
+        f"<tr><th>{a}</th><td>{b}</td><td>{c}</td></tr>" for a, b, c in eff)
+    note = str(f.get("notes") or "").strip()
+    body = f"""
+    <div class="party">الجهة:
+      <span class="party-name">{ent['name'] if ent else '—'}</span></div>
+    <div class="party">النوع: <b>{_fx.LABELS[kind]}</b></div><br/>
+    <table class="items">
+      <tr>{ths}</tr>
+      {_rows([tuple(row)])}
+    </table>
+    <table class="items">
+      <tr><th>على حساب الجهة</th><th>المبلغ</th><th>الجانب</th></tr>
+      {eff_rows}
+    </table>
+    <div class="tafqeet">فقط: {tafqeet(value + wages)}</div>
+    {_balances_after(conn, f["entry_id"], [ent["account_id"]] if ent else [])}
+    """
+    return (_header(f"سند {_fx.LABELS[kind]}", f["op_no"] or f"#{op_id}",
+                    f["op_date"]) + body + _footer(_esc(note)))
 
 
 def _tpl_statement(conn, account_id, date_from=None, date_to=None,

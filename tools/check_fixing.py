@@ -264,5 +264,151 @@ check("سند تسكير ذهب (ملغى بالتعديل لا يُعرض خط�
       "تسكير ذهب" in h_gold and "ينقص رصيد الذهب" in h_gold)
 check("العملية القديمة تُطبع «تسكير بسعر»", "تسكير بسعر" in h_leg)
 
+print("── 8) مشتريات · مبيعات تسكير ذهب (5.12.58) — مثال أحمد بالضبط")
+
+
+def lines_of(entry_id):
+    with db() as conn:
+        return conn.execute(
+            "SELECT a.code, l.gold_debit gd, l.gold_credit gc,"
+            " l.cash_debit cd, l.cash_credit cc, l.line_desc ld"
+            " FROM journal_lines l JOIN accounts a ON a.id=l.account_id"
+            " WHERE l.entry_id=? ORDER BY l.id", (entry_id,)).fetchall()
+
+
+def touches_pnl(entry_id):
+    """هل مسّ القيدُ حساب إيرادٍ أو مصروف (4xxx · 5xxx)؟"""
+    return any(str(r["code"])[:1] in ("4", "5") for r in lines_of(entry_id))
+
+
+with db() as conn:
+    AH = entities.add_entity(conn, "التاجر أحمد", "supplier", username="t",
+                             vat_number="300000000000003")
+g0, c0 = bal(AH)
+with db() as conn:
+    rb = fixing.create_fixing(conn, AH, 100.0, 300.0, "2026-12-01", "t",
+                              "تسكير شراء", kind="buy", karat=18,
+                              orig_weight=100.0, wage_rate=2.0)
+g1, c1 = bal(AH)
+check("مشتريات التسكير: قيمة الذهب 30,000 والأجور 200 (الإجمالي 30,200)",
+      rb["value"] == 30000.0 and rb["wages"] == 200.0
+      and rb["total"] == 30200.0, rb)
+check("على أحمد: الذهب مدين +100 جم — وله قيمة الذهب والأجور (دائن −30,200)",
+      round(g1 - g0, 3) == 100.0 and round(c1 - c0, 2) == -30200.0,
+      (g1 - g0, c1 - c0))
+with db() as conn:
+    ok_bal = balanced(conn, rb["entry_id"])
+lb = lines_of(rb["entry_id"])
+party = [r for r in lb if r["code"] != "6100"]
+check("القيد متوازن في الميزانين — والمقابل «مركز التسكير» 6100 وحده",
+      ok_bal and all(r["code"] in ("6100",) or r in party for r in lb)
+      and {r["code"] for r in lb if r not in party} == {"6100"})
+check("ثلاثة أسطر على الجهة كلٌّ ببيانه: الذهب · قيمة الذهب · الأجور",
+      len(party) == 3 and party[0]["gd"] == 100.0
+      and "ذهب" in party[0]["ld"] and party[1]["cc"] == 30000.0
+      and "قيمة الذهب" in party[1]["ld"] and party[2]["cc"] == 200.0
+      and "الأجور" in party[2]["ld"], [dict(r) for r in party])
+check("لا ربح ولا إيراد تلقائياً: لا حساب إيرادٍ أو مصروف في القيد",
+      not touches_pnl(rb["entry_id"]))
+with db() as conn:
+    rs = fixing.create_fixing(conn, AH, 100.0, 300.0, "2026-12-02", "t",
+                              kind="sell", karat=18, orig_weight=100.0,
+                              wage_rate=2.0)
+g2, c2 = bal(AH)
+check("مبيعات التسكير عكسها تماماً: الذهب دائن −100 وقيمته والأجور مدين"
+      " +30,200", round(g2 - g1, 3) == -100.0 and round(c2 - c1, 2) == 30200.0
+      and not touches_pnl(rs["entry_id"]), (g2 - g1, c2 - c1))
+ls = [r for r in lines_of(rs["entry_id"]) if r["code"] != "6100"]
+check("وأسطرها على الجهة: ذهب دائن · قيمة مدين · أجور مدين",
+      ls[0]["gc"] == 100.0 and ls[1]["cd"] == 30000.0
+      and ls[2]["cd"] == 200.0)
+for wr, label in ((None, "فارغة"), (0, "صفراً")):
+    with db() as conn:
+        rn = fixing.create_fixing(conn, AH, 100.0, 300.0, "2026-12-03", "t",
+                                  kind="buy", karat=18, orig_weight=100.0,
+                                  wage_rate=wr)
+    ln = [r for r in lines_of(rn["entry_id"]) if r["code"] != "6100"]
+    check(f"الأجور {label}: تُحفظ وتُرحَّل بالذهب وقيمته وحدهما",
+          rn["wages"] == 0.0 and len(ln) == 2 and ln[0]["gd"] == 100.0
+          and ln[1]["cc"] == 30000.0, [dict(r) for r in ln])
+_e = ""
+try:
+    with db() as conn:
+        fixing.create_fixing(conn, AH, 100.0, 0, "2026-12-03", "t",
+                             kind="sell", karat=18, orig_weight=100.0)
+except ValueError as e:
+    _e = str(e)
+check("وبلا سعر جرام: رسالة (قيمة الذهب منه) — والأجور لا تُشترط أبداً",
+      "سعر الجرام" in _e, _e)
+with db() as conn:
+    r21 = fixing.create_fixing(conn, AH, round(7 * 21 / 18, 3), 300.0,
+                               "2026-12-04", "t", kind="sell", karat=21,
+                               orig_weight=7.0, wage_rate=10.0)
+check("عيار 21: 7 جم = 8.167 مكافئ — القيمة 2,450 والأجور 81.67 من الوزن"
+      " كما أُدخل", r21["value"] == 2450.0 and r21["wages"] == 81.67
+      and r21["weight"] == 8.167, r21)
+
+print("── 9) الشاشة الجديدة")
+MSG.clear()
+scr2 = fs.FixingScreen({"username": "t"})
+scr2.refresh()
+check("قسمان رئيسيان: «مشتريات تسكير ذهب» و«مبيعات تسكير ذهب»",
+      "مشتريات تسكير ذهب" in scr2.buy.box.title()
+      and "مبيعات تسكير ذهب" in scr2.sell.box.title()
+      and not scr2.buy.box.isHidden() and not scr2.sell.box.isHidden())
+check("والأنواع السابقة باقية في صندوقٍ مطويّ (لا تُعطَّل)",
+      scr2.legacy_box.isHidden() and not scr2.btn_legacy.isChecked()
+      and scr2.gold.box.parent() is scr2.legacy_box)
+scr2.customer.setCurrentIndex(scr2.customer.findData(AH))
+scr2.buy.weight.setValue(100.0)
+scr2.buy.price.setValue(300.0)
+scr2.buy.wage.setValue(2.0)
+check("الحساب التلقائي: قيمة الذهب 30,000 · الأجور 200 · الإجمالي 30,200",
+      "30,000.00" in scr2.buy.value_lbl.text()
+      and "200.00" in scr2.buy.wages_lbl.text()
+      and "30,200.00" in scr2.buy.total_lbl.text())
+check("وأثرها على الجهة يُعرض قبل التنفيذ (ذهب مدين · قيمة وأجور دائن)",
+      "مدين" in scr2.buy.effect.text() and "قيمة الذهب" in
+      scr2.buy.effect.text() and "الأجور" in scr2.buy.effect.text())
+gb0, cb0 = bal(AH)
+r_ui = scr2.save("buy")
+gb1, cb1 = bal(AH)
+check("«تنفيذ مشتريات التسكير» يرحّل كما في المثال",
+      r_ui and r_ui["kind"] == "buy" and round(gb1 - gb0, 3) == 100.0
+      and round(cb1 - cb0, 2) == -30200.0 and not [m for m in MSG
+                                                    if m[0] == "err"], MSG)
+scr2.sell.weight.setValue(50.0)
+scr2.sell.price.setValue(300.0)
+scr2.sell.wage.setValue(0)
+r_ui2 = scr2.save("sell")
+gb2, cb2 = bal(AH)
+check("مبيعات التسكير بلا أجور من الشاشة: تُحفظ (−50 جم · +15,000 ريال)",
+      r_ui2 and r_ui2["wages"] == 0.0 and round(gb2 - gb1, 3) == -50.0
+      and round(cb2 - cb1, 2) == 15000.0, (r_ui2, MSG))
+ok = scr2.load_document(r_ui["id"])
+check("تعديل مشتريات التسكير يفتحها في قسمها بسعرها وأجرها",
+      ok and scr2.is_editing and scr2.buy.weight.value() == 100.0
+      and scr2.buy.price.value() == 300.0 and scr2.buy.wage.value() == 2.0
+      and not scr2.sell.box.isEnabled())
+scr2.buy.wage.setValue(3.0)
+r_ed = scr2.save("buy")
+check("ويُحفظ برقمه نفسه بالأجور الجديدة (300)",
+      r_ed and r_ed["op_no"] == r_ui["op_no"] and r_ed["wages"] == 300.0,
+      r_ed)
+ok = scr2.load_document(r3["id"])
+check("وعمليةٌ من الأنواع السابقة تفتح صندوقها وتُعدَّل كما كانت",
+      ok and scr2.btn_legacy.isChecked() and not scr2.legacy_box.isHidden()
+      and scr2.gold.box.isEnabled() and not scr2.buy.box.isEnabled())
+scr2.cancel_edit()
+with db() as conn:
+    h_buy = pm._tpl_fixing(conn, r_ed["id"])
+    h_sell = pm._tpl_fixing(conn, r_ui2["id"])
+check("سند مشتريات التسكير: قيمة الذهب والأجور وأثر كلٍّ على الجهة",
+      "مشتريات تسكير ذهب" in h_buy and "30,000.00" in h_buy
+      and "300.00" in h_buy and "30,300.00" in h_buy
+      and "قيمة الذهب" in h_buy and "دائن" in h_buy)
+check("وسند مبيعات بلا أجور: لا عمود أجور",
+      "مبيعات تسكير ذهب" in h_sell and "الأجور (ريال)" not in h_sell)
+
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

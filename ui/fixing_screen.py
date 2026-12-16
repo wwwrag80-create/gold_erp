@@ -1,13 +1,18 @@
 # -*- coding: utf-8 -*-
-"""شاشة التسكير (5.12.38) — قسمان، كلٌّ منهما يمسّ ميزاناً واحداً:
+"""شاشة التسكيرات (5.12.58) — قسمان رئيسيان:
 
-* **🟡 تسكير ذهب**: ينقص رصيد الذهب للجهة بالوزن المكافئ، والرصيد النقدي
-  كما هو. سعر الذهب اختياري (يُفعَّل بعلامة) ويُحفظ ويُطبع للعلم.
-* **💵 تسكير نقداً**: يُخصم من الأجور/الرصيد النقدي (الوزن × سعر الجرام)،
-  ورصيد الذهب كما هو.
+* **🟢 مشتريات تسكير ذهب**: على حساب الجهة الذهبُ **مدين** بالوزن، وقيمة
+  الذهب والأجور **دائن** بالريال.
+* **🔵 مبيعات تسكير ذهب**: العكس تماماً — الذهب **دائن**، والقيمة والأجور
+  **مدين**.
 
-في القسمين: الوزن + العيار ← الوزن المكافئ بعيار المصنع. والتعديل من أي
-كشف يفتح العملية في قسمها ويحفظها برقمها نفسه.
+قيمة الذهب = الوزن × سعر الجرام، والأجور = الوزن × أجر الجرام **(اختيارية:
+فارغةً = صفر، ولا تمنع الحفظ)**. الذهب بالجرام في ميزانه، والقيمة والأجور
+بالريال في الميزان النقدي، والمقابل «مركز التسكير» 6100 — فلا ربح ولا
+إيراد لمجرّد الترحيل.
+
+و«الأنواع السابقة» (تسكير ذهب فقط · تسكير نقداً فقط — 5.12.38) باقيةٌ في
+صندوقٍ مطويّ أسفل الشاشة، وتُفتح عملياتها القديمة وتُعدَّل كما رُحِّلت.
 """
 from PyQt5 import QtCore, QtWidgets
 
@@ -139,6 +144,99 @@ class _Section:
         self.recalc()
 
 
+class _TradeSection:
+    """قسم «مشتريات/مبيعات تسكير ذهب» (5.12.58): الوزن · العيار · سعر الجرام
+    · أجر الجرام (اختياري) ← قيمة الذهب · الأجور · الإجمالي، وأثرها على
+    حساب الجهة سطراً سطراً قبل التنفيذ."""
+
+    def __init__(self, kind, title, hint, button):
+        self.kind = kind
+        self.buy = kind == "buy"
+        self.box = QtWidgets.QGroupBox(title)
+        self.box.setObjectName(f"fixing_{kind}")
+        self.weight = wspin()
+        self.karat = _karat_box()
+        self.equiv = QtWidgets.QLabel("")
+        self.equiv.setObjectName("cardSub")
+        self.price = mspin()
+        self.wage = mspin()
+        self.wage.setToolTip("اختياري — فارغاً أو صفراً تُرحَّل العملية بلا"
+                             " أجور")
+        self.value_lbl = QtWidgets.QLabel("")
+        self.wages_lbl = QtWidgets.QLabel("")
+        self.total_lbl = big_label("")
+        self.effect = QtWidgets.QLabel("")
+        self.effect.setWordWrap(True)
+        self.effect.setObjectName("cardSub")
+        self.btn = kit.PushButton(button)
+        self.btn.setObjectName("primary")
+        form = QtWidgets.QFormLayout()
+        form.addRow("الوزن:", self.weight)
+        form.addRow("العيار:", self.karat)
+        form.addRow("الوزن المكافئ:", self.equiv)
+        form.addRow(f"سعر جرام عيار {kv.active()} (ريال):", self.price)
+        form.addRow(f"أجر الجرام — اختياري (ريال):", self.wage)
+        form.addRow("قيمة الذهب:", self.value_lbl)
+        form.addRow("إجمالي الأجور:", self.wages_lbl)
+        form.addRow(self.total_lbl)
+        lay = QtWidgets.QVBoxLayout(self.box)
+        h = QtWidgets.QLabel(hint)
+        h.setWordWrap(True)
+        h.setObjectName("cardSub")
+        lay.addWidget(h)
+        lay.addLayout(form)
+        lay.addWidget(self.effect)
+        lay.addWidget(self.btn)
+        for w in (self.weight, self.price, self.wage):
+            w.valueChanged.connect(self.recalc)
+        self.karat.currentIndexChanged.connect(self.recalc)
+        self.recalc()
+
+    def karat_value(self):
+        return int(self.karat.currentData() or kv.active())
+
+    def weight18(self):
+        return gold_math.to_base_karat(float(self.weight.value() or 0),
+                                       self.karat_value())
+
+    def price18(self):
+        return kv.rate_store(self.price.value())
+
+    def wage18(self):
+        return kv.rate_store(self.wage.value() or 0)
+
+    def _exact(self):
+        # كالقيد تماماً: من الوزن كما أُدخل بعياره لا من المكافئ المقرَّب
+        return float(self.weight.value() or 0) * self.karat_value() / 18.0
+
+    def value(self):
+        return round(self._exact() * self.price18(), 2)
+
+    def wages(self):
+        return round(self._exact() * self.wage18(), 2)
+
+    def recalc(self):
+        eq = kv.g(self.weight18())
+        self.equiv.setText(f"{_nf.f2(eq)} جم بعيار {kv.active()}")
+        v, w = self.value(), self.wages()
+        self.value_lbl.setText(f"{_nf.f2(v)} ريال")
+        self.wages_lbl.setText(f"{_nf.f2(w)} ريال" if w > 0
+                               else "— (بلا أجور)")
+        self.total_lbl.setText(f"الإجمالي: {_nf.f2(v + w)} ريال")
+        g_side = "مدين — عليه للمصنع" if self.buy else "دائن — له على المصنع"
+        c_side = "دائن — له على المصنع" if self.buy else "مدين — عليه للمصنع"
+        self.effect.setText(
+            "على حساب الجهة:\n"
+            f"• الذهب {_nf.f2(eq)} جم: {g_side}\n"
+            f"• قيمة الذهب {_nf.f2(v)} ريال: {c_side}"
+            + (f"\n• الأجور {_nf.f2(w)} ريال: {c_side}" if w > 0 else ""))
+
+    def clear(self):
+        self.weight.setValue(0)
+        self.wage.setValue(0)
+        self.recalc()
+
+
 class FixingScreen(EditModeMixin, QtWidgets.QWidget):
     def __init__(self, user):
         super().__init__()
@@ -148,34 +246,68 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
         self.customer.currentIndexChanged.connect(self.show_balances)
         self.balances = big_label()
         self.date = date_edit()
+        self.notes = kit.LineEdit()
+        self.notes.setPlaceholderText("البيان (اختياري) — يظهر في الكشف"
+                                      " والسند")
 
+        # ══ القسمان الرئيسيان (5.12.58) ══
+        self.buy = _TradeSection(
+            "buy", "🟢 مشتريات تسكير ذهب",
+            "المصنع يشتري الذهب بسعره: على الجهة الذهبُ بالوزن (مدين)، "
+            "ولها قيمته والأجور بالريال (دائن).",
+            "تنفيذ مشتريات التسكير")
+        self.sell = _TradeSection(
+            "sell", "🔵 مبيعات تسكير ذهب",
+            "المصنع يبيع الذهب بسعره: للجهة الذهبُ بالوزن (دائن)، "
+            "وعليها قيمته والأجور بالريال (مدين).",
+            "تنفيذ مبيعات التسكير")
+        self.buy.btn.clicked.connect(lambda *_: self.save("buy"))
+        self.sell.btn.clicked.connect(lambda *_: self.save("sell"))
+
+        # ══ الأنواع السابقة (5.12.38) — في صندوقٍ مطويّ، لا تُعطَّل ══
         self.gold = _Section(
-            "gold", "🟡 تسكير ذهب",
+            "gold", "🟡 تسكير ذهب فقط",
             "ينقص رصيد الذهب للجهة بالوزن المكافئ — والرصيد النقدي "
             "(الأجور) لا يتغيّر. سعر الذهب اختياري للعلم.",
             "تنفيذ تسكير الذهب", price_optional=True)
         self.cash = _Section(
-            "cash", "💵 تسكير نقداً",
+            "cash", "💵 تسكير نقداً فقط",
             "يُخصم من الأجور/الرصيد النقدي للجهة: الوزن المكافئ × سعر "
             "الجرام — ورصيد الذهب لا يتغيّر.",
             "تنفيذ تسكير النقد", price_optional=False)
         self.gold.btn.clicked.connect(lambda *_: self.save("gold"))
         self.cash.btn.clicked.connect(lambda *_: self.save("cash"))
         self.gold.legacy_both.stateChanged.connect(self.gold.recalc)
-        self.init_edit_mode(self.gold.btn, "التسكير")
+        self.btn_legacy = QtWidgets.QToolButton()
+        self.btn_legacy.setText("الأنواع السابقة: تسكير ذهب فقط · تسكير نقداً"
+                                " فقط")
+        self.btn_legacy.setCheckable(True)
+        self.btn_legacy.setToolButtonStyle(
+            QtCore.Qt.ToolButtonTextBesideIcon)
+        self.btn_legacy.setArrowType(QtCore.Qt.LeftArrow)
+        self.legacy_box = QtWidgets.QWidget()
+        lrow = QtWidgets.QHBoxLayout(self.legacy_box)
+        lrow.setContentsMargins(0, 0, 0, 0)
+        lrow.addWidget(self.gold.box, 1)
+        lrow.addWidget(self.cash.box, 1)
+        self.legacy_box.setVisible(False)
+        self.btn_legacy.toggled.connect(self._toggle_legacy)
+
+        self.init_edit_mode(self.buy.btn, "التسكير")
         self._edit_kind = None
 
         top = QtWidgets.QFormLayout()
-        top.addRow("الجهة (عميل/مورد/شريك/عامل/داخلي):", self.customer)
+        top.addRow("الجهة (عميل/مورد/تاجر/شريك/عامل/داخلي):", self.customer)
         top.addRow(self.balances)
         top.addRow("التاريخ:", self.date)
+        top.addRow("البيان:", self.notes)
 
         secs = QtWidgets.QHBoxLayout()
-        secs.addWidget(self.gold.box, 1)
-        secs.addWidget(self.cash.box, 1)
+        secs.addWidget(self.buy.box, 1)
+        secs.addWidget(self.sell.box, 1)
 
         lay = QtWidgets.QVBoxLayout(self)
-        lay.addWidget(title_label("التسكير — ذهب · نقداً"))
+        lay.addWidget(title_label("التسكيرات — مشتريات · مبيعات تسكير ذهب"))
         lay.addLayout(top)
         lay.addLayout(secs)
         lay.addWidget(self.edit_banner)
@@ -183,23 +315,44 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
         crow.addStretch(1)
         crow.addWidget(self.btn_cancel_edit)
         lay.addLayout(crow)
+        lay.addWidget(self.btn_legacy, 0, QtCore.Qt.AlignLeading)
+        lay.addWidget(self.legacy_box)
         lay.addStretch(1)
         note = QtWidgets.QLabel(
+            "الأجور اختيارية: فارغةً أو صفراً تُرحَّل العملية بالذهب وقيمته"
+            " وحدهما. والذهب بالجرام مستقلٌّ عن القيمة والأجور بالريال، "
+            "والمقابل «مركز التسكير» — فلا ربح ولا إيراد لمجرّد الترحيل. "
             "لعرض عمليات التسكير السابقة أو تعديلها: افتح كشف الجهة أو "
             "(سجل العمليات) واضغط «تعديل».")
         note.setObjectName("cardSub")
+        note.setWordWrap(True)
         lay.addWidget(note)
+        enter_chain(self, [self.buy.weight, self.buy.price, self.buy.wage],
+                    lambda: self.save("buy"))
+        enter_chain(self, [self.sell.weight, self.sell.price, self.sell.wage],
+                    lambda: self.save("sell"))
         enter_chain(self, [self.gold.weight, self.gold.price],
                     lambda: self.save("gold"))
         enter_chain(self, [self.cash.weight, self.cash.price],
                     lambda: self.save("cash"))
+
+    def _toggle_legacy(self, on):
+        self.legacy_box.setVisible(bool(on))
+        self.btn_legacy.setArrowType(QtCore.Qt.DownArrow if on
+                                     else QtCore.Qt.LeftArrow)
+
+    def _section(self, kind):
+        return {"buy": self.buy, "sell": self.sell, "gold": self.gold,
+                "cash": self.cash}[kind]
 
     # ── وضع التعديل: القسم الذي فُتحت فيه العملية وحده يعمل ──
     def _sync_edit_ui(self):
         on = self.is_editing
         self.edit_banner.setVisible(on)
         self.btn_cancel_edit.setVisible(on)
-        for sec, text in ((self.gold, "تنفيذ تسكير الذهب"),
+        for sec, text in ((self.buy, "تنفيذ مشتريات التسكير"),
+                          (self.sell, "تنفيذ مبيعات التسكير"),
+                          (self.gold, "تنفيذ تسكير الذهب"),
                           (self.cash, "تنفيذ تسكير النقد")):
             mine = on and self._edit_kind == sec.kind
             sec.btn.setText(f"حفظ تعديل {sec.box.title().split(' ', 1)[1]}"
@@ -222,44 +375,68 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
             f"نقد/جاري (الأجور): {_nf.f2(c)} ريال")
 
     def save(self, kind):
-        sec = self.gold if kind == "gold" else self.cash
+        sec = self._section(kind)
         try:
             # التحقق من حياة القيد **قبل** فتح المعاملة — لا داخلها
             self.verify_edit_target()
             if self.is_editing and self._edit_kind != kind:
-                raise ValueError("العملية المفتوحة للتعديل في القسم الآخر")
+                raise ValueError("العملية المفتوحة للتعديل في قسمٍ آخر")
             cid = self.customer.currentData()
             if cid is None:
                 raise ValueError("اختر الجهة")
             if sec.weight.value() <= 0:
                 raise ValueError("أدخل الوزن")
-            post_kind = sec.kind_to_post()
-            if post_kind in ("cash", "both") and sec.amount_value() <= 0:
-                raise ValueError("أدخل سعر الجرام")
-            what = {"gold": "تسكير ذهب — ينقص رصيد الذهب فقط",
-                    "cash": f"تسكير نقداً — يُخصم {_nf.f2(sec.amount_value())}"
-                            " ريال من الأجور/الرصيد النقدي فقط",
-                    "both": "تسكير ذهب ونقد معاً (العملية القديمة)"}[post_kind]
+            notes = self.notes.text().strip()
+            if kind in fixing.TRADE_KINDS:
+                if sec.value() <= 0:
+                    raise ValueError("أدخل سعر الجرام — به تُحسب قيمة الذهب")
+                post_kind = kind
+                what = (f"{fixing.LABELS[kind]}\n"
+                        f"قيمة الذهب: {_nf.f2(sec.value())} ريال · الأجور: "
+                        + (f"{_nf.f2(sec.wages())} ريال" if sec.wages() > 0
+                           else "بلا أجور")
+                        + f"\nالإجمالي: {_nf.f2(sec.value() + sec.wages())}"
+                          " ريال\n\n" + sec.effect.text())
+                args = dict(kind=post_kind, karat=sec.karat_value(),
+                            orig_weight=float(sec.weight.value()),
+                            wage_rate=sec.wage18())
+            else:
+                post_kind = sec.kind_to_post()
+                if post_kind in ("cash", "both") and sec.amount_value() <= 0:
+                    raise ValueError("أدخل سعر الجرام")
+                what = {"gold": "تسكير ذهب — ينقص رصيد الذهب فقط",
+                        "cash": f"تسكير نقداً — يُخصم "
+                                f"{_nf.f2(sec.amount_value())}"
+                                " ريال من الأجور/الرصيد النقدي فقط",
+                        "both": "تسكير ذهب ونقد معاً (العملية القديمة)"
+                        }[post_kind]
+                args = dict(kind=post_kind, karat=sec.karat_value(),
+                            orig_weight=float(sec.weight.value()))
             if not confirm_post(
                     self, f"{what}\nالجهة: {self.customer.currentText()}"
                           f"\nالوزن: {_nf.f2(sec.weight.value())} جم عيار "
                           f"{sec.karat_value()}\nالتاريخ: {dstr(self.date)}",
                     self.date):
                 return None
-            args = dict(kind=post_kind, karat=sec.karat_value(),
-                        orig_weight=float(sec.weight.value()))
             with db() as conn:
                 if self.is_editing:
                     res = fixing.edit_fixing(
                         conn, self.editing_source_id, self.user["username"],
                         cid, sec.weight18(), sec.price18(), dstr(self.date),
-                        **args)
+                        notes, **args)
                 else:
                     res = fixing.create_fixing(
                         conn, cid, sec.weight18(), sec.price18(),
-                        dstr(self.date), self.user["username"], **args)
+                        dstr(self.date), self.user["username"], notes,
+                        **args)
             was_edit = self.is_editing
-            if res["kind"] == "cash":
+            if res["kind"] in fixing.TRADE_KINDS:
+                msg = (f"تم {fixing.LABELS[res['kind']]} {res['op_no']}: "
+                       f"{_nf.f2(sec.weight.value())} جم عيار {res['karat']}"
+                       f" — قيمة الذهب {_nf.f2(res['value'])} ريال"
+                       + (f" + الأجور {_nf.f2(res['wages'])} ريال"
+                          if res["wages"] > 0 else " (بلا أجور)"))
+            elif res["kind"] == "cash":
                 msg = (f"تم تسكير النقد {res['op_no']}: خُصم "
                        f"{_nf.f2(res['amount'])} ريال — الذهب كما هو")
             elif res["kind"] == "gold":
@@ -272,6 +449,7 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
             info(self, ("تم حفظ التعديل ✓\n" if was_edit else "") + msg)
             self.end_edit()
             sec.clear()
+            self.notes.clear()
             self.show_balances()
             return res
         except Exception as e:
@@ -300,6 +478,27 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
             except Exception:
                 pass
             kind = fixing.kind_of(op)
+            self.notes.setText(str(op.get("notes") or ""))
+            if kind in fixing.TRADE_KINDS:
+                # 5.12.58: مشتريات/مبيعات تسكير — في قسمها بسعرها وأجرها
+                sec = self._section(kind)
+                k = int(op.get("karat") or kv.active())
+                i = sec.karat.findData(k)
+                sec.karat.setCurrentIndex(i if i >= 0 else 0)
+                ow = op.get("orig_weight")
+                sec.weight.setValue(
+                    float(ow) if ow is not None
+                    else gold_math.from_base_karat(op["weight"], k))
+                sec.price.setValue(kv.rate(float(op["price"] or 0)))
+                wr = float(op.get("wage_rate") or 0)
+                sec.wage.setValue(kv.rate(wr) if wr > 0 else 0)
+                self._edit_kind = kind
+                self.begin_edit(eid, source_id)
+                sec.recalc()
+                sec.weight.setFocus()
+                return True
+            # الأنواع السابقة — يُفتح صندوقها وتُعدَّل كما رُحِّلت
+            self.btn_legacy.setChecked(True)
             sec = self.cash if kind == "cash" else self.gold
             k = int(op.get("karat") or kv.active())
             i = sec.karat.findData(k)
@@ -322,8 +521,9 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
             return False
 
     def on_edit_cancelled(self):
-        self.gold.clear()
-        self.cash.clear()
+        for sec in (self.buy, self.sell, self.gold, self.cash):
+            sec.clear()
+        self.notes.clear()
 
     def refresh(self):
         with db() as conn:
@@ -332,5 +532,5 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
                                    f"[{entities.TYPE_LABELS[r['entity_type']]}] ")
                                   + r["name"]))
         self.show_balances()
-        self.gold.recalc()
-        self.cash.recalc()
+        for sec in (self.buy, self.sell, self.gold, self.cash):
+            sec.recalc()
