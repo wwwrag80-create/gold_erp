@@ -2652,7 +2652,7 @@ def page_html(conn, query, base):
     again = (_link(base, tab=tab, side=query.get("side"),
                    **{k: query.get(k)
                       for k in ("from", "to", "all", "f", "dim", "per",
-                                "m")})
+                                "m", "pv")})
              if board else
              _link(base, tab=tab, view=view, sort=sort,
                    day=query.get('day')))
@@ -2725,6 +2725,12 @@ _GRADE_CSS = {"مسدَّد": "g-ok", "ممتاز": "g-ok", "جيد": "g-mid",
 
 _PNL_CSS = """
 .board td.lbl{text-align:right;white-space:normal}
+.board td.bal{background:#FFF4D6!important;font-weight:700}
+.board td.bal small{font-weight:400;color:#8a7a66}
+.board td.who{text-align:right;white-space:normal;min-width:160px}
+.board td.who small{color:#8a7a66}
+.board td.doc a{color:#7a5a12;font-weight:700;text-decoration:none}
+.pnote{color:#6b5d4b;font-size:12.5px;margin:6px 2px 0}
 .board td.neg,.sum .neg b{color:#b3261e}
 .board tr.tot td.neg{color:#ff9a8f}
 .ratios{margin:10px 2px 2px;display:grid;gap:6px}
@@ -2777,22 +2783,37 @@ def _pnl(conn, query=None, base="", today=None):
     # الاعتماد (4.92). و«الشهر الأحدث» يتقدّم شهراً.
     back = m + 1 if per == "month" and m >= 1 else 1
     on = ("year" if per == "year" else "cur" if m == 0 else "prev")
+    # 5.12.61: «📋 تقرير» (الأرصدة كما كانت) · «📑 تفصيلي» كشفٌ بمدين ودائن
+    # ورصيد لحسابات اللوحة في الفترة نفسها — والفترات تحفظ الاختيار
+    pv = "det" if query.get("pv") == "det" else None
     seg = "".join(
         f'<a class="{"on" if k == on else ""}" href="{_e(u)}">{t}</a>'
         for k, t, u in (
-            ("year", "خلال السنة", _link(base, tab="pnl")),
+            ("year", "خلال السنة", _link(base, tab="pnl", pv=pv)),
             ("cur", "الشهر الحالي",
-             _link(base, tab="pnl", per="month", m=0))))
+             _link(base, tab="pnl", pv=pv, per="month", m=0))))
     if back <= rg["max"]:
         seg += (f'<a class="{"on" if on == "prev" else ""}" href="'
-                f'{_e(_link(base, tab="pnl", per="month", m=back))}">'
+                f'{_e(_link(base, tab="pnl", pv=pv, per="month", m=back))}">'
                 "الشهر السابق</a>")
     else:
         seg += (f'<span class="off{" on" if on == "prev" else ""}"'
                 f' title="يبدأ الاعتماد من {start}">الشهر السابق</span>')
     if per == "month" and m >= 2:
-        seg += (f'<a href="{_e(_link(base, tab="pnl", per="month", m=m - 1))}"'
+        seg += (f'<a href="{_e(_link(base, tab="pnl", pv=pv, per="month", m=m - 1))}"'
                 '>الشهر الأحدث</a>')
+    tog = "".join(
+        f'<a class="{"on" if pv == k else ""}" href="{_e(u)}">{t}</a>'
+        for k, t, u in (
+            (None, "📋 تقرير", _link(base, tab="pnl", per=query.get("per"),
+                                   m=query.get("m"))),
+            ("det", "📑 تفصيلي", _link(base, tab="pnl", pv="det",
+                                       per=query.get("per"),
+                                       m=query.get("m")))))
+    tools = f'<nav class="seg" title="عرض الجدول">{tog}</nav>'
+    if pv:
+        return _pnl_detail(conn, base, p, d1, d2, label) + (tools, seg)
+
     rows = dp.account_rows(conn, p["accounts"], d1.isoformat(),
                            d2.isoformat())
     bars = dp.ratio_bars(rows, p.get("ratios") or [], p.get("unit"))
@@ -2854,7 +2875,101 @@ def _pnl(conn, query=None, base="", today=None):
                f"{_e(kv.unit())} · الموجب ربح والسالب خسارة</div>"
                f'<div class="{cc}">الإجمالي نقداً<b>{c}</b>'
                "ريال · الموجب ربح والسالب خسارة</div>")
-    return body, summary, "", seg
+    return body, summary, tools, seg
+
+
+def _pnl_detail(conn, base, p, d1, d2, label):
+    """«تفصيلي» لوحة الأرباح (5.12.61): حسابات اللوحة كشفاً واحداً بطريقة
+    كشف الحساب — التاريخ · العملية · المستند · الحساب · مدين · دائن ·
+    رصيد (ذهباً ونقداً)، الأقدم أعلى والأحدث أسفل. يعيد (الجدول، الملخص)."""
+    from models import journal
+    from services import karat_view as kv
+    from services import manager_web as mw
+    ids = mw._box_ids(conn, p.get("accounts") or [])
+    if not ids:
+        return ('<div class="empty">لا حسابات في هذه اللوحة</div>', "")
+    rows = journal.statement(conn, ids if len(ids) > 1 else ids[0],
+                             d1.isoformat(), d2.isoformat())
+    shown, hidden = mw._chrono(rows)
+
+    def g(v):
+        return _nf.f2(kv.g(v or 0.0))
+
+    def side(v):
+        return "مدين" if v > 0.004 else "دائن" if v < -0.004 else ""
+
+    def bal(v, txt):
+        """الرصيد بقيمته وجانبه — «دائن» إيرادٌ أو ربح، و«مدين» مصروفٌ أو
+        خسارة بالأحمر كما في «تقرير» اللوحة (لا إشارة سالبة تُربك)."""
+        cls = "bal neg" if v > 0.004 else "bal"
+        sd = side(v)
+        return (f'<td class="{cls}">{txt}'
+                + (f' <small>{sd}</small>' if sd else "") + "</td>")
+    trs = []
+    nmov = 0
+    for r in shown:
+        prev = r.get("op") == "رصيد سابق"
+        nmov += 0 if prev else 1
+        parts = [x for x in str(r.get("name") or "").split("\n") if x.strip()]
+        who = (_e(parts[0]) + "".join(f"<br><small>{_e(x)}</small>"
+                                      for x in parts[1:])) if parts else ""
+        if r.get("desc"):
+            who += f'<br><small>{_e(r["desc"])}</small>'
+        doc = ""
+        if not prev:
+            src, sid, eid = r.get("src"), r.get("sid"), r.get("eid")
+            from services import print_manager as pm
+            if src and sid and src in pm.BUILDERS and src != "manual":
+                href = mw._link(base, f"/doc/{src}/{sid}")
+            elif eid:
+                href = mw._link(base, f"/doc/manual/{eid}")
+            else:
+                href = ""
+            doc = (f'<a target="_blank" rel="noopener" href="{_e(href)}">'
+                   f'{_e(r.get("doc_no") or "عرض")}</a>' if href
+                   else _e(r.get("doc_no") or ""))
+        s_ = _e(" ".join(str(x) for x in (r.get("doc_no"), r.get("op"),
+                                          r.get("name"), r.get("desc"))
+                         if x).lower())
+        trs.append(
+            f'<tr class="crow" data-s="{s_}"><td>{_e(r["date"])}</td>'
+            f'<td>{_e(r.get("op") or "")}</td><td class="doc">{doc}</td>'
+            f'<td class="who">{who}</td>'
+            f'<td>{g(r["gd"]) if r["gd"] else ""}</td>'
+            f'<td>{g(r["gc"]) if r["gc"] else ""}</td>'
+            + bal(r["gbal"], g(abs(r["gbal"])))
+            + f'<td>{_nf.f2(r["cd"]) if r["cd"] else ""}</td>'
+            f'<td>{_nf.f2(r["cc"]) if r["cc"] else ""}</td>'
+            + bal(r["cbal"], _nf.f2(abs(r["cbal"])))
+            + "</tr>")
+    gb = rows[-1]["gbal"] if rows else 0.0
+    cb = rows[-1]["cbal"] if rows else 0.0
+    head = ["التاريخ", "العملية", "المستند", "الحساب / البيان", "مدين ذهب",
+            "دائن ذهب", f"رصيد ذهب ({kv.unit()})", "مدين نقد", "دائن نقد",
+            "رصيد نقد"]
+    more = (f'<div class="pnote">↑ قبل أول سطرٍ هنا {hidden} حركة أقدم — '
+            f'تظهر آخر {mw.LATEST_ROWS} حركة.</div>' if hidden else "")
+    body = (more + "<table><thead><tr>"
+            + "".join(f"<th>{_e(h)}</th>" for h in head)
+            + "</tr></thead><tbody>" + "".join(trs) + "</tbody></table>"
+            '<div class="pnote">الرصيد بطريقة الكشف: «دائن» إيرادٌ أو ربح، '
+            'و«مدين» مصروفٌ أو خسارة (بالأحمر).</div>'
+            if trs else '<div class="empty">لا حركة في الفترة</div>')
+
+    def sd(v):
+        return {"مدين": "مدين — خسارة", "دائن": "دائن — ربح"}.get(
+            side(v), "—")
+
+    def kc(v):
+        return ' class="neg"' if v > 0.004 else ""
+    summary = (f"<div>الفترة<b>{_e(label)}</b>من {d1.isoformat()} إلى"
+               f" {d2.isoformat()}</div>"
+               f"<div{kc(gb)}>رصيد الذهب<b>{g(abs(gb))}</b>"
+               f"{_e(kv.unit())} · {sd(gb)}</div>"
+               f"<div{kc(cb)}>رصيد النقد<b>{_nf.f2(abs(cb))}</b>ريال · "
+               f"{sd(cb)}</div>"
+               f"<div>الحركات<b>{nmov}</b>{_e(label)}</div>")
+    return body, summary
 
 
 # ══════════════════════════════════════════════════════════════════

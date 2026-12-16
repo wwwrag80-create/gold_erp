@@ -173,6 +173,33 @@ check("«كشف» أمام عيارٍ آخر يُظهر كشفه هو",
 code, h = call("GET", "boxes", {"b": "scrap", "k": "99"})
 check("عيارٌ غير معروف في الرابط يعود إلى 18 بأمان",
       "كشف صندوق الكسر — عيار 18" in h)
+# 5.12.61: «عرض الجدول: تقرير · تفصيلي» في كل قسم — التفصيلي كشفٌ بمدين
+# ودائن ورصيد
+code, h = call("GET", "boxes", {"b": bid})
+check("القسم يبدأ «تقرير» (جدول الأرصدة كما كان) ومعه خيار «تفصيلي»",
+      'class="vtog"' in h and "📋 تقرير" in h and "📑 تفصيلي" in h
+      and 'class="tbl bx"' in h and 'id="stmtbox"' not in h
+      and f"b={bid}&amp;v=det" in h)
+code, h = call("GET", "boxes", {"b": bid, "v": "det"})
+check("«تفصيلي»: كشفٌ واحد لحسابات القسم — مدين · دائن · رصيد ذهباً ونقداً",
+      code == 200 and "<th>الحساب / البيان</th>" in h
+      and '<th class="n">مدين ذهب</th>' in h and '<th class="n">دائن ذهب</th>'
+      in h and "رصيد ذهب (" in h and '<th class="n">مدين نقد</th>' in h
+      and '<th class="n bal">رصيد نقد</th>' in h
+      and ('id="stmtbox"' in h or "لا حركة في الفترة" in h)
+      and 'class="tbl bx"' not in h and "رصيد الذهب" in h)
+code, h = call("GET", "boxes", {"b": bid, "v": "det", "per": "today"})
+check("وفتراته (اليوم · الشهر · من/إلى) تبقى على «تفصيلي»",
+      code == 200 and "v=det" in h and "<th>الحساب / البيان</th>" in h
+      or "لا حركة في الفترة" in h)
+code, h = call("GET", "boxes", {"b": "scrap", "v": "rep"})
+check("صندوق الكسر: «تقرير» = الأعيرة وحدها، و«تفصيلي» كشفه (الافتراض كما كان)",
+      "<b>عيار 18</b>" in h and "كشف صندوق الكسر" not in h
+      and 'class="vtog"' in h)
+code, h = call("GET", "boxes", {"b": "scrap", "k": "18"})
+check("وكشف الكسر بعنواني «مدين (جم)» و«دائن (جم)» ثم الرصيد",
+      "كشف صندوق الكسر — عيار 18" in h and "مدين (جم)" in h
+      and "دائن (جم)" in h and "وارد (جم)" not in h)
 rs = json.loads(call("POST", "boxes", body={
     "csrf": CS, "act": "add_acc", "id": "scrap", "code": "1400"})[1])
 check("لا تُضاف حساباتٌ إلى صندوق الكسر", rs["ok"] is False, rs)
@@ -425,6 +452,54 @@ je = api(f"api/edit/journal/{j0['id']}", {"nonce": "n-jv-ed-002",
          "date": D0, "notes": "قيد معدّل", "lines": jl})
 check("تعديل القيد اليومي برقمه نفسه", je["ok"] and je["no"] == j0["no"]
       and je["id"] != j0["id"], (j0, je))
+# 5.12.61: «عيار الذهب المُدخل» في قيد الرابط — كشاشة القيد في البرنامج
+with db() as c:
+    from models import entities as _ents  # noqa: E402
+    a3 = _ents.get_entity(c, _ents.add_entity(
+        c, "محمد قيد الرابط", "customer", username="t"))["account_id"]
+    a4 = _ents.get_entity(c, _ents.add_entity(
+        c, "سالم قيد الرابط", "customer", username="t"))["account_id"]
+jk = post("journal", {"nonce": "n-jv-k24-01", "date": D0, "karat": 24,
+                      "notes": "ذهب عيار 24 من الرابط",
+                      "lines": [{"account": a3, "gd": 100},
+                                {"account": a4, "gc": 50},
+                                {"account": a4, "gc": 50}]})
+from models import journal as _jr  # noqa: E402
+with db(readonly=True) as c:
+    _sums = c.execute("SELECT ROUND(SUM(gold_debit),3), ROUND(SUM("
+                      "gold_credit),3) FROM journal_lines WHERE entry_id=?",
+                      (jk.get("id"),)).fetchone()
+    _kk = _jr.entry_karat(c, jk.get("id"))
+    jkp = mweb.edit_payload(c, "journal", jk.get("id"))
+check("قيد الرابط بعيار 24: 100 جم تُرحَّل 133.333 بمكافئ 18 متوازنةً تماماً"
+      " والعيار محفوظ", jk["ok"] and tuple(_sums) == (133.333, 133.333)
+      and _kk == 24, (jk, tuple(_sums or ()), _kk))
+check("وتعديله يفتح بعيار 24 والأوزان كما أُدخلت (100)",
+      jkp.get("karat") == 24 and jkp["lines"][0]["gd"] == 100.0, jkp)
+jke = api(f"api/edit/journal/{jk['id']}", {"nonce": "n-jv-k24-02",
+          "date": D0, "notes": "ذهب عيار 24 معدّل", "karat": 24,
+          "lines": [dict(jkp["lines"][0], gd=120),
+                    dict(jkp["lines"][1], gc=60),
+                    dict(jkp["lines"][2], gc=60)]})
+with db(readonly=True) as c:
+    _s2 = c.execute("SELECT ROUND(SUM(gold_debit),3) FROM journal_lines"
+                    " WHERE entry_id=?", (jke.get("id"),)).fetchone()[0]
+    _k2 = _jr.entry_karat(c, jke.get("id"))
+check("ويُحفظ برقمه بعياره (120 عيار 24 = 160 مكافئ)",
+      jke["ok"] and _s2 == 160.0 and _k2 == 24, (jke, _s2, _k2))
+jkx = post("journal", {"nonce": "n-jv-k99-01", "date": D0, "karat": 23,
+                       "notes": "x", "lines": [{"account": a3, "gd": 1},
+                                               {"account": a4, "gc": 1}]})
+check("عيارٌ غير مدعوم يُرفض", jkx["ok"] is False and "عيار" in jkx["error"],
+      jkx)
+code, h = call("GET", "ops/journal")
+check("لوحة القيد في الرابط: خانة «عيار الذهب المُدخل» بالعيارات",
+      "عيار الذهب المُدخل" in h and 'id="jk"' in h
+      and '<option value="24"' in h and "karat:jk()" in h)
+_c, _dh = call("GET", f"doc/manual/{jke['id']}")
+check("قالب القيد في الرابط: بعيار القيد والبيان أسفله بلا أرصدة ولا مكافئ",
+      "مدين ذهب عيار 24" in _dh and "120.00" in _dh and "160.00" not in _dh
+      and "الرصيد بعد" not in _dh and "<th>البيان</th>" in _dh)
 # سند قبض: التعديل في مكانه
 r0 = post("receipt", {"nonce": "n-rc-ed-001", "party": A, "box": "1400",
                       "date": D0, "rows": [{"kind": "cash", "amount": 40}]})
@@ -728,6 +803,11 @@ check("بحث رقم التشغيل يعيد موديله وحال صورته ل
       _wj.get("ok") and "img" in _wj and "ver" in _wj and _wj.get("model"),
       {k: _wj.get(k) for k in ("ok", "model", "img")})
 
+# 5.12.61: «تفصيلي» القسم بعد الحركات — أسطرٌ بمدين ودائن ورصيد
+code, h = call("GET", "boxes", {"b": bid, "v": "det"})
+check("«تفصيلي» القسم بأسطر حركته ورصيدٍ جارٍ ومستند كل سطر",
+      'id="stmtbox"' in h and h.count("data-d=") >= 2
+      and h.count('class="n bal"') >= 4 and "/doc/" in h, h[-600:])
 print("── 6) السلامة")
 with db(readonly=True) as c:
     g = c.execute("SELECT ROUND(SUM(gold_debit-gold_credit),3),"

@@ -20,6 +20,28 @@ def manual_entry(conn, entry_date, description, lines, username,
 
 
 # ══ عيار الذهب المُدخل في القيد اليدوي (5.12.59) ══
+def settle_karat_residual(lines, entered):
+    """5.12.59 — فرق التقريب بعد تحويل العيار يُسوّى في أكبر سطر.
+
+    100 جم عيار 24 في سطرٍ مدين يقابلها 50 + 50 دائنة: كلٌّ يُحوَّل ويُقرَّب
+    لثلاث منازل فيصير 133.333 مقابل 66.667 + 66.667 = 133.334 — فرق جزءٍ
+    من الألف يُبقي الميزان مختلاً للأبد. فإن توازن ما أُدخل بعياره تماماً
+    سُوّي الفرق في أكبر سطر من الطرف الأكبر ليتزن المكافئ تماماً."""
+    ed = round(sum(e[0] for e in entered), 3)
+    ec = round(sum(e[1] for e in entered), 3)
+    if abs(ed - ec) > 0.0005:
+        return lines
+    gd = round(sum(l["gold_debit"] for l in lines), 3)
+    gc = round(sum(l["gold_credit"] for l in lines), 3)
+    diff = round(gd - gc, 3)
+    if not diff or abs(diff) > 0.001 * max(1, len(lines)):
+        return lines
+    key = "gold_debit" if diff > 0 else "gold_credit"
+    big = max(lines, key=lambda l: l[key])
+    big[key] = round(big[key] - abs(diff), 3)
+    return lines
+
+
 def ensure_karat_table(conn):
     conn.execute("CREATE TABLE IF NOT EXISTS entry_karats("
                  "entry_id INTEGER PRIMARY KEY, karat INTEGER NOT NULL)")

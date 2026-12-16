@@ -598,6 +598,8 @@ def offline_list(conn, base, unlocked=False):
                             ("received", _link(base, tab="received"), 120),
                             ("customers", _link(base, tab="customers"), 120),
                             ("pnl", _link(base, tab="pnl"), 120),
+                            # 5.12.61: «تفصيلي» لوحة الأرباح على الجوال أيضاً
+                            ("pnl", _link(base, tab="pnl", pv="det"), 120),
                             ("sets", _link(base, "/sets"), 600),
                             ("analytics", _link(base, "/analytics"), 600),
                             ("stmt", _link(base, "/stmt"), 600)):
@@ -606,6 +608,9 @@ def offline_list(conn, base, unlocked=False):
     if ok("boxes"):
         for b in load_boxes(conn):
             agg(_link(base, "/boxes", b=b.get("id")), 20)
+            # 5.12.61: العرض الآخر للقسم (تفصيلي للأقسام · تقرير للكسر)
+            agg(_link(base, "/boxes", b=b.get("id"),
+                      v="rep" if b.get("kind") == "scrap" else "det"), 20)
             if b.get("kind") == "scrap":        # كشف كل عيارٍ في صندوق الكسر
                 try:
                     from models import dash_panels as _dp
@@ -2710,6 +2715,9 @@ font-variant-numeric:tabular-nums}
 margin:14px 0 0}
 .addacc label{flex:1 1 280px}
 .bx tr.on td{background:#FFF6E0}
+.vtog{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.vtog>span{color:var(--muted);font-size:13px}
+.vtog .chip.on{background:#B8891F;color:#fff;border-color:#B8891F}
 .bx .cdm{display:none;color:var(--muted);font-size:12px;font-weight:400;
 direction:ltr;text-align:right}
 @media (max-width:640px){.newbox input{min-width:0;flex:1 1 auto}
@@ -2732,6 +2740,64 @@ def _box_head(sel, n_label):
             f'القسم بعد (يساراً)">◀</button><button class="btn sm gh ren">'
             f'{icon("edit", 15)}تسمية</button><button class="btn sm red '
             f'delbox">{icon("trash", 15)}حذف القسم</button></h3>')
+
+
+def _box_view(sel, query):
+    """عرض جدول القسم (5.12.61): «rep» تقرير · «det» تفصيلي (كشفٌ بمدين
+    ودائن ورصيد). الافتراض كما كان: الأقسام تقرير، وصندوق الكسر تفصيلي."""
+    v = str((query or {}).get("v") or "").strip()
+    if v in ("rep", "det"):
+        return v
+    if sel.get("kind") == "scrap":
+        return "det"
+    return "rep"
+
+
+def _box_vtog(base, sel, v, **keep):
+    """«عرض الجدول: 📋 تقرير · 📑 تفصيلي» أعلى جدول القسم — والرابط الافتراضي
+    لكل قسم بلا `v` (فتبقى روابط الجوال المحفوظة كما هي)."""
+    dflt = "det" if sel.get("kind") == "scrap" else "rep"
+
+    def url(x):
+        return _link(base, "/boxes", b=sel["id"],
+                     v=None if x == dflt else x, **keep)
+    return (f'<div class="vtog"><span>عرض الجدول:</span>'
+            f'<a class="chip{" on" if v == "rep" else ""}" href="'
+            f'{_e(url("rep"))}">📋 تقرير</a><a class="chip'
+            f'{" on" if v == "det" else ""}" href="{_e(url("det"))}">'
+            f'📑 تفصيلي</a></div>')
+
+
+def _box_ids(conn, codes):
+    """معرّفات حسابات القسم وفروعها — بلا تكرار، بترتيب القسم."""
+    from models import dash_panels as dp
+    out = []
+    for code in codes or []:
+        c = dp.ITALIAN_ACC if code == dp.ITALIAN else str(code)
+        try:
+            ids = dp._subtree_ids(conn, c) or []
+        except Exception:                        # noqa: BLE001
+            ids = []
+        for i in ids:
+            if i not in out:
+                out.append(i)
+    return out
+
+
+def _ledger_detail(conn, base, ids, query, path, keep, title, who):
+    """«تفصيلي» (5.12.61): كشفٌ واحد لحسابات القسم أو اللوحة معاً — بطريقة
+    كشف الحساب: مدين · دائن · رصيد، ذهباً ونقداً، الأقدم أعلى والأحدث
+    أسفل، ولكل سطرٍ مستنده. يعيد (شريط الفترة + لوحات الرصيد + الجدول)."""
+    from models import journal
+    d1, d2, key = _period(query, "all")
+    bar = _period_bar(base, path, key, d1, d2, keep)
+    if not ids:
+        return bar + '<div class="empty">لا حسابات بعد</div>'
+    rows = journal.statement(conn, ids if len(ids) > 1 else ids[0], d1, d2)
+    shown, hidden = _chrono(rows)
+    trs, _n = _stmt_trs(conn, base, rows, shown, hidden, merge=False)
+    return (bar + _stmt_kpis(rows, d1, d2)
+            + _stmt_table(title, key, trs, hidden, who=who))
 
 
 def _scrap_section(conn, base, sel, query):
@@ -2768,11 +2834,16 @@ def _scrap_section(conn, base, sel, query):
              f'{_e(_link(base, "/stmt", code=SCRAP_BOX))}" title="كشف الحساب '
              f'{_e(SCRAP_BOX)} كاملاً">{icon("stmt", 15)}<span class="lbl">'
              f'كشف الحساب </span>{_e(SCRAP_BOX)}</a></td></tr></table></div>')
+    v = _box_view(sel, query)
     box = (f'<section class="panel" data-box="{_e(sel["id"])}" data-name="'
-           f'{_e(sel["name"])}">{_box_head(sel, "الأعيرة")}{table}'
+           f'{_e(sel["name"])}">{_box_head(sel, "الأعيرة")}'
+           f'{_box_vtog(base, sel, v, k=kq if kq.isdigit() else None)}'
+           f'{table}'
            f'<p class="note" style="margin:10px 0 0">الوزن الفعلي بعيار كل '
            f'صندوق، والمكافئ هو الرصيد المحاسبي — انقر «كشف» أمام العيار '
            f'يظهر كشفه تحته.</p></section>')
+    if v == "rep":                   # 5.12.61: «تقرير» — الأعيرة وحدها
+        return box
     # كشف العيار المختار — كل الحركة افتراضاً (5.7.3)؛ والأقدم أعلى والأحدث
     # أسفل، ويُفتح على آخرها (5.11.3)
     d1, d2, key = _period(query, "all")
@@ -2796,7 +2867,7 @@ def _scrap_section(conn, base, sel, query):
         srows.append(
             f'<tr data-s="{_e(s.lower())}" data-op="{_e(r.get("op") or "")}"'
             + bd
-            + _sum_attr({"وارد (جم)": r["inw"], "صادر (جم)": r["outw"]})
+            + _sum_attr({"مدين (جم)": r["inw"], "دائن (جم)": r["outw"]})
             + f'><td class="n">{_e(r["date"])}'
             f'</td><td>{_e(r.get("op") or "")}</td><td class="n">'
             f'{_e(r.get("doc_no") or "")}</td><td>{_e(r.get("name") or "")}'
@@ -2808,16 +2879,16 @@ def _scrap_section(conn, base, sel, query):
     stmt = (f'<div class="panel"><h3>{icon("stmt", 20)}كشف صندوق الكسر — '
             f'عيار {k}<span class="pill">الأحدث في الأسفل</span>'
             f'<span class="pill" data-pk="bal">الرصيد {_m(st["closing"])} جم'
-            f'</span><span class="pill" data-pk="in">وارد '
+            f'</span><span class="pill" data-pk="in">مدين '
             f'{_m(st["total_in"])}</span><span class="pill" data-pk="out">'
-            f'صادر {_m(st["total_out"])}</span><span class="sp">'
+            f'دائن {_m(st["total_out"])}</span><span class="sp">'
             f'</span>{_op_filter()}<input id="mq" placeholder="ابحث في الكشف…"'
             f' style="min-width:200px"></h3>{_OPSUM}'
             + (f'{_older_note(hidden)}<div class="scroll stmtbox" '
                f'id="stmtbox" data-per="{_e(key)}" data-z="{_e(_m(0))}|'
                f'{_e(_w(0))}"><table class="tbl"><tr><th>التاريخ</th>'
                f'<th>العملية</th><th>المستند</th><th>الجهة / البيان</th>'
-               f'<th class="n">وارد (جم)</th><th class="n">صادر (جم)</th>'
+               f'<th class="n">مدين (جم)</th><th class="n">دائن (جم)</th>'
                f'<th class="n bal">الرصيد (عيار {k})</th><th class="n bal">بمكافئ '
                f'{u}</th><th></th></tr>{"".join(srows)}</table></div>'
                '<div id="mnone" class="empty" style="display:none">لا نتائج'
@@ -2887,8 +2958,25 @@ def boxes_page(conn, base, csrf, query=None):
              f'</table></div>' if rows else
              '<div class="empty">لا حسابات في هذا القسم بعد — أضفها من '
              'الخانة أدناه</div>')
+    v = _box_view(sel, query)
+    if v == "det":
+        # 5.12.61: «تفصيلي» — حسابات القسم كشفاً واحداً: مدين · دائن · رصيد
+        body = (f'<section class="panel" data-box="{_e(sel["id"])}" '
+                f'data-name="{_e(sel["name"])}">'
+                f'{_box_head(sel, f"{len(rows)} حساب")}'
+                f'{_box_vtog(base, sel, v)}</section>'
+                + _ledger_detail(
+                    conn, base, _box_ids(conn, sel["codes"]), query,
+                    "/boxes", {"b": sel["id"], "v": "det"},
+                    f'{icon("stmt", 20)}كشف {_e(sel["name"])}',
+                    "الحساب / البيان"))
+        return frame(base, "boxes", f"الصناديق — {sel['name']}", head + body,
+                     csrf, css=_BOX_CSS + _ACTS_CSS + _STMT_BOX_CSS,
+                     js=_STMT_OFF_JS + _BOX_JS + _SEARCH_JS + _ACTS_JS
+                     + _STMT_BOX_JS)
     body = (f'<section class="panel" data-box="{_e(sel["id"])}" data-name="'
-            f'{_e(sel["name"])}">{_box_head(sel, f"{len(rows)} حساب")}{table}'
+            f'{_e(sel["name"])}">{_box_head(sel, f"{len(rows)} حساب")}'
+            f'{_box_vtog(base, sel, v)}{table}'
             f'<div class="addacc"><label class="ac">إضافة حساب للقسم — اكتب '
             f'أول الحروف<input class="accin" placeholder="اسم الحساب أو '
             f'رقمه…" autocomplete="off"></label><button class="btn gold '
@@ -3078,10 +3166,10 @@ _STMT_OFF_JS = r"""
   kp[2].querySelector('.v').textContent=String(shown.length);kp[2].querySelector('.s').textContent=span;}
  var pb=document.querySelector('[data-pk="bal"]');
  if(pb){var si=0,so=0;shown.forEach(function(r){try{var s=JSON.parse(r.getAttribute('data-sum')||'{}');
-   si+=+s['وارد (جم)']||0;so+=+s['صادر (جم)']||0;}catch(_){}});
+   si+=+s['مدين (جم)']||0;so+=+s['دائن (جم)']||0;}catch(_){}});
   pb.textContent='الرصيد '+fin[2]+' جم';
   var pi=document.querySelector('[data-pk="in"]'),po=document.querySelector('[data-pk="out"]');
-  if(pi)pi.textContent='وارد '+nf(si);if(po)po.textContent='صادر '+nf(so);}
+  if(pi)pi.textContent='مدين '+nf(si);if(po)po.textContent='دائن '+nf(so);}
  [].forEach.call(document.querySelectorAll('.chips a.chip'),function(c){
   var h=new URL(c.href,location.href).searchParams.get('per');c.classList.toggle('on',k!=='custom'&&h===k);});
  [['from',a],['to',b]].forEach(function(p){var el=document.querySelector('input[name="'+p[0]+'"]');
@@ -3428,6 +3516,98 @@ _STMT_JS = r"""
 """
 
 
+def _stmt_trs(conn, base, rows, shown, hidden, merge=True):
+    """صفوف الكشف بأعمدته: مدين/دائن/رصيد ذهباً ونقداً — مشتركة بين كشف
+    الحساب و«تفصيلي» الصناديق ولوحة الأرباح (5.12.61). يعيد (الصفوف، عدد
+    فواتير الدمج)."""
+    actx = _acts_ctx(conn, [r for r in shown if r.get("op") != "رصيد سابق"])
+    n_mg = 0
+    trs = []
+    for i, r in enumerate(shown):
+        pv = rows[hidden + i - 1] if hidden + i > 0 else None
+        pg, pc = (pv["gbal"], pv["cbal"]) if pv else (0.0, 0.0)
+        bd = _bal_attr(r["date"], _gv(r["gbal"]), r["cbal"], _gv(pg), pc,
+                       _w(pg), _m(pc))
+        s = " ".join(str(x) for x in (r.get("doc_no"), r.get("op"),
+                                      r.get("name"), r.get("desc")) if x)
+        acts = ("" if r.get("op") == "رصيد سابق" else
+                _doc_links(base, r.get("src"), r.get("sid"), r.get("eid"))
+                + " " + _row_acts(base, actx, r.get("eid"), r.get("doc_no")))
+        # 5.7.0: فواتير البيع (أو المرتجع) غير الضريبية تُختار للدمج
+        info = (actx or {}).get(int(r["eid"])) if str(
+            r.get("eid") or "").isdigit() else None
+        mg = ""
+        if merge and info and info["kind"] in ("sale", "sale_return") \
+                and not info["vat"] and not info["reversed"]:
+            n_mg += 1
+            mg = (f'<input type="checkbox" class="mg" data-id="'
+                  f'{_e(info["rec"])}" data-k="{_e(info["kind"])}" data-no="'
+                  f'{_e(r.get("doc_no") or "")}" title="اختر للدمج">')
+        prev = r.get("op") == "رصيد سابق"
+        trs.append(
+            f'<tr data-s="{_e(s.lower())}" data-op="'
+            f'{"" if prev else _e(r.get("op") or "")}"'
+            + ("" if prev else bd)
+            + ("" if prev else _sum_attr({
+                "مدين ذهب": _gv(r["gd"]), "دائن ذهب": _gv(r["gc"]),
+                "مدين نقد": r["cd"], "دائن نقد": r["cc"]}))
+            + f'><td class="n">{mg}{_e(r["date"])}</td>'
+            f'<td>{_e(r.get("op") or "")}</td><td class="n">'
+            f'{_e(r.get("doc_no") or "")}</td><td>{_who(r.get("name"))}'
+            + (f'<br><small class="note">{_e(r["desc"])}</small>'
+               if r.get("desc") else "") + '</td>'
+            # 5.7.5: عمودا الرصيد مظلّلان تظليلاً هادئاً — يُعرف بهما الرصيد
+            + "".join(
+                f'<td class="n{c}">{v}</td>' for v, c in (
+                    (_w(r["gd"]) if r["gd"] else "", ""),
+                    (_w(r["gc"]) if r["gc"] else "", ""),
+                    (_w(r["gbal"]), " bal"),
+                    (_m(r["cd"]) if r["cd"] else "", ""),
+                    (_m(r["cc"]) if r["cc"] else "", ""),
+                    (_m(r["cbal"]), " bal")))
+            + f'<td class="acts">{acts}</td></tr>')
+    return trs, n_mg
+
+
+def _stmt_kpis(rows, d1, d2, gacts=""):
+    """لوحات رصيد الذهب والنقد وعدد الحركات — `_STMT_OFF_JS` يحدّثها
+    على الجوال والجهاز مطفأ، فبنيتها واحدة في كل كشف."""
+    u = _e(_unit())
+    gb = rows[-1]["gbal"] if rows else 0.0
+    cb = rows[-1]["cbal"] if rows else 0.0
+    return (f'<div class="kpis"><div class="kpi gold"><div class="k">رصيد '
+            f'الذهب</div><div class="v">{_w(gb)} <small>{u}</small></div>'
+            f'<div class="s">{"مدين" if gb > 0 else "دائن" if gb < 0 else "—"}'
+            f'</div>{gacts}</div><div class="kpi"><div class="k">رصيد النقد'
+            f'</div><div class="v">{_m(cb)}</div><div class="s">ريال · '
+            f'{"مدين" if cb > 0 else "دائن" if cb < 0 else "—"}</div></div>'
+            f'<div class="kpi"><div class="k">الحركات</div><div class="v">'
+            f'{max(0, len(rows) - (1 if rows and rows[0].get("op") == "رصيد سابق" else 0))}'
+            f'</div><div class="s">{_e(_span(d1, d2))}</div></div></div>')
+
+
+def _stmt_table(title, key, trs, hidden, mg_btn="", who="الطرف / البيان"):
+    """جدول الكشف: التاريخ · العملية · المستند · الطرف · مدين/دائن/رصيد
+    الذهب · مدين/دائن/رصيد النقد — في صندوقٍ يُفتح على آخر الحركات."""
+    u = _e(_unit())
+    if not trs:
+        return '<div class="empty">لا حركة في الفترة</div>'
+    return (f'<div class="panel"><h3>{title}<span class="pill">'
+            f'الأحدث في الأسفل</span><span class="sp">'
+            f'</span>{mg_btn}{_op_filter()}<input id="mq" placeholder="ابحث'
+            f' في الكشف…" style="min-width:220px"></h3>{_OPSUM}'
+            f'{_older_note(hidden)}<div class="scroll stmtbox" id="stmtbox"'
+            f' data-per="{_e(key)}" data-z="{_e(_w(0))}|{_e(_m(0))}">'
+            f'<table '
+            f'class="tbl"><tr><th>التاريخ</th><th>العملية</th><th>المستند'
+            f'</th><th>{_e(who)}</th><th class="n">مدين ذهب</th>'
+            f'<th class="n">دائن ذهب</th><th class="n bal">رصيد ذهب ({u})</th>'
+            f'<th class="n">مدين نقد</th><th class="n">دائن نقد</th>'
+            f'<th class="n bal">رصيد نقد</th><th></th></tr>' + "".join(trs)
+            + '</table></div><div id="mnone" class="empty" style="display:'
+              'none">لا نتائج</div></div>')
+
+
 def stmt_page(conn, base, csrf, query):
     from models import journal
     from models.accounts import subtree_ids
@@ -3459,52 +3639,7 @@ def stmt_page(conn, base, csrf, query):
                              d1, d2)
     u = _e(_unit())
     shown, hidden = _chrono(rows)          # 5.11.3: الأقدم أعلى · الأحدث أسفل
-    actx = _acts_ctx(conn, [r for r in shown if r.get("op") != "رصيد سابق"])
-    n_mg = 0
-    trs = []
-    for i, r in enumerate(shown):
-        pv = rows[hidden + i - 1] if hidden + i > 0 else None
-        pg, pc = (pv["gbal"], pv["cbal"]) if pv else (0.0, 0.0)
-        bd = _bal_attr(r["date"], _gv(r["gbal"]), r["cbal"], _gv(pg), pc,
-                       _w(pg), _m(pc))
-        s = " ".join(str(x) for x in (r.get("doc_no"), r.get("op"),
-                                      r.get("name"), r.get("desc")) if x)
-        acts = ("" if r.get("op") == "رصيد سابق" else
-                _doc_links(base, r.get("src"), r.get("sid"), r.get("eid"))
-                + " " + _row_acts(base, actx, r.get("eid"), r.get("doc_no")))
-        # 5.7.0: فواتير البيع (أو المرتجع) غير الضريبية تُختار للدمج
-        info = (actx or {}).get(int(r["eid"])) if str(
-            r.get("eid") or "").isdigit() else None
-        mg = ""
-        if info and info["kind"] in ("sale", "sale_return") \
-                and not info["vat"] and not info["reversed"]:
-            n_mg += 1
-            mg = (f'<input type="checkbox" class="mg" data-id="'
-                  f'{_e(info["rec"])}" data-k="{_e(info["kind"])}" data-no="'
-                  f'{_e(r.get("doc_no") or "")}" title="اختر للدمج">')
-        prev = r.get("op") == "رصيد سابق"
-        trs.append(
-            f'<tr data-s="{_e(s.lower())}" data-op="'
-            f'{"" if prev else _e(r.get("op") or "")}"'
-            + ("" if prev else bd)
-            + ("" if prev else _sum_attr({
-                "مدين ذهب": _gv(r["gd"]), "دائن ذهب": _gv(r["gc"]),
-                "مدين نقد": r["cd"], "دائن نقد": r["cc"]}))
-            + f'><td class="n">{mg}{_e(r["date"])}</td>'
-            f'<td>{_e(r.get("op") or "")}</td><td class="n">'
-            f'{_e(r.get("doc_no") or "")}</td><td>{_who(r.get("name"))}'
-            + (f'<br><small class="note">{_e(r["desc"])}</small>'
-               if r.get("desc") else "") + '</td>'
-            # 5.7.5: عمودا الرصيد مظلّلان تظليلاً هادئاً — يُعرف بهما الرصيد
-            + "".join(
-                f'<td class="n{c}">{v}</td>' for v, c in (
-                    (_w(r["gd"]) if r["gd"] else "", ""),
-                    (_w(r["gc"]) if r["gc"] else "", ""),
-                    (_w(r["gbal"]), " bal"),
-                    (_m(r["cd"]) if r["cd"] else "", ""),
-                    (_m(r["cc"]) if r["cc"] else "", ""),
-                    (_m(r["cbal"]), " bal")))
-            + f'<td class="acts">{acts}</td></tr>')
+    trs, n_mg = _stmt_trs(conn, base, rows, shown, hidden)
     gb = rows[-1]["gbal"] if rows else 0.0
     cb = rows[-1]["cbal"] if rows else 0.0
     # 5.12.57: «عرض» في لوحة رصيد الذهب — ما بقي عند الجهة من أطقم: صورها
@@ -3529,34 +3664,12 @@ def stmt_page(conn, base, csrf, query):
                  f'<a class="btn sm gh" target="_blank" rel="noopener" href="'
                  f'{_e(rp)}" title="تقرير بأرقام التشغيل المتبقية عنده">'
                  f'📋 تقرير</a></div>')
-    kp = (f'<div class="kpis"><div class="kpi gold"><div class="k">رصيد '
-          f'الذهب</div><div class="v">{_w(gb)} <small>{u}</small></div>'
-          f'<div class="s">{"مدين" if gb > 0 else "دائن" if gb < 0 else "—"}'
-          f'</div>{gacts}</div><div class="kpi"><div class="k">رصيد النقد</div>'
-          f'<div class="v">{_m(cb)}</div><div class="s">ريال · '
-          f'{"مدين" if cb > 0 else "دائن" if cb < 0 else "—"}</div></div>'
-          f'<div class="kpi"><div class="k">الحركات</div><div class="v">'
-          f'{max(0, len(rows) - (1 if rows and rows[0].get("op") == "رصيد سابق" else 0))}'
-          f'</div><div class="s">{_e(_span(d1, d2))}</div></div></div>')
+    kp = _stmt_kpis(rows, d1, d2, gacts)
     mg_btn = ('<button class="btn sm gold" id="mgbtn" style="display:none">'
               '⧉ دمج المحدد</button>' if n_mg >= 2 else "")
-    table = (f'<div class="panel"><h3>{icon("stmt", 20)}{_e(acc["name"])}'
-             f'<span class="pill">{_e(acc["code"])}</span><span class="pill">'
-             f'الأحدث في الأسفل</span><span class="sp">'
-             f'</span>{mg_btn}{_op_filter()}<input id="mq" placeholder="ابحث'
-             f' في الكشف…" style="min-width:220px"></h3>{_OPSUM}'
-             f'{_older_note(hidden)}<div class="scroll stmtbox" id="stmtbox"'
-             f' data-per="{_e(key)}" data-z="{_e(_w(0))}|{_e(_m(0))}">'
-             f'<table '
-             f'class="tbl"><tr><th>التاريخ</th><th>العملية</th><th>المستند'
-             f'</th><th>الطرف / البيان</th><th class="n">مدين ذهب</th>'
-             f'<th class="n">دائن ذهب</th><th class="n bal">رصيد ذهب ({u})</th>'
-             f'<th class="n">مدين نقد</th><th class="n">دائن نقد</th>'
-             f'<th class="n bal">رصيد نقد</th><th></th></tr>' + "".join(trs)
-             + '</table></div><div id="mnone" class="empty" style="display:'
-               'none">لا نتائج</div></div>'
-             if trs else
-             '<div class="empty">لا حركة في الفترة</div>')
+    table = _stmt_table(
+        f'{icon("stmt", 20)}{_e(acc["name"])}<span class="pill">'
+        f'{_e(acc["code"])}</span>', key, trs, hidden, mg_btn)
     inner = (head + _period_bar(base, "/stmt", key, d1, d2, keep) + kp
              + table)
     return frame(base, "stmt", f"كشف حساب — {acc['name']}", inner, csrf,
@@ -4210,14 +4323,21 @@ def _op_form(conn, base, kind, edit=None):
               '12px 0 0"></div></section>')
         btn = f'✔ ترحيل {"سند القبض" if kind == "receipt" else "سند الصرف"}'
     elif kind == "journal":
+        # 5.12.61: «عيار الذهب المُدخل» كخانة شاشة القيد في البرنامج — تُكتب
+        # الأوزان بعياره وتُرحَّل بمكافئ عيار المصنع، ويُحفظ العيار مع القيد
         h1 = (f'<section class="panel"><h3>① القيد</h3><div class="fg">'
-              f'{date_f}<label class="w2">بيان القيد (إلزامي)<input id="notes"'
-              f' maxlength="300"></label></div></section>')
-        h2 = (f'<section class="panel"><h3>② السطر — الذهب بعيار {k}</h3>'
+              f'{date_f}<label>عيار الذهب المُدخل{_sel("jk", karats, k)}'
+              f'</label><label class="w2">بيان القيد (إلزامي)<input id="notes"'
+              f' maxlength="300"></label></div><div class="note" id="jkn">'
+              f'</div></section>')
+        h2 = (f'<section class="panel"><h3>② السطر — الذهب بعيار <span '
+              f'class="jkv">{k}</span></h3>'
               f'<div class="fg"><label class="ac w2">الحساب — اكتب أول الحروف'
               f'<input id="jacc" autocomplete="off" placeholder="اسم الحساب أو'
-              f' رقمه…"></label><label>مدين ذهب<input id="jgd" class="num" '
-              f'inputmode="decimal"></label><label>دائن ذهب<input id="jgc" '
+              f' رقمه…"></label><label><span>مدين ذهب <span class="jkv">{k}'
+              f'</span></span><input id="jgd" class="num" '
+              f'inputmode="decimal"></label><label><span>دائن ذهب <span '
+              f'class="jkv">{k}</span></span><input id="jgc" '
               f'class="num" inputmode="decimal"></label><label>مدين نقد<input '
               f'id="jcd" class="num" inputmode="decimal"></label><label>دائن '
               f'نقد<input id="jcc" class="num" inputmode="decimal"></label>'
@@ -4225,12 +4345,13 @@ def _op_form(conn, base, kind, edit=None):
               f'</label><label style="justify-content:flex-end"><button '
               f'class="btn gold" id="jadd">{icon("plus", 16)}إضافة سطر'
               f'</button></label></div></section>')
-        h3 = ('<section class="panel"><h3>③ أسطر القيد</h3><div class="scroll">'
-              '<table class="tbl" id="lines"><tr><th>#</th><th>الحساب</th>'
-              '<th class="n">مدين ذهب</th><th class="n">دائن ذهب</th>'
-              '<th class="n">مدين نقد</th><th class="n">دائن نقد</th>'
-              '<th>البيان</th><th></th></tr></table></div><div class="kpis" '
-              'id="tot" style="margin:12px 0 0"></div></section>')
+        h3 = (f'<section class="panel"><h3>③ أسطر القيد</h3><div class="scroll">'
+              f'<table class="tbl" id="lines"><tr><th>#</th><th>الحساب</th>'
+              f'<th class="n">مدين ذهب <span class="jkv">{k}</span></th>'
+              f'<th class="n">دائن ذهب <span class="jkv">{k}</span></th>'
+              f'<th class="n">مدين نقد</th><th class="n">دائن نقد</th>'
+              f'<th>البيان</th><th></th></tr></table></div><div class="kpis" '
+              f'id="tot" style="margin:12px 0 0"></div></section>')
         btn = "✔ ترحيل القيد"
     else:  # supply
         h1 = (f'<section class="panel"><h3>① الدفعة</h3><div class="fg">'
@@ -4473,25 +4594,35 @@ _OPS_JS = r"""
   $('jadd').onclick=add;
   ['jgd','jgc','jcd','jcc','jn'].forEach(function(i){$(i).addEventListener('keydown',
    function(e){if(e.key==='Enter'){e.preventDefault();add();}});});
+  // 5.12.61: عيار الذهب المُدخل — العناوين والإجمالي بعياره، ومكافئه بعيار المصنع
+  function jk(){return +$('jk').value||D.k;}
+  function jkShow(){var k=jk();[].forEach.call(document.querySelectorAll('.jkv'),
+    function(e){e.textContent=k;});
+   $('jkn').textContent=k===D.k?'':'اكتب الأوزان بعيار '+k+' كما هي — تُرحَّل '+
+    'للحسابات بمكافئ عيار '+D.k+' (الوزن × '+k+' ÷ '+D.k+')، ويُحفظ العيار مع القيد.';
+   render();}
+  $('jk').onchange=jkShow;
   render=function(){var s=[0,0,0,0];tbl(lines.map(function(l,i){
     s[0]+=l.gd;s[1]+=l.gc;s[2]+=l.cd;s[3]+=l.cc;
     return '<td>'+(i+1)+'</td><td>'+MW.esc(l.label)+'</td>'+[l.gd,l.gc,l.cd,l.cc]
      .map(function(x){return '<td class="n">'+(x?MW.fmt(x):'')+'</td>';}).join('')+
      '<td>'+MW.esc(l.note)+'</td><td class="acts">'+X+'</td>';}));
    var ok=Math.abs(s[0]-s[1])<0.011&&Math.abs(s[2]-s[3])<0.011&&lines.length;
-   kpis([['ذهب: مدين / دائن',MW.fmt(s[0])+' / '+MW.fmt(s[1])],
-    ['نقد: مدين / دائن',MW.fmt(s[2])+' / '+MW.fmt(s[3])],
-    ['التوازن',ok?'متوازن ✔':'غير متوازن ✘',ok]]);};
+   var k=jk(),a=[['ذهب '+k+': مدين / دائن',MW.fmt(s[0])+' / '+MW.fmt(s[1])]];
+   if(k!==D.k)a.push(['المكافئ بعيار '+D.k,MW.fmt(wk(w18(s[0],k),D.k))+' / '+
+    MW.fmt(wk(w18(s[1],k),D.k))]);
+   kpis(a.concat([['نقد: مدين / دائن',MW.fmt(s[2])+' / '+MW.fmt(s[3])],
+    ['التوازن',ok?'متوازن ✔':'غير متوازن ✘',ok]]));};
   build=function(){if(!$('notes').value.trim()){MW.toast('اكتب بيان القيد',false);
     $('notes').focus();return null;}
    if(lines.length<2){MW.toast('القيد سطران على الأقل',false);return null;}
-   return {date:$('date').value,notes:$('notes').value,lines:lines};};
-  summary=function(){return 'البيان: '+$('notes').value+'\nالأسطر: '+lines.length+
-   '\nالتاريخ: '+$('date').value;};
-  reset=function(){lines=[];render();$('notes').value='';};
+   return {date:$('date').value,notes:$('notes').value,karat:jk(),lines:lines};};
+  summary=function(){return 'البيان: '+$('notes').value+'\nعيار الذهب: '+jk()+
+   '\nالأسطر: '+lines.length+'\nالتاريخ: '+$('date').value;};
+  reset=function(){lines=[];$('notes').value='';$('jk').value=D.k;jkShow();};
   if(D.edit){$('date').value=D.edit.date;$('notes').value=D.edit.notes||'';
-   lines=D.edit.lines.slice();}
-  render();}
+   if(D.edit.karat)$('jk').value=D.edit.karat;lines=D.edit.lines.slice();}
+  jkShow();}
  // ═══ توريد ═══
  else if(K==='supply'){
   MW.ac($('smodel'),'/api/models',null);
@@ -4759,33 +4890,55 @@ def _post_voucher(conn, kind, data):
             "msg": f"رُحّل {label} {res['voucher_no']} — {target}"}
 
 
+def _journal_karat(data):
+    """5.12.61: عيار الذهب المُدخل في قيد الرابط — كخانة شاشة القيد في
+    البرنامج. ما لم يُرسَل (نسخة جوالٍ قديمة) فعيار المصنع."""
+    from services import karat_view as kv
+    try:
+        k = int(data.get("karat") or 0)
+    except (TypeError, ValueError):
+        k = 0
+    if not k:
+        return kv.active()
+    if k not in KARATS:
+        raise ValueError(f"عيار غير مدعوم: {k}")
+    return k
+
+
 def _journal_input(conn, data):
+    """(البيان، الأسطر، العيار) — الأوزان تُكتب بعيار القيد وتُرحَّل بمكافئ
+    عيار 18 (وحدة الدفتر)، وفرق التقريب يُسوّى كما في البرنامج."""
+    from models import journal
     from services import karat_view as kv
     desc = _txt(data.get("notes"), 300)
     if not desc:
         raise ValueError("اكتب بيان القيد")
-    lines = []
+    k = _journal_karat(data)
+    lines, entered = [], []
     for li in _lines_of(data):
         aid = _id(li.get("account"), "الحساب")
         if not conn.execute("SELECT 1 FROM accounts WHERE id=? AND"
                             " is_active=1 AND is_postable=1",
                             (aid,)).fetchone():
             raise ValueError("حسابٌ غير قابل للترحيل في القيد")
+        gd = _f(li.get("gd"), "مدين ذهب", 0, 1e7)
+        gc = _f(li.get("gc"), "دائن ذهب", 0, 1e7)
         lines.append({
             "account_id": aid,
-            "gold_debit": kv.store(_f(li.get("gd"), "مدين ذهب", 0, 1e7)),
-            "gold_credit": kv.store(_f(li.get("gc"), "دائن ذهب", 0, 1e7)),
+            "gold_debit": kv.store(gd, k),
+            "gold_credit": kv.store(gc, k),
             "cash_debit": round(_f(li.get("cd"), "مدين نقد", 0, 1e11), 2),
             "cash_credit": round(_f(li.get("cc"), "دائن نقد", 0, 1e11), 2),
             "line_desc": _txt(li.get("note"), 120)})
-    return desc, lines
+        entered.append((round(gd, 3), round(gc, 3)))
+    return desc, journal.settle_karat_residual(lines, entered), k
 
 
 def _post_journal(conn, data):
     from models import journal
-    desc, lines = _journal_input(conn, data)
+    desc, lines, k = _journal_input(conn, data)
     eid = journal.manual_entry(conn, _post_date(data.get("date")), desc,
-                               lines, WEB_USER)
+                               lines, WEB_USER, karat=k)
     no = conn.execute("SELECT doc_no FROM journal_entries WHERE id=?",
                       (eid,)).fetchone()
     no = (no["doc_no"] if no and no["doc_no"] else f"#{eid}")
@@ -5026,6 +5179,10 @@ def edit_payload(conn, kind, eid):
                    box=v["cash_account_code"] or "1400",
                    date=v["voucher_date"], notes=v["notes"] or "", rows=rows)
     else:
+        from models import journal as _jr
+        # 5.12.61: القيد يُفتح بعياره كما أُدخل (24 مثلاً)
+        jk = _jr.entry_karat(conn, e["id"]) or kv.active()
+        out["karat"] = jk
         lines = []
         for r in conn.execute(
                 "SELECT l.*, a.code, a.name FROM journal_lines l JOIN"
@@ -5033,8 +5190,8 @@ def edit_payload(conn, kind, eid):
                 " ORDER BY l.id", (e["id"],)):
             lines.append({"account": r["account_id"],
                           "label": f"{r['name']} ({r['code']})",
-                          "gd": kv.g(float(r["gold_debit"] or 0)),
-                          "gc": kv.g(float(r["gold_credit"] or 0)),
+                          "gd": kv.g(float(r["gold_debit"] or 0), jk),
+                          "gc": kv.g(float(r["gold_credit"] or 0), jk),
                           "cd": float(r["cash_debit"] or 0),
                           "cc": float(r["cash_credit"] or 0),
                           "note": r["line_desc"] or ""})
@@ -5096,9 +5253,9 @@ def _edit_voucher(conn, kind, eid, data):
 def _edit_journal(conn, eid, data):
     from models import editing
     e0, d = _doc_for_edit(conn, "journal", eid)
-    desc, lines = _journal_input(conn, data)
+    desc, lines, k = _journal_input(conn, data)
     new = editing.repost_manual(conn, e0["id"], _post_date(data.get("date")),
-                                desc, lines, WEB_USER)
+                                desc, lines, WEB_USER, karat=k)
     no = conn.execute("SELECT doc_no FROM journal_entries WHERE id=?",
                       (new,)).fetchone()["doc_no"] or f"#{new}"
     return {"ok": True, "no": no, "id": new, "edited": True,

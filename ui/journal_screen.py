@@ -31,28 +31,6 @@ def _cols(k=None):
             "مدين نقد", "دائن نقد"]
 
 
-def _balance_residual(lines, entered):
-    """5.12.59 — فرق التقريب بعد تحويل العيار يُسوّى في أكبر سطر.
-
-    100 جم عيار 24 في سطرٍ مدين يقابلها 50 + 50 دائنة: كلٌّ يُحوَّل ويُقرَّب
-    لثلاث منازل فيصير 133.333 مقابل 66.667 + 66.667 = 133.334 — فرق جزءٍ
-    من الألف يُبقي الميزان مختلاً للأبد. فإن توازن ما أُدخل بعياره تماماً
-    سُوّي الفرق في أكبر سطر من الطرف الأكبر ليتزن المكافئ تماماً."""
-    ed = round(sum(e[0] for e in entered), 3)
-    ec = round(sum(e[1] for e in entered), 3)
-    if abs(ed - ec) > 0.0005:
-        return lines
-    gd = round(sum(l["gold_debit"] for l in lines), 3)
-    gc = round(sum(l["gold_credit"] for l in lines), 3)
-    diff = round(gd - gc, 3)
-    if not diff or abs(diff) > 0.001 * max(1, len(lines)):
-        return lines
-    key = "gold_debit" if diff > 0 else "gold_credit"
-    big = max(lines, key=lambda l: l[key])
-    big[key] = round(big[key] - abs(diff), 3)
-    return lines
-
-
 class EntryLinesDialog(QtWidgets.QDialog):
     def __init__(self, parent, entry_id):
         super().__init__(parent)
@@ -299,7 +277,7 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
                 "gold_credit": kv.store(vals[1], k),
                 "cash_debit": vals[2], "cash_credit": vals[3]})
             entered.append((round(vals[0], 3), round(vals[1], 3)))
-        out = _balance_residual(out, entered)
+        out = journal.settle_karat_residual(out, entered)
         return (out, entered) if with_entered else out
 
     def recalc(self):
