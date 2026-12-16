@@ -115,7 +115,8 @@ def repost(conn, entry_id, username, create_fn, *args, **kwargs):
     return res
 
 
-def repost_manual(conn, entry_id, entry_date, description, lines, username):
+def repost_manual(conn, entry_id, entry_date, description, lines, username,
+                  karat=None):
     """تعديل قيد يومية يدوي **برقمه نفسه** (5.7.0).
 
     يُعكس القديم ويُلغى (`void_for_edit`) ثم يُرحَّل الجديد بالرقم ذاته —
@@ -148,6 +149,9 @@ def repost_manual(conn, entry_id, entry_date, description, lines, username):
                      (k, eid))
     except Exception:
         pass
+    # 5.12.59: عيار الذهب المُدخل ينتقل مع القيد المعدَّل
+    from models import journal as _jr
+    _jr.set_entry_karat(conn, eid, karat)
     log_edit(conn, username, "manual", old["id"], eid, eid)
     return eid
 

@@ -1489,7 +1489,79 @@ def _party_accounts(conn, entry_id):
     return mine or ids
 
 
+def _side(v, tol):
+    """جانب الرصيد بكلمة واضحة."""
+    if v > tol:
+        return "مدين — عليه"
+    if v < -tol:
+        return "دائن — له"
+    return "مُسوّى"
+
+
+def _journal_balances(conn, entry_id, account_ids, karat=None,
+                      title="الرصيد بعد القيد"):
+    """5.12.59 — جدول «الرصيد بعد القيد» لحسابات القيد كلها (محمد وسالم
+    معاً): الحساب · رصيد ذهبه بعيار المصنع (وبعيار القيد إن اختلف) ·
+    جانبه · رصيد نقده · جانبه.
+
+    الرصيد **حتى هذا القيد بعينه** — كما في `_balances_after`: الورقة
+    تُطبع بعد شهر فتبقى تقول ما كان بعد القيد نفسه."""
+    from services import gold_math
+    if not entry_id or not account_ids:
+        return ""
+    e = conn.execute("SELECT entry_date, COALESCE(sort_key, id) k FROM"
+                     " journal_entries WHERE id=?", (entry_id,)).fetchone()
+    if not e:
+        return ""
+    kf = _kactive()
+    two = bool(karat) and int(karat) != int(kf)
+    rows = ""
+    for aid in list(dict.fromkeys(account_ids))[:8]:
+        acc = conn.execute(
+            "SELECT a.code, a.name, e.name ename FROM accounts a"
+            " LEFT JOIN entities e ON e.account_id=a.id AND e.is_deleted=0"
+            " WHERE a.id=?", (aid,)).fetchone()
+        if not acc:
+            continue
+        b = conn.execute(
+            "SELECT COALESCE(SUM(l.gold_debit-l.gold_credit),0) g,"
+            " COALESCE(SUM(l.cash_debit-l.cash_credit),0) c"
+            " FROM journal_lines l JOIN journal_entries j ON j.id=l.entry_id"
+            " WHERE l.account_id=? AND j.is_deleted=0 AND (j.entry_date<?"
+            " OR (j.entry_date=? AND COALESCE(j.sort_key, j.id)<=?))",
+            (aid, e["entry_date"], e["entry_date"], e["k"])).fetchone()
+        g18, c = float(b["g"] or 0), float(b["c"] or 0)
+        name = _esc(acc["ename"] or acc["name"])
+        cells = [f'<td class="r"><b>{name}</b>'
+                 f'<span class="note"> ({en(acc["code"])})</span></td>',
+                 f'<td><b>{_gw(abs(g18))}</b></td>']
+        if two:
+            cells.append(f'<td>{_w(gold_math.from_base_karat(abs(g18), int(karat)), 2)}</td>')
+        cells += [f'<td>{_side(g18, 0.0005)}</td>',
+                  f'<td><b>{_w(abs(c), 2)}</b></td>',
+                  f'<td>{_side(c, 0.005)}</td>']
+        rows += "<tr>" + "".join(cells) + "</tr>"
+    if not rows:
+        return ""
+    head = (f'<th>الحساب</th><th>رصيد الذهب ({_kunit()})</th>'
+            + (f'<th>بعيار القيد {int(karat)}</th>' if two else "")
+            + '<th>جانب الذهب</th><th>رصيد النقد (ريال)</th>'
+              '<th>جانب النقد</th>')
+    return (f'<div style="margin-top:8px; font-weight:bold;">{title}</div>'
+            f'{TBL}<tr>{head}</tr>{rows}</table>')
+
+
 def _tpl_journal(conn, entry_id):
+    """قالب القيد اليومي (5.12.59).
+
+    • مربع البيانات: رقم القيد · التاريخ · عيار الذهب المُدخل · البيان
+      (في المربع يلتفّ بطوله — كالمبيعات 5.12.56).
+    • جدول الأسطر: إن أُدخل الذهب بعيارٍ غير عيار المصنع (24 مثلاً)
+      ظهر الوزن كما أُدخل **ومعه** المكافئ الذي رُحِّل للحسابات.
+    • لوحة الإجماليات أسفل القيد، ثم «الرصيد بعد القيد» لحسابات القيد.
+    """
+    from models import journal as _jr
+    from services import gold_math
     e = conn.execute("SELECT * FROM journal_entries WHERE id=?",
                      (entry_id,)).fetchone()
     if not e:
@@ -1498,34 +1570,113 @@ def _tpl_journal(conn, entry_id):
         "SELECT l.*, a.code, a.name FROM journal_lines l"
         " JOIN accounts a ON a.id=l.account_id WHERE l.entry_id=?"
         " ORDER BY l.id", (entry_id,)).fetchall()
-    rows, tg_d = [], 0.0
-    tg_c = tc_d = tc_c = 0.0
+    kf = int(_kactive())
+    ke = _jr.entry_karat(conn, entry_id) or kf
+    tg_d = sum(float(l["gold_debit"] or 0) for l in lines)
+    tg_c = sum(float(l["gold_credit"] or 0) for l in lines)
+    tc_d = sum(float(l["cash_debit"] or 0) for l in lines)
+    tc_c = sum(float(l["cash_credit"] or 0) for l in lines)
+    has_gold = (tg_d + tg_c) > 0
+    has_cash = (tc_d + tc_c) > 0
+    two = has_gold and ke != kf          # عيار القيد غير عيار المصنع
+
+    def _ke(v):
+        return _w(gold_math.from_base_karat(v or 0, ke), 2)
+
+    def _cell(v, fn):
+        return fn(v) if v else ""
+
+    rows = []
     for l in lines:
-        tg_d += l["gold_debit"]; tg_c += l["gold_credit"]
-        tc_d += l["cash_debit"]; tc_c += l["cash_credit"]
-        rows.append((f"{l['code']} — {l['name']}",
-                     _gw(l["gold_debit"]) if l["gold_debit"] else "",
-                     _gw(l["gold_credit"]) if l["gold_credit"] else "",
-                     _w(l["cash_debit"], 2) if l["cash_debit"] else "",
-                     _w(l["cash_credit"], 2) if l["cash_credit"] else ""))
+        r = [f"{l['code']} — {l['name']}"]
+        if has_gold:
+            if two:
+                r += [_cell(l["gold_debit"], _ke), _cell(l["gold_credit"], _ke)]
+            r += [_cell(l["gold_debit"], _gw), _cell(l["gold_credit"], _gw)]
+        if has_cash or not has_gold:
+            r += [_cell(l["cash_debit"], lambda v: _w(v, 2)),
+                  _cell(l["cash_credit"], lambda v: _w(v, 2))]
+        rows.append(tuple(r))
+    tot = ['<td class="num">الإجمالي</td>']
+    h1, h2 = ['<th rowspan="2">الحساب</th>'], []
+    if has_gold:
+        if two:
+            h1.append(thspan(f"الذهب عيار {ke} (كما أُدخل)", 2))
+            h2 += ["<th>مدين</th>", "<th>دائن</th>"]
+            tot += [f'<td class="num">{_ke(tg_d)}</td>',
+                    f'<td class="num">{_ke(tg_c)}</td>']
+        h1.append(thspan(f"المرحَّل للحسابات ({_kunit()})" if two
+                         else f"الذهب ({_kunit()})", 2))
+        h2 += ["<th>مدين</th>", "<th>دائن</th>"]
+        tot += [f'<td class="num">{_gw(tg_d)}</td>',
+                f'<td class="num">{_gw(tg_c)}</td>']
+    if has_cash or not has_gold:
+        h1.append(thspan("النقد (ريال)", 2))
+        h2 += ["<th>مدين</th>", "<th>دائن</th>"]
+        tot += [f'<td class="num">{_w(tc_d, 2)}</td>',
+                f'<td class="num">{_w(tc_c, 2)}</td>']
     balanced = (abs(tg_d - tg_c) < 0.011 and abs(tc_d - tc_c) < 0.011)
+
+    # ── مربع البيانات: الرقم والتاريخ والعيار والبيان ──
+    desc_txt = (e["user_note"] or e["description"] or "").strip()
+    _desc = _desc_html(desc_txt)
+    _al = _desc_align(desc_txt)
+    desc_row = (f'<tr><th valign="top">البيان</th>'
+                f'<td align="{_al}" style="border:1px solid #D3CCBC;'
+                f' padding:5px 6px; {_DESC_TD} text-align:{_al};">'
+                f'{_desc}</td></tr>' if _desc else "")
+    k_row = (f'<tr><th>عيار الذهب المُدخل</th><td><b>عيار {ke}</b></td></tr>'
+             if has_gold else "")
+    info = f'''
+    {TBL_PLAIN}<tr>
+      <td width="55%"></td>
+      <td width="45%">
+        {TBL}
+          <tr><th>رقم القيد</th><td>{en(e["doc_no"] or f"#{entry_id}")}</td></tr>
+          <tr><th>التاريخ</th><td>{en(e["entry_date"])}</td></tr>
+          {k_row}
+          {desc_row}
+        </table>
+      </td>
+    </tr></table>'''
+
+    # ── اللوحة أسفل القيد: الإجماليات بعيار القيد ومكافئها ──
+    pan_h, pan_v = [], []
+    if has_gold:
+        if two:
+            pan_h.append(f"إجمالي الذهب بعيار {ke}")
+            pan_v.append(f"{_ke(tg_d)} جم")
+        pan_h.append(f"المرحَّل للحسابات ({_kunit()})" if two
+                     else f"إجمالي الذهب ({_kunit()})")
+        pan_v.append(f"{_gw(tg_d)} جم")
+    if has_cash:
+        pan_h.append("إجمالي النقد")
+        pan_v.append(f"{_w(tc_d, 2)} ريال")
+    pan_h.append("حالة القيد")
+    pan_v.append("متوازن ✔" if balanced else "غير متوازن ✘")
+    panel = (f'{TBL}<tr>'
+             + "".join(f"<th>{h}</th>" for h in pan_h) + "</tr><tr>"
+             + "".join(f'<td style="border:1px solid #D3CCBC; padding:6px;'
+                       f' font-size:12pt; text-align:center;"><b>{en(v)}</b>'
+                       f'</td>' for v in pan_v) + "</tr></table>")
+    how = (f'<div class="note">الذهب أُدخل بعيار {ke} ورُحِّل للحسابات بمكافئ'
+           f' عيار {kf}: الوزن × {ke} ÷ {kf}. المكافئ تقييمٌ للوزن نفسه'
+           f' وليس ذهباً إضافياً.</div>' if two else "")
     body = f"""
-    <table class="items">
-      <tr><th>الحساب</th><th>مدين ذهب ({_kunit()})</th>
-          <th>دائن ذهب ({_kunit()})</th>
-          <th>مدين نقد</th><th>دائن نقد</th></tr>
+    {info}
+    {TBL}
+      <tr>{"".join(h1)}</tr><tr>{"".join(h2)}</tr>
       {_rows(rows)}
-      <tr class="total"><td class="num">الإجمالي</td>
-        <td class="num">{_gw(tg_d)}</td><td class="num">{_gw(tg_c)}</td>
-        <td class="num">{_w(tc_d, 2)}</td><td class="num">{_w(tc_c, 2)}</td></tr>
-    </table><br/>
-    <div class="note">حالة التوازن:
-      <b>{'متوازن — الميزانان الوزني والنقدي متطابقان' if balanced else 'غير متوازن'}</b></div>
-    {_balances_after(conn, entry_id, _party_accounts(conn, entry_id))}
+      <tr class="total">{"".join(tot)}</tr>
+    </table>
+    {panel}
+    {how}
+    {_journal_balances(conn, entry_id, [l["account_id"] for l in lines],
+                       karat=ke if has_gold else None)}
     """
     return (_header("قيد يومية", e["doc_no"] or f"#{entry_id}",
-                    e["entry_date"])
-            + body + _footer(e["user_note"] or ""))
+                    e["entry_date"], show_meta=False)
+            + body + _footer(""))
 
 
 def _tpl_melting(conn, op_id):

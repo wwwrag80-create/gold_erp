@@ -121,6 +121,9 @@ jobs:
       - name: 4.75) كشف الحساب — «عرض» ما بقي عند الجهة صوراً أو تقريراً (5.12.57)
         run: python tools/check_statement_scroll.py
 
+      - name: 4.76) القيد اليومي بعيار الذهب المُدخل ومكافئه · الرصيد بعد القيد (5.12.59)
+        run: python tools/check_journal_karat.py
+
       - name: 4.7) حذف المستند وعكس قيده وتحرير رقمه · الدمج (5.7)
         run: |
           python tools/check_doc_delete.py

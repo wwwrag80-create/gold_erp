@@ -3,13 +3,47 @@
 from services.accounting_engine import post_entry
 
 
-def manual_entry(conn, entry_date, description, lines, username):
-    """قيد يومية يدوي — نص المستخدم هنا هو البيان الحقيقي."""
+def manual_entry(conn, entry_date, description, lines, username,
+                 karat=None):
+    """قيد يومية يدوي — نص المستخدم هنا هو البيان الحقيقي.
+
+    5.12.59: `karat` عيار الذهب كما أُدخل في القيد (24 مثلاً) — الأسطر
+    تصل بمكافئ عيار 18 (وحدة الدفتر)، والعيار يُحفظ مع القيد فيُطبع ويُفتح
+    للتعديل كما أُدخل."""
     if not description.strip():
         raise ValueError("أدخل بيان القيد")
-    return post_entry(conn, entry_date, description.strip(), lines,
-                      source_table="manual", username=username,
-                      note=description.strip())
+    eid = post_entry(conn, entry_date, description.strip(), lines,
+                     source_table="manual", username=username,
+                     note=description.strip())
+    set_entry_karat(conn, eid, karat)
+    return eid
+
+
+# ══ عيار الذهب المُدخل في القيد اليدوي (5.12.59) ══
+def ensure_karat_table(conn):
+    conn.execute("CREATE TABLE IF NOT EXISTS entry_karats("
+                 "entry_id INTEGER PRIMARY KEY, karat INTEGER NOT NULL)")
+
+
+def set_entry_karat(conn, entry_id, karat):
+    """يحفظ عيار القيد — أو يمسحه إن لم يُحدَّد (فيُعرض بعيار المصنع)."""
+    ensure_karat_table(conn)
+    if karat:
+        conn.execute("INSERT OR REPLACE INTO entry_karats(entry_id, karat)"
+                     " VALUES(?,?)", (int(entry_id), int(karat)))
+    else:
+        conn.execute("DELETE FROM entry_karats WHERE entry_id=?",
+                     (int(entry_id),))
+
+
+def entry_karat(conn, entry_id):
+    """عيار الذهب كما أُدخل في القيد — أو None (قيدٌ بعيار المصنع)."""
+    try:
+        r = conn.execute("SELECT karat FROM entry_karats WHERE entry_id=?",
+                         (int(entry_id),)).fetchone()
+    except Exception:                            # noqa: BLE001
+        return None
+    return int(r[0]) if r and r[0] else None
 
 
 def list_entries(conn, limit=300):

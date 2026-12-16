@@ -6,6 +6,7 @@ from ui import kit
 
 from database.database import db
 from services import karat_view as kv
+from services import gold_math
 from models import editing, journal
 from models.accounts import list_postable
 from services.accounting_engine import validate_lines
@@ -21,13 +22,35 @@ DRAFT_KEY = "journal"
 COLS = ["الحساب", "مدين ذهب", "دائن ذهب", "مدين نقد", "دائن نقد"]
 
 
-def _cols():
-    """عناوين الأعمدة بعيار المصنع."""
-    if kv.is_base():
+def _cols(k=None):
+    """عناوين الأعمدة بعيار الذهب المُدخل (عيار المصنع افتراضاً)."""
+    k = int(k or kv.active())
+    if k == kv.BASE and kv.is_base():
         return list(COLS)
-    k = kv.active()
     return ["الحساب", f"مدين ذهب {k}", f"دائن ذهب {k}",
             "مدين نقد", "دائن نقد"]
+
+
+def _balance_residual(lines, entered):
+    """5.12.59 — فرق التقريب بعد تحويل العيار يُسوّى في أكبر سطر.
+
+    100 جم عيار 24 في سطرٍ مدين يقابلها 50 + 50 دائنة: كلٌّ يُحوَّل ويُقرَّب
+    لثلاث منازل فيصير 133.333 مقابل 66.667 + 66.667 = 133.334 — فرق جزءٍ
+    من الألف يُبقي الميزان مختلاً للأبد. فإن توازن ما أُدخل بعياره تماماً
+    سُوّي الفرق في أكبر سطر من الطرف الأكبر ليتزن المكافئ تماماً."""
+    ed = round(sum(e[0] for e in entered), 3)
+    ec = round(sum(e[1] for e in entered), 3)
+    if abs(ed - ec) > 0.0005:
+        return lines
+    gd = round(sum(l["gold_debit"] for l in lines), 3)
+    gc = round(sum(l["gold_credit"] for l in lines), 3)
+    diff = round(gd - gc, 3)
+    if not diff or abs(diff) > 0.001 * max(1, len(lines)):
+        return lines
+    key = "gold_debit" if diff > 0 else "gold_credit"
+    big = max(lines, key=lambda l: l[key])
+    big[key] = round(big[key] - abs(diff), 3)
+    return lines
 
 
 class EntryLinesDialog(QtWidgets.QDialog):
@@ -37,11 +60,13 @@ class EntryLinesDialog(QtWidgets.QDialog):
         self.setMinimumSize(760, 340)
         table = make_table()
         with db() as conn:
+            # 5.12.59: الأوزان بعيار القيد كما أُدخل (24 مثلاً)
+            k = journal.entry_karat(conn, entry_id) or kv.active()
             rows = [(f"{l['acode']} — {l['aname']}",
-                     kv.g(l["gold_debit"]), kv.g(l["gold_credit"]),
+                     kv.g(l["gold_debit"], k), kv.g(l["gold_credit"], k),
                      l["cash_debit"], l["cash_credit"], l["line_desc"])
                     for l in journal.entry_lines(conn, entry_id)]
-        fill(table, _cols() + ["البيان"], rows)
+        fill(table, _cols(k) + ["البيان"], rows)
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(table)
 
@@ -57,6 +82,15 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
 
         self.date = date_edit()
         self.desc = kit.LineEdit()
+        # 5.12.59: عيار الذهب كما أُدخل — يُرحَّل بمكافئ عيار المصنع
+        self.karat = kit.ComboBox()
+        for k in kv.KARATS:
+            self.karat.addItem(f"عيار {k}", k)
+        self._set_karat(kv.active())
+        self.karat.currentIndexChanged.connect(self._karat_changed)
+        self.karat_hint = QtWidgets.QLabel()
+        self.karat_hint.setObjectName("muted")
+        self.karat_hint.setWordWrap(True)
         self.lines = kit.TableWidget()
         self.lines.setColumnCount(len(COLS))
         self.lines.setHorizontalHeaderLabels(_cols())
@@ -77,6 +111,10 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
 
         head = QtWidgets.QFormLayout()
         head.addRow("التاريخ:", self.date)
+        krow = QtWidgets.QHBoxLayout()
+        krow.addWidget(self.karat)
+        krow.addWidget(self.karat_hint, 1)
+        head.addRow("عيار الذهب المُدخل:", krow)
         head.addRow("بيان القيد:", self.desc)
 
         box = QtWidgets.QGroupBox(
@@ -191,6 +229,27 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
         except Exception:
             pass
 
+    # ---- عيار الذهب المُدخل (5.12.59) ----
+    def cur_karat(self):
+        try:
+            return int(self.karat.currentData() or kv.active())
+        except (TypeError, ValueError):
+            return kv.active()
+
+    def _set_karat(self, k):
+        i = self.karat.findData(int(k or kv.active()))
+        self.karat.setCurrentIndex(i if i >= 0 else 0)
+
+    def _karat_changed(self, *_):
+        k = self.cur_karat()
+        self.lines.setHorizontalHeaderLabels(_cols(k))
+        kf = kv.active()
+        self.karat_hint.setText(
+            "" if k == kf else
+            f"اكتب الأوزان بعيار {k} كما هي — تُرحَّل للحسابات بمكافئ عيار"
+            f" {kf} (الوزن × {k} ÷ {kf})، ويُحفظ العيار مع القيد ويُطبع.")
+        self.recalc()
+
     def add_row(self):
         r = self.lines.rowCount()
         self.lines.insertRow(r)
@@ -225,31 +284,43 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
             self.lines.removeRow(r)
             self.recalc()
 
-    def collect(self):
-        out = []
+    def collect(self, with_entered=False):
+        out, entered = [], []
+        k = self.cur_karat()
         for r in range(self.lines.rowCount()):
             vals = [self.lines.cellWidget(r, c).value() for c in (1, 2, 3, 4)]
             if not any(vals):
                 continue
-            # الحد الفاصل: الذهب يُدخل بعيار المصنع ويُقيَّد بمكافئ 18
+            # الحد الفاصل: الذهب يُدخل بعيار القيد (عيار المصنع
+            # افتراضاً) ويُقيَّد بمكافئ 18 — وحدة الدفتر الواحدة
             out.append({
                 "account_id": self.lines.cellWidget(r, 0).currentData(),
-                "gold_debit": kv.store(vals[0]),
-                "gold_credit": kv.store(vals[1]),
+                "gold_debit": kv.store(vals[0], k),
+                "gold_credit": kv.store(vals[1], k),
                 "cash_debit": vals[2], "cash_credit": vals[3]})
-        return out
+            entered.append((round(vals[0], 3), round(vals[1], 3)))
+        out = _balance_residual(out, entered)
+        return (out, entered) if with_entered else out
 
     def recalc(self):
-        lines = self.collect()
+        lines, entered = self.collect(with_entered=True)
         gd = sum(l["gold_debit"] for l in lines)
         gc = sum(l["gold_credit"] for l in lines)
         cd = sum(l["cash_debit"] for l in lines)
         cc = sum(l["cash_credit"] for l in lines)
         ok = abs(gd - gc) < 0.011 and abs(cd - cc) < 0.011 and lines
         state = "متوازن ✔" if ok else "غير متوازن ✘"
+        k, kf = self.cur_karat(), kv.active()
+        ed = sum(e[0] for e in entered)
+        ec = sum(e[1] for e in entered)
+        gold = (f"ذهب {k}: {_nf.f2(ed, sep=False)} / "
+                f"{_nf.f2(ec, sep=False)}")
+        if k != kf:
+            # المكافئ الذي يدخل الحسابات فعلاً — بعيار المصنع
+            gold += (f" (= {_nf.f2(kv.g(gd), sep=False)} / "
+                     f"{_nf.f2(kv.g(gc), sep=False)} عيار {kf})")
         self.totals.setText(
-            f"ذهب {kv.active()}: {_nf.f2(kv.g(gd), sep=False)} / {_nf.f2(kv.g(gc), sep=False)} | "
-            f"نقد: {_nf.f2(cd)} / {_nf.f2(cc)} — {state}")
+            f"{gold} | نقد: {_nf.f2(cd)} / {_nf.f2(cc)} — {state}")
         self.totals.setStyleSheet(
             "color:#0F5A24;font-weight:bold" if ok
             else "color:#9A1414;font-weight:bold")
@@ -262,8 +333,16 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
             validate_lines(lines)
             # التأكيد هنا عند الترحيل (كان خطأً عند عرض أسطر قيد) — ومعه
             # تنبيه التاريخ إن خالف تاريخ النظام (5.2.7)
+            k = self.cur_karat()
+            ktxt = ""
+            if k != kv.active() and any(l["gold_debit"] or l["gold_credit"]
+                                        for l in lines):
+                gd = sum(l["gold_debit"] for l in lines)
+                ktxt = (f"\nالذهب: {_nf.f2(gold_math.from_base_karat(gd, k))}"
+                        f" جم عيار {k} = {_nf.f2(kv.g(gd))} جم عيار"
+                        f" {kv.active()} (المكافئ المرحَّل)")
             if not confirm_post(self, f"قيد يومية\nالبيان: {self.desc.text()}"
-                                      f"\nالتاريخ: {dstr(self.date)}",
+                                      f"\nالتاريخ: {dstr(self.date)}" + ktxt,
                                 self.date):
                 return
             with db() as conn:
@@ -271,11 +350,13 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
                     # 5.7.0: القيد المعدَّل يبقى برقمه — لا رقم محذوف
                     eid = editing.repost_manual(
                         conn, self.editing_entry_id, dstr(self.date),
-                        self.desc.text(), lines, self.user["username"])
+                        self.desc.text(), lines, self.user["username"],
+                        karat=k)
                 else:
                     eid = journal.manual_entry(conn, dstr(self.date),
                                                self.desc.text(), lines,
-                                               self.user["username"])
+                                               self.user["username"],
+                                               karat=k)
             was_editing = bool(self.is_editing)
             posted(self, f"تم ترحيل القيد رقم {eid}"
                        + (" بديلاً عن القيد السابق بعد عكسه"
@@ -284,6 +365,8 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
             self.end_edit()
             self.lines.setRowCount(0)
             self.desc.clear()
+            # العيار يعود لعيار المصنع: قيدٌ تالٍ لا يرث عياراً سهواً
+            self._set_karat(kv.active())
             self.recalc()
             self._drop_draft()
             self.refresh()
@@ -305,7 +388,8 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
         if not rows:
             return None
         return {"date": dstr(self.date), "desc": self.desc.text().strip(),
-                "karat": kv.active(), "rows": rows}
+                "karat": kv.active(), "entry_karat": self.cur_karat(),
+                "rows": rows}
 
     def apply_draft(self, d):
         if not d or not d.get("rows"):
@@ -314,6 +398,8 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
         if int(d.get("karat") or kv.active()) != kv.active():
             return False
         self.lines.setRowCount(0)
+        # الأوزان محفوظة بعيار القيد الذي كُتبت به
+        self._set_karat(d.get("entry_karat") or kv.active())
         for ln in d["rows"]:
             r = self.add_row()
             acc = self.lines.cellWidget(r, 0)
@@ -384,6 +470,8 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
             with db() as conn:
                 self.accounts = list_postable(conn)
                 doc = editing.load_document(conn, "manual", source_id)
+                k = (journal.entry_karat(conn, doc["entry"]["id"])
+                     if doc else None) or kv.active()
             if not doc:
                 raise ValueError("القيد غير موجود")
             e, lines = doc["entry"], doc["lines"]
@@ -392,6 +480,7 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
             self.date.setDate(QtCore.QDate.fromString(e["entry_date"],
                                                       "yyyy-MM-dd"))
             self.desc.setText(e["description"] or "")
+            self._set_karat(k)
             self.lines.setRowCount(0)
             for ln in lines:
                 r = self.add_row()
@@ -402,8 +491,8 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
                 for col, key in ((1, "gold_debit"), (2, "gold_credit"),
                                 (3, "cash_debit"), (4, "cash_credit")):
                     val = ln[key] or 0
-                    if col in (1, 2):      # الذهب يُعرض بعيار المصنع
-                        val = kv.g(val)
+                    if col in (1, 2):      # الذهب بعيار القيد كما أُدخل
+                        val = kv.g(val, k)
                     self.lines.cellWidget(r, col).setValue(val)
             self.begin_edit(e["id"], e["id"])
             self.recalc()
@@ -413,6 +502,7 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
     def on_edit_cancelled(self):
         self.lines.setRowCount(0)
         self.desc.clear()
+        self._set_karat(kv.active())
         self.add_row()
         self.add_row()
         self.recalc()
