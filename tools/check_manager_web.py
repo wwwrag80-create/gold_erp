@@ -181,17 +181,11 @@ check("القسم يبدأ «تقرير» (جدول الأرصدة كما كان
       and 'class="tbl bx"' in h and 'id="stmtbox"' not in h
       and f"b={bid}&amp;v=det" in h)
 code, h = call("GET", "boxes", {"b": bid, "v": "det"})
-check("«تفصيلي»: كشفٌ واحد لحسابات القسم — مدين · دائن · رصيد ذهباً ونقداً",
-      code == 200 and "<th>الحساب / البيان</th>" in h
-      and '<th class="n">مدين ذهب</th>' in h and '<th class="n">دائن ذهب</th>'
-      in h and "رصيد ذهب (" in h and '<th class="n">مدين نقد</th>' in h
-      and '<th class="n bal">رصيد نقد</th>' in h
-      and ('id="stmtbox"' in h or "لا حركة في الفترة" in h)
-      and 'class="tbl bx"' not in h and "رصيد الذهب" in h)
-code, h = call("GET", "boxes", {"b": bid, "v": "det", "per": "today"})
-check("وفتراته (اليوم · الشهر · من/إلى) تبقى على «تفصيلي»",
-      code == 200 and "v=det" in h and "<th>الحساب / البيان</th>" in h
-      or "لا حركة في الفترة" in h)
+check("«تفصيلي» (5.12.62): حسابٌ في كل سطر — مدين · دائن · رصيد جارٍ",
+      code == 200 and '<th class="n">مدين ذهب</th>' in h
+      and '<th class="n">دائن ذهب</th>' in h and "رصيد ذهب (" in h
+      and '<th class="n">مدين نقد</th>' in h and "رصيد نقد" in h
+      and 'id="stmtbox"' not in h and "data-d=" not in h, h[-500:])
 code, h = call("GET", "boxes", {"b": "scrap", "v": "rep"})
 check("صندوق الكسر: «تقرير» = الأعيرة وحدها، و«تفصيلي» كشفه (الافتراض كما كان)",
       "<b>عيار 18</b>" in h and "كشف صندوق الكسر" not in h
@@ -803,11 +797,11 @@ check("بحث رقم التشغيل يعيد موديله وحال صورته ل
       _wj.get("ok") and "img" in _wj and "ver" in _wj and _wj.get("model"),
       {k: _wj.get(k) for k in ("ok", "model", "img")})
 
-# 5.12.61: «تفصيلي» القسم بعد الحركات — أسطرٌ بمدين ودائن ورصيد
+# 5.12.62: «تفصيلي» القسم بعد الحركات — سطرٌ لكل حساب لا لكل عملية
 code, h = call("GET", "boxes", {"b": bid, "v": "det"})
-check("«تفصيلي» القسم بأسطر حركته ورصيدٍ جارٍ ومستند كل سطر",
-      'id="stmtbox"' in h and h.count("data-d=") >= 2
-      and h.count('class="n bal"') >= 4 and "/doc/" in h, h[-600:])
+check("«تفصيلي» القسم: سطرٌ لكل حساب برصيده الجاري (لا عمليات)",
+      h.count('class="crow"') == 1 and 'class="tot"' in h
+      and "data-d=" not in h and "<small>مدين</small>" in h, h[-600:])
 print("── 6) السلامة")
 with db(readonly=True) as c:
     g = c.execute("SELECT ROUND(SUM(gold_debit-gold_credit),3),"

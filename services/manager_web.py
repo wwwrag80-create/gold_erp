@@ -2718,6 +2718,9 @@ margin:14px 0 0}
 .vtog{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
 .vtog>span{color:var(--muted);font-size:13px}
 .vtog .chip.on{background:#B8891F;color:#fff;border-color:#B8891F}
+.bx td.bal{background:#FFF4D6;font-weight:700}
+.bx td.bal small{font-weight:400;color:#8a7a66}
+.bx td.lbl small{color:#8a7a66;font-weight:400}
 .bx .cdm{display:none;color:var(--muted);font-size:12px;font-weight:400;
 direction:ltr;text-align:right}
 @media (max-width:640px){.newbox input{min-width:0;flex:1 1 auto}
@@ -2768,36 +2771,49 @@ def _box_vtog(base, sel, v, **keep):
             f'📑 تفصيلي</a></div>')
 
 
-def _box_ids(conn, codes):
-    """معرّفات حسابات القسم وفروعها — بلا تكرار، بترتيب القسم."""
-    from models import dash_panels as dp
-    out = []
-    for code in codes or []:
-        c = dp.ITALIAN_ACC if code == dp.ITALIAN else str(code)
-        try:
-            ids = dp._subtree_ids(conn, c) or []
-        except Exception:                        # noqa: BLE001
-            ids = []
-        for i in ids:
-            if i not in out:
-                out.append(i)
-    return out
+def _acc_detail(rows, gfmt, cfmt, unit, cls="tbl bx", debit_red=False):
+    """«تفصيلي» (5.12.62): **حسابٌ في كل سطر** — لا عملياته. رصيد الحساب
+    في عمود المدين أو الدائن، وبعده الرصيد الجاري للجدول: محمد مدين 100
+    ← الرصيد 100 مدين، ثم سالم دائن 50 ← الرصيد 50 مدين. ذهباً ونقداً."""
+    def side(v, tol):
+        return "مدين" if v > tol else "دائن" if v < -tol else ""
 
+    def bal(v, fmt, tol):
+        sd = side(v, tol)
+        red = " neg" if debit_red and v > tol else ""
+        return (f'<td class="n bal{red}">{fmt(abs(v))}'
+                + (f' <small>{sd}</small>' if sd else "") + "</td>")
 
-def _ledger_detail(conn, base, ids, query, path, keep, title, who):
-    """«تفصيلي» (5.12.61): كشفٌ واحد لحسابات القسم أو اللوحة معاً — بطريقة
-    كشف الحساب: مدين · دائن · رصيد، ذهباً ونقداً، الأقدم أعلى والأحدث
-    أسفل، ولكل سطرٍ مستنده. يعيد (شريط الفترة + لوحات الرصيد + الجدول)."""
-    from models import journal
-    d1, d2, key = _period(query, "all")
-    bar = _period_bar(base, path, key, d1, d2, keep)
-    if not ids:
-        return bar + '<div class="empty">لا حسابات بعد</div>'
-    rows = journal.statement(conn, ids if len(ids) > 1 else ids[0], d1, d2)
-    shown, hidden = _chrono(rows)
-    trs, _n = _stmt_trs(conn, base, rows, shown, hidden, merge=False)
-    return (bar + _stmt_kpis(rows, d1, d2)
-            + _stmt_table(title, key, trs, hidden, who=who))
+    def amt(v, fmt, tol):
+        return f'<td class="n">{fmt(v) if v > tol else ""}</td>'
+    gb = cb = tgd = tgc = tcd = tcc = 0.0
+    trs = []
+    for r in rows:
+        g = float(r.get("gold_balance") or 0)
+        c = float(r.get("cash_balance") or 0)
+        gd, gc = (g, 0.0) if g > 0 else (0.0, -g)
+        cd, cc = (c, 0.0) if c > 0 else (0.0, -c)
+        gb, cb = gb + g, cb + c
+        tgd, tgc, tcd, tcc = tgd + gd, tgc + gc, tcd + cd, tcc + cc
+        s_ = _e(f'{r.get("code") or ""} {r.get("name") or ""}'.lower())
+        trs.append(
+            f'<tr class="crow" data-s="{s_}"><td class="r lbl"><b>'
+            f'{_e(r.get("name") or "")}</b> <small>{_e(r.get("code") or "")}'
+            f'</small></td>' + amt(gd, gfmt, 0.0005) + amt(gc, gfmt, 0.0005)
+            + bal(gb, gfmt, 0.0005) + amt(cd, cfmt, 0.005)
+            + amt(cc, cfmt, 0.005) + bal(cb, cfmt, 0.005) + "</tr>")
+    if not trs:
+        return '<div class="empty">لا حسابات بعد</div>'
+    tot = (f'<tr class="tot"><td>الإجمالي</td><td class="n">{gfmt(tgd)}</td>'
+           f'<td class="n">{gfmt(tgc)}</td>' + bal(gb, gfmt, 0.0005)
+           + f'<td class="n">{cfmt(tcd)}</td><td class="n">{cfmt(tcc)}</td>'
+           + bal(cb, cfmt, 0.005) + "</tr>")
+    head = (f'<tr><th>الحساب</th><th class="n">مدين ذهب</th><th class="n">'
+            f'دائن ذهب</th><th class="n bal">رصيد ذهب ({_e(unit)})</th>'
+            f'<th class="n">مدين نقد</th><th class="n">دائن نقد</th>'
+            f'<th class="n bal">رصيد نقد</th></tr>')
+    return (f'<div class="scroll"><table class="{cls}">{head}{"".join(trs)}'
+            f'{tot}</table></div>')
 
 
 def _scrap_section(conn, base, sel, query):
@@ -2960,20 +2976,15 @@ def boxes_page(conn, base, csrf, query=None):
              'الخانة أدناه</div>')
     v = _box_view(sel, query)
     if v == "det":
-        # 5.12.61: «تفصيلي» — حسابات القسم كشفاً واحداً: مدين · دائن · رصيد
+        # 5.12.62: «تفصيلي» — حسابٌ في كل سطر بمدينه أو دائنه ثم الرصيد
+        # الجاري (لا عمليات الحسابات)
         body = (f'<section class="panel" data-box="{_e(sel["id"])}" '
                 f'data-name="{_e(sel["name"])}">'
                 f'{_box_head(sel, f"{len(rows)} حساب")}'
-                f'{_box_vtog(base, sel, v)}</section>'
-                + _ledger_detail(
-                    conn, base, _box_ids(conn, sel["codes"]), query,
-                    "/boxes", {"b": sel["id"], "v": "det"},
-                    f'{icon("stmt", 20)}كشف {_e(sel["name"])}',
-                    "الحساب / البيان"))
+                f'{_box_vtog(base, sel, v)}'
+                + _acc_detail(rows, _w, _m, _unit()) + '</section>')
         return frame(base, "boxes", f"الصناديق — {sel['name']}", head + body,
-                     csrf, css=_BOX_CSS + _ACTS_CSS + _STMT_BOX_CSS,
-                     js=_STMT_OFF_JS + _BOX_JS + _SEARCH_JS + _ACTS_JS
-                     + _STMT_BOX_JS)
+                     csrf, css=_BOX_CSS, js=_BOX_JS)
     body = (f'<section class="panel" data-box="{_e(sel["id"])}" data-name="'
             f'{_e(sel["name"])}">{_box_head(sel, f"{len(rows)} حساب")}'
             f'{_box_vtog(base, sel, v)}{table}'

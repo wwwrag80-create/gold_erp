@@ -2726,6 +2726,8 @@ _GRADE_CSS = {"مسدَّد": "g-ok", "ممتاز": "g-ok", "جيد": "g-mid",
 _PNL_CSS = """
 .board td.lbl{text-align:right;white-space:normal}
 .board td.bal{background:#FFF4D6!important;font-weight:700}
+.board td.r{text-align:right}
+.board td.r small{color:#8a7a66;font-weight:400}
 .board td.bal small{font-weight:400;color:#8a7a66}
 .board td.who{text-align:right;white-space:normal;min-width:160px}
 .board td.who small{color:#8a7a66}
@@ -2879,97 +2881,40 @@ def _pnl(conn, query=None, base="", today=None):
 
 
 def _pnl_detail(conn, base, p, d1, d2, label):
-    """«تفصيلي» لوحة الأرباح (5.12.61): حسابات اللوحة كشفاً واحداً بطريقة
-    كشف الحساب — التاريخ · العملية · المستند · الحساب · مدين · دائن ·
-    رصيد (ذهباً ونقداً)، الأقدم أعلى والأحدث أسفل. يعيد (الجدول، الملخص)."""
-    from models import journal
+    """«تفصيلي» لوحة الأرباح (5.12.62): حسابٌ في كل سطر — حركته في الفترة
+    في عمود المدين أو الدائن، ثم الرصيد الجاري بجانبه («دائن» ربح ·
+    «مدين» خسارة بالأحمر). لا عمليات الحسابات. يعيد (الجدول، الملخص)."""
+    from models import dash_panels as dp
     from services import karat_view as kv
     from services import manager_web as mw
-    ids = mw._box_ids(conn, p.get("accounts") or [])
-    if not ids:
-        return ('<div class="empty">لا حسابات في هذه اللوحة</div>', "")
-    rows = journal.statement(conn, ids if len(ids) > 1 else ids[0],
-                             d1.isoformat(), d2.isoformat())
-    shown, hidden = mw._chrono(rows)
+    rows = dp.account_rows(conn, p.get("accounts") or [], d1.isoformat(),
+                           d2.isoformat())
 
     def g(v):
         return _nf.f2(kv.g(v or 0.0))
 
-    def side(v):
-        return "مدين" if v > 0.004 else "دائن" if v < -0.004 else ""
+    def c(v):
+        return _nf.f2(v or 0.0)
+    # الخسارة (المدين) بالأحمر كما في «تقرير» اللوحة
+    body = mw._acc_detail(rows, g, c, kv.unit(), cls="", debit_red=True)
+    gb = sum(float(r.get("gold_balance") or 0) for r in rows)
+    cb = sum(float(r.get("cash_balance") or 0) for r in rows)
 
-    def bal(v, txt):
-        """الرصيد بقيمته وجانبه — «دائن» إيرادٌ أو ربح، و«مدين» مصروفٌ أو
-        خسارة بالأحمر كما في «تقرير» اللوحة (لا إشارة سالبة تُربك)."""
-        cls = "bal neg" if v > 0.004 else "bal"
-        sd = side(v)
-        return (f'<td class="{cls}">{txt}'
-                + (f' <small>{sd}</small>' if sd else "") + "</td>")
-    trs = []
-    nmov = 0
-    for r in shown:
-        prev = r.get("op") == "رصيد سابق"
-        nmov += 0 if prev else 1
-        parts = [x for x in str(r.get("name") or "").split("\n") if x.strip()]
-        who = (_e(parts[0]) + "".join(f"<br><small>{_e(x)}</small>"
-                                      for x in parts[1:])) if parts else ""
-        if r.get("desc"):
-            who += f'<br><small>{_e(r["desc"])}</small>'
-        doc = ""
-        if not prev:
-            src, sid, eid = r.get("src"), r.get("sid"), r.get("eid")
-            from services import print_manager as pm
-            if src and sid and src in pm.BUILDERS and src != "manual":
-                href = mw._link(base, f"/doc/{src}/{sid}")
-            elif eid:
-                href = mw._link(base, f"/doc/manual/{eid}")
-            else:
-                href = ""
-            doc = (f'<a target="_blank" rel="noopener" href="{_e(href)}">'
-                   f'{_e(r.get("doc_no") or "عرض")}</a>' if href
-                   else _e(r.get("doc_no") or ""))
-        s_ = _e(" ".join(str(x) for x in (r.get("doc_no"), r.get("op"),
-                                          r.get("name"), r.get("desc"))
-                         if x).lower())
-        trs.append(
-            f'<tr class="crow" data-s="{s_}"><td>{_e(r["date"])}</td>'
-            f'<td>{_e(r.get("op") or "")}</td><td class="doc">{doc}</td>'
-            f'<td class="who">{who}</td>'
-            f'<td>{g(r["gd"]) if r["gd"] else ""}</td>'
-            f'<td>{g(r["gc"]) if r["gc"] else ""}</td>'
-            + bal(r["gbal"], g(abs(r["gbal"])))
-            + f'<td>{_nf.f2(r["cd"]) if r["cd"] else ""}</td>'
-            f'<td>{_nf.f2(r["cc"]) if r["cc"] else ""}</td>'
-            + bal(r["cbal"], _nf.f2(abs(r["cbal"])))
-            + "</tr>")
-    gb = rows[-1]["gbal"] if rows else 0.0
-    cb = rows[-1]["cbal"] if rows else 0.0
-    head = ["التاريخ", "العملية", "المستند", "الحساب / البيان", "مدين ذهب",
-            "دائن ذهب", f"رصيد ذهب ({kv.unit()})", "مدين نقد", "دائن نقد",
-            "رصيد نقد"]
-    more = (f'<div class="pnote">↑ قبل أول سطرٍ هنا {hidden} حركة أقدم — '
-            f'تظهر آخر {mw.LATEST_ROWS} حركة.</div>' if hidden else "")
-    body = (more + "<table><thead><tr>"
-            + "".join(f"<th>{_e(h)}</th>" for h in head)
-            + "</tr></thead><tbody>" + "".join(trs) + "</tbody></table>"
-            '<div class="pnote">الرصيد بطريقة الكشف: «دائن» إيرادٌ أو ربح، '
-            'و«مدين» مصروفٌ أو خسارة (بالأحمر).</div>'
-            if trs else '<div class="empty">لا حركة في الفترة</div>')
+    def sd(v, tol):
+        return ("مدين — خسارة" if v > tol else "دائن — ربح" if v < -tol
+                else "—")
 
-    def sd(v):
-        return {"مدين": "مدين — خسارة", "دائن": "دائن — ربح"}.get(
-            side(v), "—")
-
-    def kc(v):
-        return ' class="neg"' if v > 0.004 else ""
+    def kc(v, tol):
+        return ' class="neg"' if v > tol else ""
     summary = (f"<div>الفترة<b>{_e(label)}</b>من {d1.isoformat()} إلى"
                f" {d2.isoformat()}</div>"
-               f"<div{kc(gb)}>رصيد الذهب<b>{g(abs(gb))}</b>"
-               f"{_e(kv.unit())} · {sd(gb)}</div>"
-               f"<div{kc(cb)}>رصيد النقد<b>{_nf.f2(abs(cb))}</b>ريال · "
-               f"{sd(cb)}</div>"
-               f"<div>الحركات<b>{nmov}</b>{_e(label)}</div>")
-    return body, summary
+               f"<div{kc(gb, 0.0005)}>رصيد الذهب<b>{g(abs(gb))}</b>"
+               f"{_e(kv.unit())} · {sd(gb, 0.0005)}</div>"
+               f"<div{kc(cb, 0.005)}>رصيد النقد<b>{c(abs(cb))}</b>ريال · "
+               f"{sd(cb, 0.005)}</div>")
+    return body + ('<div class="pnote">«تفصيلي»: كل حسابٍ في سطر بمدينه أو '
+                   'دائنه، والرصيد الجاري بعده — «دائن» ربح و«مدين» خسارة.'
+                   '</div>'), summary
 
 
 # ══════════════════════════════════════════════════════════════════
