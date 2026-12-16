@@ -105,21 +105,28 @@ def model_lines(conn, invoice_id):
 
     العدد عدد **قطع هذه الفاتورة** من الموديل لا رصيده في المخزن:
     السؤال هنا «ماذا في هذه الورقة؟» لا «كم عندنا منه؟».
+
+    5.12.52: سطرٌ بلا موديلٍ له صورة وله **صورته المحفوظة مع الفاتورة**
+    (`line_photos`) يظهر بصورته — بطاقةً وحده برقم تشغيله.
     """
+    from models import line_photos
     from models import models_catalog as mc
     from services import karat_view as kv
     try:
         rows = conn.execute(
             "SELECT COALESCE(NULLIF(TRIM(w.model_no),''),'—') m,"
-            " COUNT(*) n, ROUND(SUM(it.registered_weight),3) g"
+            " w.id wid, w.work_order_no wo, it.registered_weight g"
             " FROM invoice_items it"
             " JOIN work_orders w ON w.id=it.work_order_id"
             " WHERE it.invoice_id=? AND COALESCE(w.is_service,0)=0"
-            " GROUP BY m ORDER BY m",
-            (invoice_id,)).fetchall()
+            " ORDER BY m, it.id", (invoice_id,)).fetchall()
     except Exception:
         return []
-    out = []
+    try:
+        own = line_photos.for_invoice(conn, invoice_id)
+    except Exception:
+        own = {}
+    groups, order = {}, []
     for r in rows:
         model = str(r["m"])
         path = None
@@ -129,9 +136,25 @@ def model_lines(conn, invoice_id):
                 path = str(p) if p is not None else None
             except Exception:
                 path = None
-        out.append({"model": model, "count": int(r["n"] or 0),
-                    "weight": kv.g(r["g"] or 0), "path": path,
-                    "unit": kv.unit()})
+        lp = own.get(int(r["wid"])) if path is None else None
+        key = ("line", r["wid"]) if (lp is not None and model == "—") \
+            else ("model", model)
+        g = groups.get(key)
+        if g is None:
+            label = (str(r["wo"] or "—") if key[0] == "line" else model)
+            g = groups[key] = {"model": label, "count": 0, "weight": 0.0,
+                               "path": path or (str(lp) if lp else None),
+                               "unit": kv.unit()}
+            order.append(key)
+        g["count"] += 1
+        g["weight"] += float(r["g"] or 0)
+        if g["path"] is None and lp is not None:
+            g["path"] = str(lp)
+    out = []
+    for k in order:
+        g = groups[k]
+        g["weight"] = kv.g(round(g["weight"], 3))
+        out.append(g)
     return out
 
 

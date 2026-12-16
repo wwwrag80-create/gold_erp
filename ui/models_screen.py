@@ -263,6 +263,7 @@ class ModelsScreen(QtWidgets.QWidget):
         self.grid = ModelsGrid(self, cols=_cols, on_cols=lambda n: save_pref(
             "models_grid_cols", str(n), self.user.get("username")))
         self.grid.model_clicked.connect(self.open_model_card)
+        self.grid.model_menu.connect(self._grid_menu)
 
         head = QtWidgets.QHBoxLayout()
         head.setSpacing(6)
@@ -407,7 +408,8 @@ class ModelsScreen(QtWidgets.QWidget):
         d = self._grid_details.get(model) or {}
         dlg = ModelDetailsDialog(self, model, d.get("in_stock"), d.get("sold"),
                                  on_guide=self.open_model_details,
-                                 on_wo=self._open_wo_movement)
+                                 on_wo=self._open_wo_movement,
+                                 on_add_image=self.add_image)
         self._last_card = dlg
         dlg.exec_()
         return dlg
@@ -1103,21 +1105,7 @@ class ModelsScreen(QtWidgets.QWidget):
             m.addAction("🗑 حذف الموديل وفروعه",
                         lambda: self.delete_model(val))
             m.addSeparator()
-            has = mc.image_path(val) is not None
-            m.addAction("🖼 استعراض الصورة" if has else "🖼 لا توجد صورة",
-                        lambda: self.view_image(val)).setEnabled(has)
-            m.addAction("➕ إضافة/استبدال الصورة",
-                        lambda: self.add_image(val))
-            act = m.addAction("🗑 حذف الصورة",
-                              lambda: self.del_image(val))
-            act.setEnabled(has)
-            m.addAction("🎨 استوديو الصورة (ضبطٌ بالعين)…",
-                        lambda: self.open_studio(val)).setEnabled(has)
-            m.addAction("🪄 تحسينٌ تلقائي للصورة",
-                        lambda: self.cutout_one(val)).setEnabled(has)
-            if mc.original_path(val) is not None:
-                m.addAction("↺ الصورة الأصلية بخلفيتها",
-                            lambda: self.restore_image(val))
+            self._image_actions(m, val)
             m.addSeparator()
             m.addAction("📝 طلب عميل بهذا الموديل",
                         lambda: self.open_orders(preset=[val]))
@@ -1128,6 +1116,36 @@ class ModelsScreen(QtWidgets.QWidget):
             m.addAction("🗑 حذف رقم التشغيل",
                         lambda: self.delete_wo(val))
         m.exec_(self.tree.viewport().mapToGlobal(pos))
+
+    def _grid_menu(self, model, gpos):
+        """الزر الأيمن على بطاقةٍ في وضع الصور (5.12.52): قائمة الصورة
+        نفسها التي في الدليل — إضافة · استبدال · استوديو · تحسين · حذف."""
+        m = QtWidgets.QMenu(self)
+        m.addAction("📋 التفاصيل", lambda: self.open_model_card(model))
+        m.addSeparator()
+        self._image_actions(m, model)
+        m.addSeparator()
+        m.addAction("📝 طلب عميل بهذا الموديل",
+                    lambda: self.open_orders(preset=[model]))
+        m.exec_(gpos)
+
+    def _image_actions(self, m, val):
+        """أوامر صورة الموديل — مشتركةٌ بين الدليل ووضع الصور (5.12.52)."""
+        has = mc.image_path(val) is not None
+        m.addAction("🖼 استعراض الصورة" if has else "🖼 لا توجد صورة",
+                    lambda: self.view_image(val)).setEnabled(has)
+        m.addAction("➕ إضافة/استبدال الصورة",
+                    lambda: self.add_image(val))
+        act = m.addAction("🗑 حذف الصورة",
+                          lambda: self.del_image(val))
+        act.setEnabled(has)
+        m.addAction("🎨 استوديو الصورة (ضبطٌ بالعين)…",
+                    lambda: self.open_studio(val)).setEnabled(has)
+        m.addAction("🪄 تحسينٌ تلقائي للصورة",
+                    lambda: self.cutout_one(val)).setEnabled(has)
+        if mc.original_path(val) is not None:
+            m.addAction("↺ الصورة الأصلية بخلفيتها",
+                        lambda: self.restore_image(val))
 
     def delete_wo(self, wo_id):
         """يحذف رقم التشغيل (توريده) فيختفي من الدليل ولوحة التحكم."""
@@ -1147,21 +1165,36 @@ class ModelsScreen(QtWidgets.QWidget):
 
     # ══════════ صور الموديلات ══════════
     def add_image(self, model_no):
-        """يضيف صورة للموديل من جهاز المستخدم."""
+        """يضيف صورة للموديل من جهاز المستخدم — من الدليل أو وضع الصور.
+        يعيد True إن أُضيفت."""
         try:
             path, _ = QtWidgets.QFileDialog.getOpenFileName(
                 self, f"اختر صورة الموديل {model_no}", "",
                 "صور (*.png *.jpg *.jpeg *.webp *.bmp)")
             if not path:
-                return
+                return False
             mc.set_image(model_no, path, self.user["username"])
             # 4.63: كل صورةٍ تُضاف تُحسَّن: الرسم أوضح على ورقٍ شفاف،
             # والصورة الفوتوغرافية بلا خلفية — والأصل محفوظ
             note = self._enhance(model_no)
             info(self, f"أُضيفت صورة الموديل {model_no}.\n\n{note}")
-            self.refresh(force=True)
+            self._images_changed(model_no)
+            return True
         except Exception as e:
             err(self, e)
+            return False
+
+    def _images_changed(self, model_no=None):
+        """صورةٌ أُضيفت أو تغيّرت أو حُذفت: الدليل والصور معاً (5.12.52)."""
+        try:
+            self.grid.forget(model_no)
+        except Exception:
+            pass
+        self.refresh(force=True)
+        try:
+            self.grid.reload_images()
+        except Exception:
+            pass
 
     def _enhance(self, model_no):
         """يحسّن صورة الموديل تلقائياً — ويعيد جملةً تقول ما جرى."""
@@ -1179,7 +1212,7 @@ class ModelsScreen(QtWidgets.QWidget):
 
     def cutout_one(self, model_no):
         info(self, self._enhance(model_no), f"الموديل {model_no}")
-        self.refresh(force=True)
+        self._images_changed(model_no)
 
     def open_studio(self, model_no):
         """استوديو الصورة: الأصل والمحسَّنة جنباً إلى جنب وأدوات الضبط."""
@@ -1191,7 +1224,7 @@ class ModelsScreen(QtWidgets.QWidget):
                 info(self, f"حُفظت صورة الموديل {model_no} المحسّنة — "
                            f"{getattr(dlg, 'saved_note', '')}.\n"
                            "و«تحسين الصور» الجماعي يحفظ ضبطك هذا.")
-                self.refresh(force=True)
+                self._images_changed(model_no)
         except Exception as e:
             err(self, e)
         finally:
@@ -1202,7 +1235,7 @@ class ModelsScreen(QtWidgets.QWidget):
             if mc.restore_original(model_no):
                 info(self, f"أُعيدت صورة الموديل {model_no} الأصلية"
                            " بخلفيتها.")
-                self.refresh(force=True)
+                self._images_changed(model_no)
         except Exception as e:
             err(self, e)
 
@@ -1248,7 +1281,7 @@ class ModelsScreen(QtWidgets.QWidget):
                         + "\n".join(kept[:8])
                         + ("\n…" if len(kept) > 8 else ""))
             info(self, msg, "تحسين الصور")
-            self.refresh(force=True)
+            self._images_changed(None)
         except Exception as e:
             err(self, e)
 
@@ -1259,7 +1292,7 @@ class ModelsScreen(QtWidgets.QWidget):
                 return
             if mc.remove_image(model_no):
                 info(self, "حُذفت الصورة.")
-                self.refresh(force=True)
+                self._images_changed(model_no)
         except Exception as e:
             err(self, e)
 

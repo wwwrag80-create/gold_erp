@@ -196,6 +196,102 @@ if SHOT:
         time.sleep(0.03)
     d2.grab().save(str(pathlib.Path(SHOT) / "model_card.png"))
 
+print("── 1أ) إضافة الصور ووضع الصور (5.12.52)")
+NEW_IMG = T / "new_15988.png"
+_im = QtGui.QImage(300, 220, QtGui.QImage.Format_RGB32)
+_im.fill(QtGui.QColor("#5d6d7e"))
+_im.save(str(NEW_IMG), "PNG")
+NEW_IMG2 = T / "new2_15988.png"
+_im.fill(QtGui.QColor("#a04000"))
+_im.save(str(NEW_IMG2), "PNG")
+ms.info = lambda *a, **k: None
+ms.err = lambda *a, **k: print("   (err)", a[1:])
+scr._enhance = lambda m: ""
+QtWidgets.QFileDialog.getOpenFileName = staticmethod(
+    lambda *a, **k: (str(NEW_IMG), ""))
+
+
+def _wait_pix(model, cond, secs=8):
+    end = time.time() + secs
+    while time.time() < end:
+        app.processEvents()
+        pm_ = scr.grid.pix.get(model)
+        if pm_ is not None and cond(pm_):
+            return pm_
+        time.sleep(0.05)
+    return scr.grid.pix.get(model)
+
+
+scr.set_face("photos")
+_wait_pix("15988", lambda p: True)
+check("قبلها: الموديل 15988 «لا صورة» في وضع الصور",
+      scr.grid.pix.get("15988") is not None
+      and scr.grid.pix["15988"].isNull())
+scr.set_face("guide")
+app.processEvents()
+check("إضافة الصورة من الدليل تنجح", scr.add_image("15988") is True
+      and mc.image_path("15988") is not None)
+scr.set_face("photos")
+p1 = _wait_pix("15988", lambda p: not p.isNull())
+check("وتظهر في وضع الصور فوراً (لا «لا صورة» القديمة)",
+      p1 is not None and not p1.isNull())
+c1 = p1.toImage().pixelColor(p1.width() // 2, p1.height() // 2).name() \
+    if p1 is not None and not p1.isNull() else ""
+# صورةٌ استُبدلت من خارج الشاشة (شاشة المبيعات أو الرابط): تُقرأ ثانيةً
+time.sleep(0.02)
+mc.set_image("15988", str(NEW_IMG2), "t")
+mc._IDX["key"] = None
+scr.set_face("guide")
+scr.set_face("photos")
+p2 = _wait_pix("15988", lambda p: not p.isNull() and p.toImage().pixelColor(
+    p.width() // 2, p.height() // 2).name() != c1)
+c2 = p2.toImage().pixelColor(p2.width() // 2, p2.height() // 2).name() \
+    if p2 is not None and not p2.isNull() else ""
+check("وصورةٌ استُبدلت من شاشةٍ أخرى: تتجدّد في وضع الصور",
+      c1 and c2 and c1 != c2, (c1, c2))
+
+ACTS = []
+_orig_exec = QtWidgets.QMenu.exec_
+QtWidgets.QMenu.exec_ = lambda self, *a, **k: ACTS.append(
+    [x.text() for x in self.actions() if x.text()])
+EMIT = []
+scr.grid.model_menu.connect(lambda m, p: EMIT.append(m))
+it88 = [scr.grid.view.item(i) for i in range(scr.grid.view.count())
+        if scr.grid.view.item(i).data(QtCore.Qt.UserRole)["model"]
+        == "15988"][0]
+scr.grid.view.scrollToItem(it88)
+app.processEvents()
+scr.grid._ctx(scr.grid.view.visualItemRect(it88).center())
+app.processEvents()
+check("الزر الأيمن على بطاقة: قائمة لموديلها",
+      "15988" in EMIT and ACTS, (EMIT, ACTS))
+acts = ACTS[-1] if ACTS else []
+check("فيها «➕ إضافة/استبدال الصورة» كما في الدليل · و«📋 التفاصيل»",
+      "➕ إضافة/استبدال الصورة" in acts and "📋 التفاصيل" in acts
+      and "🗑 حذف الصورة" in acts and any("استوديو" in a for a in acts),
+      acts)
+QtWidgets.QMenu.exec_ = _orig_exec
+check("تلميح البطاقة يدلّ على الزر الأيمن",
+      "الزر الأيمن" in it88.toolTip(), it88.toolTip())
+
+mc.remove_image("15988")
+mc._IDX["key"] = None
+scr._images_changed("15988")
+SHOWN.clear()
+dlg88 = scr.open_model_card("15988")
+check("نافذة التفاصيل لموديلٍ بلا صورة: زرّ «➕ إضافة صورة»",
+      dlg88 is not None and not dlg88.btn_add_img.isHidden()
+      and dlg88.btn_add_img.text() == "➕ إضافة صورة",
+      dlg88 and dlg88.btn_add_img.text())
+dlg88._add_image()
+app.processEvents()
+check("ومنه تُضاف — فتظهر في النافذة وتصير «🖼 تغيير الصورة»",
+      mc.image_path("15988") is not None
+      and dlg88.img.pixmap() is not None and not dlg88.img.pixmap().isNull()
+      and dlg88.btn_add_img.text() == "🖼 تغيير الصورة")
+p3 = _wait_pix("15988", lambda p: not p.isNull())
+check("وتظهر في بطاقته خلفها", p3 is not None and not p3.isNull())
+
 print("── 1ب) الترتيب: الأوامر في الشريط العلوي والصور أكبر (5.12.50)")
 tw = scr.title_widgets()
 check("«📋 دليل · 🖼 صور» تُعرض بجوار اسم الشاشة (title_widgets)",

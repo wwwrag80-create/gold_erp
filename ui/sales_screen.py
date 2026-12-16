@@ -12,6 +12,8 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ui import kit
 
+import pathlib
+
 import config
 from database.database import db
 from models import entities, inventory, invoices, pending, stock_home
@@ -26,9 +28,11 @@ from ui.widgets.common import (busy, cell, confirm_post, posted, ask,
                                make_table, mspin, reload_combo,
                                row_action_buttons, row_height, run_bg,
                                save_pref, search_combo, show_model_image,
-                               TitledSections, wspin, zspin)
+                               TitledSections, wspin, zspin,
+                               pick_image_file, show_image_file,
+                               view_or_add_model_image)
 from ui.widgets.table_fit import fit_columns, two_line_header
-from ui.widgets.model_pic import ModelPic, thumb
+from ui.widgets.model_pic import ModelPic, thumb, thumb_file
 from services import numfmt as _nf
 from ui.widgets.common import guard_click
 
@@ -184,37 +188,6 @@ class _WageDelegate(QtWidgets.QStyledItemDelegate):
             self.editor, QtWidgets.QAbstractItemDelegate.RevertModelCache)
         self.screen.items_table.setFocus()
         return True
-
-
-class NewCustomerDialog(QtWidgets.QDialog):
-    def __init__(self, parent, username):
-        super().__init__(parent)
-        self.username = username
-        self.customer_id = None
-        self.setWindowTitle("عميل جديد")
-        self.name = kit.LineEdit()
-        self.phone = kit.LineEdit()
-        self.vat = kit.LineEdit()
-        form = QtWidgets.QFormLayout(self)
-        form.addRow("الاسم:", self.name)
-        form.addRow("الجوال:", self.phone)
-        form.addRow("الرقم الضريبي:", self.vat)
-        btn = kit.PushButton("حفظ")
-        btn.clicked.connect(self.save)
-        form.addRow(btn)
-
-    def save(self):
-        try:
-            if not self.name.text().strip():
-                raise ValueError("أدخل اسم العميل")
-            with db() as conn:
-                self.customer_id = entities.add_entity(
-                    conn, self.name.text().strip(), "customer",
-                    self.phone.text().strip(), self.vat.text().strip(),
-                    self.username)
-            self.accept()
-        except Exception as e:
-            err(self, e)
 
 
 class NewReturnItemDialog(QtWidgets.QDialog):
@@ -709,8 +682,10 @@ class SalesScreen(QtWidgets.QWidget):
         self.customer = search_combo("اكتب اسم العميل أو الطرف المقابل…")
         self.customer.currentIndexChanged.connect(self.customer_changed)
         self.customer.setMinimumWidth(180)
-        btn_new_cust = kit.PushButton("+ عميل")
-        btn_new_cust.setToolTip("إضافة عميل جديد")
+        btn_new_cust = kit.PushButton("+ جهة")
+        btn_new_cust.setToolTip("إضافة جهة جديدة: اختر نوعها (عميل · مورد ·"
+                                " جهة أخرى · نوعٌ مسجّل) أو «+ نوع جديد»، ثم"
+                                " الاسم — فتنضاف تحت نوعها")
         btn_new_cust.setObjectName("ghost")
         btn_new_cust.clicked.connect(self.new_customer)
 
@@ -859,6 +834,11 @@ class SalesScreen(QtWidgets.QWidget):
         self.barcode = kit.LineEdit()
         self.barcode.setPlaceholderText(
             f"امسح الباركود أو اكتب الرقم ({BULK_LABEL} = رصيد تجميعي)")
+        # 5.12.52: حسابا «عميل» و«محلات» يبيعان بالوزن بلا رقم تشغيل
+        from services import plan as _plan
+        if _plan.free_sets():
+            self.barcode.setPlaceholderText(
+                "رقم التشغيل — كلامٌ أو رقم (اختياري: فارغاً يُسجَّل بالوزن)")
         # البحث عند مغادرة الخانة لا عند Enter وحده: الماسح الضوئي
         # يُنهي بـEnter فينتقل التركيز فيقع البحث، ومن ينقر بالفأرة
         # على الخانة التالية يجد البيانات جاهزةً كذلك.
@@ -1496,7 +1476,8 @@ class SalesScreen(QtWidgets.QWidget):
                        if i.get("wage_only") else
                        {"wo_id": i["wo"]["id"], "weight": i["weight"],
                         "wage": i["wage"], "karat": i.get("karat") or 0,
-                        "diamond": i.get("diamond") or 0})
+                        "diamond": i.get("diamond") or 0,
+                        "photo": i.get("photo") or ""})
                       for i in self.items],
         }
 
@@ -1524,6 +1505,9 @@ class SalesScreen(QtWidgets.QWidget):
                         float(it.get("wage") or 0),
                         int(it.get("karat") or 0) or kv.active(),
                         diamond=it.get("diamond")))
+                    ph = it.get("photo") or ""
+                    if ph and pathlib.Path(ph).is_file():
+                        items[-1]["photo"] = ph
         except Exception:
             return False
         if not items:
@@ -1771,7 +1755,12 @@ class SalesScreen(QtWidgets.QWidget):
                 "أُضيف كما أدخلتَه — راجعه إن لم يكن عن قصد.")
 
     def new_customer(self):
-        dlg = NewCustomerDialog(self, self.user["username"])
+        """جهةٌ جديدة من الفاتورة (5.12.52): **نوع الجهة** أولاً — عميل ·
+        مورد · جهة أخرى · نوعٌ أنشأه المستخدم، أو «+ نوع جديد» — ثم الاسم،
+        فتنضاف تحت نوعها وتُختار في الفاتورة مباشرةً (نافذة الشاشات
+        الضريبية نفسها — لا نسختان تتباعدان)."""
+        from ui.tax_sales_screen import NewCustomerDialog
+        dlg = NewCustomerDialog(self, self.user["username"], "customer")
         if dlg.exec_() == QtWidgets.QDialog.Accepted:
             self.refresh()
             idx = self.customer.findData(dlg.customer_id)
@@ -1816,6 +1805,11 @@ class SalesScreen(QtWidgets.QWidget):
         self._reg_exact = None
         self._rate = config.STONE_DISCOUNT_RATE
         self._wo = None
+        self._line_photo = None       # 5.12.52: صورة السطر تذهب مع سطرها
+        try:
+            self._update_model_pic()
+        except Exception:
+            pass
         self._clear_held()            # أُضيف السطر ⇒ يُغلق إشعار المدة
 
     def _fill_from_wo(self, wo):
@@ -1918,15 +1912,59 @@ class SalesScreen(QtWidgets.QWidget):
         self._reg_manual = False
         self._snap_w18()
 
-    # ══ صورة الموديل (4.93) ══
+    # ══ صورة الموديل (4.93) — وصورة السطر بلا موديل (5.12.52) ══
     def _update_model_pic(self):
-        self.model_pic.show_model(self.model_no.currentText())
+        from models import models_catalog as mc
+        mn = self.model_no.currentText().strip()
+        photo = self.__dict__.get("_line_photo")
+        if photo and not (mn and mc.image_path(mn) is not None):
+            self.model_pic.show_file(
+                photo, "صورة هذا السطر (تُحفظ مع الفاتورة) — انقر لعرضها")
+            return
+        self.model_pic.show_model(mn)
+        if not mn:
+            self.model_pic.setText("➕ صورة")
+            self.model_pic.setToolTip(
+                "انقر لإضافة صورةٍ لهذا السطر — تُحفظ مع الفاتورة نفسها"
+                "\n(وإن كُتب رقم الموديل تُضاف صورته إلى دليل الموديلات)")
+        elif mc.image_path(mn) is None:
+            self.model_pic.setToolTip(
+                f"لا صورة للموديل {mn} — انقر لإضافتها إلى دليل الموديلات")
 
     def _open_model_pic(self):
+        """صورة الموديل إن كُتب — تُعرض، أو تُضاف إلى الدليل إن لم تكن
+        له صورة. وبلا موديل: صورةٌ لهذا السطر تُحفظ مع الفاتورة."""
+        mn = self.model_no.currentText().strip()
         try:
-            show_model_image(self, self.model_no.currentText())
+            if mn:
+                if view_or_add_model_image(self, mn, self.user["username"]):
+                    self._update_model_pic()
+                    self._fill_pics()
+                return
+            new = self._line_photo_dialog(self.__dict__.get("_line_photo"))
+            if new is not False:
+                self._line_photo = new
+                self._update_model_pic()
         except Exception as e:
-            info(self, str(e), "صورة الموديل")
+            info(self, str(e), "الصورة")
+
+    def _line_photo_dialog(self, current):
+        """يعرض صورة السطر (تغيير · حذف) أو يختار صورةً جديدة.
+
+        يعيد المسار الجديد، أو None إن حُذفت، أو False إن لم يتغيّر شيء."""
+        from models import line_photos
+        if current:
+            act = show_image_file(self, current, "صورة السطر",
+                                  (("🔄 تغيير الصورة", "change"),
+                                   ("🗑 حذف الصورة", "delete")))
+            if act == "delete":
+                return None
+            if act != "change":
+                return False
+        path = pick_image_file(self, "اختر صورة السطر")
+        if not path:
+            return False
+        return line_photos.stage(path)
 
     def _wo_lookup(self):
         """يستدعي بطاقة الطقم من رقم التشغيل ويملأ السطر بها."""
@@ -2237,6 +2275,12 @@ class SalesScreen(QtWidgets.QWidget):
                         item_id=it["item_id"],
                         diamond=float(it["diamond"] or 0)))
                     cart[-1]["acc"] = it["stock_account_id"]
+                # 5.12.52: صور الأسطر المحفوظة مع الفاتورة
+                from models import line_photos
+                _ph = line_photos.for_invoice(conn, invoice_id)
+                for c in cart:
+                    if not c.get("wage_only") and c["wo"]["id"] in _ph:
+                        c["photo"] = str(_ph[c["wo"]["id"]])
                 src = conn.execute(
                     "SELECT code FROM accounts WHERE id=?",
                     (inv["source_account_id"],)).fetchone() \
@@ -2292,6 +2336,18 @@ class SalesScreen(QtWidgets.QWidget):
         """يضيف سطر الإدخال إلى بنود الفاتورة بعد التحقّق منه."""
         self._commit_spins()
         no = self.barcode.text().strip()
+        from services import plan as _plan
+        if not no and _plan.free_sets() and (
+                self.line_reg.value() > 0 or self.line_gold.value() > 0):
+            # 5.12.52: «عميل» و«محلات» — الذهب بالوزن وحده بلا رقم تشغيل:
+            # يُعطى السطر رقماً تلقائياً («وزن 1»…) ويسير على طريق البيع
+            # المباشر (والمرتجع) نفسه
+            try:
+                with db(readonly=True) as conn:
+                    no = inventory.next_weight_label(conn)
+            except Exception as e:
+                err(self, e)
+                return False
         if not no:
             # رقم تشغيلٍ فارغ ومبلغٌ في خانة الأجر ⇒ سطر «أجر فقط»
             if self.line_wage.value() > 0:
@@ -2310,7 +2366,7 @@ class SalesScreen(QtWidgets.QWidget):
                     wo = inventory.get_or_create_bulk_wo(
                         conn, self.user["username"], no)
             # 5.2.1: حساب «عميل» يبيع أي طقم برقمه ووزنه بلا شاشة الوارد
-            from services import plan as _plan
+            # (5.12.52: و«محلات» — وبالوزن وحده برقمٍ تلقائي)
             direct_sale = is_sale and not wo and _plan.free_sets()
             if not wo and (not is_sale or direct_sale):
                 # **مرتجع لرقم تشغيل غير مسجّل**: بضاعة قديمة تعود
@@ -2435,6 +2491,8 @@ class SalesScreen(QtWidgets.QWidget):
                    and self.line_diamond.value() > 0 else None)
             self.items.append(self._item_from_wo(wo, weight, wage, k,
                                                  parts=parts, diamond=dia))
+            if self.__dict__.get("_line_photo"):
+                self.items[-1]["photo"] = self._line_photo
             self._clear_entry()
             self.barcode.setFocus()      # العودة لرقم التشغيل مباشرة
             self.render_items()
@@ -2442,6 +2500,25 @@ class SalesScreen(QtWidgets.QWidget):
         except Exception as e:
             err(self, e)
             return False
+
+    def _save_line_photos(self, invoice_id):
+        from models import line_photos
+        todo = [i for i in self.items if not i.get("wage_only")
+                and (i.get("photo") or i.get("photo_removed"))]
+        if not todo:
+            return
+        try:
+            with db() as conn:
+                for i in todo:
+                    wid = i["wo"]["id"]
+                    if i.get("photo"):
+                        line_photos.attach(conn, invoice_id, wid, i["photo"],
+                                           self.user["username"])
+                    elif i.get("photo_removed"):
+                        line_photos.remove(conn, invoice_id, wid)
+        except Exception as e:                    # noqa: BLE001
+            info(self, f"رُحِّلت الفاتورة، ولم تُحفظ صور بعض أسطرها:\n{e}",
+                 "صور الأسطر")
 
     def _commit_spins(self):
         """ما كُتب في خانةٍ ولم يُعتمد بعد (عمليةٌ مثل 12+3، أو رقمٌ
@@ -2790,10 +2867,34 @@ class SalesScreen(QtWidgets.QWidget):
             return
         if col not in (1, self.C_PIC):    # الموديل وصورته بعد عمود الأزرار
             return
+        if not (0 <= row < len(self.items)) or \
+                self.items[row].get("wage_only"):
+            return
+        it = self.items[row]
+        wo = it["wo"]
+        mn = ((wo["model_no"] if "model_no" in wo.keys() else "") or "")\
+            .strip()
         try:
-            show_model_image(self, cell(self.items_table, row, 1))
+            from models import models_catalog as mc
+            # 5.12.52: موديلٌ بلا صورة ← تُضاف إلى الدليل من هنا؛ وسطرٌ
+            # بلا موديل (أو موديله بلا صورة وللسطر صورته) ← صورة السطر
+            if mn and (mc.image_path(mn) is not None
+                       or not it.get("photo")):
+                if view_or_add_model_image(self, mn, self.user["username"]):
+                    self._fill_pics()
+                return
+            new = self._line_photo_dialog(it.get("photo"))
+            if new is False:
+                return
+            if new is None:
+                it.pop("photo", None)
+                it["photo_removed"] = True
+            else:
+                it["photo"] = new
+                it.pop("photo_removed", None)
+            self._fill_pics()
         except Exception as e:
-            info(self, str(e), "صورة الموديل")
+            info(self, str(e), "الصورة")
 
     # ══ الأجر في خانته (4.59) ══
     def _wage_editable(self, row, col):
@@ -3049,9 +3150,20 @@ class SalesScreen(QtWidgets.QWidget):
                 t.setItem(r, self.C_PIC, x)
             if pm is not None:
                 x.setIcon(QtGui.QIcon(pm))
+                x.setText("")
                 x.setToolTip(f"الموديل {mn} — انقر لتكبير الصورة")
+            elif it.get("photo") and thumb_file(it["photo"], self.PIC):
+                # 5.12.52: صورة السطر نفسه (بلا موديلٍ له صورة)
+                x.setIcon(QtGui.QIcon(thumb_file(it["photo"], self.PIC)))
+                x.setText("")
+                x.setToolTip("صورة هذا السطر — تُحفظ مع الفاتورة")
             else:
-                x.setText("—")
+                x.setIcon(QtGui.QIcon())
+                x.setText("➕")
+                x.setToolTip(
+                    f"لا صورة للموديل {mn} — انقر لإضافتها إلى الدليل"
+                    if mn else "انقر لإضافة صورةٍ لهذا السطر — تُحفظ مع"
+                    " الفاتورة")
             w = t.item(r, 3)
             if w is not None:
                 w.setToolTip(f"الحساب: {self._line_acc_name(it)}")
@@ -3250,6 +3362,10 @@ class SalesScreen(QtWidgets.QWidget):
                         pending.drop_held(
                             conn, self._held_id, self.user["username"],
                             f"أُثبتت بالفاتورة {res.get('invoice_no', '')}")
+            # 5.12.52: صور الأسطر تُحفظ للفاتورة نفسها — بعد ترحيلها، وفشلها
+            # لا يُبطل ترحيلاً تمّ (تُنبَّه وتبقى الفاتورة كما رُحِّلت)
+            if res.get("id"):
+                self._save_line_photos(res["id"])
             # ══ نشر صفحة الفاتورة — **بعد إغلاق المعاملة، وخارج خيط
             #    الواجهة** ══
             # الرفع داخل معاملة الكتابة يحبس قفل القاعدة ثوانيَ فتتعطّل

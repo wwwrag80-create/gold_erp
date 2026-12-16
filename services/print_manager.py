@@ -535,7 +535,7 @@ def _krate(v):
 _PTHUMB = {}
 
 
-def _model_thumb(model_no, h=44):
+def _model_thumb(model_no, h=44, path=None):
     """صورة الموديل لخانته في الفاتورة (4.95) — **بخلفيةٍ شفافة** (4.96).
 
     كانت مصغّرةً JPEG: والصورة المفرّغة الخلفية (PNG شفاف) تُملأ بالأبيض،
@@ -549,7 +549,8 @@ def _model_thumb(model_no, h=44):
         import os
         from PIL import Image, ImageDraw, ImageOps
         from models import models_catalog as mc
-        p = mc.image_path(model_no) if model_no else None
+        # 5.12.52: `path` صورة سطر الفاتورة (بلا موديلٍ له صورة)
+        p = path or (mc.image_path(model_no) if model_no else None)
         if p is None:
             return ""
         st = os.stat(p)
@@ -674,6 +675,11 @@ def _tpl_invoice(conn, invoice_id):
                or "—")
         # 4.95: صورة الموديل بدل رقمه — والرقم لمن لا صورة له
         _pic = _model_thumb(_mn) if _mn != "—" else ""
+        if not _pic and wo:
+            # 5.12.52: صورة السطر المحفوظة مع الفاتورة نفسها
+            from models import line_photos as _lp
+            _lpp = _lp.path_for(conn, invoice_id, wo["id"])
+            _pic = _model_thumb(None, path=_lpp) if _lpp else ""
         body_rows += "<tr>" + cells(
             (f'<td align="center" style="padding:1px 2px;'
              f' background-clip:padding-box;">{_pic}</td>'

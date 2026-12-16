@@ -11,6 +11,7 @@
 الصور تُجهَّز في خيطٍ جانبي (المصغّرات نفسها التي يجهّزها رابط المدير)
 فلا تتجمّد الشاشة ولو كانت مئات الموديلات.
 """
+import os
 import queue
 import threading
 
@@ -94,8 +95,9 @@ class _CardDelegate(QtWidgets.QStyledItemDelegate):
             painter.drawPixmap(x, y, p)
         else:
             painter.setPen(QtGui.QColor("#A89C84"))
+            # 5.12.52: البطاقة بلا صورة تدلّ على طريق إضافتها
             txt = ("…" if d.get("model") not in self.grid.pix
-                   else "لا صورة")
+                   else "لا صورة\n(الزر الأيمن: ➕ إضافة)")
             painter.drawText(img_r, QtCore.Qt.AlignCenter, txt)
 
         y0 = r.bottom() - TXT_H + 4
@@ -142,6 +144,8 @@ class ModelsGrid(QtWidgets.QWidget):
     """بطاقات الموديلات بالصور — تُغذّى من شاشة الدليل بالمرشّحات نفسها."""
 
     model_clicked = QtCore.pyqtSignal(str)
+    # 5.12.52: الزر الأيمن على بطاقة — قائمة الصورة نفسها التي في الدليل
+    model_menu = QtCore.pyqtSignal(str, QtCore.QPoint)
 
     def __init__(self, parent=None, cols=4, on_cols=None):
         super().__init__(parent)
@@ -149,6 +153,10 @@ class ModelsGrid(QtWidgets.QWidget):
         self.cols = cols if cols in COLS else 4
         self._on_cols = on_cols
         self.pix = {}                         # الموديل ← QPixmap (أو فارغة)
+        # 5.12.52: بصمة ملف الصورة لكل موديل — تغيّرت (أُضيفت صورة من
+        # الدليل أو استُبدلت أو حُذفت) ⇒ تُقرأ ثانيةً. كانت «لا صورة»
+        # تُحفظ مرةً فلا تظهر الصورة المضافة حتى يُعاد فتح البرنامج
+        self._stamps = {}
         self._q = queue.Queue()
         self._gen = 0
 
@@ -200,7 +208,10 @@ class ModelsGrid(QtWidgets.QWidget):
         self.hover_pos = None
         self.view.viewport().installEventFilter(self)
         self.view.setToolTip("انقر «📋 التفاصيل» أو انقر الصورة نقرتين"
-                             " لعرض تفاصيل الموديل")
+                             " لعرض تفاصيل الموديل — والزر الأيمن لإضافة"
+                             " صورته أو تغييرها")
+        self.view.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        self.view.customContextMenuRequested.connect(self._ctx)
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -277,7 +288,8 @@ class ModelsGrid(QtWidgets.QWidget):
             for d in items:
                 it = QtWidgets.QListWidgetItem()
                 it.setData(ROLE, d)
-                it.setToolTip(f"الموديل {d['model']} — انقر للتفاصيل")
+                it.setToolTip(f"الموديل {d['model']} — نقرتان للتفاصيل ·"
+                             " الزر الأيمن: إضافة الصورة أو تغييرها")
                 self.view.addItem(it)
         finally:
             self.view.setUpdatesEnabled(True)
@@ -305,11 +317,38 @@ class ModelsGrid(QtWidgets.QWidget):
             out.append(str((it.data(ROLE) or {}).get("model", "")))
         return out
 
+    def _ctx(self, pos):
+        it = self.view.itemAt(pos)
+        if it is None:
+            return
+        m = str((it.data(ROLE) or {}).get("model", ""))
+        if m:
+            self.model_menu.emit(m, self.view.viewport().mapToGlobal(pos))
+
     # ── الصور في الخلفية ──
+    @staticmethod
+    def _stamp(m):
+        """بصمة ملف صورة الموديل الآن — أو None إن لم تكن له صورة."""
+        from models import models_catalog as mc
+        try:
+            p = mc.image_path(m)
+            if p is None:
+                return None
+            st = os.stat(p)
+            return (str(p), st.st_mtime_ns, st.st_size)
+        except (OSError, Exception):             # noqa: BLE001
+            return None
+
     def _load(self, models):
         self._gen += 1
         gen = self._gen
-        todo = [m for m in models if m not in self.pix]
+        todo = []
+        for m in models:
+            st = self._stamp(m)
+            if m in self.pix and self._stamps.get(m, "∅") == st:
+                continue
+            self._stamps[m] = st
+            todo.append(m)
         if not todo:
             return
 
@@ -355,8 +394,14 @@ class ModelsGrid(QtWidgets.QWidget):
         """صورةٌ تغيّرت: تُقرأ ثانيةً عند العرض التالي."""
         if model is None:
             self.pix.clear()
+            self._stamps.clear()
         else:
             self.pix.pop(model, None)
+            self._stamps.pop(model, None)
+
+    def reload_images(self):
+        """يقرأ ما تغيّرت صورته من البطاقات المعروضة (بلا إعادة بنائها)."""
+        self._load(self.models(visible_only=False))
 
 
 def card(model, mode, in_n, in_w, out_n, out_w):
@@ -378,11 +423,12 @@ class ModelDetailsDialog(QtWidgets.QDialog):
     «العرض» الحالي. النقر المزدوج على رقمٍ يفتحه في «حركة الطقم»."""
 
     def __init__(self, parent, model, in_rows, out_rows, on_guide=None,
-                 on_wo=None):
+                 on_wo=None, on_add_image=None):
         super().__init__(parent)
         self.model = str(model)
         self.on_guide = on_guide
         self.on_wo = on_wo
+        self.on_add_image = on_add_image
         self.setWindowTitle(f"الموديل {self.model}")
         self.setLayoutDirection(QtCore.Qt.RightToLeft)
         self.resize(980, 600)
@@ -473,8 +519,15 @@ class ModelDetailsDialog(QtWidgets.QDialog):
         self.btn_guide = QtWidgets.QPushButton("📋 فتح في الدليل")
         self.btn_guide.clicked.connect(self._guide)
         self.btn_zoom.setEnabled(getattr(self, "btn_zoom_enabled", True))
+        # 5.12.52: إضافة الصورة من وضع الصور — كما في الدليل
+        self.btn_add_img = QtWidgets.QPushButton(
+            "🖼 تغيير الصورة" if getattr(self, "btn_zoom_enabled", True)
+            else "➕ إضافة صورة")
+        self.btn_add_img.clicked.connect(self._add_image)
+        self.btn_add_img.setVisible(self.on_add_image is not None)
         close = QtWidgets.QPushButton("إغلاق")
         close.clicked.connect(self.accept)
+        btns.addWidget(self.btn_add_img)
         btns.addWidget(self.btn_zoom)
         btns.addWidget(self.btn_guide)
         btns.addStretch(1)
@@ -503,6 +556,15 @@ class ModelDetailsDialog(QtWidgets.QDialog):
         if not img.isNull():
             self.img.setPixmap(QtGui.QPixmap.fromImage(img))
             self.img.setText("")
+
+    def _add_image(self):
+        if not self.on_add_image:
+            return
+        if self.on_add_image(self.model):
+            self.btn_zoom_enabled = True
+            self._load_image()
+            self.btn_zoom.setEnabled(True)
+            self.btn_add_img.setText("🖼 تغيير الصورة")
 
     def _zoom(self):
         try:

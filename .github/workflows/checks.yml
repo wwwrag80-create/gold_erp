@@ -112,6 +112,9 @@ jobs:
       - name: 4.72) الإلغاء ليس مرتجعاً — تحليل العملاء وما يتبعه (5.12.51)
         run: python tools/check_cancel_not_return.py
 
+      - name: 4.73) مبيعات «عميل/محلات» بالوزن · صورة سطر الفاتورة · مقابل التوريد · «+ جهة» (5.12.52)
+        run: python tools/check_sales_photos_weight.py
+
       - name: 4.7) حذف المستند وعكس قيده وتحرير رقمه · الدمج (5.7)
         run: |
           python tools/check_doc_delete.py

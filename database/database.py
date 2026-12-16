@@ -936,6 +936,13 @@ def migrate_schema() -> None:
         except Exception:
             pass
 
+        # 6d4) 5.12.52: صورة سطر الفاتورة (بلا موديلٍ ولا رقم تشغيل)
+        try:
+            from models import line_photos as _lp
+            _lp.ensure_schema(conn)
+        except Exception:
+            pass
+
         # 6e) إلغاء الإهلاك: إسقاط جدول قيود الإهلاك إن كان فارغاً،
         #     وإسقاط حقلي القيمة التخريدية والعمر الإنتاجي دائماً.
         try:

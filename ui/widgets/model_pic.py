@@ -47,6 +47,32 @@ def thumb(model, size=110):
     return pm
 
 
+def thumb_file(path, size=110):
+    """مصغّرة صورةٍ من ملفٍّ بعينه (صورة سطر الفاتورة — 5.12.52)."""
+    try:
+        st = os.stat(str(path))
+        key = ("file", str(path), st.st_mtime_ns, st.st_size, int(size))
+    except OSError:
+        return None
+    pm = _THUMBS.get(key)
+    if pm is not None:
+        return pm
+    r = QtGui.QImageReader(str(path))
+    r.setAutoTransform(True)
+    sz = r.size()
+    if sz.isValid() and sz.width() > 0:
+        r.setScaledSize(sz.scaled(size * 2, size * 2,
+                                  QtCore.Qt.KeepAspectRatio))
+    img = r.read()
+    if img.isNull():
+        return None
+    pm = QtGui.QPixmap.fromImage(img)
+    _THUMBS[key] = pm
+    if len(_THUMBS) > _MAX_THUMBS:
+        _THUMBS.pop(next(iter(_THUMBS)))
+    return pm
+
+
 class ModelPic(QtWidgets.QLabel):
     """صورة الموديل مصغّرةً بجانب رقمه في سطر التوريد — ونقرةٌ تكبّرها.
 
@@ -103,6 +129,20 @@ class ModelPic(QtWidgets.QLabel):
         self.setText("")
         self.setPixmap(pix)
         self.setToolTip(f"الموديل {no} — انقر لتكبير الصورة")
+
+    def show_file(self, path, tip="صورة هذا السطر — انقر لعرضها"):
+        """صورةٌ من ملف بدل صورة الموديل (صورة سطر الفاتورة — 5.12.52)."""
+        pm = thumb_file(path, max(self.W, self.H))
+        self._key = ("file", str(path))
+        if pm is None:
+            self.setPixmap(QtGui.QPixmap())
+            self.setText("—")
+            return
+        self.setText("")
+        self.setPixmap(pm.scaled(self.W - 2, self.H - 2,
+                                 QtCore.Qt.KeepAspectRatio,
+                                 QtCore.Qt.SmoothTransformation))
+        self.setToolTip(tip)
 
     def mousePressEvent(self, e):
         if e.button() == QtCore.Qt.LeftButton:

@@ -1862,6 +1862,107 @@ def photo_bg_choice(parent=None):
 
 
 # ══════════════════════════════════════════════════════════════════
+#  5.12.52: إضافة الصورة من حيث يُرى غيابها — لا من «دليل الموديلات» وحده
+# ══════════════════════════════════════════════════════════════════
+
+IMAGE_FILTER = "صور (*.png *.jpg *.jpeg *.webp *.bmp)"
+
+
+def pick_image_file(parent, title="اختر صورة"):
+    """مسار صورةٍ يختارها المستخدم من جهازه — أو "" إن تراجع."""
+    path, _ = QtWidgets.QFileDialog.getOpenFileName(parent, title, "",
+                                                    IMAGE_FILTER)
+    return path or ""
+
+
+def add_model_photo(parent, model_no, username="admin", path=None):
+    """يضيف صورةً للموديل من أي شاشة — تُحفظ في «دليل الموديلات» فتظهر
+    حيث ظهر رقمه (الفواتير · الدليل · رابط المدير). وتُحسَّن كما تُحسَّن
+    صور الدليل (الأصل محفوظ). يعيد True إن أُضيفت."""
+    from models import models_catalog as mc
+    no = str(model_no or "").strip().lstrip("🖼").strip()
+    if not no or no == "—":
+        raise ValueError("لا يوجد رقم موديل لهذا السطر")
+    path = path or pick_image_file(parent, f"اختر صورة الموديل {no}")
+    if not path:
+        return False
+    mc.set_image(no, path, username)
+    try:
+        with busy(parent, "جارٍ تحسين الصورة…", stage="تحسين صورة"):
+            mc.enhance_image(no)
+    except Exception:                            # noqa: BLE001
+        pass                     # تبقى كما أُضيفت — وتُضبط من الدليل
+    return True
+
+
+def view_or_add_model_image(parent, model_no, username="admin"):
+    """صورة الموديل إن وُجدت — وإلا عرضُ إضافتها له الآن (5.12.52).
+
+    يعيد True إن أُضيفت صورةٌ جديدة (فيُحدِّث المستدعي مصغّراته)."""
+    from models import models_catalog as mc
+    no = str(model_no or "").strip().lstrip("🖼").strip()
+    if no and no != "—" and mc.image_path(no) is None:
+        if not ask(parent, f"لا توجد صورة للموديل {no}.\n\nإضافة صورةٍ له "
+                           "الآن؟ تُحفظ في «دليل الموديلات» فتظهر في "
+                           "الفواتير وكل الشاشات.", "صورة الموديل"):
+            return False
+        if not add_model_photo(parent, no, username):
+            return False
+        show_model_image(parent, no)
+        return True
+    show_model_image(parent, no)
+    return False
+
+
+def show_image_file(parent, path, title="الصورة", actions=()):
+    """نافذة صورةٍ من ملف (صورة سطر الفاتورة) — بأزرارٍ اختيارية.
+
+    `actions`: [(النص، المفتاح)] — يعيد مفتاح الزر المضغوط أو None."""
+    from PyQt5 import QtGui
+    dlg = QtWidgets.QDialog(parent)
+    dlg.setWindowTitle(title)
+    lay = QtWidgets.QVBoxLayout(dlg)
+    lbl = QtWidgets.QLabel()
+    lbl.setAlignment(QtCore.Qt.AlignCenter)
+    lbl.setMinimumSize(320, 240)
+    pix = QtGui.QPixmap()
+    try:
+        rd = QtGui.QImageReader(str(path))
+        rd.setAutoTransform(True)
+        sz = rd.size()
+        if sz.isValid() and (sz.width() > 900 or sz.height() > 700):
+            rd.setScaledSize(sz.scaled(900, 700, QtCore.Qt.KeepAspectRatio))
+        img = rd.read()
+        if not img.isNull():
+            pix = QtGui.QPixmap.fromImage(img)
+    except Exception:                            # noqa: BLE001
+        pix = QtGui.QPixmap()
+    if pix.isNull():
+        lbl.setText("تعذّر عرض الصورة")
+    else:
+        lbl.setPixmap(pix)
+    lay.addWidget(lbl, 1)
+    row = QtWidgets.QHBoxLayout()
+    dlg._choice = None
+
+    def _pick(key):
+        dlg._choice = key
+        dlg.accept()
+    for text, key in actions or ():
+        b = kit.PushButton(text)
+        b.clicked.connect(lambda _=False, k=key: _pick(k))
+        row.addWidget(b)
+    row.addStretch(1)
+    close = kit.PushButton("إغلاق")
+    close.clicked.connect(dlg.reject)
+    row.addWidget(close)
+    lay.addLayout(row)
+    dlg._img_label = lbl
+    dlg.exec_()
+    return dlg._choice
+
+
+# ══════════════════════════════════════════════════════════════════
 #  5.12.7: نافذة «طباعة صور الموديلات» قبل كل طباعة صور — في أي شاشة
 # ------------------------------------------------------------------
 #  الموديلات التي عددها كذا فأكثر · عدد الصور في الصفحة (وتُعرض الشبكة)

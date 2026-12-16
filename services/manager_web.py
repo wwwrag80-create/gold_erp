@@ -1228,7 +1228,7 @@ def frame(base, active, title, inner, csrf="", css="", js="", sub=""):
 <div class="sub">{_e(sub or "مباشرةً من جهاز المصنع")}</div></div>
 <span class="sp"></span><span class="live">● مباشر · {now} · الأوزان
  {_e(_unit())}</span>{_lock_btn()}{('<a class="elockb" href="' + _e(base + "/sec")
- + '" title="الرموز والأقفال — يضبطها المدير من هنا">🔐 الرموز</a>')
+ + '" title="الرموز والأقفال">🔐 الرموز</a>')
  if csrf else ""}</div>{nav_html(base, active)}</header>
 <main class="mmain">{inner}</main>
 <div class="mfoot"><a href="{_e(base)}">الرئيسية</a> · إصدار
@@ -2088,7 +2088,8 @@ def home(conn, base, csrf):
     def tile(key, title, sub, href, main=False, badge=""):
         title = title + (lk(key) if key in dict(lockable()) else "")
         return (f'<a class="tile{" main" if main else ""}" href="{_e(href)}">'
-                f'{icon(key, 38)}<b>{_e(title)}</b><small>{_e(sub)}</small>'
+                f'{icon(key, 38)}<b>{_e(title)}</b>'
+                + (f'<small>{_e(sub)}</small>' if sub else "")
                 + (f'<span class="n">{_e(badge)}</span>' if badge else "")
                 + '</a>')
     main = "".join((
@@ -2124,8 +2125,8 @@ def home(conn, base, csrf):
              _link(base, "/taxs")),
         tile("purchase", "المشتريات الضريبية" + lk("tax"), "مشتريات ذهب · "
              "مرتجع · المشتريات النقدية · السجل", _link(base, "/taxp")),
-        tile("lock", "الرموز والأقفال", "رموز اللوحات والتعديل والدخول — "
-             "يضبطها المدير من هنا", _link(base, "/sec"))))
+        # 5.12.52: بلا نصٍّ تحتها — اسمها يكفي
+        tile("lock", "الرموز والأقفال", "", _link(base, "/sec"))))
     # 5.11.3: لوحات «المزيد» مفتوحةٌ دائماً عند الفتح — وتُطوى بالنقر عليها
     inner = (f'<div class="ptitle"><h2>{icon("home", 22)}الرئيسية</h2>'
              f'<span class="hint">اختر لوحةً — كل الأرقام من جهاز المصنع '
@@ -3817,19 +3818,22 @@ def unlock_page(base, csrf, nxt, error=""):
     لكل لوحةٍ قفلها المدير من «الرموز والأقفال»). وصفحة الرموز نفسها (5.9)
     تُفتح برمز اللوحات أو رمز المدير لهذه الزيارة وحدها."""
     if str(nxt or "").split("?")[0] == base + "/sec":
+        if error == "الرمز غير صحيح":
+            error = "كلمة المرور غير صحيحة"
         return frame(base, "sec", "الرموز والأقفال", (
-            f'<div class="ptitle"><h2>{icon("lock", 22)}الرموز والأقفال مقفلة'
+            f'<div class="ptitle"><h2>{icon("lock", 22)}الرموز والأقفال'
+            # 5.12.52: «أدخل كلمة المرور» — بلا ذكر المدير ولا نوع الرمز
             '</h2></div><div class="panel" style="max-width:460px;margin:20px '
-            'auto"><p class="note" style="margin-top:0">أدخل رمز اللوحات أو رمز '
-            'المدير لفتح الرموز — وتُقفل من جديد عند الخروج منها.</p>'
+            'auto"><p style="margin-top:0;font-size:17px;font-weight:700">'
+            'أدخل كلمة المرور</p>'
             + (f'<div class="msg bad">{_e(error)}</div>' if error else "")
             + f'<form method="post" action="{_e(base + "/ops/unlock")}" '
             f'class="fl" style="margin:0"><input type="hidden" name="csrf" '
             f'value="{_e(csrf)}"><input type="hidden" name="next" value="'
-            f'{_e(nxt)}"><label style="flex:1 1 200px">الرمز<input '
+            f'{_e(nxt)}"><label style="flex:1 1 200px">كلمة المرور<input '
             'name="pin" type="password" inputmode="numeric" maxlength="12" '
             'autocomplete="off" autofocus required></label><button class="btn">'
-            f'{icon("lock", 16)}فتح الرموز</button></form></div>'), csrf)
+            f'{icon("lock", 16)}فتح</button></form></div>'), csrf)
     # 5.12: نصٌّ محايد — «هذه اللوحة مقفلة، يرجى إدخال الرمز» (لا «قفلها المدير»)
     return frame(base, "sec", "لوحة مقفلة", (
         f'<div class="ptitle"><h2>{icon("lock", 22)}هذه اللوحة مقفلة'

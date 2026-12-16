@@ -1307,6 +1307,27 @@ def create_return_stub(conn, wo_no, gold, small_stones, big_stones,
     return get_wo_by_no(conn, wo_no)
 
 
+WEIGHT_LABEL = "وزن"
+
+
+def next_weight_label(conn):
+    """رقمٌ لسطرٍ بالوزن وحده بلا رقم تشغيل (5.12.52): «وزن 1» · «وزن 2» …
+
+    سطر المبيعات يحتاج بطاقة طقمٍ يُسجَّل عليها خروجه وحركته — فيُعطى
+    السطر بلا رقمٍ رقماً تلقائياً لا يتكرّر (التالي بعد أكبر ما سُجّل)،
+    ويسير على طريق البيع المباشر نفسه بلا أي طريقٍ جديد."""
+    n = 0
+    # يشمل المحذوف عمداً: رقمُ سطرٍ حُذف لا يُعاد لسطرٍ آخر، فلا يجمع
+    # الكشف القديم سطرين مختلفين تحت «وزن 3» واحد
+    for (no,) in conn.execute(
+            "SELECT work_order_no FROM work_orders WHERE work_order_no LIKE ?",
+            (WEIGHT_LABEL + " %",)):
+        tail = str(no or "")[len(WEIGHT_LABEL):].strip()
+        if tail.isdigit():
+            n = max(n, int(tail))
+    return f"{WEIGHT_LABEL} {n + 1}"
+
+
 def create_direct_stock(conn, wo_no, gold, small_stones, big_stones,
                         discount_rate, wage_per_gram, entry_date, username):
     """طقمٌ يُباع مباشرةً من شاشة المبيعات بلا شاشة الوارد (نوع «عميل»).

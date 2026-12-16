@@ -210,7 +210,9 @@ check("وللمدير العام زرّ «إعادة ضبط رموز الراب�
 print("── 7) صفحة الرموز تُقفل عند الخروج منها (5.9)")
 JAR.pop("mwsec", None)
 code, h = call("GET", "sec")
-check("بلا فتحٍ لهذه الزيارة: صفحة الرمز", 'name="pin"' in h and "فتح الرموز" in h)
+check("بلا فتحٍ لهذه الزيارة: «أدخل كلمة المرور» (بلا ذكر المدير)",
+      'name="pin"' in h and "أدخل كلمة المرور" in h and "المدير" not in
+      h.split('<main class="mmain">')[-1])
 sec_open("0000")
 check("ورمزٌ خاطئ لا يفتحها", "mwsec" not in JAR)
 sec_open("7777")

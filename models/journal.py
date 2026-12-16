@@ -176,8 +176,15 @@ def short_name(code, name):
     return n or "—"
 
 
-def _counterparty(conn, entry_id, self_names, cache, dim=None, ldesc=None):
+def _counterparty(conn, entry_id, self_names, cache, dim=None, ldesc=None,
+                  side=None):
     """اسم الحساب المقابل في نفس القيد — وجهة الحركة.
+
+    `side`: جهة الحساب المعروض في القيد («debit» · «credit»). المقابل هو
+    من في **الجهة الأخرى** أولاً (5.12.52): توريدٌ فيه أطقمٌ وايطالي —
+    الذهب المشغول مدين والايطالي مدين وخزينة التصنيع دائنة — فمقابل
+    الذهب المشغول **خزينة التصنيع** لا «ايطالي / نواعم» الذي جاء معه في
+    الجهة نفسها، ومقابل الايطالي خزينة التصنيع لا الذهب المشغول.
 
     `dim`: "gold" أو "cash" لعرض مقابل البُعد المعني فقط، فيظهر سطر
     الذهب مقابل صناديق الكسر وسطر النقد مقابل صندوق النقدي.
@@ -208,6 +215,7 @@ def _counterparty(conn, entry_id, self_names, cache, dim=None, ldesc=None):
             "SELECT DISTINCT a.id, a.code, a.name, a.type FROM journal_lines l"
             " JOIN accounts a ON a.id=l.account_id WHERE l.entry_id=?"
             + cond + " ORDER BY l.id", [entry_id] + params_extra)]
+        nets = _side_nets(conn, entry_id, dim, ldesc)
         # 5.8.1: السطر المناظر بالبيان نفسه ولو في البُعد الآخر — سطر
         # «المشتريات الضريبية» يحمل الوزن والمصنعية، ومورده بالريال وحده
         if params_extra and len(names) < 2 and dim:
@@ -217,6 +225,7 @@ def _counterparty(conn, entry_id, self_names, cache, dim=None, ldesc=None):
                 " FROM journal_lines l JOIN accounts a ON a.id=l.account_id"
                 " WHERE l.entry_id=? AND l.line_desc=? ORDER BY l.id",
                 (entry_id, ldesc))]
+            nets = _side_nets(conn, entry_id, None, ldesc)
         # لو لم يعطِ الترشيح ببيان السطر مقابلاً (سطر مفرد لا زوج)،
         # نرجع للبحث في القيد كله.
         if params_extra and len(names) < 2:
@@ -231,10 +240,21 @@ def _counterparty(conn, entry_id, self_names, cache, dim=None, ldesc=None):
                 " FROM journal_lines l"
                 " JOIN accounts a ON a.id=l.account_id WHERE l.entry_id=?"
                 + base + " ORDER BY l.id", (entry_id,))]
-        cache[key] = names
-    others = [(n, t) for n, t in names if n not in self_names]
+            nets = _side_nets(conn, entry_id, dim, None)
+        cache[key] = names = [(n, t, nets.get(n, (False, False)))
+                              for n, t in names]
+    others = [(n, t, v) for n, t, v in names if n not in self_names]
     if not others:
         return "—"
+    # الجهة الأخرى أولاً (5.12.52): المعروض مدين ⇒ المقابل من له سطرٌ
+    # دائن في القيد، والعكس. «سطرٌ» لا «صافي»: العميل في بيعٍ دفع فيه
+    # كسراً مدينٌ بالطقم ودائنٌ بالكسر — فهو مقابل الصندوق كما كان
+    if side in ("debit", "credit"):
+        opp = [(n, t, v) for n, t, v in others
+               if (v[1] if side == "debit" else v[0])]
+        if opp:
+            others = opp
+    others = [(n, t) for n, t, _v in others]
     # أفضلية العرض: الطرف الحقيقي المقابل لا الحساب الفني.
     # فتحُ كشف العميل لعملية بيع يُظهر «الذهب المشغول»، وفتحُ كشف
     # الذهب المشغول يُظهر «محمد» — لا تكرار لاسم نوع العملية.
@@ -246,6 +266,35 @@ def _counterparty(conn, entry_id, self_names, cache, dim=None, ldesc=None):
     if all(n.startswith("كسر") for n in others):
         return "صندوق الكسر"
     return others[0]        # الأول فقط — بلا «وآخرون» ولا أعداد
+
+
+def _side_nets(conn, entry_id, dim=None, ldesc=None):
+    """{اسم الحساب المختصر: (له سطرٌ مدين؟, له سطرٌ دائن؟)} في القيد
+    بالبُعد المعني (الذهب · النقد · أيّهما بلا بُعد)."""
+    if dim == "gold":
+        dr, cr = "l.gold_debit", "l.gold_credit"
+    elif dim == "cash":
+        dr, cr = "l.cash_debit", "l.cash_credit"
+    else:
+        dr = "(COALESCE(l.gold_debit,0) + COALESCE(l.cash_debit,0))"
+        cr = "(COALESCE(l.gold_credit,0) + COALESCE(l.cash_credit,0))"
+    sql = (f"SELECT a.code, a.name, MAX(COALESCE({dr},0)) d,"
+           f" MAX(COALESCE({cr},0)) c FROM journal_lines l"
+           " JOIN accounts a ON a.id=l.account_id WHERE l.entry_id=?")
+    args = [entry_id]
+    if ldesc:
+        sql += " AND l.line_desc=?"
+        args.append(ldesc)
+    out = {}
+    try:
+        for r in conn.execute(sql + " GROUP BY a.id", args):
+            k = short_name(r["code"], r["name"])
+            d0, c0 = out.get(k, (False, False))
+            out[k] = (d0 or float(r["d"] or 0) > 1e-9,
+                      c0 or float(r["c"] or 0) > 1e-9)
+    except Exception:                            # noqa: BLE001
+        return {}
+    return out
 
 
 def _entry_party(conn, entry_id, self_ids, cache, ldesc=None):
@@ -288,6 +337,17 @@ def _party_text(party, counter):
     if not counter or counter == "—":
         return party
     return f"{party}\n{counter}"
+
+
+def _row_side(r):
+    """جهة سطر الكشف: «debit» أو «credit» — بالذهب أولاً ثم النقد."""
+    g = float(r["gd"] or 0) - float(r["gc"] or 0)
+    if abs(g) > 1e-9:
+        return "debit" if g > 0 else "credit"
+    c = float(r["cd"] or 0) - float(r["cc"] or 0)
+    if abs(c) > 1e-9:
+        return "debit" if c > 0 else "credit"
+    return None
 
 
 def _op_label(source_table, entry_desc):
@@ -438,7 +498,8 @@ def statement(conn, account_id, date_from=None, date_to=None,
                              conn, r["eid"], self_names, ccache,
                              "gold" if (r["gd"] or r["gc"]) else
                              ("cash" if (r["cd"] or r["cc"]) else None),
-                             ldesc=(r.get("_ld") or None))),
+                             ldesc=(r.get("_ld") or None),
+                             side=_row_side(r))),
                      "desc": r["un"] or "",
                      "src": r["st"], "sid": r["sid"], "cat": cat,
                      "gd": r["gd"], "gc": r["gc"], "gbal": gb,
