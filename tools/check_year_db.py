@@ -12,6 +12,7 @@
 * بيانات رقم التشغيل من السنة السابقة (للأرصدة الافتتاحية).
 """
 import datetime
+import json
 import os
 import pathlib
 import sqlite3
@@ -242,6 +243,93 @@ from services import photo_server  # noqa: E402
 check("خادم الرابط يثبّت سنة اليوم لكل طلب",
       "pin_thread_year" in open(photo_server.__file__, encoding="utf-8").read())
 year_db.activate(Y)
+
+print("── 4ج) الرابط: السنة الجارية افتراضاً، والسابقة بتاريخها للاطلاع (5.12.54)")
+from models import vouchers  # noqa: E402
+
+with db() as c:                                       # الرئيسية: سنة Y
+    vouchers.create_voucher(c, "receipt", D0, "t", entity_id=E,
+                            rows=[{"kind": "cash", "amount": 111}])
+    E_ACC = c.execute("SELECT account_id FROM entities WHERE id=?",
+                      (E,)).fetchone()[0]
+year_db.activate(NEW)
+with db() as c:                                       # المستقلة: سنة NEW
+    vouchers.create_voucher(c, "receipt", f"{NEW}-01-05", "t", entity_id=E,
+                            rows=[{"kind": "cash", "amount": 222}])
+year_db.activate(Y)
+
+v0 = year_db.view_for()
+check("بلا تاريخ: سنة الرابط (اليوم) — لا شريط سنةٍ أخرى",
+      v0["db"] == year_db.link_year() and not v0["past"], v0)
+v1 = year_db.view_for(f"{NEW}-01-01", f"{NEW}-12-31")
+check(f"تاريخٌ في {NEW} (بدأها المصنع مبكراً): قاعدتها للاطلاع",
+      v1["db"] == NEW and v1["past"] and v1["future"], v1)
+_ly = year_db.link_year
+year_db.link_year = lambda: NEW                       # جاءت السنة الجديدة
+try:
+    v2 = year_db.view_for()
+    v3 = year_db.view_for(f"{Y}-01-01", f"{Y}-12-31")
+    v4 = year_db.view_for(f"{Y}-12-01", f"{NEW}-01-31")
+finally:
+    year_db.link_year = _ly
+check(f"بعد بدء {NEW}: الافتراضي سنتها", v2["db"] == NEW and not v2["past"], v2)
+check(f"وتاريخٌ في {Y}: قاعدتها السابقة للاطلاع فقط",
+      v3["db"] is None and v3["past"] and not v3["future"], v3)
+check("وفترةٌ تعبر سنتين: من سنة بدايتها وحدها — مع التنبيه",
+      v4["db"] is None and v4["cross"] and v4["to_year"] == NEW, v4)
+
+from services import manager_web as mweb  # noqa: E402
+
+CSRF = "x" * 16
+PAGES = {}
+
+
+def _link_get(key, query, now_year=None):
+    """طلبٌ كما يمرّ بخادم الرابط: سنة اليوم مثبّتة، ثم الصفحة."""
+    def run():
+        saved = year_db.link_year
+        if now_year:
+            year_db.link_year = lambda: now_year
+        try:
+            tenant_db.pin_thread_year(year_db.link_year())
+            PAGES[key] = mweb.route("GET", ["stmt"], query, {}, b"", "/m/t",
+                                    CSRF)["body"]
+        finally:
+            year_db.link_year = saved
+    th = threading.Thread(target=run)
+    th.start()
+    th.join()
+    return PAGES.get(key, "")
+
+
+h_new = _link_get("new", {"acc": str(E_ACC)}, now_year=NEW)
+h_old = _link_get("old", {"acc": str(E_ACC), "from": f"{Y}-01-01",
+                          "to": f"{Y}-12-31"}, now_year=NEW)
+check(f"كشف العميل في الرابط (سنة {NEW}): حركة سنته وحدها",
+      "222" in h_new and "111.00" not in h_new
+      and 'class="yrban"' not in h_new,
+      ("222" in h_new, "111.00" in h_new))
+check(f"وبتاريخ {Y}: كشفه في تلك السنة كما هو",
+      "111" in h_old and "222.00" not in h_old, ("111" in h_old,))
+check("وشريط «للاطلاع فقط» وشارة السنة — ولا أزرار تعديلٍ أو حذف",
+      "للاطلاع فقط" in h_old and f'data-yr="{Y}"' in h_old
+      and 'class="mw pastyr"' in h_old.replace(" elock", "")
+      and 'data-delx="' not in h_old and "edit=" not in h_old,
+      ('class="yrban"' in h_old, f'data-yr="{Y}"' in h_old,
+       'data-delx="' in h_old, "edit=" in h_old))
+check("وفي سنة اليوم أزرار التعديل والحذف كما كانت",
+      'data-delx="' in h_new, 'data-delx="' in h_new)
+if os.environ.get("YR_SHOT"):                        # لقطةٌ للمراجعة بالعين
+    for _k, _h in (("new", h_new), ("old", h_old)):
+        pathlib.Path(os.environ["YR_SHOT"], f"link_{_k}.html").write_text(
+            _h, encoding="utf-8")
+check("وأزرار «السنوات» لفتح سنةٍ كاملة بنقرة",
+      f"سنة {Y}</a>" in h_new and f"سنة {NEW}</a>" in h_new)
+r_post = mweb.route("POST", ["api", "delete"], {}, {},
+                    json.dumps({"csrf": CSRF, "yr": str(Y), "eid": 1}).encode(),
+                    "/m/t", CSRF)
+check("ولا يُعدَّل ولا يُحذف من صفحة سنةٍ أخرى (الخادم يرفض)",
+      "للاطلاع فقط" in r_post["body"], r_post["body"][:200])
 
 print("── 5) سنةٌ بعد سنة")
 year_db.activate(NEW)

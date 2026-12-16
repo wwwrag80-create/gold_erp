@@ -104,6 +104,75 @@ def _date(v, default=""):
     return v if _DATE.match(v) else default
 
 
+# ══ السنوات المستقلة في الرابط (5.12.54) ══
+# الرابط على سنة اليوم دائماً (أرصدتها الافتتاحية وحركتها). وصفحةٌ بتاريخٍ في
+# سنةٍ أخرى تُقرأ من قاعدة تلك السنة **للاطلاع فقط** — بلا تسجيلٍ ولا تعديل.
+_YV = threading.local()
+
+
+def _pick_year(query):
+    """سنة الصفحة من تاريخيها — وتثبيت قاعدتها لهذا الطلب وحده."""
+    yv = None
+    try:
+        from services import tenant_db, year_db
+        yv = year_db.view_for(_date((query or {}).get("from")),
+                              _date((query or {}).get("to")))
+        if yv["past"]:
+            tenant_db.pin_thread_year(yv["db"])
+    except Exception:                            # noqa: BLE001
+        yv = None
+    _YV.v = yv
+    return yv
+
+
+def _year_view():
+    """سنة الصفحة الجارية — None لسنة اليوم أو لطلبٍ بلا صفحة."""
+    yv = getattr(_YV, "v", None)
+    return yv if yv and yv.get("past") else None
+
+
+def _years_list():
+    """سنوات المصنع إن كانت له سنةٌ مستقلة — وإلا [] (لا شريط سنوات)."""
+    try:
+        from services import year_db
+        if not year_db.fresh_years():
+            return []
+        return [int(r["year"]) for r in year_db.all_years()]
+    except Exception:                            # noqa: BLE001
+        return []
+
+
+def _year_chips(base, path, keep, d1=None, d2=None):
+    """«السنوات:» سنة كاملة بنقرة — والسنة السابقة تُفتح للاطلاع."""
+    ys = _years_list()
+    if len(ys) < 2:
+        return ""
+    chips = "".join(
+        f'<a class="chip{" on" if (d1, d2) == (f"{y}-01-01", f"{y}-12-31") else ""}"'
+        f' href="{_e(_link(base, path, **dict(keep, **{"from": f"{y}-01-01", "to": f"{y}-12-31"})))}">'
+        f'سنة {y}</a>' for y in ys)
+    return f'<div class="chips yrchips"><span class="lbl">السنوات:</span>{chips}</div>'
+
+
+def _year_banner(base):
+    yv = _year_view()
+    if not yv:
+        return ""
+    y, cur = yv["year"], yv["cur"]
+    if yv.get("future"):
+        msg = (f"سنة {y} — بدأها المصنع وتظهر هنا للاطلاع حتى يبدأ يومها الأول؛"
+               f" والتسجيل والتعديل الآن في سنة {cur}.")
+    else:
+        msg = (f"سنة {y} — للاطلاع فقط: كل سنةٍ مستقلة بحساباتها، والتسجيل"
+               f" والتعديل في سنة {cur}.")
+    if yv.get("cross"):
+        msg += (f" الفترة تعبر سنتين: يُعرض ما في سنة {y} وحدها، وسنة"
+                f" {yv['to_year']} مستقلة تبدأ بأرصدتها الافتتاحية.")
+    # «العودة»: الصفحة نفسها بلا تاريخيها (يضبطها سطر JS في الصفحة)
+    return (f'<div class="yrban">📅 {_e(msg)} <a href="{_e(base)}" '
+            f'data-yrback="1">العودة إلى سنة {cur}</a></div>')
+
+
 def _get(conn, key, default=""):
     return _mw()._get(conn, key, default)
 
@@ -965,6 +1034,19 @@ a.elockb{text-decoration:none;display:inline-flex;align-items:center;margin-inli
 letter-spacing:5px;border:1px solid var(--line);border-radius:10px;
 margin:6px 0 10px;box-sizing:border-box}
 #lkdlg .note{margin:0 0 6px;white-space:normal}
+/* 5.12.54: سنةٌ أخرى للاطلاع فقط — شريطها وشارتها، وأدوات التعديل تختفي */
+.yrban{background:#FFF4DA;border:1px solid #E9C979;color:#5A4210;
+border-radius:12px;padding:10px 14px;margin:0 0 12px;font-weight:700;
+line-height:1.7}
+.yrban a{color:#8A5A00;margin-inline-start:6px;white-space:nowrap}
+.yrpill{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;
+border-radius:999px;font-size:13px;font-weight:800;margin-inline-end:8px;
+background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.35)}
+.yrpill.old{background:#F5E3B3;color:#4E3618;border-color:#F5E3B3}
+.yrchips .lbl{font-weight:800;margin-inline-end:4px;align-self:center}
+.pastyr .newbox,.pastyr .addacc,.pastyr [data-del],.pastyr .ren,
+.pastyr .delbox,.pastyr [data-delx],.pastyr .bx .up,.pastyr .bx .down,
+.pastyr h3 .up,.pastyr h3 .down{display:none!important}
 /* القفل مفعّل: أدوات تعديل أقسام الصناديق تختفي (والحفظ يرفضها أيضاً) */
 .elock .newbox,.elock .addacc,.elock [data-del],.elock .ren,.elock .delbox,
 .elock .bx .up,.elock .bx .down,.elock h3 .up,.elock h3 .down{display:none!important}
@@ -1159,7 +1241,12 @@ _BASE_JS = r"""
   function(k){return k+'='+encodeURIComponent(q[k]);}).join('&')):'');
   return fetch(u,{credentials:'same-origin',cache:'no-store'}).then(
   function(r){return r.json();});};
+ // 5.12.54: «العودة إلى سنة اليوم» = الصفحة نفسها بلا تاريخيها
+ [].forEach.call(document.querySelectorAll('[data-yrback]'),function(a){
+  try{var u=new URL(location.href);['from','to','per'].forEach(function(k){
+   u.searchParams.delete(k);});a.href=u.pathname+u.search;}catch(_){}});
  MW.post=function(path,data){data=data||{};data.csrf=MW.csrf;
+  var yr=document.documentElement.getAttribute('data-yr');if(yr)data.yr=yr;
   return fetch(MW.base+path,{method:'POST',credentials:'same-origin',
   headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
   .then(function(r){return r.json().catch(function(){return {ok:false,
@@ -1209,6 +1296,14 @@ def frame(base, active, title, inner, csrf="", css="", js="", sub=""):
     co = _mw()._company().strip()
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
     _has_pin, _locked_now = _edit_lock_state()
+    _yv = _year_view()
+    _ys = _years_list()
+    _yr_pill = ""
+    if _ys:
+        _y_now = (_yv or {}).get("year") or max(
+            [y for y in _ys if y <= _today().year] or _ys)
+        _yr_pill = (f'<span class="yrpill{" old" if _yv else ""}" title="كل'
+                    f' سنةٍ مستقلة بحساباتها">📅 سنة {_y_now}</span>')
 
     def _lock_btn():
         """زرّ قفل التعديل والحذف بجانب «مباشر» (5.7.6)."""
@@ -1224,19 +1319,19 @@ def frame(base, active, title, inner, csrf="", css="", js="", sub=""):
                 f'title="اضغط لقفل التعديل والحذف في الرابط كله بالرمز">'
                 f'🔓 قفل التعديل والحذف</button>')
     return f"""<!DOCTYPE html>
-<html dir="rtl" lang="ar" data-base="{_e(base)}" data-csrf="{_e(csrf)}" data-ver="{_e(_mw().data_version())}" data-app="{_e(_mw()._version())}" data-today="{_e(_today().isoformat())}"><head>
+<html dir="rtl" lang="ar" data-base="{_e(base)}" data-csrf="{_e(csrf)}" data-ver="{_e(_mw().data_version())}" data-app="{_e(_mw()._version())}" data-today="{_e(_today().isoformat())}"{(' data-yr="' + _e(str(_yv["year"])) + '"') if _yv else ""}><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">{_mw()._install_head(base)}
 <title>{_e(title)}{(" — " + _e(co)) if co else ""}</title>
-<style>{MCSS}{LIVE_CSS}{css}</style></head><body class="mw{" elock" if _locked_now else ""}" data-live="{"0" if active in NO_LIVE else "1"}">
+<style>{MCSS}{LIVE_CSS}{css}</style></head><body class="mw{" elock" if _locked_now else ""}{" pastyr" if _yv else ""}" data-live="{"0" if active in NO_LIVE else "1"}">
 <header class="mhead"><div class="in"><div><h1>{_e(co or "رابط المدير")}</h1>
 <div class="sub">{_e(sub or "مباشرةً من جهاز المصنع")}</div></div>
-<span class="sp"></span><span class="live">● مباشر · {now} · الأوزان
+<span class="sp"></span>{_yr_pill}<span class="live">● مباشر · {now} · الأوزان
  {_e(_unit())}</span>{_lock_btn()}{('<a class="elockb" href="' + _e(base + "/sec")
  + '" title="الرموز والأقفال">🔐 الرموز</a>')
  if csrf else ""}</div>{nav_html(base, active)}</header>
-<main class="mmain">{inner}</main>
+<main class="mmain">{_year_banner(base)}{inner}</main>
 <div class="mfoot"><a href="{_e(base)}">الرئيسية</a> · إصدار
  {_e(_mw()._version())} · <a href="{_e(base)}/logout">خروج</a></div>
 <div id="toast" class="toast"></div>
@@ -1539,6 +1634,7 @@ def _locked_json(base):
 def route(method, rest, query, headers, body, base, csrf, pin_set=False):
     from database.database import db
     head = rest[0] if rest else "home"
+    _YV.v = None
     if method == "POST":
         try:
             data = json.loads((body or b"{}").decode("utf-8", "replace")
@@ -1553,6 +1649,14 @@ def route(method, rest, query, headers, body, base, csrf, pin_set=False):
                           "حدّثها ثم أعد المحاولة"}, 403)
         if head == "api" and rest[1:2] == ["editlock"]:
             return _json(edit_lock_action(data))
+        if str(data.get("yr") or "").strip() and head in ("api", "boxes",
+                                                          "tax"):
+            # 5.12.54: صفحة سنةٍ أخرى للاطلاع فقط — لا يُسجَّل منها ولا يُعدَّل
+            # (أرقام مستنداتها من قاعدةٍ غير قاعدة التسجيل)
+            return _json({"ok": False, "error": (
+                f"هذه صفحة سنة {_e(str(data.get('yr'))[:4])} للاطلاع فقط — "
+                "التسجيل والتعديل في سنة اليوم: افتح الصفحة بلا تاريخٍ من "
+                "تلك السنة.")})
         if head == "sec":
             # الرموز والأقفال — خلف رمزها لهذه الزيارة (5.9: تُقفل عند الخروج)
             with db(readonly=True) as conn:
@@ -1599,6 +1703,7 @@ def route(method, rest, query, headers, body, base, csrf, pin_set=False):
         return _json({"ok": False, "error": "غير موجود"}, 404)
     if method != "GET":
         return _resp(405, "")
+    _pick_year(query)
     if head == "api":
         with db(readonly=True) as conn:
             return _json(api(conn, rest[1:], query))
@@ -2805,6 +2910,7 @@ def _period_bar(base, path, key, d1, d2, keep):
     hidden = "".join(f'<input type="hidden" name="{_e(k)}" value="{_e(v)}">'
                      for k, v in keep.items() if v not in (None, ""))
     return (f'<div class="chips">{links}</div>'
+            + _year_chips(base, path, keep, d1, d2) +
             f'<form class="fl" method="get" action="{_e(base + path)}">'
             f'{hidden}<label>من<input type="date" name="from" value="'
             f'{_e(d1 or "")}"></label><label>إلى<input type="date" name="to"'
@@ -3045,7 +3151,7 @@ def _acts_ctx(conn, rows):
 
 def _row_acts(base, ctx, eid, no=""):
     """✎ تعديل و🗑 حذف (أو ↺ عكس للضريبية) لسطر مستند."""
-    if not ctx or not str(eid or "").isdigit():
+    if not ctx or not str(eid or "").isdigit() or _year_view():
         return ""
     info = ctx.get(int(eid))
     if not info or info["reversed"]:

@@ -96,6 +96,7 @@ jobs:
           python tools/check_dash_strip.py
           python tools/check_cancel_not_return.py
           python tools/check_sales_photos_weight.py
+          python tools/check_year_db.py
           python tools/check_update_restart.py
           python tools/check_link_offline.py
           python tools/check_link_push.py

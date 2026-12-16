@@ -115,6 +115,9 @@ jobs:
       - name: 4.73) مبيعات «عميل/محلات» بالوزن · صورة سطر الفاتورة · مقابل التوريد · «+ جهة» (5.12.52)
         run: python tools/check_sales_photos_weight.py
 
+      - name: 4.74) السنوات المستقلة — والرابط على سنة اليوم والسابقة بتاريخها (5.12.54)
+        run: python tools/check_year_db.py
+
       - name: 4.7) حذف المستند وعكس قيده وتحرير رقمه · الدمج (5.7)
         run: |
           python tools/check_doc_delete.py

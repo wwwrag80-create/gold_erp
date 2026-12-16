@@ -144,6 +144,52 @@ def link_year():
     return fr[-1] if fr else None
 
 
+def db_year_for(year):
+    """قاعدة سنة `year`: أحدث سنةٍ مستقلة بدأت حتى `year`، وإلا الرئيسية
+    (None) — فالرئيسية تحمل السنوات المتّصلة قبل أول سنةٍ مستقلة."""
+    try:
+        y = int(year)
+    except (TypeError, ValueError):
+        return link_year()
+    fr = [f for f in fresh_years() if f <= y]
+    return fr[-1] if fr else None
+
+
+def view_for(date_from=None, date_to=None):
+    """أيّ سنةٍ يعرضها رابط المدير لفترةٍ مختارة (5.12.54).
+
+    بلا تاريخ: سنة اليوم (`link_year`) — أرصدتها الافتتاحية وحركتها. وبتاريخٍ
+    في سنةٍ أخرى: قاعدة تلك السنة **للاطلاع فقط** كما أُغلقت. والفترة التي
+    تعبر سنتين تُعرض من سنة بدايتها وحدها: كل سنةٍ مستقلة بأرصدتها، وجمعهما
+    يكرّر الرصيد المنقول يدوياً إلى الثانية.
+
+    يعيد {db, year, cur, past, future, cross, to_year} — `past` لكل سنةٍ غير
+    سنة الرابط (سابقةً أو قادمةً بدأها المصنع مبكراً): للاطلاع فقط."""
+    import datetime as _dt
+    cur_db = link_year()
+    cur = cur_db or _dt.date.today().year
+    d1 = str(date_from or "")[:10]
+    d2 = str(date_to or "")[:10]
+    pick = d1 or d2
+    try:
+        y = int(pick[:4]) if pick else None
+    except ValueError:
+        y = None
+    if y is None:
+        return {"db": cur_db, "year": cur, "cur": cur, "past": False,
+                "future": False, "cross": False, "to_year": None}
+    db_y = db_year_for(y)
+    try:
+        y2 = int(d2[:4]) if d1 and d2 else None
+    except ValueError:
+        y2 = None
+    cross = bool(y2 and db_year_for(y2) != db_y)
+    other = db_y != cur_db
+    return {"db": db_y, "year": y, "cur": cur, "past": other,
+            "future": other and y > cur, "cross": cross,
+            "to_year": y2 if cross else None}
+
+
 def activate_for_user(username):
     """عند الدخول: سنة عمل المستخدم (قبل تجهيز القاعدة)."""
     return activate(user_year(username))
