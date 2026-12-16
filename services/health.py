@@ -387,6 +387,40 @@ def check_fraction_residues(conn, limit=200):
     return out
 
 
+def check_stock_docs(conn):
+    """5.12.63 — المخزون مقابل مستنداته: [نصّ مشكلة]، فارغٌ إن سلم.
+
+    · دفعة توريد يخالف قيدُها أطقمَها (القالب غير الحسابات)
+    · رقم تشغيلٍ لطقمٍ مفرد مكرّر
+    · ايطالي / نواعم (1210) ≠ رصيد بطاقتي 0010 و00010
+    · الذهب المشغول (1200) ≠ أوزان الأطقم في الخزنة"""
+    out = []
+    from models import inventory as _inv
+    bm = _inv.batch_mismatches(conn)
+    if bm:
+        out.append(f"{len(bm)} دفعة توريد يخالف قيدُها أطقمَها — "
+                   + "، ".join(m["doc"] for m in bm[:5]))
+    dups = _inv.duplicate_numbers(conn)
+    if dups:
+        out.append("أرقام تشغيل مكرّرة: "
+                   + "، ".join(f"{d['no']} ×{d['n']}" for d in dups[:8]))
+    try:
+        from models import stock_guard as _sg
+        base_i = float(_sg._get(conn, "italian_diff") or 0.0)
+        base_w = float(_sg._get(conn, "worked_diff") or 0.0)
+        it = _sg.italian(conn)
+        if it and abs(it["diff"] - base_i) > 0.011:
+            out.append(f"ايطالي / نواعم (1210) يخالف بطاقتي 0010 و00010 بـ "
+                       f"{it['diff']:.2f} جم")
+        w = _sg.worked(conn)
+        if w and abs(w["diff"] - base_w) > 0.011:
+            out.append(f"الذهب المشغول (1200) يخالف أطقم الخزنة بـ "
+                       f"{w['diff']:.2f} جم")
+    except Exception:
+        pass
+    return out
+
+
 def full_health(conn):
     """تقرير صحة شامل — يُعرض في شاشة الصيانة."""
     unbalanced = check_double_entry(conn)
@@ -423,12 +457,17 @@ def full_health(conn):
         fracs = check_fraction_residues(conn)
     except Exception:
         fracs = []
+    try:
+        stock_docs = check_stock_docs(conn)
+    except Exception:
+        stock_docs = []
     # السالب **لا يُفشل** التقرير: حالةٌ تُراجَع لا خللٌ في الدفتر،
     # والدفتر قد يكون متوازناً تماماً ورصيدُه سالب.
     # أما البيع المكرّر فخللٌ صريح: عميلان مدينان بطقمٍ خرج مرة.
     ok = not (unbalanced or orphans or integrity or inv_bad or dbl or tb
-              or chart or rnd)
+              or chart or rnd or stock_docs)
     return {
+        "stock_docs": stock_docs,
         "trial_balance": tb,
         "chart": chart,
         "group_postings": grp,
@@ -475,7 +514,11 @@ class HealthWorker(threading.Thread):
                 with db(readonly=True) as conn:
                     unbalanced = check_double_entry(conn)
                     orphans = check_orphans(conn)
-                issues = []
+                    try:
+                        stock_docs = check_stock_docs(conn)
+                    except Exception:
+                        stock_docs = []
+                issues = list(stock_docs)
                 if unbalanced:
                     issues.append(f"{len(unbalanced)} قيد غير متوازن")
                 issues += orphans

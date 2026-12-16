@@ -36,13 +36,17 @@ _LOCAL = threading.local()
 
 _TRIGGERS = (
     # أسطر القيود: الحساب الذي تغيّر رصيده
+    # و5.12.63: قيدُ السطر ('jl') — لفحص «قيد دفعة التوريد = سطورها»
     ("sg_jl_i", "AFTER INSERT ON main.journal_lines",
-     "INSERT INTO sg_touch VALUES('acc', NEW.account_id);"),
+     "INSERT INTO sg_touch VALUES('acc', NEW.account_id);"
+     "INSERT INTO sg_touch VALUES('jl', NEW.entry_id);"),
     ("sg_jl_d", "AFTER DELETE ON main.journal_lines",
-     "INSERT INTO sg_touch VALUES('acc', OLD.account_id);"),
+     "INSERT INTO sg_touch VALUES('acc', OLD.account_id);"
+     "INSERT INTO sg_touch VALUES('jl', OLD.entry_id);"),
     ("sg_jl_u", "AFTER UPDATE ON main.journal_lines",
      "INSERT INTO sg_touch VALUES('acc', NEW.account_id);"
-     "INSERT INTO sg_touch VALUES('acc', OLD.account_id);"),
+     "INSERT INTO sg_touch VALUES('acc', OLD.account_id);"
+     "INSERT INTO sg_touch VALUES('jl', NEW.entry_id);"),
     # حذف قيدٍ أو تغيير تاريخه
     ("sg_je_u", "AFTER UPDATE ON main.journal_entries",
      "INSERT INTO sg_touch VALUES('je', NEW.id);"),
@@ -70,6 +74,18 @@ _TRIGGERS = (
 )
 
 
+# 5.12.63: سطور دفعات التوريد (ما يطبعه القالب) — تغيّرها يُفحص قيدُ دفعتها
+_TRIGGERS_BL = (
+    ("sg_bl_i", "AFTER INSERT ON main.wo_batch_lines",
+     "INSERT INTO sg_touch VALUES('jl', NEW.entry_id);"),
+    ("sg_bl_u", "AFTER UPDATE ON main.wo_batch_lines",
+     "INSERT INTO sg_touch VALUES('jl', NEW.entry_id);"
+     "INSERT INTO sg_touch VALUES('jl', OLD.entry_id);"),
+    ("sg_bl_d", "AFTER DELETE ON main.wo_batch_lines",
+     "INSERT INTO sg_touch VALUES('jl', OLD.entry_id);"),
+)
+
+
 class StockGuardError(ValueError):
     """عمليةٌ رُفضت لأنها تُحدث فرقاً بين الدفاتر والواقع."""
 
@@ -82,7 +98,7 @@ def install(conn):
         have = {r[0] for r in conn.execute(
             "SELECT name FROM sqlite_temp_master WHERE type='trigger'"
             " AND name LIKE 'sg_%'")}
-        if len(have) >= len(_TRIGGERS):
+        if len(have) >= len(_TRIGGERS) + len(_TRIGGERS_BL):
             return True
         tables = {r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
@@ -92,7 +108,9 @@ def install(conn):
             return False
         conn.execute("CREATE TEMP TABLE IF NOT EXISTS sg_touch"
                      "(kind TEXT, ref INTEGER)")
-        for name, when, body in _TRIGGERS:
+        trig = list(_TRIGGERS) + (list(_TRIGGERS_BL)
+                                  if "wo_batch_lines" in tables else [])
+        for name, when, body in trig:
             if name not in have:
                 conn.execute(f"CREATE TEMP TRIGGER IF NOT EXISTS {name}"
                              f" {when} BEGIN {body} END")
@@ -293,11 +311,35 @@ def init(conn, force=False):
         except Exception:
             bad = {}
         _set(conn, "legacy_bad", json.dumps(sorted(bad)))
+    if _get(conn, "bulk_fix_at") is None:
+        # لحظة إصلاح 5.12.63: ما عُدّل قبلها من دفعات النواعم يُراجَع
+        import datetime as _dt
+        _set(conn, "bulk_fix_at",
+             _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    if force or _get(conn, "batch_bad") is None:
+        _set(conn, "batch_bad", json.dumps(sorted(_batch_bad(conn))))
     _set(conn, "ready", "1")
     try:                     # ما كتبه تجهيز الإقلاع لا يُفحص
         conn.execute("DELETE FROM sg_touch")
     except Exception:
         pass
+
+
+def _batch_bad(conn, entry_ids=None):
+    """دفعات التوريد التي يخالف قيدها سطورها (5.12.63)."""
+    try:
+        from models import inventory as _inv
+        return {int(m["entry_id"])
+                for m in _inv.batch_mismatches(conn, entry_ids)}
+    except Exception:
+        return set()
+
+
+def _batch_legacy(conn):
+    try:
+        return set(json.loads(_get(conn, "batch_bad") or "[]"))
+    except Exception:
+        return set()
 
 
 def ensure_ready(conn):
@@ -420,6 +462,23 @@ def _problems(conn, rows):
                 problems.append(_italian_msg(it, base))
             elif abs(it["diff"] - base) > 0.0005:
                 _set(conn, "italian_diff", it["diff"])
+    # 4) 5.12.63: قيد دفعة التوريد = سطورها (ما يطبعه القالب هو ما في
+    # الحسابات). القيود التي تغيّرت أسطرها أو سطور دفعتها في هذه العملية
+    # وحدها تُفحص — فبيعُ 00010 لا يفحص مئات الدفعات
+    supply = set(jes) | {int(r["ref"]) for r in rows
+                         if r["kind"] == "jl" and r["ref"]}
+    if supply:
+        if _get(conn, "batch_bad") is None:
+            _set(conn, "batch_bad", "[]")
+        legacy_b = _batch_legacy(conn)
+        bad_b = _batch_bad(conn, supply)
+        new_b = bad_b - legacy_b
+        if new_b:
+            problems.append(_batch_msg(conn, new_b))
+        else:
+            fixed = (legacy_b & supply) - bad_b
+            if fixed:
+                _set(conn, "batch_bad", json.dumps(sorted(legacy_b - fixed)))
     if wos:
         bad = _chain_bad(conn, wos)
         legacy = _legacy(conn)
@@ -461,6 +520,18 @@ def _italian_msg(it, base):
             "مرتجع) — لا بقيدٍ يدوي ولا بسند.")
 
 
+def _batch_msg(conn, ids):
+    from models import inventory as _inv
+    ms = _inv.batch_mismatches(conn, ids)
+    rows = "\n".join(
+        f"   - {m['doc']} بتاريخ {m['date']}: سطور الدفعة {_g(m['lines'])} جم"
+        f" والقيد {_g(m['debit'])} جم" for m in ms[:8])
+    return ("• دفعة التوريد: كانت العملية ستجعل قيد الدفعة يخالف أطقمها —"
+            " فيطبع القالب وزناً وتعرض الحسابات غيره:\n" + rows
+            + "\n  لم يُحفظ شيء. أعد فتح الدفعة واحفظها، أو راجع «سلامة"
+              " البيانات».")
+
+
 def _chain_msg(conn, new):
     q = ",".join("?" * len(new))
     rows = conn.execute(
@@ -494,5 +565,16 @@ def report(conn):
             " LEFT JOIN entities e ON e.id=i.customer_id"
             f" WHERE i.id IN ({q}) AND i.is_deleted=0"
             " ORDER BY i.invoice_date, i.id", sorted(legacy))]
+    try:
+        from models import inventory as _inv
+        batches = _inv.batch_mismatches(conn)
+        dups = _inv.duplicate_numbers(conn)
+        fix_at = _get(conn, "bulk_fix_at")
+        suspect = (_inv.bulk_edited_before_fix(conn, fix_at)
+                   if fix_at else [])
+    except Exception:
+        batches, dups, suspect = [], [], []
     return {"worked": w, "italian": it, "broken": rows,
+            "batches": batches, "duplicates": dups,
+            "bulk_suspect": suspect,
             "ready": _get(conn, "ready") == "1"}

@@ -99,6 +99,7 @@ jobs:
           python tools/check_year_db.py
           python tools/check_statement_scroll.py
           python tools/check_journal_karat.py
+          python tools/check_supply_bulk.py
           python tools/check_update_restart.py
           python tools/check_link_offline.py
           python tools/check_link_push.py

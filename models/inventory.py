@@ -366,6 +366,187 @@ def split_italian_line(conn, entry_id, only_from=None):
     return need
 
 
+def batch_totals(conn, entry_id):
+    """(إجمالي الوزن المقيد لسطور الدفعة، حصة الرقمين التجميعيين منه)."""
+    r = conn.execute(
+        "SELECT COALESCE(SUM(l.registered_weight),0) t,"
+        " COALESCE(SUM(CASE WHEN w.is_bulk=1 THEN l.registered_weight"
+        " ELSE 0 END),0) b FROM wo_batch_lines l"
+        " LEFT JOIN work_orders w ON w.id=l.work_order_id"
+        " WHERE l.entry_id=?", (entry_id,)).fetchone()
+    return round(float(r["t"] or 0), 3), round(float(r["b"] or 0), 3)
+
+
+def batch_mismatches(conn, entry_ids=None):
+    """دفعات التوريد التي يختلف قيدها عن سطورها (5.12.63) — ما يطبعه
+    القالب غير ما في الحسابات. [{entry_id, doc, date, lines, bulk,
+    debit, credit, italian}] — الوزن بمكافئ 18."""
+    from models import stock_home
+    ita = stock_home.italian_account(conn)
+    q = ("SELECT DISTINCT l.entry_id eid FROM wo_batch_lines l"
+         " JOIN journal_entries e ON e.id=l.entry_id AND e.is_deleted=0")
+    p = []
+    if entry_ids is not None:
+        ids = [int(i) for i in entry_ids if i]
+        if not ids:
+            return []
+        q += f" WHERE l.entry_id IN ({','.join('?' * len(ids))})"
+        p = ids
+    out = []
+    for r in conn.execute(q, p).fetchall():
+        eid = int(r["eid"])
+        total, bulk = batch_totals(conn, eid)
+        j = conn.execute(
+            "SELECT COALESCE(SUM(gold_debit),0) d, COALESCE(SUM(gold_credit),0)"
+            " c, COALESCE(SUM(CASE WHEN account_id=? THEN gold_debit ELSE 0"
+            " END),0) i FROM journal_lines WHERE entry_id=?",
+            (ita or -1, eid)).fetchone()
+        d, c, i = (round(float(j["d"] or 0), 3), round(float(j["c"] or 0), 3),
+                   round(float(j["i"] or 0), 3))
+        if not ita:
+            bulk = i
+        if (abs(d - total) > 0.0015 or abs(c - total) > 0.0015
+                or abs(i - bulk) > 0.0015):
+            e = conn.execute("SELECT entry_date, doc_no FROM journal_entries"
+                             " WHERE id=?", (eid,)).fetchone()
+            try:
+                from models import supply_docs as _sd
+                no = (_sd.batch_info(conn, eid) or {}).get("no")
+            except Exception:
+                no = None
+            out.append({"entry_id": eid, "doc": no or e["doc_no"] or f"#{eid}",
+                        "date": e["entry_date"], "lines": total,
+                        "bulk": bulk, "debit": d, "credit": c, "italian": i})
+    return out
+
+
+def bulk_edited_before_fix(conn, fix_at=None):
+    """دفعات توريد فيها 00010 أو 0010 **عُدّلت قبل إصلاح 5.12.63** —
+    التعديل قبله قد يكون أسقط سطراً منهما (100 ثم +40 = 40). تُراجَع كلٌّ
+    منها بورقتها: «سجل التعديلات» يحفظ صورة قالبها قبل التعديل وبعده.
+    [{entry_id, doc, date, edited_at, user, old, new}] — الأحدث أولاً."""
+    try:
+        q = ("SELECT d.entry_id eid, d.edited_at t, d.username u,"
+             " d.old_gold o, d.new_gold n FROM doc_edits d"
+             " WHERE d.source_table='work_orders' AND d.entry_id IN ("
+             "  SELECT l.entry_id FROM wo_batch_lines l JOIN work_orders w"
+             "  ON w.id=l.work_order_id AND w.is_bulk=1)")
+        p = []
+        if fix_at:
+            q += " AND d.edited_at < ?"
+            p.append(fix_at)
+        rows = conn.execute(q + " ORDER BY d.edited_at DESC", p).fetchall()
+    except Exception:
+        return []
+    out = []
+    for r in rows:
+        e = conn.execute("SELECT entry_date, doc_no, is_deleted FROM"
+                         " journal_entries WHERE id=?",
+                         (r["eid"],)).fetchone()
+        if not e or e["is_deleted"]:
+            continue
+        try:
+            from models import supply_docs as _sd
+            no = (_sd.batch_info(conn, r["eid"]) or {}).get("no")
+        except Exception:
+            no = None
+        out.append({"entry_id": int(r["eid"]),
+                    "doc": no or e["doc_no"] or f"#{r['eid']}",
+                    "date": e["entry_date"], "edited_at": r["t"] or "",
+                    "user": r["u"] or "", "old": float(r["o"] or 0),
+                    "new": float(r["n"] or 0)})
+    return out
+
+
+def duplicate_numbers(conn):
+    """أرقام تشغيل لأطقمٍ مفردة قائمة مكرّرة (5.12.63) — كل رقمٍ طقمٌ
+    واحد؛ تكراره يعني أن وزن أحدهما يُحسب مرتين أو يضيع."""
+    return [dict(r) for r in conn.execute(
+        "SELECT work_order_no no, COUNT(*) n FROM work_orders"
+        " WHERE is_deleted=0 AND COALESCE(is_bulk,0)=0"
+        " GROUP BY work_order_no HAVING COUNT(*)>1 ORDER BY work_order_no")]
+
+
+def sync_batch_entry(conn, entry_id):
+    """يجعل قيد دفعة التوريد مطابقاً لسطورها **تماماً** (5.12.63):
+
+      مدين الوجهة        = وزن الأطقم المفردة
+      مدين ايطالي/نواعم = وزن سطور 00010 و0010
+      دائن خزينة التصنيع = الإجمالي
+
+    القالب يُطبع من سطور الدفعة، والحسابات من القيد — فإن اختلفا (تعديلٌ
+    قديم أو خللٌ سابق) ظهر في الشاشة وزنٌ غير الذي في الورقة. يُصحَّح
+    القيد في مكانه بلا قيدٍ جديد. يعيد True إن غيّر شيئاً."""
+    if not conn.execute("SELECT 1 FROM wo_batch_lines WHERE entry_id=?"
+                        " LIMIT 1", (entry_id,)).fetchone():
+        return False
+    from models import stock_home
+    total, bulk = batch_totals(conn, entry_id)
+    ita = stock_home.italian_account(conn)
+    if not ita:
+        bulk = 0.0
+    single = round(total - bulk, 3)
+    jl = conn.execute(
+        "SELECT id, account_id, COALESCE(gold_debit,0) gd,"
+        " COALESCE(gold_credit,0) gc FROM journal_lines WHERE entry_id=?"
+        " ORDER BY id", (entry_id,)).fetchall()
+    # الطرف الدائن: خزينة التصنيع للتوريد، والأرصدة الافتتاحية (3900)
+    # للرصيد الافتتاحي المخزني — حسابٌ واحد في الحالتين
+    tz_l = [x for x in jl if x["gc"] > 0]
+    if len({int(x["account_id"]) for x in tz_l}) > 1:
+        raise ValueError("قيد الدفعة له أكثر من حسابٍ دائن — راجعه من "
+                         "«سلامة البيانات» قبل تعديله")
+    tz = (int(tz_l[0]["account_id"]) if tz_l else acc_id(conn, "1100"))
+    ita_l = [x for x in jl if ita and int(x["account_id"]) == int(ita)
+             and x["gd"] > 0]
+    dst_l = [x for x in jl if x["gd"] > 0 and x not in ita_l]
+    cur = (round(sum(x["gc"] for x in tz_l), 3),
+           round(sum(x["gd"] for x in ita_l), 3),
+           round(sum(x["gd"] for x in dst_l), 3))
+    if (abs(cur[0] - total) < 0.0005 and abs(cur[1] - bulk) < 0.0005
+            and abs(cur[2] - single) < 0.0005):
+        return False
+
+    def put(rows_, amount, col, account_id, desc):
+        if rows_:
+            conn.execute(f"UPDATE journal_lines SET {col}=? WHERE id=?",
+                         (amount, rows_[0]["id"]))
+            for x in rows_[1:]:
+                conn.execute("DELETE FROM journal_lines WHERE id=?",
+                             (x["id"],))
+            if amount <= 0.0005:
+                conn.execute("DELETE FROM journal_lines WHERE id=?",
+                             (rows_[0]["id"],))
+        elif amount > 0.0005:
+            conn.execute(
+                "INSERT INTO journal_lines(entry_id,account_id,gold_debit,"
+                "gold_credit,cash_debit,cash_credit,line_desc)"
+                " VALUES(?,?,?,?,0,0,?)",
+                (entry_id, account_id,
+                 amount if col == "gold_debit" else 0,
+                 amount if col == "gold_credit" else 0, desc))
+    # وجهة الأطقم المفردة: سطرها القائم، وإلا بيت أطقمها، وإلا الذهب المشغول
+    dest = (int(dst_l[0]["account_id"]) if dst_l else None)
+    if dest is None:
+        h = conn.execute(
+            "SELECT w.stock_account_id a FROM wo_batch_lines l JOIN"
+            " work_orders w ON w.id=l.work_order_id AND w.is_bulk=0"
+            " WHERE l.entry_id=? AND w.stock_account_id IS NOT NULL"
+            " LIMIT 1", (entry_id,)).fetchone()
+        dest = int(h["a"]) if h else acc_id(conn, "1200")
+    put(dst_l, single, "gold_debit", dest, "توريد أطقم")
+    if ita:
+        put(ita_l, bulk, "gold_debit", ita,
+            "توريد ايطالي / نواعم (0010 · 00010)")
+    put(tz_l, total, "gold_credit", tz, "صرف لدفعة إنتاج")
+    try:
+        from models import integrity
+        integrity.mark(conn, entry_id)
+    except Exception:
+        pass
+    return True
+
+
 def create_work_orders_batch(conn, rows, entry_date, username,
                              dest_account_id=None, scrap_karat=None,
                              reference=""):
@@ -1703,6 +1884,12 @@ def edit_supply_item(conn, wo_id, gold, small_stones, big_stones, username,
                       (wo_id,)).fetchone()
     if not wo:
         raise ValueError("الطقم غير موجود")
+    if wo["is_bulk"]:
+        # 5.12.63: الرقم التجميعي رصيدٌ من دفعاتٍ كثيرة — تعديله «كطقمٍ واحد»
+        # كان يكتب الوزن نفسه على كل سطوره في الدفعة
+        raise ValueError(
+            f"الرقم {wo['work_order_no']} رصيدٌ تجميعي من دفعاتٍ كثيرة — "
+            "يُعدَّل سطره من دفعة التوريد نفسها (افتح الدفعة ← تعديل).")
     if not wo["entry_id"]:
         raise ValueError("لا قيد توريد لهذا الطقم — عدّله بتسوية الوزن")
     rows = _batch_rows(conn, wo["entry_id"])
@@ -1745,6 +1932,12 @@ def delete_supply_item(conn, wo_id, username, notes=""):
                       (wo_id,)).fetchone()
     if not wo:
         raise ValueError("الطقم غير موجود أو محذوف مسبقاً")
+    if wo["is_bulk"]:
+        # 5.12.63: حذف «توريد» الرقم التجميعي كان يحذف بطاقته كلها برصيد
+        # كل دفعاتها — يُحذف سطره من دفعته وحدها
+        raise ValueError(
+            f"الرقم {wo['work_order_no']} رصيدٌ تجميعي من دفعاتٍ كثيرة — "
+            "لا يُحذف كطقم؛ احذف سطره من دفعة التوريد نفسها (تعديل الدفعة).")
     if wo["status"] != "in_stock":
         raise ValueError("الطقم مباع — أعد فاتورته أولاً")
     wo_moves.assert_deletable(conn, [wo_id])
@@ -1988,14 +2181,32 @@ def update_supply_batch(conn, entry_id, rows, entry_date, username,
 
     by_no = {}
     gone = set()         # أطقمٌ حُذفت من القوائم (5.1.8): سطورها باقيةٌ كما هي
+    # 5.12.63: الرقم التجميعي (00010 · 0010) **رصيدٌ وزني** يتكرّر في الدفعة
+    # الواحدة سطوراً كثيرة. كان يُفهرس بالرقم كالطقم المفرد فيبقى آخر
+    # سطرٍ منه وحده: سطرٌ جديدٌ منه في التعديل يحلّ محلّ القديم بدل أن
+    # يُضاف إليه (100 ثم +40 = 40 لا 140)، وحفظُ دفعةٍ فيها سطران منه بلا
+    # تغيير يُنقصها (30 + 70 ← 30 + 30) — فيضيع الوزن من حساب «ايطالي /
+    # نواعم» ومن بطاقته ومن قيد الدفعة. الآن يُقارن **مجموع** سطوره قبل
+    # التعديل وبعده، والفرق وحده يدخل البطاقة والقيد، وسطوره تُكتب كما
+    # أُدخلت تماماً.
+    bulk_old = {}        # رقم تجميعي ← سطوره في هذه الدفعة
     for ln in old_lines:
         wo = conn.execute(
             "SELECT * FROM work_orders WHERE id=? AND is_deleted=0",
             (ln["work_order_id"],)).fetchone()
-        if wo:
+        if wo and wo["is_bulk"]:
+            bulk_old.setdefault(wo["work_order_no"], []).append(ln)
+        elif wo:
+            if wo["work_order_no"] in by_no:
+                raise ValueError(
+                    f"رقم التشغيل {wo['work_order_no']} مسجّلٌ مرتين في "
+                    "هذه الدفعة — الدفعة تحتاج مراجعة قبل تعديلها "
+                    "(شاشة «سلامة البيانات»).")
             by_no[wo["work_order_no"]] = {"line": ln, "wo": wo}
         else:
             gone.add(str(ln["wo_no"] or "").strip())
+    bulk_new = {}        # رقم تجميعي ← [(الترتيب، السطر بأوزانه)]
+    _single = set()
 
     delta = 0.0          # صافي التغيّر في الوزن المقيد
     added, updated, removed, kept_sold = [], [], [], []
@@ -2015,9 +2226,29 @@ def update_supply_batch(conn, entry_id, rows, entry_date, username,
         _wg = r.get("wage_per_gram")
         wage = float(config.DEFAULT_WAGE_PER_GRAM
                      if _wg is None or _wg == "" else _wg)
+        if gold < 0 or small < 0 or big < 0:
+            raise ValueError(f"الأوزان لا تقبل السالب للطقم {no}")
+        if gold + small + big <= 0:
+            raise ValueError(f"أدخل وزناً صحيحاً للطقم {no}")
+        if not 0 <= rate <= 1:
+            raise ValueError(f"نسبة الخصم غير منطقية للطقم {no}")
+        if wage < 0:
+            raise ValueError(f"أجر الجرام لا يكون سالباً — الطقم {no}")
         reg = gold_math.registered_weight(gold, small, big, rate)
         standing = gold_math.standing_gold(gold, small, big)
         after = gold_math.stones_after_discount(big, rate)
+        if is_bulk_no(no):
+            # يُجمع ويُعالَج بعد الحلقة: رصيدٌ وزني لا قطعة (5.12.63)
+            bulk_new.setdefault(no, []).append((i, {
+                "gold": gold, "small": small, "big": big, "rate": rate,
+                "reg": reg, "wage": wage, "notes": r.get("notes", "") or "",
+                "karat": int(r.get("karat") or 0)}))
+            continue
+        # الطقم المفرد مرةٌ واحدة في الدفعة — تكراره كان يُعدِّل سطراً
+        # واحداً مرتين فيضيع أحدهما (5.12.63)
+        if no in _single:
+            raise ValueError(f"رقم التشغيل {no} مكرر داخل نفس الدفعة")
+        _single.add(no)
         cur = by_no.get(no)
         if cur is None and no in gone:
             # طقمٌ حُذف من القوائم وسطره في هذه الدفعة: لا يُعاد إنشاؤه ولا
@@ -2132,6 +2363,47 @@ def update_supply_batch(conn, entry_id, rows, entry_date, username,
         if wo["status"] == "sold":
             sold_edited.append(no)
 
+    # ── الرقمان التجميعيان: مجموع السطور قبل وبعد، والفرق وحده ──
+    for no in sorted(set(bulk_old) | set(bulk_new)):
+        olds = bulk_old.get(no, [])
+        news = bulk_new.get(no, [])
+        old_t = round(sum(float(ln["registered_weight"] or 0)
+                          for ln in olds), 3)
+        new_t = round(sum(x["reg"] for _i, x in news), 3)
+        d = round(new_t - old_t, 3)
+        if olds:
+            wid = int(olds[0]["work_order_id"])
+            if abs(d) >= 0.001:
+                adjust_bulk_wo(conn, d, username, wo_id=wid)
+        else:
+            wid = adjust_bulk_wo(conn, d, username, wo_no=no)["id"]
+        _old_sig = sorted((round(float(ln["gold"] or 0), 3),
+                           round(float(ln["small_stones"] or 0), 3),
+                           round(float(ln["big_stones"] or 0), 3),
+                           round(float(ln["registered_weight"] or 0), 3))
+                          for ln in olds)
+        _new_sig = sorted((round(x["gold"], 3), round(x["small"], 3),
+                           round(x["big"], 3), round(x["reg"], 3))
+                          for _i, x in news)
+        conn.execute("DELETE FROM wo_batch_lines WHERE entry_id=? AND"
+                     " work_order_id=?", (entry_id, wid))
+        for i, x in news:
+            conn.execute(
+                "INSERT INTO wo_batch_lines(entry_id,work_order_id,"
+                "model_no,wo_no,gold,small_stones,big_stones,"
+                "discount_rate,registered_weight,wage_per_gram,notes,"
+                "karat,seq) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (entry_id, wid, ITALIAN_MODEL, no, x["gold"], x["small"],
+                 x["big"], x["rate"], x["reg"], x["wage"], x["notes"],
+                 x["karat"], i))
+        delta += d
+        if not olds:
+            added.append(no)
+        elif not news:
+            removed.append(no)
+        elif _old_sig != _new_sig:
+            updated.append(no)
+
     # ── أطقم حُذفت من الدفعة ──
     for no, cur in by_no.items():
         if no in seen:
@@ -2198,35 +2470,14 @@ def update_supply_batch(conn, entry_id, rows, entry_date, username,
         for iid in invs:
             _rebuild_invoice_entry(conn, iid)
 
-    # ── تعديل القيد بالفرق الصافي ──
+    # ── القيد بعد التعديل ──
+    # 5.12.63: كان الفرق الصافي يُضاف إلى أول سطرٍ مدين ثم تُنقل حصة
+    # الإيطالي — وقد يبقى سطرٌ مدينٌ سالب أو يتراكم فرقٌ لا يراه القالب.
+    # الآن يُبنى طرفا القيد من سطور الدفعة نفسها (`sync_batch_entry`).
     delta = round(delta, 3)
-    if abs(delta) > 0.001:
-        # السطر المدين يُعرف بكونه **مديناً وزناً** لا بكوده: الوجهة
-        # قد تكون أي مخزنٍ من الشجرة لا الذهب المشغول وحده.
-        gold_line = conn.execute(
-            "SELECT l.id, l.gold_debit FROM journal_lines l"
-            " WHERE l.entry_id=? AND COALESCE(l.gold_debit,0) > 0"
-            " ORDER BY l.id LIMIT 1", (entry_id,)).fetchone()
-        tz_line = conn.execute(
-            "SELECT l.id, l.gold_credit FROM journal_lines l"
-            " JOIN accounts a ON a.id=l.account_id"
-            " WHERE l.entry_id=? AND a.code='1100'", (entry_id,)).fetchone()
-        if gold_line and tz_line:
-            conn.execute(
-                "UPDATE journal_lines SET gold_debit=? WHERE id=?",
-                (round((gold_line["gold_debit"] or 0) + delta, 3),
-                 gold_line["id"]))
-            conn.execute(
-                "UPDATE journal_lines SET gold_credit=? WHERE id=?",
-                (round((tz_line["gold_credit"] or 0) + delta, 3),
-                 tz_line["id"]))
-        else:
-            raise ValueError(
-                "تعذّر تعديل القيد: أسطره غير متوقّعة — "
-                "احذف العملية وأعد إدخالها")
-
-    # 5.2.0: حصة 0010 و00010 في سطر حساب الإيطالي بعد التعديل
-    split_italian_line(conn, entry_id)
+    # 5.12.63: القيد يُطابَق مع سطور الدفعة **تماماً** بعد كل تعديل —
+    # فما يطبعه القالب (سطور الدفعة) هو ما في الحسابات، بلا فرقٍ يتراكم
+    sync_batch_entry(conn, entry_id)
 
     if entry_date and entry_date != entry["entry_date"]:
         conn.execute("UPDATE journal_entries SET entry_date=? WHERE id=?",

@@ -124,6 +124,9 @@ jobs:
       - name: 4.76) القيد اليومي بعيار الذهب المُدخل ومكافئه · الرصيد بعد القيد (5.12.59)
         run: python tools/check_journal_karat.py
 
+      - name: 4.77) دفعات التوريد — 00010/0010 في التعديل · القالب = الحسابات · الحارس (5.12.63)
+        run: python tools/check_supply_bulk.py
+
       - name: 4.7) حذف المستند وعكس قيده وتحرير رقمه · الدمج (5.7)
         run: |
           python tools/check_doc_delete.py

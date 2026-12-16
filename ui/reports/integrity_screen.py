@@ -176,7 +176,54 @@ class IntegrityScreen(QtWidgets.QWidget):
         cap.setObjectName("cardSub")
         lay.addWidget(cap)
         lay.addWidget(self.stock_broken, 1)
+        # 5.12.63: دفعات التوريد التي يخالف قيدُها أطقمَها · الأرقام المكرّرة
+        cap2 = QtWidgets.QLabel(
+            "دفعات توريد يخالف قيدُها أطقمَها (يطبع القالب وزناً والحسابات"
+            " غيره) — «مطابقة» تجعل القيد = أطقم الدفعة كما في القالب:")
+        cap2.setObjectName("cardSub")
+        cap2.setWordWrap(True)
+        self.stock_batches = make_table()
+        enhance(self.stock_batches, key="integrity_stock_batches")
+        self.stock_batches.setProperty(
+            "emptyText", "كل دفعات التوريد قيدُها = أطقمها ✔")
+        self._batches = []
+        self.btn_sync = kit.PushButton("مطابقة قيد الدفعة المحددة بأطقمها")
+        self.btn_sync.setObjectName("ghost")
+        self.btn_sync.clicked.connect(self._sync_batch)
+        self.stock_dups = QtWidgets.QLabel("")
+        self.stock_dups.setWordWrap(True)
+        self.stock_dups.setObjectName("cardSub")
+        lay.addWidget(cap2)
+        lay.addWidget(self.stock_batches, 1)
+        brow = QtWidgets.QHBoxLayout()
+        brow.addWidget(self.btn_sync)
+        brow.addStretch(1)
+        lay.addLayout(brow)
+        lay.addWidget(self.stock_dups)
         return page
+
+    def _sync_batch(self):
+        """يطابق قيد الدفعة المحددة بأطقمها — بموافقة المستخدم."""
+        try:
+            i = self.stock_batches.currentRow()
+            if not (0 <= i < len(self._batches)):
+                err(self, "اختر دفعةً من الجدول أولاً")
+                return
+            b = self._batches[i]
+            from ui.widgets.common import ask, info
+            if not ask(self, f"مطابقة قيد الدفعة {b['doc']} بأطقمها؟\n\n"
+                             f"أطقم الدفعة (القالب): {_nf.f2(kv.g(b['lines']))}"
+                             f"\nالقيد الآن: {_nf.f2(kv.g(b['debit']))}"
+                             "\n\nيُعدَّل القيد نفسه في مكانه — والحارس يرفض"
+                             " إن خالف ذلك بطاقات الأطقم."):
+                return
+            from models import inventory
+            with db() as conn:
+                inventory.sync_batch_entry(conn, b["entry_id"])
+            info(self, f"✔ صار قيد الدفعة {b['doc']} = أطقمها")
+            self.load_stock()
+        except Exception as e:
+            err(self, e)
 
     def load_stock(self):
         try:
@@ -210,12 +257,43 @@ class IntegrityScreen(QtWidgets.QWidget):
                    "بيع" if b["kind"] == "sale" else "مرتجع", b["party"])
                   for b in self._broken])
             fit_columns(self.stock_broken, [18, 22, 14, 46])
+            self._batches = rep.get("batches") or []
+            fill(self.stock_batches,
+                 ["الدفعة", "التاريخ", "أطقم الدفعة (القالب)",
+                  "مدين القيد", "دائن القيد", "نواعم الأطقم", "نواعم القيد"],
+                 [(b["doc"], b["date"], _nf.f2(kv.g(b["lines"])),
+                   _nf.f2(kv.g(b["debit"])), _nf.f2(kv.g(b["credit"])),
+                   _nf.f2(kv.g(b["bulk"])), _nf.f2(kv.g(b["italian"])))
+                  for b in self._batches])
+            dups = rep.get("duplicates") or []
+            sus = rep.get("bulk_suspect") or []
+            parts = [("⚠ أرقام تشغيل مكرّرة لأطقمٍ مفردة: "
+                      + "، ".join(f"{d['no']} ×{d['n']}" for d in dups[:20]))
+                     if dups else "✔ لا رقم تشغيلٍ مكرّر"]
+            if sus:
+                # 5.12.63: تعديلٌ قبل الإصلاح قد يكون أسقط سطراً من 00010/0010
+                parts.append(
+                    f"⚠ {len(sus)} تعديلاً على دفعات فيها 00010 أو 0010 قبل"
+                    " إصلاح 5.12.63 — راجع كلاً منها بورقتها («سجل"
+                    " التعديلات» يحفظ صورة القالب قبل التعديل وبعده):\n"
+                    + "\n".join(
+                        f"   • {x['doc']} بتاريخ {x['date']} — عُدّلت "
+                        f"{x['edited_at'][:16]} ({x['user']}): الوزن "
+                        f"{_nf.f2(kv.g(x['old']))} ← {_nf.f2(kv.g(x['new']))}"
+                        for x in sus[:15])
+                    + (f"\n   … و{len(sus) - 15} غيرها" if len(sus) > 15
+                       else ""))
+            self.stock_dups.setText("\n\n".join(parts))
             on = stock_guard.mode() == "on"
-            if not bad and not self._broken:
+            if not bad and not self._broken and not self._batches \
+                    and not dups and not sus:
                 txt = "✔ الدفاتر = الواقع"
             else:
                 txt = (f"⚠ {bad} حساب بفرقٍ قديم · "
-                       f"{len(self._broken)} فاتورة قديمة غير منتظمة")
+                       f"{len(self._broken)} فاتورة قديمة غير منتظمة · "
+                       f"{len(self._batches)} دفعة يخالف قيدها أطقمها · "
+                       f"{len(dups)} رقم مكرّر · {len(sus)} تعديل نواعم"
+                       " يُراجَع")
             self.stock_state.setText(txt + ("" if on else
                                             " — الحارس معطّل على هذا الجهاز"))
         except Exception as e:
