@@ -408,6 +408,15 @@ with db() as c:
     check("حارس المخزون", ok, p)
     from services import print_manager as pm
     h = pm.build_html("invoice", s13["id"])
+    # 5.12.56: البيان في مربع المستند تحت «الوقت» — لا «ملاحظات» أسفل الورقة
+    c.execute("UPDATE invoices SET description=? WHERE id=?",
+              ("بيان الضريبية للتجربة", s13["id"]))
+    hd = pm.build_html("invoice", s13["id"])
+    check("الضريبية: «البيان» في مربع المستند تحت الوقت (لا أسفل الورقة)",
+          "بيان الضريبية للتجربة" in hd and "ملاحظات:" not in hd
+          and hd.index("الوقت") < hd.index("بيان الضريبية للتجربة")
+          < hd.index("المشتري"))
+    c.execute("UPDATE invoices SET description='' WHERE id=?", (s13["id"],))
     hp = pm.build_html("set_purchase", r13["id"])
     hm = pm.build_html("invoice_models", s13["id"])
     check("الطباعة: لا «المصنعية»، و«سعر الجرام» لكل سطر، ولا «إلى حساب»",

@@ -229,6 +229,26 @@ check("الفاتورة المطبوعة: صورة السطر في خانته",
       html.count("data:image/png;base64") >= 1)
 check("الفاتورة المطبوعة: «بالوزن» ولا رقم تشغيل للوزن",
       "بالوزن" in html and "⚖" not in html)
+# 5.12.56: البيان في مربع البيانات تحت «الوقت» — يلتفّ بطوله، ومُؤمَّن
+_LONG = ("بيانٌ طويل: يُسلَّم الطقم بعد تلميعه وتعديل مقاسه، والدفعة الثانية"
+         " من الأجور نهاية الشهر <حسب الاتفاق>")
+for _d, _al in (("تسليم يدوي", "center"), (_LONG, "right")):
+    with db() as conn:
+        conn.execute("UPDATE invoices SET description=? WHERE id=?",
+                     (_d, inv["id"]))
+    _h = pm.build_html("invoice", inv["id"])
+    _shown_d = _d.replace("<", "&lt;").replace(">", "&gt;")
+    check(f"البيان ({'قصير' if _al == 'center' else 'طويل'}): في المربع تحت"
+          " الوقت، لا «ملاحظات» أسفل الورقة",
+          _shown_d in _h and "ملاحظات:" not in _h
+          and _h.index("الوقت") < _h.index("البيان") < _h.index(_shown_d)
+          < _h.index("اسم العميل") and f'align="{_al}"' in _h,
+          (_shown_d in _h, "ملاحظات:" in _h))
+check("ونصّه مُؤمَّن (لا وسوم من البيان)", "<حسب" not in _h)
+with db() as conn:
+    conn.execute("UPDATE invoices SET description='' WHERE id=?", (inv["id"],))
+check("وبلا بيان: لا صفّ له", "البيان" not in pm.build_html("invoice",
+                                                          inv["id"]))
 from services import manager_web as _mw  # noqa: E402
 
 check("رابط المدير (تعديل الفاتورة): «بالوزن» للعرض والمفتاح للحفظ",

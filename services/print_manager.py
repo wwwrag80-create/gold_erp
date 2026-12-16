@@ -434,6 +434,27 @@ def _header(doc_type, doc_no, date, extra="", show_meta=True):
     """
 
 
+# 5.12.56: «البيان» داخل مربع بيانات المستند تحت «الوقت» — يلتفّ مع طوله
+# ويتّسع المربع له، قصيراً كان أو طويلاً (بدل «ملاحظات» أسفل الورقة)
+_DESC_TD = ("white-space:normal; word-wrap:break-word;"
+            " line-height:1.5; font-weight:bold;")
+
+
+def _desc_align(text):
+    """القصير في الوسط كقيم المربع، والطويل (أسطر) من اليمين."""
+    t = str(text or "").strip()
+    return "center" if len(t) <= 40 and "\n" not in t else "right"
+
+
+def _desc_html(text):
+    """نص البيان مُؤمَّناً، وأسطره كما كُتبت."""
+    t = str(text or "").strip()
+    if not t:
+        return ""
+    return "<br/>".join(_esc(x) for x in t.splitlines() if x.strip()) \
+        or _esc(t)
+
+
 def _footer(notes=""):
     """تذييل نظيف: سطر ملاحظات اختياري + سطر توقيع واحد على اليسار.
     لا توقيعات متعددة ولا نصوص برمجية سفلية."""
@@ -745,6 +766,13 @@ def _tpl_invoice(conn, invoice_id):
     # منه الذهب شأنٌ داخليٌّ للمصنع لا يعني العميل. يبقى في الشاشة وفي
     # القيد وكشف الحساب — ومن أراده فتح المستند لا الورقة.
     time_str = (inv["created_at"] or "")[11:19] or "—"
+    # 5.12.56: البيان في المربع تحت الوقت — يلتفّ بطوله
+    _desc = _desc_html(inv["description"] or "")
+    _al = _desc_align(inv["description"] or "")
+    desc_row = (f'<tr><th valign="top">البيان</th>'
+                f'<td align="{_al}" style="border:1px solid #D3CCBC;'
+                f' padding:5px 6px; {_DESC_TD} text-align:{_al};">'
+                f'{_desc}</td></tr>' if _desc else "")
     # رمز QR لصور موديلات الفاتورة — يمين الورقة تحت عنوان المستند.
     # تحسين بصري بحت: تعذّره يعيد "" فتُطبع الفاتورة كما هي.
     from services import photo_qr
@@ -759,6 +787,7 @@ def _tpl_invoice(conn, invoice_id):
               <td>{en(inv['invoice_no'])}</td></tr>
           <tr><th>التاريخ</th><td>{en(inv['invoice_date'])}</td></tr>
           <tr><th>الوقت</th><td>{en(time_str)}</td></tr>
+          {desc_row}
         </table>
       </td>
     </tr></table>
@@ -793,7 +822,7 @@ def _tpl_invoice(conn, invoice_id):
     '''
     return (_header(kind, inv["invoice_no"], inv["invoice_date"],
                     show_meta=False) + body
-            + _footer(inv["description"] or ""))
+            + _footer(""))            # البيان في مربع البيانات أعلاه
 
 
 def _ent(conn, entity_id):
@@ -1076,6 +1105,14 @@ def _tpl_tax_invoice(conn, inv, items, cust):
         from models.accounts import pay_label
         doc_pairs.append(("الدفع", pay_label(conn, pay,
                                              inv.get("pay_account_id"))))
+    # 5.12.56: البيان في مربع المستند تحت الوقت (يلتفّ بطوله) — إلا إن كان
+    # هو سبب الإشعار المطبوع في جدول الأطراف
+    _note = (inv.get("description") or "").strip()
+    if _note and not (credit and _note == (inv.get("tax_reason") or "").strip()):
+        doc_pairs.append(("البيان", f'<div align="{_desc_align(_note)}" '
+                                    f'style="{_DESC_TD} text-align:'
+                                    f'{_desc_align(_note)};">'
+                                    f'{_desc_html(_note)}</div>'))
     qr = ""
     if edoc is None and (inv.get("qr_base64") or ""):
         uri = photo_qr.qr_png_data_uri(inv["qr_base64"], box_size=3,
@@ -1099,11 +1136,9 @@ def _tpl_tax_invoice(conn, inv, items, cust):
             + _clearance_note(edoc) + _fatoora_block(conn, inv, cust, edoc)
             + f"{TBL}<tr>{head}</tr>{body_rows}<tr>{tot}</tr></table>"
             + _totals_box(rows, tafqeet(grand)))
-    note = (inv.get("description") or "").strip()
-    if credit and note == (inv.get("tax_reason") or "").strip():
-        note = ""                    # السبب في جدول التفاصيل — لا يُكرَّر
+    # البيان في مربع المستند أعلاه — لا يُكرَّر أسفل الورقة (5.12.56)
     return (_header(title, inv["invoice_no"], inv["invoice_date"],
-                    show_meta=False) + body + _footer(note))
+                    show_meta=False) + body + _footer(""))
 
 
 def _tpl_set_purchase(conn, doc_id):
