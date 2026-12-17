@@ -1990,8 +1990,10 @@ def _tpl_fixing_trade(conn, f, ent, kind, k, wtxt, value, price, op_id):
             ("الوزن", f"{wtxt} جم — عيار {k}")]
     if int(k) != int(ka):
         rows.append((f"الوزن بعيار {ka}", f"{_gw(f['weight'])} جم"))
-    rows.append((f"سعر الجرام (عيار {ka})", f"{_w(_krate(price), 2)} ريال"))
-    rows.append(("قيمة الذهب", f"{_w(value, 2)} ريال"))
+    if value > 0:          # 5.12.67: ذهبٌ فقط ⇒ بلا سطري السعر والقيمة
+        rows.append((f"سعر الجرام (عيار {ka})",
+                     f"{_w(_krate(price), 2)} ريال"))
+        rows.append(("قيمة الذهب", f"{_w(value, 2)} ريال"))
     if wages > 0:
         rows.append((f"الأجور ({_w(_krate(wrate), 2)} ريال للجرام)",
                      f"{_w(wages, 2)} ريال"))
@@ -2000,10 +2002,11 @@ def _tpl_fixing_trade(conn, f, ent, kind, k, wtxt, value, price, op_id):
         f'<tr><th width="45%" {cell}>{a}</th>'
         f'<td width="55%" align="center" {cell}>{b}</td></tr>'
         for a, b in rows)
-    trs += (f'<tr class="total"><th {cell}>الإجمالي</th>'
-            f'<td align="center" style="border:1px solid #D3CCBC;'
-            f' padding:8px 12px; font-size:15pt; font-weight:bold;">'
-            f'{_w(value + wages, 2)} ريال</td></tr>')
+    if value + wages > 0:
+        trs += (f'<tr class="total"><th {cell}>الإجمالي</th>'
+                f'<td align="center" style="border:1px solid #D3CCBC;'
+                f' padding:8px 12px; font-size:15pt; font-weight:bold;">'
+                f'{_w(value + wages, 2)} ريال</td></tr>')
     note = str(f.get("notes") or "").strip()
     _desc = _desc_html(note)
     _al = _desc_align(note)

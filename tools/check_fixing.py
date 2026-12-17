@@ -331,15 +331,14 @@ for wr, label in ((None, "فارغة"), (0, "صفراً")):
     check(f"الأجور {label}: تُحفظ وتُرحَّل بالذهب وقيمته وحدهما",
           rn["wages"] == 0.0 and len(ln) == 2 and ln[0]["gd"] == 100.0
           and ln[1]["cc"] == 30000.0, [dict(r) for r in ln])
-_e = ""
-try:
-    with db() as conn:
-        fixing.create_fixing(conn, AH, 100.0, 0, "2026-12-03", "t",
-                             kind="sell", karat=18, orig_weight=100.0)
-except ValueError as e:
-    _e = str(e)
-check("وبلا سعر جرام: رسالة (قيمة الذهب منه) — والأجور لا تُشترط أبداً",
-      "سعر الجرام" in _e, _e)
+# 5.12.67: بلا سعرٍ ولا أجور — ذهبٌ فقط
+with db() as conn:
+    r0 = fixing.create_fixing(conn, AH, 100.0, 0, "2026-12-03", "t",
+                              kind="sell", karat=18, orig_weight=100.0)
+l0 = [r for r in lines_of(r0["entry_id"]) if r["code"] != "6100"]
+check("وبلا سعرٍ ولا أجور: ذهبٌ فقط (سطرٌ واحد على الجهة)",
+      r0["amount"] == 0.0 and len(l0) == 1 and l0[0]["gc"] == 100.0,
+      [dict(r) for r in l0])
 with db() as conn:
     r21 = fixing.create_fixing(conn, AH, round(7 * 21 / 18, 3), 300.0,
                                "2026-12-04", "t", kind="sell", karat=21,

@@ -174,7 +174,8 @@ class _TradeSection:
         form.addRow("الوزن:", self.weight)
         form.addRow("العيار:", self.karat)
         form.addRow("الوزن المكافئ:", self.equiv)
-        form.addRow(f"سعر جرام عيار {kv.active()} (ريال):", self.price)
+        form.addRow(f"سعر جرام عيار {kv.active()} — اختياري (ريال):",
+                    self.price)
         form.addRow(f"أجر الجرام — اختياري (ريال):", self.wage)
         form.addRow("قيمة الذهب:", self.value_lbl)
         form.addRow("إجمالي الأجور:", self.wages_lbl)
@@ -227,8 +228,9 @@ class _TradeSection:
         c_side = "دائن — له على المصنع" if self.buy else "مدين — عليه للمصنع"
         self.effect.setText(
             "على حساب الجهة:\n"
-            f"• الذهب {_nf.f2(eq)} جم: {g_side}\n"
-            f"• قيمة الذهب {_nf.f2(v)} ريال: {c_side}"
+            f"• الذهب {_nf.f2(eq)} جم: {g_side}"
+            + (f"\n• قيمة الذهب {_nf.f2(v)} ريال: {c_side}" if v > 0
+               else "\n• بلا سعر — ذهبٌ فقط")
             + (f"\n• الأجور {_nf.f2(w)} ريال: {c_side}" if w > 0 else ""))
 
     def clear(self):
@@ -388,15 +390,22 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
                 raise ValueError("أدخل الوزن")
             notes = self.notes.text().strip()
             if kind in fixing.TRADE_KINDS:
-                if sec.value() <= 0:
-                    raise ValueError("أدخل سعر الجرام — به تُحسب قيمة الذهب")
                 post_kind = kind
-                what = (f"{fixing.LABELS[kind]}\n"
-                        f"قيمة الذهب: {_nf.f2(sec.value())} ريال · الأجور: "
-                        + (f"{_nf.f2(sec.wages())} ريال" if sec.wages() > 0
-                           else "بلا أجور")
-                        + f"\nالإجمالي: {_nf.f2(sec.value() + sec.wages())}"
-                          " ريال\n\n" + sec.effect.text())
+                # 5.12.67: السعر والأجور اختياريان — بلاهما ذهبٌ فقط
+                if sec.value() <= 0 and sec.wages() <= 0:
+                    what = (f"{fixing.LABELS[kind]} — ذهبٌ فقط (بلا سعر ولا"
+                            " أجور)\n\n" + sec.effect.text())
+                else:
+                    what = (f"{fixing.LABELS[kind]}\n"
+                            f"قيمة الذهب: "
+                            + (f"{_nf.f2(sec.value())} ريال"
+                               if sec.value() > 0 else "بلا سعر")
+                            + " · الأجور: "
+                            + (f"{_nf.f2(sec.wages())} ريال"
+                               if sec.wages() > 0 else "بلا أجور")
+                            + f"\nالإجمالي: "
+                              f"{_nf.f2(sec.value() + sec.wages())}"
+                              " ريال\n\n" + sec.effect.text())
                 args = dict(kind=post_kind, karat=sec.karat_value(),
                             orig_weight=float(sec.weight.value()),
                             wage_rate=sec.wage18())

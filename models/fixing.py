@@ -114,8 +114,7 @@ def create_fixing(conn, entity_id, weight, price, op_date, username,
     amount = round(exact * price, 2)
     if kind in ("cash", "both") and amount <= 0:
         raise ValueError("أدخل سعر الجرام — التسكير النقدي يحتاج سعراً")
-    if kind in TRADE_KINDS and amount <= 0:
-        raise ValueError("أدخل سعر الجرام — به تُحسب قيمة الذهب")
+    # 5.12.67: مشتريات/مبيعات التسكير تُقبل ذهباً فقط — بلا سعرٍ ولا أجور
     # 5.12.58: الأجور اختيارية — فارغةً أو صفراً تُرحَّل العملية بلا أجور
     wr = float(wage_rate or 0) if kind in TRADE_KINDS else 0.0
     if wr < 0:
@@ -188,11 +187,14 @@ def _trade_lines(kind, party, bridge, weight, value, wages, wtxt, price,
         {"account_id": party, gside: weight,
          "line_desc": f"{label}: ذهب {wtxt}"},
         {"account_id": bridge, bg: weight, "line_desc": f"{label}: ذهب"},
-        {"account_id": party, cside: value,
-         "line_desc": f"{label}: قيمة الذهب {wtxt} × {ptxt}"},
-        {"account_id": bridge, bc: value,
-         "line_desc": f"{label}: قيمة الذهب"},
     ]
+    if value > 0:            # 5.12.67: بلا سعر ⇒ ذهبٌ فقط
+        lines += [
+            {"account_id": party, cside: value,
+             "line_desc": f"{label}: قيمة الذهب {wtxt} × {ptxt}"},
+            {"account_id": bridge, bc: value,
+             "line_desc": f"{label}: قيمة الذهب"},
+        ]
     if wages > 0:
         lines += [
             {"account_id": party, cside: wages,
