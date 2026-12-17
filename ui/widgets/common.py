@@ -83,6 +83,24 @@ class StatChip(QtWidgets.QFrame):
         if subtitle is not None:
             self.sub_lbl.setText(subtitle)
             self.sub_lbl.setVisible(bool(subtitle))
+        if getattr(self, "_peers", None):
+            StatChip.equalize(self._peers)
+
+    @staticmethod
+    def link_widths(chips):
+        """5.12.65: لوحاتٌ بعرضٍ واحد (أعرضها) — فإن انطوى صفّها على سطرين
+        وقفت أعمدة السطر الثاني تحت الأول تماماً. يُعاد الحساب مع كل رقم."""
+        chips = list(chips)
+        for c in chips:
+            c._peers = chips
+        StatChip.equalize(chips)
+
+    @staticmethod
+    def equalize(chips):
+        m = max((c.sizeHint().width() for c in chips), default=0)
+        for c in chips:
+            if c.minimumWidth() != m:
+                c.setMinimumWidth(m)
 
 
 class ElidedLabel(QtWidgets.QLabel):

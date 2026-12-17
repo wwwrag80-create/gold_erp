@@ -12,6 +12,7 @@ from models.accounts import list_postable
 
 from services import browser_print, gold_math, karat_view as kv
 from ui.widgets.table_fit import fit_columns
+from ui.widgets.flow_layout import FlowLayout
 from ui.widgets.common import (StatChip, ask, big_label, date_edit, dstr, err,
                                fill, info, karat_combo, ledger_rows,
                                make_table, num_item, search_combo, text_item,
@@ -139,8 +140,8 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
 
         # شريط أدوات ثابت: الأزرار والتواريخ لا تخرج من الشاشة مهما
         # طال اسم الحساب — المساحة الفائضة تذهب لفراغ في النهاية.
-        head = QtWidgets.QHBoxLayout()
-        head.setSpacing(6)
+        # 5.12.65: ينطوي على سطرين إن ضاقت الشاشة بدل أن يمدّها لليسار
+        head = FlowLayout(hspacing=6, vspacing=4)
         head.addWidget(QtWidgets.QLabel("الحساب:"))
         head.addWidget(self.account, 0)
         head.addWidget(QtWidgets.QLabel("من:"))
@@ -201,7 +202,8 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
             "تصفير الذهب · تصفير النقد: يصير رصيد هذا الحساب المختار 0.00 تماماً"
             " بقيدٍ مقابل «فروقات التقريب»")
         btn_frac.clicked.connect(self.zero_fractions)
-        actions = QtWidgets.QHBoxLayout()
+        # 5.12.65: الأزرار تنطوي على سطرٍ ثانٍ في الشاشة الضيقة
+        actions = FlowLayout(hspacing=6, vspacing=4)
         btn_print = kit.PushButton("👁 معاينة")
         btn_print.clicked.connect(self.print_statement)
         btn_direct = kit.PushButton("🖨 طباعة")
@@ -221,12 +223,29 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         actions.addStretch(1)
         actions.addWidget(self.summary)
         # شريط الإجماليات: ست بطاقات أسفل الجدول
-        totals = QtWidgets.QHBoxLayout()
-        totals.setSpacing(6)
+        # 5.12.65: كانت في صفٍّ واحد يفرض 1,500 بكسل فتتمدّد الشاشة لليسار
+        # وراء إطارها — الآن تنطوي: سطرٌ واحد إن اتّسعت الشاشة، وسطران
+        # (الذهب ثم النقد) إن ضاقت، وحدّها الأدنى عرض بطاقةٍ واحدة
+        totals = FlowLayout(hspacing=6, vspacing=4, fill=True)
         totals.setContentsMargins(0, 2, 0, 0)
-        for _c in (self.g_debit, self.g_credit, self.g_bal,
-                   self.c_debit, self.c_credit, self.c_bal):
-            totals.addWidget(_c)
+        for _grp in ((self.g_debit, self.g_credit, self.g_bal),
+                     (self.c_debit, self.c_credit, self.c_bal)):
+            _box = QtWidgets.QWidget(self)
+            _h = QtWidgets.QHBoxLayout(_box)
+            _h.setContentsMargins(0, 0, 0, 0)
+            _h.setSpacing(6)
+            for _c in _grp:
+                # بارتفاع سطرها (لوحة رصيد الذهب فيها زرّ «عرض» فهي أطول)
+                _c.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
+                                 QtWidgets.QSizePolicy.Preferred)
+                _h.addWidget(_c, 1)
+            totals.addWidget(_box)
+        # كل عمودٍ بعرضٍ واحد في الصفّين (مدين الذهب فوق مدين النقد…) فإن
+        # انطويا على سطرين وقفت الأعمدة تحت بعضها تماماً
+        for _pair in ((self.g_debit, self.c_debit),
+                      (self.g_credit, self.c_credit),
+                      (self.g_bal, self.c_bal)):
+            StatChip.link_widths(_pair)
 
         # 5.11.3: شريط سحبٍ ظاهر داخل الكشف، وللصفحة إن قصرت الشاشة
         from ui.widgets.common import statement_table

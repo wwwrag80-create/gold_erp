@@ -18,6 +18,14 @@
   · صندوق كل عيار (`scrap_moves`) = وزن أسطر عياره الفعلي
   · الصندوق النقدي في القيد = أسطر النقد
 
+التسكير (5.12.65)
+  · المكافئ = الوزن المُدخل × عياره ÷ 18، والمبلغ = الوزن × السعر
+  · الطرف في القيد = ما يوجبه النوع (ذهب · نقد · بسعر · مشتريات · مبيعات)
+    ومركز التسكير (6100) عكسه، ولا حساب ثالث
+
+القيد اليومي بعيارٍ على صندوق الكسر (5.12.65)
+  · صافي الصندوق في القيد = حركة صندوق عياره (`scrap_moves`)
+
 كلٌّ يعيد قائمة مشكلاتٍ نصّية — فارغةٌ إن طابق المستند قيده.
 """
 TOL_W = 0.011
@@ -215,13 +223,160 @@ def voucher_problems(conn, voucher_id):
 
 
 # ══════════════════════════════════════════════════════════════════
+#  التسكير (5.12.65)
+# ══════════════════════════════════════════════════════════════════
+
+def fixing_expected(kind, weight, amount, wages):
+    """(ذهب، نقد) المتوقَّعان على حساب الطرف — المدين موجب، ومركز
+    التسكير (6100) عكسهما تماماً.
+
+    gold: يُخفَّض ذهب الطرف · cash: يُحمَّل بالمبلغ · both: الاثنان ·
+    buy (نشتري منه ذهباً): يُدان بالذهب ويُدان له بالقيمة والأجور ·
+    sell (نبيعه ذهباً): العكس."""
+    w, a, g = float(weight or 0), float(amount or 0), float(wages or 0)
+    return {"gold": (-w, 0.0), "cash": (0.0, a), "both": (-w, a),
+            "buy": (w, -(a + g)), "sell": (-w, a + g)}.get(kind, (0.0, 0.0))
+
+
+def fixing_problems(conn, op_id):
+    """مشكلات عملية تسكير مع قيدها — [] إن طابقت.
+
+    · وزن المكافئ = الوزن المُدخل × عياره ÷ 18
+    · المبلغ = الوزن × السعر، والأجور = الوزن × أجر الجرام
+    · الطرف في القيد = ما يوجبه نوع العملية، ومركز التسكير عكسه
+    · ولا حساب ثالث في القيد"""
+    f = conn.execute("SELECT * FROM fixing_ops WHERE id=? AND is_deleted=0",
+                     (op_id,)).fetchone()
+    if not f:
+        return []
+    no = f["op_no"] or f"#{op_id}"
+    e = conn.execute("SELECT id FROM journal_entries WHERE id=? AND"
+                     " is_deleted=0", (f["entry_id"],)).fetchone() \
+        if f["entry_id"] else None
+    if not e:
+        return [f"التسكير {no} بلا قيدٍ قائم"]
+    from models import fixing as _fx
+    keys = f.keys()
+    kind = _fx.kind_of(f)
+    k = int(f["karat"] or 18) if "karat" in keys and f["karat"] else 18
+    ow = f["orig_weight"] if "orig_weight" in keys else None
+    w = float(f["weight"] or 0)
+    wages = float(f["wages"] or 0) if "wages" in keys else 0.0
+    out = []
+    if ow is not None and abs(round(float(ow) * k / 18.0, 3) - w) > TOL_W:
+        out.append(f"المكافئ {_f(w)} ولا يساوي {_f(ow)} جم عيار {k}")
+    exact = float(ow) * k / 18.0 if ow is not None else w
+    price = float(f["price"] or 0)
+    # الوزن المُدخل محفوظٌ بثلاث منازل: فرق تقريبه × السعر مسموح
+    if price and abs(round(exact * price, 2) - float(f["amount"] or 0)) \
+            > TOL_C + price * 0.0006 * k / 18.0:
+        out.append(f"المبلغ {_f(f['amount'])} ولا يساوي الوزن × السعر")
+    if kind not in _fx.TRADE_KINDS:
+        wages = 0.0
+    want_g, want_c = fixing_expected(kind, w, f["amount"], wages)
+    ent = conn.execute("SELECT account_id FROM entities WHERE id=?",
+                       (f["customer_id"],)).fetchone()
+    party = int(ent["account_id"]) if ent and ent["account_id"] else None
+    from models.accounts import acc_id
+    try:
+        bridge = int(acc_id(conn, "6100"))
+    except Exception:
+        bridge = None
+    nets = {}
+    for r in conn.execute(
+            "SELECT account_id a, SUM(gold_debit-gold_credit) g,"
+            " SUM(cash_debit-cash_credit) c FROM journal_lines"
+            " WHERE entry_id=? GROUP BY account_id", (e["id"],)):
+        nets[int(r["a"])] = (round(float(r["g"] or 0), 3),
+                             round(float(r["c"] or 0), 2))
+    pg, pc = nets.pop(party, (0.0, 0.0)) if party else (0.0, 0.0)
+    bg, bc = nets.pop(bridge, (0.0, 0.0)) if bridge else (0.0, 0.0)
+    if abs(pg - want_g) > TOL_W:
+        out.append(f"ذهب الطرف في القيد {_f(pg)} والعملية {_f(want_g)}")
+    if abs(pc - want_c) > TOL_C:
+        out.append(f"نقد الطرف في القيد {_f(pc)} والعملية {_f(want_c)}")
+    if abs(bg + want_g) > TOL_W or abs(bc + want_c) > TOL_C:
+        out.append(f"مركز التسكير في القيد {_f(bg)} جم و{_f(bc)} ريال"
+                   " ولا يقابل الطرف")
+    extra = [a for a, (g, c) in nets.items()
+             if abs(g) > TOL_W or abs(c) > TOL_C]
+    if extra:
+        nm = conn.execute("SELECT name FROM accounts WHERE id=?",
+                          (extra[0],)).fetchone()
+        out.append(f"حسابٌ غريب في قيد التسكير: «{nm['name'] if nm else extra[0]}»")
+    return out
+
+
+# ══════════════════════════════════════════════════════════════════
+#  القيد اليومي (5.12.65)
+# ══════════════════════════════════════════════════════════════════
+
+MANUAL_SOURCES = (None, "", "manual")
+
+
+def manual_problems(conn, entry_id):
+    """قيدٌ يدوي بعيارٍ يمسّ صندوق الكسر: صافي الصندوق = حركته بعياره.
+
+    (القيد اليدوي بلا عيار — قبل 5.12.59 — يُنسب للعيار 18 كما كان، فلا
+    يُعدّ خللاً.)"""
+    e = conn.execute("SELECT id, source_table, is_deleted FROM"
+                     " journal_entries WHERE id=?", (entry_id,)).fetchone()
+    if not e or e["is_deleted"] or e["source_table"] not in MANUAL_SOURCES:
+        return []
+    from models import journal as _jr
+    if not _jr.entry_karat(conn, entry_id):
+        return []
+    return _scrap_problems(conn, _jr.SCRAP_REF, entry_id, entry_id)
+
+
+# ══════════════════════════════════════════════════════════════════
 #  الجميع — للمراقب الدوري وشاشة «سلامة البيانات»
 # ══════════════════════════════════════════════════════════════════
 
-def mismatches(conn, invoice_ids=None, voucher_ids=None, limit=200):
+def all_fixing_ids(conn):
+    try:
+        return [r[0] for r in conn.execute(
+            "SELECT id FROM fixing_ops WHERE is_deleted=0 ORDER BY id")]
+    except Exception:
+        return []
+
+
+def manual_scrap_ids(conn):
+    """القيود اليدوية بعيارٍ على صندوق الكسر — وحدها ما يُفحص من القيود."""
+    try:
+        from models.accounts import SCRAP_BOX
+        return [r[0] for r in conn.execute(
+            "SELECT DISTINCT e.id FROM journal_entries e"
+            " JOIN entry_karats k ON k.entry_id=e.id"
+            " JOIN journal_lines l ON l.entry_id=e.id"
+            " JOIN accounts a ON a.id=l.account_id AND a.code=?"
+            " WHERE e.is_deleted=0 AND COALESCE(e.source_table,'')"
+            " IN ('','manual') ORDER BY e.id", (SCRAP_BOX,))]
+    except Exception:
+        return []
+
+
+KEY = {"invoices": "inv", "vouchers": "vch", "fixing_ops": "fx",
+       "journal_entries": "mj"}
+
+
+def key_of(m):
+    """مفتاح المستند في خطّ أساس الحارس: «inv:12» · «vch:3» · «fx:7» · «mj:40»."""
+    return f"{KEY.get(m['table'], m['table'])}:{m['id']}"
+
+
+def mismatches(conn, invoice_ids=None, voucher_ids=None, limit=200,
+               fixing_ids=None, manual_ids=None):
     """[{kind, id, doc, date, problems}] — المستندات التي يخالف قيدُها
-    ورقتها. بلا معرّفات: كلها (حتى `limit`)."""
+    ورقتها. بلا معرّفات: كلها (حتى `limit`). ومع معرّفاتٍ لنوعٍ واحد على
+    الأقل: تلك وحدها (وما لم يُمرَّر من الأنواع الأخرى لا يُفحص)."""
     out = []
+    if any(x is not None for x in (invoice_ids, voucher_ids, fixing_ids,
+                                   manual_ids)):
+        invoice_ids = invoice_ids if invoice_ids is not None else []
+        voucher_ids = voucher_ids if voucher_ids is not None else []
+        fixing_ids = fixing_ids if fixing_ids is not None else []
+        manual_ids = manual_ids if manual_ids is not None else []
     if invoice_ids is None:
         inv_rows = conn.execute(
             "SELECT id FROM invoices WHERE is_deleted=0 AND kind IN"
@@ -250,6 +405,30 @@ def mismatches(conn, invoice_ids=None, voucher_ids=None, limit=200):
                         "table": "vouchers", "id": int(i),
                         "doc": r["voucher_no"] or f"#{i}",
                         "date": r["voucher_date"], "problems": p})
+            if len(out) >= limit:
+                return out
+    if fixing_ids is None:
+        fixing_ids = all_fixing_ids(conn)
+    for i in fixing_ids:
+        p = fixing_problems(conn, i)
+        if p:
+            r = conn.execute("SELECT op_no, op_date FROM fixing_ops"
+                             " WHERE id=?", (i,)).fetchone()
+            out.append({"kind": "تسكير", "table": "fixing_ops", "id": int(i),
+                        "doc": r["op_no"] or f"#{i}", "date": r["op_date"],
+                        "problems": p})
+            if len(out) >= limit:
+                return out
+    if manual_ids is None:
+        manual_ids = manual_scrap_ids(conn)
+    for i in manual_ids:
+        p = manual_problems(conn, i)
+        if p:
+            r = conn.execute("SELECT doc_no, entry_date FROM journal_entries"
+                             " WHERE id=?", (i,)).fetchone()
+            out.append({"kind": "قيد يومية", "table": "journal_entries",
+                        "id": int(i), "doc": r["doc_no"] or f"#{i}",
+                        "date": r["entry_date"], "problems": p})
             if len(out) >= limit:
                 return out
     return out

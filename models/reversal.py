@@ -229,6 +229,11 @@ def _reverse_manual(conn, e, username, day):
     note = f"عكس القيد {no_old}"
     eid = post_entry(conn, day, note, _mirror_lines(conn, e["id"], note),
                      source_table="manual", username=username, note=note)
+    # 5.12.65: العكس بعيار الأصل — فيخرج من صندوق الكسر ما أدخله بعياره
+    from models import journal as _jr
+    k = _jr.entry_karat(conn, e["id"])
+    _jr.set_entry_karat(conn, eid, k)
+    _jr.sync_entry_scrap(conn, eid, k)
     no = conn.execute("SELECT doc_no FROM journal_entries WHERE id=?",
                       (eid,)).fetchone()["doc_no"]
     return ("manual", eid, no, eid,

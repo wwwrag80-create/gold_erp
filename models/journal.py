@@ -16,7 +16,72 @@ def manual_entry(conn, entry_date, description, lines, username,
                      source_table="manual", username=username,
                      note=description.strip())
     set_entry_karat(conn, eid, karat)
+    sync_entry_scrap(conn, eid, karat)
     return eid
+
+
+# ══ صندوق الكسر بعيار القيد (5.12.65) ══
+SCRAP_REF = "journal_entries"
+
+
+def sync_entry_scrap(conn, entry_id, karat):
+    """قيدٌ يدوي بعيارٍ مُدخل يمسّ صندوق الكسر: يُكتب وزنه في صندوق عياره.
+
+    **لماذا**: صندوق الكسر حسابٌ واحد للأعيرة كلها، وتفصيل كل عيار في
+    `scrap_moves`. القيد اليدوي كان لا يمرّ به فيُنسب صافيه للعيار 18 —
+    فـ10 جم عيار 21 تظهر 11.67 جم عيار 18 في لوحة الصناديق. الآن والعيار
+    محفوظٌ مع القيد (5.12.59) يُكتب الوزن الفعلي بعياره كما في السندات.
+
+    استبدالٌ لا إضافة: حركة هذا القيد تُمحى ثم تُكتب — فلا تتضاعف."""
+    from models.accounts import is_scrap_account
+    from models.inventory import add_scrap_move
+    from services import gold_math
+    import config as _cfg
+    conn.execute("DELETE FROM scrap_moves WHERE ref_table=? AND ref_id=?",
+                 (SCRAP_REF, int(entry_id)))
+    try:
+        k = int(karat or 0)
+    except (TypeError, ValueError):
+        k = 0
+    if k not in _cfg.KARATS:
+        return False
+    net = 0.0
+    for r in conn.execute(
+            "SELECT account_id, SUM(gold_debit-gold_credit) g FROM"
+            " journal_lines WHERE entry_id=? GROUP BY account_id",
+            (int(entry_id),)):
+        if is_scrap_account(conn, r["account_id"]):
+            net += float(r["g"] or 0)
+    net = round(net, 3)
+    if abs(net) < 0.0005:
+        return False
+    add_scrap_move(conn, k, gold_math.from_base_karat(net, k), SCRAP_REF,
+                   int(entry_id))
+    return True
+
+
+def backfill_scrap_moves(conn):
+    """قيود 5.12.59–5.12.64 بعيارٍ على صندوق الكسر بلا حركة عيار: تُكتب
+    حركتها مرةً واحدة (إضافةٌ لا تمسّ الأرصدة — توزّع الصندوق على عياره)."""
+    try:
+        ensure_karat_table(conn)
+        from models.accounts import SCRAP_BOX
+        rows = conn.execute(
+            "SELECT DISTINCT e.id, k.karat FROM journal_entries e"
+            " JOIN entry_karats k ON k.entry_id=e.id"
+            " JOIN journal_lines l ON l.entry_id=e.id"
+            " JOIN accounts a ON a.id=l.account_id AND a.code=?"
+            " WHERE e.is_deleted=0 AND COALESCE(e.source_table,'')"
+            " IN ('','manual') AND NOT EXISTS (SELECT 1 FROM scrap_moves m"
+            " WHERE m.ref_table=? AND m.ref_id=e.id)",
+            (SCRAP_BOX, SCRAP_REF)).fetchall()
+    except Exception:
+        return 0
+    n = 0
+    for r in rows:
+        if sync_entry_scrap(conn, r["id"], r["karat"]):
+            n += 1
+    return n
 
 
 # ══ عيار الذهب المُدخل في القيد اليدوي (5.12.59) ══

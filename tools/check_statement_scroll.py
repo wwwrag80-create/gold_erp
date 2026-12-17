@@ -210,11 +210,63 @@ check("والقالبان فيهما أرقام التشغيل المتبقية 
 gl.open_for_code(H_CODE)
 pump(300)
 if os.environ.get("SHOT"):
-    _r = gl.g_debit.geometry().united(gl.c_bal.geometry())
+    def _geo(w):
+        return QtCore.QRect(w.mapTo(gl, QtCore.QPoint(0, 0)), w.size())
+    _r = _geo(gl.g_debit).united(_geo(gl.c_bal))
     gl.grab(_r.adjusted(-4, -4, 4, 4)).save(os.environ["SHOT"])
 gl.open_for_code("1100")
 pump(200)
 check("وحسابٌ ليس لجهة (الصندوق): بلا «عرض»", gl.btn_gview.isHidden())
+
+print("── 5.12.65) الكشف لا يتمدّد لليسار في الشاشة الضيقة")
+with db() as c:
+    big = add_entity(c, "مؤسسة الذهب الكبرى للمجوهرات والتجارة العامة",
+                     "customer", username="t")
+    BIG = c.execute("SELECT a.code, a.id FROM entities e JOIN accounts a ON"
+                    " a.id=e.account_id WHERE e.id=?", (big,)).fetchone()
+    post_entry(c, today.isoformat(), "رصيد كبير",
+               [{"account_id": BIG["id"], "cash_debit": 37037471.70,
+                 "gold_debit": 123456.789},
+                {"account_id": acc_id(c, "1400"), "cash_credit": 37037471.70},
+                {"account_id": acc_id(c, "3900"), "gold_credit": 123456.789}],
+               username="t")
+gl.open_for_code(BIG["code"])
+
+
+def _top(w):
+    return w.mapTo(gl, QtCore.QPoint(0, 0)).y()
+
+
+for width in (1700, 1000, 820):
+    host.resize(width, 760)
+    pump(300)
+    check(f"عرض {width}: بلا شريطٍ أفقي (لا يُقصّ طرفه الأيسر)",
+          host.horizontalScrollBar().maximum() == 0,
+          (host.horizontalScrollBar().maximum(), gl.minimumSizeHint()))
+    one = _top(gl.g_debit) == _top(gl.c_debit)
+    check(f"عرض {width}: لوحات الذهب الثلاث في سطرٍ واحد ولوحات النقد كذلك",
+          _top(gl.g_debit) == _top(gl.g_credit) == _top(gl.g_bal)
+          and _top(gl.c_debit) == _top(gl.c_credit) == _top(gl.c_bal),
+          [(_top(w), w.height()) for w in (gl.g_debit, gl.g_credit, gl.g_bal,
+                                           gl.c_debit, gl.c_credit, gl.c_bal)])
+    if width >= 1700:
+        check("الشاشة العريضة: اللوحات الست في صفٍّ واحد", one)
+    else:
+        check(f"عرض {width}: صفّ الذهب ثم صفّ النقد تحته",
+              not one and _top(gl.c_debit) > _top(gl.g_debit))
+        for a, b in ((gl.g_debit, gl.c_debit), (gl.g_credit, gl.c_credit),
+                     (gl.g_bal, gl.c_bal)):
+            xa = a.mapTo(gl, QtCore.QPoint(0, 0)).x()
+            xb = b.mapTo(gl, QtCore.QPoint(0, 0)).x()
+            if abs(xa - xb) > 1 or a.width() != b.width():
+                break
+        check(f"عرض {width}: كل لوحة ذهب فوق لوحة النقد المقابلة تماماً",
+              abs(xa - xb) <= 1 and a.width() == b.width(),
+              (a.title_lbl.text(), xa, xb, a.width(), b.width()))
+check("أدنى عرضٍ للكشف أقل من 800 (لا مجموع اللوحات والأزرار)",
+      gl.minimumSizeHint().width() < 800, gl.minimumSizeHint())
+host.resize(1280, 760)
+pump(200)
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

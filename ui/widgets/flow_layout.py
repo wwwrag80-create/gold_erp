@@ -19,8 +19,11 @@ from PyQt5 import QtCore, QtWidgets
 
 
 class FlowLayout(QtWidgets.QLayout):
-    def __init__(self, parent=None, hspacing=6, vspacing=4):
+    def __init__(self, parent=None, hspacing=6, vspacing=4, fill=False):
         super().__init__(parent)
+        # 5.12.65: `fill` — كل سطرٍ يملأ العرض كلّه (الفائض يُوزَّع على
+        # وحداته بالتساوي) كصفّ بطاقاتٍ يمتدّ من الحافة إلى الحافة
+        self._fill = bool(fill)
         self._items = []
         self._gap = {}          # فاصلٌ إضافي قبل العنصر (addSpacing)
         self._pending_gap = 0
@@ -146,16 +149,19 @@ class FlowLayout(QtWidgets.QLayout):
         for u in self._units():
             extra = (self._h + u[3]) if line else 0
             if line and used + extra + u[1] > r.width():
-                lines.append(line)
+                lines.append((line, used))
                 line, used, extra = [], 0, 0
             line.append(u)
             used += extra + u[1]
         if line:
-            lines.append(line)
+            lines.append((line, used))
         y = r.y()
         rtl = self._rtl()
-        for ln in lines:
+        for ln, ln_used in lines:
             lh = max(u[2] for u in ln)
+            # الفائض يُوزَّع على وحدات السطر (ويُضاف لآخر عنصرٍ في كلٍّ منها)
+            spare = max(0, r.width() - ln_used) if self._fill else 0
+            share = spare // len(ln) if ln else 0
             x = r.x()
             for k, (grp, _uw, _uh, gap) in enumerate(ln):
                 if k:
@@ -164,13 +170,14 @@ class FlowLayout(QtWidgets.QLayout):
                     if j:
                         x += self._h
                     s = it.sizeHint()
+                    w = s.width() + (share if j == len(grp) - 1 else 0)
+                    h = lh if self._fill else s.height()
                     if apply:
-                        g = QtCore.QRect(x, y + (lh - s.height()) // 2,
-                                         s.width(), s.height())
+                        g = QtCore.QRect(x, y + (lh - h) // 2, w, h)
                         if rtl:
                             g.moveLeft(r.x() + r.right() - g.right())
                         it.setGeometry(g)
-                    x += s.width()
+                    x += w
             y += lh + self._v
         return max(0, y - self._v - rect.y()) + m.bottom() if lines else 0
 

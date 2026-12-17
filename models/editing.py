@@ -152,6 +152,7 @@ def repost_manual(conn, entry_id, entry_date, description, lines, username,
     # 5.12.59: عيار الذهب المُدخل ينتقل مع القيد المعدَّل
     from models import journal as _jr
     _jr.set_entry_karat(conn, eid, karat)
+    _jr.sync_entry_scrap(conn, eid, karat)
     log_edit(conn, username, "manual", old["id"], eid, eid)
     return eid
 

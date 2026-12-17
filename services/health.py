@@ -401,14 +401,16 @@ def check_stock_docs(conn):
         out.append(f"{len(bm)} دفعة توريد يخالف قيدُها أطقمَها — "
                    + "، ".join(m["doc"] for m in bm[:5]))
     dups = _inv.duplicate_numbers(conn)
-    # 5.12.64: الفواتير والسندات — المستند = قيده
+    # 5.12.64: الفواتير والسندات — المستند = قيده (و5.12.65: التسكير
+    # والقيد اليدوي بعياره على صندوق الكسر)
     try:
         from models import doc_check as _dc
         dm = _dc.mismatches(conn, limit=50)
     except Exception:
         dm = []
     if dm:
-        out.append(f"{len(dm)} مستنداً (فاتورة/سند) يخالف قيدُه ورقته — "
+        out.append(f"{len(dm)} مستنداً (فاتورة/سند/تسكير/قيد) يخالف قيدُه"
+                   " ورقته — "
                    + "، ".join(f"{m['kind']} {m['doc']}" for m in dm[:5]))
     if dups:
         out.append("أرقام تشغيل مكرّرة: "

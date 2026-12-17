@@ -804,7 +804,8 @@ def _move_entry(conn, ref_table, ref_id, cache):
     if key not in cache:
         cols = ("SELECT id, entry_date, doc_no, source_table, source_id,"
                 " user_note FROM journal_entries")
-        if ref_table == "work_orders":
+        # التوريد يحفظ رقم قيده، والقيد اليدوي بعياره (5.12.65) هو القيد
+        if ref_table in ("work_orders", "journal_entries"):
             r = conn.execute(cols + " WHERE id=? AND is_deleted=0",
                              (ref_id,)).fetchone()
         else:

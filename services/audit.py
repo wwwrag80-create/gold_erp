@@ -227,6 +227,11 @@ def reverse_entry(conn, entry_id: int, username: str) -> str:
             conn.execute("UPDATE payroll_ledger SET is_deleted=1"
                          " WHERE entry_id=?", (entry_id,))
 
+        # 5.12.65: القيد اليدوي بعيارٍ على صندوق الكسر حركتُه بعياره مرتبطة
+        # بالقيد نفسه — يُحذف القيد فتخرج معه
+        conn.execute("UPDATE scrap_moves SET is_deleted=1"
+                     " WHERE ref_table='journal_entries' AND ref_id=?",
+                     (entry_id,))
         conn.execute(
             "UPDATE journal_entries SET is_deleted=1, deleted_by=?,"
             " deleted_at=datetime('now','localtime') WHERE id=?",

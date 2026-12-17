@@ -290,7 +290,8 @@ class IntegrityScreen(QtWidgets.QWidget):
                 + "\n".join(f"   • {d['kind']} {d['doc']} بتاريخ {d['date']}: "
                              + " · ".join(d["problems"][:2])
                              for d in docs[:15]))
-                if docs else "✔ كل الفواتير والسندات: الورقة = القيد")
+                if docs else "✔ كل الفواتير والسندات والتسكير والقيود: الورقة ="
+                " القيد")
             self.stock_dups.setText("\n\n".join(parts))
             on = stock_guard.mode() == "on"
             if not bad and not self._broken and not self._batches \

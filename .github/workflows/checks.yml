@@ -130,6 +130,9 @@ jobs:
       - name: 4.78) الفواتير والسندات — الورقة = القيد · الحارس يرفض الفرق (5.12.64)
         run: python tools/check_docs_guard.py
 
+      - name: 4.79) التسكير والتحويلات والقيد اليومي بعياره — الورقة = القيد (5.12.65)
+        run: python tools/check_fix_journal_guard.py
+
       - name: 4.7) حذف المستند وعكس قيده وتحرير رقمه · الدمج (5.7)
         run: |
           python tools/check_doc_delete.py

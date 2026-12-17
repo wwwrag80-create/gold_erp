@@ -99,6 +99,29 @@ _TRIGGERS_VCH = (
      "INSERT INTO sg_touch VALUES('vch', NEW.id);"),
 )
 
+# 5.12.65: التسكير (رأسه) وحركات صندوق الكسر بالعيار لأي مستند — تغيّرها
+# وحده يُفحص مستندُه: السند · الفاتورة · القيد اليدوي بعياره
+_SM_KIND = ("CASE {r}.ref_table WHEN 'vouchers' THEN 'vch'"
+            " WHEN 'invoices' THEN 'inv' WHEN 'journal_entries' THEN 'jl'"
+            " END")
+_TRIGGERS_FX = (
+    ("sg_fx_u", "AFTER UPDATE ON main.fixing_ops",
+     "INSERT INTO sg_touch VALUES('fx', NEW.id);"),
+)
+_TRIGGERS_SM = (
+    ("sg_sm_i", "AFTER INSERT ON main.scrap_moves",
+     f"INSERT INTO sg_touch SELECT {_SM_KIND.format(r='NEW')}, NEW.ref_id"
+     " WHERE NEW.ref_table IN ('vouchers','invoices','journal_entries');"),
+    ("sg_sm_u", "AFTER UPDATE ON main.scrap_moves",
+     f"INSERT INTO sg_touch SELECT {_SM_KIND.format(r='NEW')}, NEW.ref_id"
+     " WHERE NEW.ref_table IN ('vouchers','invoices','journal_entries');"
+     f"INSERT INTO sg_touch SELECT {_SM_KIND.format(r='OLD')}, OLD.ref_id"
+     " WHERE OLD.ref_table IN ('vouchers','invoices','journal_entries');"),
+    ("sg_sm_d", "AFTER DELETE ON main.scrap_moves",
+     f"INSERT INTO sg_touch SELECT {_SM_KIND.format(r='OLD')}, OLD.ref_id"
+     " WHERE OLD.ref_table IN ('vouchers','invoices','journal_entries');"),
+)
+
 
 class StockGuardError(ValueError):
     """عمليةٌ رُفضت لأنها تُحدث فرقاً بين الدفاتر والواقع."""
@@ -113,7 +136,8 @@ def install(conn):
             "SELECT name FROM sqlite_temp_master WHERE type='trigger'"
             " AND name LIKE 'sg_%'")}
         if len(have) >= (len(_TRIGGERS) + len(_TRIGGERS_BL)
-                         + len(_TRIGGERS_VCH)):
+                         + len(_TRIGGERS_VCH) + len(_TRIGGERS_FX)
+                         + len(_TRIGGERS_SM)):
             return True
         tables = {r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
@@ -127,6 +151,10 @@ def install(conn):
                                   if "wo_batch_lines" in tables else [])
         if {"vouchers", "voucher_lines"} <= tables:
             trig += list(_TRIGGERS_VCH)
+        if "fixing_ops" in tables:
+            trig += list(_TRIGGERS_FX)
+        if "scrap_moves" in tables:
+            trig += list(_TRIGGERS_SM)
         for name, when, body in trig:
             if name not in have:
                 conn.execute(f"CREATE TEMP TRIGGER IF NOT EXISTS {name}"
@@ -169,24 +197,14 @@ def rebase(conn, why=""):
         if rows and _get(conn, "ready") == "1":
             jl = {int(r["ref"]) for r in rows
                   if r["kind"] in ("jl", "je") and r["ref"]}
-            invs = {int(r["ref"]) for r in rows
-                    if r["kind"] == "inv" and r["ref"]}
-            vchs = {int(r["ref"]) for r in rows
-                    if r["kind"] == "vch" and r["ref"]}
             if jl:
-                q = ",".join("?" * len(jl))
-                invs |= {int(x[0]) for x in conn.execute(
-                    f"SELECT id FROM invoices WHERE is_deleted=0 AND entry_id IN ({q})",
-                    list(jl))}
-                vchs |= {int(x[0]) for x in conn.execute(
-                    f"SELECT id FROM vouchers WHERE is_deleted=0 AND entry_id IN ({q})",
-                    list(jl))}
                 bb = _batch_bad(conn, jl)
                 if bb:
                     _set(conn, "batch_bad",
                          json.dumps(sorted(_batch_legacy(conn) | bb)))
-            if invs or vchs:
-                db_ = _doc_bad(conn, sorted(invs), sorted(vchs))
+            ids = _doc_ids(conn, rows, ("jl", "je"))
+            if any(ids.values()):
+                db_ = _doc_bad(conn, ids)
                 if db_:
                     _set(conn, "doc_bad",
                          json.dumps(sorted(_doc_legacy(conn) | db_)))
@@ -370,8 +388,26 @@ def init(conn, force=False):
              _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     if force or _get(conn, "batch_bad") is None:
         _set(conn, "batch_bad", json.dumps(sorted(_batch_bad(conn))))
+    if _get(conn, "scrap_backfill_65") is None:
+        # 5.12.65: قيود 5.12.59–5.12.64 بعيارٍ على صندوق الكسر — حركتها
+        # بعيارها تُكتب مرةً (توزيعٌ على الأعيرة لا يمسّ أي رصيد)
+        try:
+            from models import journal as _jr
+            n = _jr.backfill_scrap_moves(conn)
+        except Exception:
+            n = 0
+        _set(conn, "scrap_backfill_65", str(n))
     if force or _get(conn, "doc_bad") is None:
         _set(conn, "doc_bad", json.dumps(sorted(_doc_bad(conn))))
+        _set(conn, "doc_bad_65", "1")
+    elif _get(conn, "doc_bad_65") is None:
+        # 5.12.65: التسكير والقيود اليدوية دخلت الفحص — القائم منها قبل
+        # الإصدار يُعتمد «قديماً» (يُعرض للمراجعة ولا يعطّل العمل)
+        from models import doc_check as _dc
+        old = _doc_bad(conn, {"fx": _dc.all_fixing_ids(conn),
+                              "mj": _dc.manual_scrap_ids(conn)})
+        _set(conn, "doc_bad", json.dumps(sorted(_doc_legacy(conn) | old)))
+        _set(conn, "doc_bad_65", "1")
     _set(conn, "ready", "1")
     try:                     # ما كتبه تجهيز الإقلاع لا يُفحص
         conn.execute("DELETE FROM sg_touch")
@@ -389,13 +425,49 @@ def _batch_bad(conn, entry_ids=None):
         return set()
 
 
-def _doc_bad(conn, invoice_ids=None, voucher_ids=None):
-    """{"inv:معرّف" · "vch:معرّف"} — فواتير وسندات يخالف قيدُها ورقتها."""
+def _doc_ids(conn, rows, entry_kinds=("jl",)):
+    """المستندات التي مسّتها العملية — من سجلّ اللمس ومن قيودها:
+    {"inv": فواتير · "vch": سندات · "fx": تسكير · "mj": قيود يدوية}.
+
+    القيود من أسطرها ('jl') وحدها في الفحص: رأس القيد ('je') يتغيّر بالجملة
+    في ختم سلسلة البصمات فلا يُجرّ معه فحص كل مستند."""
+    pick = lambda k: {int(r["ref"]) for r in rows  # noqa: E731
+                      if r["kind"] == k and r["ref"]}
+    ids = {"inv": pick("inv"), "vch": pick("vch"), "fx": pick("fx"),
+           "mj": set()}
+    jl = set()
+    for k in entry_kinds:
+        jl |= pick(k)
+    if jl:
+        q = ",".join("?" * len(jl))
+        for key, table in (("inv", "invoices"), ("vch", "vouchers"),
+                           ("fx", "fixing_ops")):
+            try:
+                ids[key] |= {int(x[0]) for x in conn.execute(
+                    f"SELECT id FROM {table} WHERE is_deleted=0"
+                    f" AND entry_id IN ({q})", list(jl))}
+            except Exception:
+                pass
+        ids["mj"] = {int(x[0]) for x in conn.execute(
+            f"SELECT id FROM journal_entries WHERE id IN ({q})"
+            " AND is_deleted=0 AND COALESCE(source_table,'')"
+            " IN ('','manual')", list(jl))}
+    return ids
+
+
+def _doc_bad(conn, ids=None):
+    """{"inv:معرّف" · "vch:…" · "fx:…" · "mj:…"} — المستندات التي يخالف
+    قيدُها ورقتها (بلا `ids`: كلها)."""
     try:
         from models import doc_check
-        return {("inv:" if m["table"] == "invoices" else "vch:") + str(m["id"])
-                for m in doc_check.mismatches(conn, invoice_ids, voucher_ids,
-                                              limit=100000)}
+        if ids is None:
+            ms = doc_check.mismatches(conn, limit=100000)
+        else:
+            ms = doc_check.mismatches(
+                conn, sorted(ids.get("inv", ())), sorted(ids.get("vch", ())),
+                limit=100000, fixing_ids=sorted(ids.get("fx", ())),
+                manual_ids=sorted(ids.get("mj", ())))
+        return {doc_check.key_of(m) for m in ms}
     except Exception:
         return set()
 
@@ -552,27 +624,18 @@ def _problems(conn, rows):
             if fixed:
                 _set(conn, "batch_bad", json.dumps(sorted(legacy_b - fixed)))
     # 5) 5.12.64: الفاتورة والسند = قيدهما (ما يُطبع = ما في الحسابات)
-    jl = {int(r["ref"]) for r in rows if r["kind"] == "jl" and r["ref"]}
-    vchs = {int(r["ref"]) for r in rows if r["kind"] == "vch" and r["ref"]}
-    inv_ids = {int(i) for i in invs}
-    if jl:
-        q = ",".join("?" * len(jl))
-        inv_ids |= {int(r[0]) for r in conn.execute(
-            f"SELECT id FROM invoices WHERE is_deleted=0 AND entry_id IN ({q})", list(jl))}
-        vchs |= {int(r[0]) for r in conn.execute(
-            f"SELECT id FROM vouchers WHERE is_deleted=0 AND entry_id IN ({q})", list(jl))}
-    if inv_ids or vchs:
+    # و5.12.65: التسكير = قيده، والقيد اليدوي بعياره = صندوق كسر عياره
+    ids = _doc_ids(conn, rows)
+    if any(ids.values()):
         if _get(conn, "doc_bad") is None:
             _set(conn, "doc_bad", "[]")
         legacy_d = _doc_legacy(conn)
-        bad_d = _doc_bad(conn, sorted(inv_ids), sorted(vchs))
+        bad_d = _doc_bad(conn, ids)
         new_d = bad_d - legacy_d
         if new_d:
-            problems.append(_doc_msg(conn, sorted(inv_ids), sorted(vchs),
-                                     new_d))
+            problems.append(_doc_msg(conn, ids, new_d))
         else:
-            mine = ({f"inv:{i}" for i in inv_ids}
-                    | {f"vch:{i}" for i in vchs})
+            mine = {f"{k}:{i}" for k, v in ids.items() for i in v}
             fixed = (legacy_d & mine) - bad_d
             if fixed:
                 _set(conn, "doc_bad", json.dumps(sorted(legacy_d - fixed)))
@@ -629,11 +692,13 @@ def _batch_msg(conn, ids):
               " البيانات».")
 
 
-def _doc_msg(conn, inv_ids, vch_ids, keys):
+def _doc_msg(conn, ids, keys):
     from models import doc_check
-    ms = [m for m in doc_check.mismatches(conn, inv_ids, vch_ids)
-          if (("inv:" if m["table"] == "invoices" else "vch:")
-              + str(m["id"])) in keys]
+    ms = [m for m in doc_check.mismatches(
+              conn, sorted(ids.get("inv", ())), sorted(ids.get("vch", ())),
+              fixing_ids=sorted(ids.get("fx", ())),
+              manual_ids=sorted(ids.get("mj", ())))
+          if doc_check.key_of(m) in keys]
     rows = "\n".join(
         f"   - {m['kind']} {m['doc']}: " + " · ".join(m["problems"][:3])
         for m in ms[:6])
