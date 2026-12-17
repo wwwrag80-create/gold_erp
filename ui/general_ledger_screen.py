@@ -12,7 +12,7 @@ from models.accounts import list_postable
 
 from services import browser_print, gold_math, karat_view as kv
 from ui.widgets.table_fit import fit_columns
-from ui.widgets.common import (Card, ask, big_label, date_edit, dstr, err,
+from ui.widgets.common import (StatChip, ask, big_label, date_edit, dstr, err,
                                fill, info, karat_combo, ledger_rows,
                                make_table, num_item, search_combo, text_item,
                                title_label)
@@ -91,10 +91,12 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         self.btn_dia.toggled.connect(lambda *_: self.load()
                                      if self.account.currentData()
                                      is not None else None)
-        # ست بطاقات: مدين · دائن · الرصيد — للذهب والنقد
-        self.g_debit = Card("إجمالي المدين — ذهب", f"جم {kv.label()}")
-        self.g_credit = Card("إجمالي الدائن — ذهب", f"جم {kv.label()}")
-        self.g_bal = Card("رصيد الذهب", "", summary=True)
+        # ست لوحات: مدين · دائن · الرصيد — للذهب والنقد
+        # 5.12.64: لوحاتٌ مدمجة هادئة (العنوان والرقم في سطرٍ واحد) بدل
+        # البطاقات الكبيرة — فيأخذ جدول الكشف المساحة كلّها
+        self.g_debit = StatChip("إجمالي المدين — ذهب", f"جم {kv.label()}")
+        self.g_credit = StatChip("إجمالي الدائن — ذهب", f"جم {kv.label()}")
+        self.g_bal = StatChip("رصيد الذهب", "", summary=True)
         # 5.12.57: «عرض ▾» في لوحة رصيد الذهب — ما بقي عند الجهة من أطقم:
         # صورها (قالب «الصافي» في تحليل مبيعات العملاء) أو تقريرٌ بأرقامها
         self._held = None                 # (id الجهة، اسمها) للحساب المعروض
@@ -103,6 +105,7 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         self.btn_gview.setObjectName("cardBtn")
         self.btn_gview.setCursor(QtCore.Qt.PointingHandCursor)
         self.btn_gview.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        self.btn_gview.setFixedHeight(26)
         self.btn_gview.setToolTip(
             "ما بقي عند هذه الجهة من أطقم (المباع لها ناقص ما أرجعته):"
             " صورها، أو تقريرٌ بأرقام التشغيل وأوزانها")
@@ -112,11 +115,12 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                       self.show_held_report)
         self.btn_gview.setMenu(_gm)
         self.btn_gview.setVisible(False)
-        self.g_bal.layout().addWidget(self.btn_gview, 0,
-                                      QtCore.Qt.AlignLeading)
-        self.c_debit = Card("إجمالي المدين — نقد", "ريال")
-        self.c_credit = Card("إجمالي الدائن — نقد", "ريال")
-        self.c_bal = Card("الرصيد النقدي", "", summary=True)
+        # في سطر العنوان والرقم نفسه — لا سطراً يرفع اللوحة
+        _row = self.g_bal.layout().itemAt(0).layout()
+        _row.insertWidget(1, self.btn_gview, 0, QtCore.Qt.AlignVCenter)
+        self.c_debit = StatChip("إجمالي المدين — نقد", "ريال")
+        self.c_credit = StatChip("إجمالي الدائن — نقد", "ريال")
+        self.c_bal = StatChip("الرصيد النقدي", "", summary=True)
         self.summary = big_label()
         self.summary.setVisible(False)
         self.table = make_table()
@@ -218,7 +222,8 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         actions.addWidget(self.summary)
         # شريط الإجماليات: ست بطاقات أسفل الجدول
         totals = QtWidgets.QHBoxLayout()
-        totals.setSpacing(4)
+        totals.setSpacing(6)
+        totals.setContentsMargins(0, 2, 0, 0)
         for _c in (self.g_debit, self.g_credit, self.g_bal,
                    self.c_debit, self.c_credit, self.c_bal):
             totals.addWidget(_c)

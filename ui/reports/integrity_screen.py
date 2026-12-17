@@ -267,6 +267,7 @@ class IntegrityScreen(QtWidgets.QWidget):
                   for b in self._batches])
             dups = rep.get("duplicates") or []
             sus = rep.get("bulk_suspect") or []
+            docs = rep.get("docs") or []
             parts = [("⚠ أرقام تشغيل مكرّرة لأطقمٍ مفردة: "
                       + "، ".join(f"{d['no']} ×{d['n']}" for d in dups[:20]))
                      if dups else "✔ لا رقم تشغيلٍ مكرّر"]
@@ -283,17 +284,24 @@ class IntegrityScreen(QtWidgets.QWidget):
                         for x in sus[:15])
                     + (f"\n   … و{len(sus) - 15} غيرها" if len(sus) > 15
                        else ""))
+            # 5.12.64: الفواتير والسندات — ما يُطبع = ما في الحسابات
+            parts.insert(0, (
+                f"⚠ {len(docs)} مستنداً يخالف قيدُه ورقته (افتحه واحفظه):\n"
+                + "\n".join(f"   • {d['kind']} {d['doc']} بتاريخ {d['date']}: "
+                             + " · ".join(d["problems"][:2])
+                             for d in docs[:15]))
+                if docs else "✔ كل الفواتير والسندات: الورقة = القيد")
             self.stock_dups.setText("\n\n".join(parts))
             on = stock_guard.mode() == "on"
             if not bad and not self._broken and not self._batches \
-                    and not dups and not sus:
+                    and not dups and not sus and not docs:
                 txt = "✔ الدفاتر = الواقع"
             else:
                 txt = (f"⚠ {bad} حساب بفرقٍ قديم · "
                        f"{len(self._broken)} فاتورة قديمة غير منتظمة · "
                        f"{len(self._batches)} دفعة يخالف قيدها أطقمها · "
                        f"{len(dups)} رقم مكرّر · {len(sus)} تعديل نواعم"
-                       " يُراجَع")
+                       f" يُراجَع · {len(docs)} مستند يخالف قيده")
             self.stock_state.setText(txt + ("" if on else
                                             " — الحارس معطّل على هذا الجهاز"))
         except Exception as e:

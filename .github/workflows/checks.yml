@@ -127,6 +127,9 @@ jobs:
       - name: 4.77) دفعات التوريد — 00010/0010 في التعديل · القالب = الحسابات · الحارس (5.12.63)
         run: python tools/check_supply_bulk.py
 
+      - name: 4.78) الفواتير والسندات — الورقة = القيد · الحارس يرفض الفرق (5.12.64)
+        run: python tools/check_docs_guard.py
+
       - name: 4.7) حذف المستند وعكس قيده وتحرير رقمه · الدمج (5.7)
         run: |
           python tools/check_doc_delete.py

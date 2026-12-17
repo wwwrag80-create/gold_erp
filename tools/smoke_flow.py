@@ -575,9 +575,12 @@ def main():
                 (eid, eid, eid)).fetchone()
 
     # انحراف سابق مصطنع — يجب أن يُصحَّح من تلقائه عند أول تعديل
+    # (5.12.64: الحارس يرفض صنعه اليوم؛ فيُحقَن «قديماً» بتجاوزه الصريح)
+    from models import stock_guard as _sg64
     with db() as conn:
-        conn.execute("UPDATE invoices SET total_weight=total_weight+530"
-                     " WHERE id=?", (eid,))
+        with _sg64.allow("انحراف قديم مصطنع للفحص", conn):
+            conn.execute("UPDATE invoices SET total_weight=total_weight+530"
+                         " WHERE id=?", (eid,))
     with db() as conn:
         _upd(conn, eid, [{"work_order_id": eids["E-1"], "weight": 100.0,
                           "wage_override": 27.0}], "admin")

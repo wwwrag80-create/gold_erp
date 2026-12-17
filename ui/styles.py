@@ -323,6 +323,12 @@ QLabel#chipValue { color: @ink; font-size: 20px; font-weight: bold; }
 QLabel#chipSub { color: @muted; font-size: 13px; }
 QFrame#chipSum QLabel#chipTitle, QFrame#chipSum QLabel#chipValue,
 QFrame#chipSum QLabel#chipSub { color: @sumInk; }
+/* زرٌّ صغير داخل اللوحة (5.12.64: «عرض» في رصيد ذهب الكشف) — هادئ لا يرفعها */
+QToolButton#cardBtn { color: @sumInk; background: transparent;
+  border: 1px solid @sumEdge; border-radius: 7px; padding: 1px 10px;
+  font-size: 13px; font-weight: bold; }
+QToolButton#cardBtn:hover { border: 1px solid @goldBright; background: @sumBg2; }
+QToolButton#cardBtn::menu-indicator { width: 0px; }
 
 /* ══ شاشة البداية الحيّة ══
    بطاقاتٌ تُقرأ لا تُزيَّن: الرقم كبير، وعنوانه فوقه صغير، وحالته
