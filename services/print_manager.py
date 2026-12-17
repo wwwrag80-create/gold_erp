@@ -813,6 +813,7 @@ def _tpl_invoice(conn, invoice_id):
           <td>{_gw(t_reg)}</td></tr>
       <tr><th>إجمالي الأجور</th>
           <td>{_w(inv['total_wages'], 2)}</td></tr>
+      {_disc_rows(inv)}
       <tr><th>إجمالي الذهب الكلي في حسابكم بعد الفاتورة</th>
           <td>{_gw(gold_bal)}</td></tr>
       <tr><th>إجمالي الأجور الكلي في حسابكم بعد الفاتورة</th>
@@ -823,6 +824,27 @@ def _tpl_invoice(conn, invoice_id):
     return (_header(kind, inv["invoice_no"], inv["invoice_date"],
                     show_meta=False) + body
             + _footer(""))            # البيان في مربع البيانات أعلاه
+
+
+def _disc_rows(inv):
+    """5.12.66: خصم الفاتورة تحت «إجمالي الأجور» — نقداً (ثم الصافي) أو
+    وزناً (ثم الوزن الصافي). لا شيء إن لم يكن لها خصم."""
+    keys = inv.keys()
+    dc = float(inv["disc_cash"] or 0) if "disc_cash" in keys else 0.0
+    dg = float(inv["disc_gold"] or 0) if "disc_gold" in keys else 0.0
+    out = ""
+    if dc:
+        net = float(inv["grand_total"] or 0) - dc
+        out += (f'<tr><th>الخصم (نقدي)</th><td>{_w(dc, 2)}</td></tr>'
+                f'<tr><th>الصافي بعد الخصم</th>'
+                f'<td><b>{_w(net, 2)}</b></td></tr>')
+    if dg:
+        netw = float(inv["total_weight"] or 0) - dg
+        out += (f'<tr><th>الخصم (وزن) — {_kunit()}</th>'
+                f'<td>{_gw(dg)}</td></tr>'
+                f'<tr><th>الوزن الصافي بعد الخصم — {_kunit()}</th>'
+                f'<td><b>{_gw(netw)}</b></td></tr>')
+    return out
 
 
 def _ent(conn, entity_id):
@@ -1952,48 +1974,52 @@ def _tpl_fixing(conn, op_id):
 
 
 def _tpl_fixing_trade(conn, f, ent, kind, k, wtxt, value, price, op_id):
-    """سند «مشتريات/مبيعات تسكير ذهب» (5.12.58): الوزن وسعره وقيمته،
-    والأجور (إن كانت)، وأثر كلٍّ على حساب الجهة في ميزانه."""
+    """سند «مشتريات تسكير» · «مبيعات تسكير» (5.12.66) — بسيطٌ واضح.
+
+    جدولٌ صغير بسطرٍ لكل رقم: الجهة · الوزن بعياره · سعر الجرام · قيمة
+    الذهب · الأجور (إن كانت) · الإجمالي بارزاً — والبيان في لوحةٍ أسفله.
+    بلا جدول أثرٍ على الحساب، ولا أرصدة بعد العملية، ولا تفقيط.
+    والوزن بعيار المصنع سطرٌ واحد لا يظهر إلا إن اختلف العيار — فيُقرأ
+    منه: الوزن × السعر = القيمة."""
     from models import fixing as _fx
     wages = float(f.get("wages") or 0)
     wrate = float(f.get("wage_rate") or 0)
-    buy = kind == "buy"
-    g_side = "مدين — عليه" if buy else "دائن — له"
-    c_side = "دائن — له" if buy else "مدين — عليه"
-    head = ["الوزن", "العيار", f"المكافئ ({_kunit()})", "سعر الجرام",
-            "قيمة الذهب (ريال)"]
-    row = [wtxt, f"{k}", _gw(f["weight"]), _w(_krate(price), 2),
-           _w(value, 2)]
+    ka = _kactive()
+    title = _fx.OP_LABELS.get(kind, _fx.LABELS[kind])
+    rows = [("الجهة", f"<b>{_esc(ent['name']) if ent else '—'}</b>"),
+            ("الوزن", f"{wtxt} جم — عيار {k}")]
+    if int(k) != int(ka):
+        rows.append((f"الوزن بعيار {ka}", f"{_gw(f['weight'])} جم"))
+    rows.append((f"سعر الجرام (عيار {ka})", f"{_w(_krate(price), 2)} ريال"))
+    rows.append(("قيمة الذهب", f"{_w(value, 2)} ريال"))
     if wages > 0:
-        head += ["أجر الجرام", "الأجور (ريال)"]
-        row += [_w(_krate(wrate), 2), _w(wages, 2)]
-    head.append("الإجمالي (ريال)")
-    row.append(_w(value + wages, 2))
-    ths = "".join(f"<th>{h}</th>" for h in head)
-    eff = [("الذهب", f"{_gw(f['weight'])} {_kunit()}", g_side),
-           ("قيمة الذهب", f"{_w(value, 2)} ريال", c_side)]
-    if wages > 0:
-        eff.append(("الأجور", f"{_w(wages, 2)} ريال", c_side))
-    eff_rows = "".join(
-        f"<tr><th>{a}</th><td>{b}</td><td>{c}</td></tr>" for a, b, c in eff)
+        rows.append((f"الأجور ({_w(_krate(wrate), 2)} ريال للجرام)",
+                     f"{_w(wages, 2)} ريال"))
+    cell = 'style="border:1px solid #D3CCBC; padding:8px 12px;"'
+    trs = "".join(
+        f'<tr><th width="45%" {cell}>{a}</th>'
+        f'<td width="55%" align="center" {cell}>{b}</td></tr>'
+        for a, b in rows)
+    trs += (f'<tr class="total"><th {cell}>الإجمالي</th>'
+            f'<td align="center" style="border:1px solid #D3CCBC;'
+            f' padding:8px 12px; font-size:15pt; font-weight:bold;">'
+            f'{_w(value + wages, 2)} ريال</td></tr>')
     note = str(f.get("notes") or "").strip()
+    _desc = _desc_html(note)
+    _al = _desc_align(note)
+    panel = (f'{TBL}<tr><th>البيان</th></tr>'
+             f'<tr><td align="{_al}" style="border:1px solid #D3CCBC;'
+             f' padding:8px 10px; {_DESC_TD} text-align:{_al};">'
+             f'{_desc}</td></tr></table>' if _desc else "")
     body = f"""
-    <div class="party">الجهة:
-      <span class="party-name">{ent['name'] if ent else '—'}</span></div>
-    <div class="party">النوع: <b>{_fx.LABELS[kind]}</b></div><br/>
-    <table class="items">
-      <tr>{ths}</tr>
-      {_rows([tuple(row)])}
+    <br/>
+    {TBL}
+      {trs}
     </table>
-    <table class="items">
-      <tr><th>على حساب الجهة</th><th>المبلغ</th><th>الجانب</th></tr>
-      {eff_rows}
-    </table>
-    <div class="tafqeet">فقط: {tafqeet(value + wages)}</div>
-    {_balances_after(conn, f["entry_id"], [ent["account_id"]] if ent else [])}
+    {panel}
     """
-    return (_header(f"سند {_fx.LABELS[kind]}", f["op_no"] or f"#{op_id}",
-                    f["op_date"]) + body + _footer(_esc(note)))
+    return (_header(title, f["op_no"] or f"#{op_id}", f["op_date"])
+            + body + _footer(""))
 
 
 def _tpl_statement(conn, account_id, date_from=None, date_to=None,

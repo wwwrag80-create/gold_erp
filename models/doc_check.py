@@ -7,7 +7,7 @@
 
 فاتورة البيع والمرتجع
   · إجمالي الفاتورة = مجموع بنودها (الوزن والأجور)
-  · سطر الطرف في القيد = إجمالي الفاتورة (ذهباً ونقداً)
+  · سطر الطرف في القيد = إجمالي الفاتورة (ذهباً ونقداً) ناقص خصمها
   · كل مخزن (الذهب المشغول · ايطالي/نواعم · الكسر …) يخرج منه — أو يعود
     إليه — وزن بنوده هو بالضبط
   · صندوق الكسر بالعيار (`scrap_moves`) = وزن ما خرج منه أو عاد إليه
@@ -96,8 +96,11 @@ def invoice_problems(conn, invoice_id):
     internal = bool(ent and ent["entity_type"] == "internal")
     if ent:
         g, c = _net(conn, e["id"], ent["account_id"])
-        want_g = 0.0 if riyal else float(inv["total_weight"] or 0)
-        want_c = 0.0 if internal else float(inv["grand_total"] or 0)
+        # 5.12.66: خصم الفاتورة (نقداً · وزناً) يُنقص ما على الطرف
+        _dc = float(inv["disc_cash"] or 0) if "disc_cash" in keys else 0.0
+        _dg = float(inv["disc_gold"] or 0) if "disc_gold" in keys else 0.0
+        want_g = 0.0 if riyal else float(inv["total_weight"] or 0) - _dg
+        want_c = 0.0 if internal else float(inv["grand_total"] or 0) - _dc
         sg = 1 if sale else -1
         if abs(g - sg * want_g) > TOL_W:
             out.append(f"ذهب الطرف في القيد {_f(abs(g))} والفاتورة "

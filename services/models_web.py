@@ -730,6 +730,17 @@ _WAIT = ("<!DOCTYPE html><html dir='rtl' lang='ar'><meta charset='utf-8'>"
          "text-align:center;color:#555'><h3>البرنامج يُفتح على جهاز المصنع"
          "…</h3></body></html>")
 
+def _blocked_page(state):
+    why = ("انتهى اشتراك المصنع" if state == "expired"
+           else "حساب المصنع موقوفٌ من الإدارة")
+    return ("<!DOCTYPE html><html dir='rtl' lang='ar'><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,"
+            "initial-scale=1'><body style='font-family:system-ui,Tahoma;"
+            "padding:30px;text-align:center;color:#555'>"
+            f"<h3>{why}</h3><p>الرابط متوقّفٌ حتى يُعاد التفعيل — تواصل مع"
+            " الإدارة. لم يُمسح شيءٌ من بياناتك.</p></body></html>")
+
+
 _GONE = ("<!DOCTYPE html><html dir='rtl' lang='ar'><meta charset='utf-8'>"
          "<meta name='viewport' content='width=device-width,initial-scale=1'>"
          "<body style='font-family:system-ui,Tahoma;padding:30px;"
@@ -1562,6 +1573,17 @@ def _handle(method, parts, query, headers, body):
     if not (enabled and hmac.compare_digest(str(parts[0]), token)):
         # 5.11.5: الرابط موقوفٌ أو تغيّر — تُمسح نسخته من جوال المدير
         return _resp(404, _GONE, headers={"X-MW-Gone": "1"})
+    # 5.12.66: مصنعٌ أوقفته الإدارة أو انتهى اشتراكه — لا بيانات ولا
+    # عمليات من الرابط (ولا يُمسح شيءٌ من الجوال: يعود بإعادة التفعيل)
+    try:
+        from services import licensing, tenant_db
+        _blk = licensing.tenant_blocked(tenant_db.active_tenant())
+    except Exception:
+        _blk = ""
+    if _blk:
+        return {"code": 403, "body": _blocked_page(_blk),
+                "ctype": "text/html; charset=utf-8",
+                "headers": {"Cache-Control": "no-store", "X-MW-Blocked": _blk}}
     base = f"/{PREFIX}/{token}"
     # «/m/<رمز>/» بشرطةٍ في آخره (اختصارٌ أو مفضّلةٌ تُضيفها) هو الصفحة
     # نفسها — كانت تُرفض «غير موجودة» (4.82)

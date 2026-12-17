@@ -109,6 +109,12 @@ def main():
         link_keeper.start()
     except Exception:
         pass
+    # 5.12.66: إيقاف المصنع أو انتهاء اشتراكه يُعرف والجهاز على شاشة الدخول
+    try:
+        from services import licensing
+        licensing.start_link_status_watch()
+    except Exception:
+        pass
 
     holder = wire_gate(app, gate)
     single_instance.set_target(lambda: holder.get("win") or gate)
@@ -344,8 +350,24 @@ def prepare_steps():
 
     def _branding():
         # القاعدة هي المرجع: نسخةُ مصنعٍ مستعادة تأتي بهويتها
+        # 5.12.66: قبل الدخول (لا حساب بعد) تبقى هوية آخر حسابٍ دخل على
+        # الجهاز (نسختها المرآة) — لا هوية القاعدة المشتركة القديمة التي
+        # قد تحمل شعار غيره. وبعد الدخول تُقرأ من قاعدة الحساب نفسه.
         try:
-            from services import branding
+            import config as _cfg
+            from services import branding, tenant_db
+            if not tenant_db.active_tenant():
+                if branding.has_mirror():
+                    return
+                lt = tenant_db.link_tenant()
+                if lt and tenant_db.tenant_db_path(
+                        _cfg.BASE_DIR, lt, year=False).exists():
+                    tenant_db.pin_thread_tenant(lt)
+                    try:
+                        branding.sync_from_db()
+                    finally:
+                        tenant_db.unpin_thread_tenant()
+                    return
             branding.sync_from_db()
         except Exception as ex:
             print(f"[branding] {ex}")

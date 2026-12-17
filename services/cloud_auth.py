@@ -76,6 +76,12 @@ def _cache_put(username, row):
         "plan": row.get("plan", old.get("plan")),
     }
     _cache_write(data)
+    # 5.12.66: حالة الحساب تغيّرت ← رابط المدير يقرؤها من جديد فوراً
+    try:
+        from services import licensing
+        licensing.forget_block_memo()
+    except Exception:
+        pass
 
 
 def _cache_get(username):
@@ -247,14 +253,40 @@ def _secure_login(username, password, timeout=15):
             row["plan"] = (_cache_get(username) or {}).get("plan")
         # 3.2.0: ملف الحساب (القائمة والهوية) — لا يمنع الدخول أبداً
         try:
-            row["profile"] = fetch_profile(username, proof, timeout=timeout)
+            row["profile"] = fetch_profile(username, proof, timeout=timeout,
+                                           tenant_id=row.get("tenant_id"))
         except Exception:
             row["profile"] = None
     return row
 
 
-def _applied_profile_ver():
+def _applied_profile_ver(tenant_id=None):
+    """رقم ملف المدير المطبَّق — **في قاعدة هذا الحساب نفسه**.
+
+    5.12.66: كان يُقرأ من القاعدة المفتوحة لحظة الدخول، وهي قاعدة من دخل
+    قبله على الجهاز (أو القاعدة المشتركة قبل أي دخول) — فيُقال للخادم
+    «طُبِّق» وهو لم يُطبَّق على حساب المصنع قط، فلا تصله هويته أبداً."""
     try:
+        if tenant_id:
+            import sqlite3
+            from pathlib import Path
+            from services import account_profile, tenant_db
+            # المسار الذي ستفتحه الجلسة لهذا الحساب (لا قاعدة من قبله)
+            tenant_db.pin_thread_tenant(tenant_id)
+            try:
+                path = Path(str(config.DB_PATH))
+            finally:
+                tenant_db.unpin_thread_tenant()
+            if not path.exists():
+                return 0
+            c = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
+                                timeout=5)
+            try:
+                r = c.execute("SELECT value FROM app_settings WHERE key=?",
+                              (account_profile.KEY_VER,)).fetchone()
+            finally:
+                c.close()
+            return int(r[0]) if r and r[0] else 0
         from database.database import db
         from services import account_profile
         with db(readonly=True) as conn:
@@ -263,13 +295,13 @@ def _applied_profile_ver():
         return 0
 
 
-def fetch_profile(username, proof, timeout=15):
+def fetch_profile(username, proof, timeout=15, tenant_id=None):
     """ملف الحساب (3.2.0): {ver, data} — والبيانات فقط إن كان أحدث مما
     طُبِّق على هذا الجهاز. None إن لم تُرقَّ دوال الخادم."""
     try:
         row = _first(_rpc("auth_profile", {
             "p_username": username, "p_proof": proof,
-            "p_have": _applied_profile_ver()}, timeout=timeout))
+            "p_have": _applied_profile_ver(tenant_id)}, timeout=timeout))
     except ValueError as e:
         if _missing_fn(e) or "auth_profile" in str(e):
             return None
@@ -277,6 +309,19 @@ def fetch_profile(username, proof, timeout=15):
     if not row:
         return None
     return {"ver": int(row.get("ver") or 0), "data": row.get("data") or ""}
+
+
+def apply_pending_profile(session, username=None):
+    """5.12.66: ملف المدير الذي جاء مع الدخول يُطبَّق الآن — بعد أن صارت
+    قاعدة هذا الحساب هي المفتوحة (`login_flow._after_auth`).
+
+    كان يُطبَّق داخل `login` قبل تبديل القاعدة: فتُحفظ هوية المصنع في قاعدة
+    من دخل قبله على الجهاز (المدير) أو في القاعدة المشتركة، ويظهر شعاره
+    هناك ولا يظهر في حسابه."""
+    prof = (session or {}).pop("_profile", None)
+    if not prof:
+        return []
+    return _apply_profile(prof, username or session.get("username"))
 
 
 def _apply_profile(prof, username):
@@ -334,13 +379,15 @@ def _session(username, row, online, notice=""):
     if tid:
         tenant.update(tenant_id=tid,
                       role=(ROLE_SUPER if role == ROLE_SUPER else "factory"))
-    if role != ROLE_SUPER and row.get("profile"):
-        _apply_profile(row.get("profile"), username)
-    return {"username": username,
+    sess = {"username": username,
             "full_name": row.get("full_name") or username,
             "role": role, "role_local": "accountant", "tenant_id": tid,
             "is_super": role == ROLE_SUPER, "plan": p,
             "online": online, "notice": notice}
+    if role != ROLE_SUPER and row.get("profile"):
+        # يُطبَّق بعد فتح قاعدة هذا الحساب لا قبله (5.12.66)
+        sess["_profile"] = row.get("profile")
+    return sess
 
 
 def _retry_pause(seconds):
@@ -409,6 +456,14 @@ def login(username, password):
                                             row.get("password_hash", "")):
             raise ValueError("اسم المستخدم أو كلمة المرور غير صحيحة")
         if not bool(row.get("is_active", True)):
+            # 5.12.66: يُحفظ الإيقاف أولاً — فيعرفه رابط المدير على الجهاز
+            # (يتوقف معه) والدخول بلا اتصال
+            try:
+                _cache_put(username, row)
+                from services import licensing
+                licensing.forget_block_memo()
+            except Exception:
+                pass
             raise ValueError("الحساب موقوف — يرجى مراجعة الإدارة")
         _cache_put(username, row)
         if row.get("admin_token"):

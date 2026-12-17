@@ -133,6 +133,12 @@ jobs:
       - name: 4.79) التسكير والتحويلات والقيد اليومي بعياره — الورقة = القيد (5.12.65)
         run: python tools/check_fix_journal_guard.py
 
+      - name: 4.80) هوية المصنع تصل لحسابه هو لا لحساب المدير (5.12.66)
+        run: python tools/check_identity_tenant.py
+
+      - name: 4.81) خصم المبيعات والمرتجع نقداً أو وزناً — القيد والقالب والشاشة (5.12.66)
+        run: python tools/check_sales_discount.py
+
       - name: 4.7) حذف المستند وعكس قيده وتحرير رقمه · الدمج (5.7)
         run: |
           python tools/check_doc_delete.py

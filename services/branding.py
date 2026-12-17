@@ -371,6 +371,14 @@ def _write_mirror(d):
         pass
 
 
+def has_mirror():
+    """هل على الجهاز نسخةٌ مرآة لهوية آخر حسابٍ دخل؟"""
+    try:
+        return _mirror().exists()
+    except OSError:
+        return False
+
+
 def apply_cached():
     """قبل فتح القاعدة: يطبّق آخر هويةٍ اعتُمدت على هذا الجهاز.
 

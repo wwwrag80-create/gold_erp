@@ -54,26 +54,41 @@ class StatChip(QtWidgets.QFrame):
     يأخذ جدولها المساحة كلّها.
     """
 
-    def __init__(self, title, sub="", summary=False):
+    def __init__(self, title, sub="", summary=False, stacked=False):
+        """`stacked` (5.12.66): لوحةٌ صغيرة — العنوان وتفصيله في سطر والرقم
+        تحته — فتتّسع ست لوحاتٍ لصفٍّ واحد تحت الجدول."""
         super().__init__()
         self.setObjectName("chipSum" if summary else "chip")
         v = QtWidgets.QVBoxLayout(self)
-        v.setContentsMargins(10, 4, 10, 4)
+        v.setContentsMargins(*((8, 3, 8, 3) if stacked else (10, 4, 10, 4)))
         v.setSpacing(0)
         row = QtWidgets.QHBoxLayout()
         self.title_lbl = QtWidgets.QLabel(title)
-        self.title_lbl.setObjectName("chipTitle")
+        self.title_lbl.setObjectName("chipTitleS" if stacked else "chipTitle")
         self.value_lbl = QtWidgets.QLabel("—")
-        self.value_lbl.setObjectName("chipValue")
-        row.addWidget(self.title_lbl)
-        row.addStretch(1)
-        row.addWidget(self.value_lbl)
-        v.addLayout(row)
+        self.value_lbl.setObjectName("chipValueS" if stacked else "chipValue")
         # بأبٍ منذ إنشائه: إخفاءُ أو إظهارُ widget بلا أب يجعله نافذةً
         # مستقلّة تومض على الشاشة قبل أن تُضمّ الشاشة إلى مكانها
         self.sub_lbl = QtWidgets.QLabel(sub, self)
         self.sub_lbl.setObjectName("chipSub")
-        v.addWidget(self.sub_lbl)
+        row.addWidget(self.title_lbl)
+        row.addStretch(1)
+        self.sub_row = None
+        if stacked:
+            # سطرٌ: العنوان القصير وتفصيله الصغير (مدين/عليه…) وما يُضاف من
+            # أزرار · وتحته الرقم وحده — فعرض اللوحة عرضُ رقمها تقريباً
+            row.setSpacing(6)
+            row.addWidget(self.sub_lbl)
+            v.addLayout(row)
+            self.sub_row = row
+            row2 = QtWidgets.QHBoxLayout()
+            row2.addWidget(self.value_lbl)
+            row2.addStretch(1)
+            v.addLayout(row2)
+        else:
+            row.addWidget(self.value_lbl)
+            v.addLayout(row)
+            v.addWidget(self.sub_lbl)
         self.sub_lbl.setVisible(bool(sub))
         self.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
                            QtWidgets.QSizePolicy.Maximum)

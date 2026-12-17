@@ -91,6 +91,14 @@ def fake_rpc(fn, payload, timeout=25):
 cloud_auth._rpc = fake_rpc
 cloud_auth.save_admin_token("tok-admin")
 
+
+def login():
+    """كما يفعل `login_flow`: التحقق ثم فتح قاعدة الحساب ثم تطبيق ملفه
+    (5.12.66 — لا يُطبَّق قبل فتح قاعدة الحساب)."""
+    ss = cloud_auth.login("shop1", "pw")
+    cloud_auth.apply_pending_profile(ss, "shop1")
+    return ss
+
 print("── شجرة القائمة")
 dn = ap.default_nodes()
 keys = [n["key"] for n in dn] + [c["key"] for n in dn for c in n["children"]]
@@ -142,7 +150,11 @@ prof, ver = cloud_auth.get_profile("F-S1")
 check("قراءة الملف من الخادم", ver == 1 and prof["nav"][1]["text"] == "المشتريات كلها")
 
 print("── أول دخولٍ بعد الحفظ: يُطبَّق")
-s = cloud_auth.login("shop1", "pw")
+s0 = cloud_auth.login("shop1", "pw")
+check("التحقق وحده لا يكتب الهوية في أي قاعدة (تنتظر فتح قاعدة الحساب)",
+      s0.get("_profile") and config.COMPANY_NAME != "محل الذهب الأبيض")
+cloud_auth.apply_pending_profile(s0, "shop1")
+s = s0
 lay = json.loads(ap.nav_path().read_text(encoding="utf-8"))
 check("ملف القائمة كُتب بصيغة القائمة نفسها",
       lay["version"] == ap.NAV_VERSION and lay["nodes"][0]["text"] == "البيع اليومي")
@@ -202,7 +214,7 @@ lay["nodes"][0]["text"] = "مبيعاتي"
 ap.nav_path().write_text(json.dumps(lay, ensure_ascii=False), encoding="utf-8")
 with db() as conn:
     branding.save(conn, dict(ident, name="اسمي أنا"), "shop1")
-cloud_auth.login("shop1", "pw")
+login()
 lay2 = json.loads(ap.nav_path().read_text(encoding="utf-8"))
 check("ترتيب المستخدم باقٍ", lay2["nodes"][0]["text"] == "مبيعاتي")
 check("هوية المستخدم باقية", config.COMPANY_NAME == "اسمي أنا")
@@ -212,7 +224,7 @@ check("الجهاز يُخبر بما طُبِّق فلا يُنزَّل الش�
 print("── المدير يحفظ ملفاً جديداً: يُطبَّق هو")
 nav2 = [dict(nav[2], text="كشف الحساب"), nav[0]]
 cloud_auth.set_profile("F-S1", nav2, dict(ident, name="محل الذهب — الفرع"))
-cloud_auth.login("shop1", "pw")
+login()
 lay3 = json.loads(ap.nav_path().read_text(encoding="utf-8"))
 check("القائمة الجديدة", lay3["nodes"][0]["text"] == "كشف الحساب")
 check("الهوية الجديدة", config.COMPANY_NAME == "محل الذهب — الفرع")
@@ -229,7 +241,7 @@ def broken(fn, payload, timeout=25):
 
 cloud_auth._rpc = broken
 check("تعذّر جلب الملف لا يمنع الدخول",
-      cloud_auth.login("shop1", "pw")["username"] == "shop1")
+      login()["username"] == "shop1")
 cloud_auth._rpc = fake_rpc
 with db() as conn:
     check("ملفٌ تالف لا يكسر شيئاً", ap.apply(conn, 99, "{not json") == []

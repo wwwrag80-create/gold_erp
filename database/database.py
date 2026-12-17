@@ -754,6 +754,11 @@ def migrate_schema() -> None:
         if cols and "vat_applied" not in cols:
             conn.execute("ALTER TABLE invoices ADD COLUMN vat_applied"
                          " INTEGER NOT NULL DEFAULT 1")
+        # 5.12.66: خصم الفاتورة نقداً · وزناً
+        for _dc in ("disc_cash", "disc_gold"):
+            if cols and _dc not in cols:
+                conn.execute(f"ALTER TABLE invoices ADD COLUMN {_dc}"
+                             " REAL NOT NULL DEFAULT 0")
 
         # 2) work_orders.entry_id [ترقية سابقة]
         wo_cols = [r["name"] for r in conn.execute("PRAGMA table_info(work_orders)")]

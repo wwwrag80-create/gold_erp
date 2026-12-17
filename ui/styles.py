@@ -321,6 +321,9 @@ QFrame#chipSum { background: @sumBg; border: 1px solid @sumEdge;
 QLabel#chipTitle { color: @goldDim; font-size: 14px; font-weight: bold; }
 QLabel#chipValue { color: @ink; font-size: 20px; font-weight: bold; }
 QLabel#chipSub { color: @muted; font-size: 13px; }
+QLabel#chipTitleS { color: @goldDim; font-size: 13px; font-weight: bold; }
+QLabel#chipValueS { color: @ink; font-size: 17px; font-weight: bold; }
+QFrame#chipSum QLabel#chipTitleS, QFrame#chipSum QLabel#chipValueS,
 QFrame#chipSum QLabel#chipTitle, QFrame#chipSum QLabel#chipValue,
 QFrame#chipSum QLabel#chipSub { color: @sumInk; }
 /* زرٌّ صغير داخل اللوحة (5.12.64: «عرض» في رصيد ذهب الكشف) — هادئ لا يرفعها */

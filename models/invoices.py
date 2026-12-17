@@ -39,6 +39,91 @@ from services import numfmt as _nf
 GOLD_GROUP = _acc.GOLD_GROUP     # الأصول المتداولة — الذهب والمخازن
 DEFAULT_SOURCE = _acc.FINISHED_GOLD   # الذهب المشغول (بضاعة تامة)
 
+# ══ 5.12.66: خصم فاتورة المبيعات والمرتجع — نقداً أو وزناً ══
+# كخصم السند تماماً: النقدي على «خصم مسموح به نقداً» (5200) والوزن على
+# «خصم مسموح به وزناً» (5300) — سطران في قيد الفاتورة نفسه يُنقصان ما على
+# الطرف. والمرتجع صورةُ البيع: يُعيد الخصم بنسبته (يُنقص ما يُردّ للطرف).
+DISC_CASH_ACC, DISC_GOLD_ACC = "5200", "5300"
+
+
+def ensure_discount_columns(conn):
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(invoices)")}
+    for c in ("disc_cash", "disc_gold"):
+        if c not in cols:
+            conn.execute(f"ALTER TABLE invoices ADD COLUMN {c}"
+                         " REAL NOT NULL DEFAULT 0")
+
+
+def norm_discount(discount):
+    """(نقد، وزن) من {"cash": …, "gold": …} — موجبان ومقرّبان، وإلا خطأ."""
+    if not discount:
+        return 0.0, 0.0
+    try:
+        dc = round(float(discount.get("cash") or 0), 2)
+        dg = round(float(discount.get("gold") or 0), 3)
+    except (TypeError, ValueError, AttributeError):
+        raise ValueError("قيمة الخصم غير صحيحة")
+    if dc < 0 or dg < 0:
+        raise ValueError("الخصم لا يكون سالباً")
+    return dc, dg
+
+
+def _check_discount(dc, dg, grand, total_w, internal, vat_on, tax=False):
+    if not (dc or dg):
+        return
+    if internal:
+        raise ValueError("لا خصم في التحويل الداخلي")
+    if tax:
+        raise ValueError("الفاتورة الضريبية لها خصمها في شاشتها")
+    if dc and vat_on:
+        raise ValueError("الخصم النقدي يكون في فاتورةٍ بلا ضريبة — وللفاتورة"
+                         " الضريبية خصمها في شاشة الضريبة")
+    if dc > round(float(grand or 0), 2) + 0.005:
+        raise ValueError(f"الخصم النقدي ({_nf.f2(dc)}) أكبر من إجمالي"
+                         f" الأجور ({_nf.f2(grand)})")
+    if dg > round(float(total_w or 0), 3) + 0.0005:
+        raise ValueError(f"خصم الوزن ({_nf.f2(dg)}) أكبر من وزن الفاتورة"
+                         f" ({_nf.f2(total_w)})")
+
+
+def _discount_lines(conn, kind, party_acc, dc, dg):
+    """سطرا كل خصم: حسابه مدين وحساب الطرف دائن (والمرتجع عكسه)."""
+    sale = kind == "sale"
+    lines = []
+    if dc:
+        txt = "خصم نقدي" if sale else "ردّ الخصم النقدي بالمرتجع"
+        lines += [{"account_id": acc_id(conn, DISC_CASH_ACC),
+                   ("cash_debit" if sale else "cash_credit"): dc,
+                   "line_desc": txt},
+                  {"account_id": party_acc,
+                   ("cash_credit" if sale else "cash_debit"): dc,
+                   "line_desc": txt}]
+    if dg:
+        txt = "خصم وزن" if sale else "ردّ خصم الوزن بالمرتجع"
+        lines += [{"account_id": acc_id(conn, DISC_GOLD_ACC),
+                   ("gold_debit" if sale else "gold_credit"): dg,
+                   "line_desc": txt},
+                  {"account_id": party_acc,
+                   ("gold_credit" if sale else "gold_debit"): dg,
+                   "line_desc": txt}]
+    return lines
+
+
+def discount_of(inv):
+    """خصم الفاتورة بصيغة `discount=` — أو None — لنسخها كما هي (العكس ·
+    التحويل · عكس النوع · تعديل البنود)."""
+    dc, dg = invoice_discount(inv)
+    return {"cash": dc, "gold": dg} if (dc or dg) else None
+
+
+def invoice_discount(inv):
+    """(نقد، وزن) خصم الفاتورة المحفوظ — صفران لفاتورةٍ قبل 5.12.66."""
+    keys = inv.keys() if hasattr(inv, "keys") else ()
+    return (round(float(inv["disc_cash"] or 0), 2) if "disc_cash" in keys
+            else 0.0,
+            round(float(inv["disc_gold"] or 0), 3) if "disc_gold" in keys
+            else 0.0)
+
 
 def source_accounts(conn):
     """الحسابات التي يجوز أن يخرج منها ذهب فاتورة."""
@@ -472,6 +557,13 @@ def _rebuild_invoice_entry(conn, invoice_id):
     _desc, lines = _entry_lines(conn, inv["kind"], internal, ent,
                                 list(acc_w.items()), wages, vat, grand,
                                 bool(inv["vat_applied"]))
+    # 5.12.66: خصم الفاتورة يُعاد معها — ويُتحقَّق أنه لا يزيد عنها بعد التعديل
+    _dc, _dg = invoice_discount(inv)
+    if _dc or _dg:
+        _check_discount(_dc, _dg, grand, round(sum(acc_w.values()), 3),
+                        internal, bool(inv["vat_applied"]))
+        lines += _discount_lines(conn, inv["kind"], ent["account_id"],
+                                 _dc, _dg)
     # وصف القيد يحمل اسم الطرف — يتبعه إن تبدّل الطرف في التعديل
     conn.execute("UPDATE journal_entries SET description=? WHERE id=?",
                  (f"{_desc} — {inv['invoice_no'] or ''}", entry_id))
@@ -551,7 +643,7 @@ def _sync_wo_weight(conn, wo, new_reg, username):
 
 def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
          description="", qr_enabled=False, source_account_id=None,
-         scrap_karat=None, tax=None):
+         scrap_karat=None, tax=None, discount=None):
     # 5.5: `tax` ← فاتورة ضريبية بالأطقم (طريقة التسعير وسعر الجرام ومرجع
     # الإشعار) — انظر `models.tax_invoices`. بدونه كل شيءٍ كما كان.
     from models import tax_invoices as _tx
@@ -617,6 +709,13 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
                                wages, vat, grand, apply_vat,
                                gold_value=gold_value, riyal=riyal,
                                tax_rev=bool(tx) and not internal)
+    # 5.12.66: خصم الفاتورة (نقداً أو وزناً)
+    _dc, _dg = norm_discount(discount)
+    if _dc or _dg:
+        _check_discount(_dc, _dg, grand, total_w, internal, apply_vat,
+                        tax=bool(tx))
+        ensure_discount_columns(conn)
+        lines += _discount_lines(conn, kind, ent["account_id"], _dc, _dg)
     if tx and disc:
         lines.append({"account_id": acc_id(conn, _tf.DISC_ALLOWED),
                       ("cash_debit" if kind == "sale" else "cash_credit"):
@@ -669,6 +768,9 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
         if disc:
             conn.execute("UPDATE invoices SET discount=? WHERE id=?",
                          (disc, inv_id))
+    if _dc or _dg:
+        conn.execute("UPDATE invoices SET disc_cash=?, disc_gold=? WHERE id=?",
+                     (_dc, _dg, inv_id))
     inv_no = _numbering.next_no(conn, prefix)
     entry_id = post_entry(conn, invoice_date, f"{desc} — {inv_no}", lines,
                           source_table="invoices", source_id=inv_id,
@@ -734,6 +836,7 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
     return {"id": inv_id, "invoice_no": inv_no, "total_weight": total_w,
             "total_wages": wages, "vat": vat, "grand_total": grand,
             "gold_value": gold_value, "discount": disc,
+            "disc_cash": _dc, "disc_gold": _dg,
             "pricing": tx["pricing"] if tx else "",
             "qr_base64": qr_b64, "qr_path": qr_path, "entry_id": entry_id,
             "vat_applied": bool(apply_vat), "internal": internal,
@@ -769,7 +872,7 @@ def split_cart(conn, cart):
 
 def _save_split(conn, kind, entity_id, cart, invoice_date, username,
                 apply_vat, description, qr_enabled, source_account_id,
-                scrap_karat, tax=None):
+                scrap_karat, tax=None, discount=None):
     parts = split_cart(conn, cart)
     if not parts:
         # فاتورة إيطالي وحده: حسابها في رأسها حساب الإيطالي كسطورها
@@ -783,11 +886,12 @@ def _save_split(conn, kind, entity_id, cart, invoice_date, username,
             scrap_karat = None
         return _save(conn, kind, entity_id, cart, invoice_date, username,
                      apply_vat, description, qr_enabled, source_account_id,
-                     scrap_karat, tax=tax)
+                     scrap_karat, tax=tax, discount=discount)
     sets_cart, italian_cart = parts
+    # الخصم على فاتورة الأطقم (الأولى) — والايطالي بلا خصم
     res = _save(conn, kind, entity_id, sets_cart, invoice_date, username,
                 apply_vat, description, qr_enabled, source_account_id,
-                scrap_karat, tax=tax)
+                scrap_karat, tax=tax, discount=discount)
     ita = stock_home.italian_account(conn)
     res["split"] = _save(conn, kind, entity_id, italian_cart, invoice_date,
                          username, apply_vat, description, qr_enabled,
@@ -797,18 +901,22 @@ def _save_split(conn, kind, entity_id, cart, invoice_date, username,
 
 def create_sale(conn, entity_id, cart, invoice_date, username,
                 apply_vat=True, description="", qr_enabled=False,
-                source_account_id=None, scrap_karat=None, tax=None):
+                source_account_id=None, scrap_karat=None, tax=None,
+                discount=None):
     return _save_split(conn, "sale", entity_id, cart, invoice_date,
                        username, apply_vat, description, qr_enabled,
-                       source_account_id, scrap_karat, tax=tax)
+                       source_account_id, scrap_karat, tax=tax,
+                       discount=discount)
 
 
 def create_sale_return(conn, entity_id, cart, invoice_date, username,
                        apply_vat=True, description="", qr_enabled=False,
-                       source_account_id=None, scrap_karat=None, tax=None):
+                       source_account_id=None, scrap_karat=None, tax=None,
+                       discount=None):
     return _save_split(conn, "sale_return", entity_id, cart, invoice_date,
                        username, apply_vat, description, qr_enabled,
-                       source_account_id, scrap_karat, tax=tax)
+                       source_account_id, scrap_karat, tax=tax,
+                       discount=discount)
 
 
 # ملاحظة: `update_sale` القديمة أُزيلت في 4.6.0.
@@ -1125,7 +1233,7 @@ def is_last_movement(conn, work_order_id, invoice_id):
 def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
                    description=None, preserve_stock=True,
                    invoice_date=None, source_account_id=None,
-                   scrap_karat=None, entity_id=None):
+                   scrap_karat=None, entity_id=None, discount=None):
     """يعدّل فاتورة مُرحَّلة **في مكانها** — بلا فاتورة جديدة.
 
     `entity_id`: الطرف الجديد إن غيّره المستخدم (محمد ← سالم): تنتقل
@@ -1301,6 +1409,17 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
     internal = ent["entity_type"] == "internal"
     vat = bool(inv["vat_applied"]) if apply_vat is None else bool(apply_vat)
 
+    # ══ 5.12.66: خصم الفاتورة (نقداً · وزناً) — None: يبقى كما هو ══
+    _disc_moved = None
+    if discount is not None:
+        _ndc, _ndg = norm_discount(discount)
+        _odc, _odg = invoice_discount(inv)
+        if (_ndc, _ndg) != (_odc, _odg):
+            ensure_discount_columns(conn)
+            conn.execute("UPDATE invoices SET disc_cash=?, disc_gold=?"
+                         " WHERE id=?", (_ndc, _ndg, invoice_id))
+            _disc_moved = ((_odc, _odg), (_ndc, _ndg))
+
     # ══ الحالة الحالية: بنود الفاتورة كما هي ══
     # **هويّة السطر رقمُه لا رقمُ طقمه.** كانت البنود تُفهرَس بـ
     # `work_order_id`، وهو صحيحٌ للطقم المفرد (قطعةٌ لا تتكرّر في
@@ -1470,7 +1589,7 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
         # صحّح تاريخاً فقط رأى رسالةً تقول إنه لم يغيّر شيئاً —
         # والمستند قد انتقل فعلاً. فيُسجَّل هنا كما يُسجَّل هناك.
         # وكذلك نقلُ حساب المصدر وحده، وتبديلُ الطرف وحده.
-        if _moved_src or _moved_cust:
+        if _moved_src or _moved_cust or _disc_moved:
             _aw = _rebuild_invoice_entry(conn, invoice_id)
             _sync_scrap_moves(conn, invoice_id, _scrap_acc(conn, _aw, _src),
                               _karat, _scrap_weight(conn, _aw), kind)
@@ -1492,6 +1611,8 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
             _notes.append(f"الحساب {_moved_src[0]} ← {_moved_src[1]}")
         if _desc_moved:
             _notes.append("البيان")
+        if _disc_moved:
+            _notes.append("الخصم")
         if _notes:
             log_action(conn, username, "update", "invoices", invoice_id,
                        f"تعديل {inv['invoice_no']}: " + " · ".join(_notes))

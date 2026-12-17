@@ -72,7 +72,10 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                            ("سند صرف", "صرف"), ("مبيعات", "مبيعات"),
                            ("مرتجع", "مرتجع"), ("توريد", "توريد"),
                            ("تسوية", "تسوية"), ("قيد يومي", "قيد يومي"),
-                           ("تسكير", "تسكير"), ("صب وتصفية", "صب"),
+                           ("تسكير", "تسكير"),
+                           ("مشتريات تسكير", "مشتريات تسكير"),
+                           ("مبيعات تسكير", "مبيعات تسكير"),
+                           ("صب وتصفية", "صب"),
                            ("مشتريات", "مشتريات"),
                            ("فواقد الورشة", "فواقد الورشة")):
             self.op_kind.addItem(label, val)
@@ -95,9 +98,10 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         # ست لوحات: مدين · دائن · الرصيد — للذهب والنقد
         # 5.12.64: لوحاتٌ مدمجة هادئة (العنوان والرقم في سطرٍ واحد) بدل
         # البطاقات الكبيرة — فيأخذ جدول الكشف المساحة كلّها
-        self.g_debit = StatChip("إجمالي المدين — ذهب", f"جم {kv.label()}")
-        self.g_credit = StatChip("إجمالي الدائن — ذهب", f"جم {kv.label()}")
-        self.g_bal = StatChip("رصيد الذهب", "", summary=True)
+        self.g_debit = StatChip(f"مدين ذهب {kv.active()}", stacked=True)
+        self.g_credit = StatChip(f"دائن ذهب {kv.active()}", stacked=True)
+        self.g_bal = StatChip("رصيد الذهب", "", summary=True,
+                              stacked=True)
         # 5.12.57: «عرض ▾» في لوحة رصيد الذهب — ما بقي عند الجهة من أطقم:
         # صورها (قالب «الصافي» في تحليل مبيعات العملاء) أو تقريرٌ بأرقامها
         self._held = None                 # (id الجهة، اسمها) للحساب المعروض
@@ -116,12 +120,14 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                       self.show_held_report)
         self.btn_gview.setMenu(_gm)
         self.btn_gview.setVisible(False)
-        # في سطر العنوان والرقم نفسه — لا سطراً يرفع اللوحة
-        _row = self.g_bal.layout().itemAt(0).layout()
-        _row.insertWidget(1, self.btn_gview, 0, QtCore.Qt.AlignVCenter)
-        self.c_debit = StatChip("إجمالي المدين — نقد", "ريال")
-        self.c_credit = StatChip("إجمالي الدائن — نقد", "ريال")
-        self.c_bal = StatChip("الرصيد النقدي", "", summary=True)
+        # 5.12.66: في سطر العنوان وتفصيله — والرقم وحده تحته
+        self.btn_gview.setFixedHeight(20)
+        self.g_bal.sub_row.addWidget(self.btn_gview, 0,
+                                     QtCore.Qt.AlignVCenter)
+        self.c_debit = StatChip("مدين نقد", stacked=True)
+        self.c_credit = StatChip("دائن نقد", stacked=True)
+        self.c_bal = StatChip("الرصيد النقدي", "", summary=True,
+                              stacked=True)
         self.summary = big_label()
         self.summary.setVisible(False)
         self.table = make_table()
@@ -222,38 +228,24 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         actions.addWidget(btn_direct)
         actions.addStretch(1)
         actions.addWidget(self.summary)
-        # شريط الإجماليات: ست بطاقات أسفل الجدول
-        # 5.12.65: كانت في صفٍّ واحد يفرض 1,500 بكسل فتتمدّد الشاشة لليسار
-        # وراء إطارها — الآن تنطوي: سطرٌ واحد إن اتّسعت الشاشة، وسطران
-        # (الذهب ثم النقد) إن ضاقت، وحدّها الأدنى عرض بطاقةٍ واحدة
-        totals = FlowLayout(hspacing=6, vspacing=4, fill=True)
-        totals.setContentsMargins(0, 2, 0, 0)
-        for _grp in ((self.g_debit, self.g_credit, self.g_bal),
-                     (self.c_debit, self.c_credit, self.c_bal)):
-            _box = QtWidgets.QWidget(self)
-            _h = QtWidgets.QHBoxLayout(_box)
-            _h.setContentsMargins(0, 0, 0, 0)
-            _h.setSpacing(6)
-            for _c in _grp:
-                # بارتفاع سطرها (لوحة رصيد الذهب فيها زرّ «عرض» فهي أطول)
-                _c.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
-                                 QtWidgets.QSizePolicy.Preferred)
-                _h.addWidget(_c, 1)
-            totals.addWidget(_box)
-        # كل عمودٍ بعرضٍ واحد في الصفّين (مدين الذهب فوق مدين النقد…) فإن
-        # انطويا على سطرين وقفت الأعمدة تحت بعضها تماماً
-        for _pair in ((self.g_debit, self.c_debit),
-                      (self.g_credit, self.c_credit),
-                      (self.g_bal, self.c_bal)):
-            StatChip.link_widths(_pair)
+        # الإجماليات: ست لوحاتٍ صغيرة في **صفٍّ واحد** تحت الجدول (5.12.66)
+        # — العنوان وتفصيله في سطر والرقم تحته، فعرض اللوحة عرضُ رقمها؛
+        # والصفّ يملأ العرض بالتساوي. ولا يمدّ الشاشة أبداً: إن ضاقت عن
+        # الست (شاشةٌ صغيرة جداً) انطوى ولم يتمدّد لليسار
+        self.totals_row = FlowLayout(hspacing=6, vspacing=4, fill=True)
+        self.totals_row.setContentsMargins(0, 2, 0, 0)
+        for _c in (self.g_debit, self.g_credit, self.g_bal,
+                   self.c_debit, self.c_credit, self.c_bal):
+            _c.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
+                             QtWidgets.QSizePolicy.Fixed)
+            self.totals_row.addWidget(_c)
 
         # 5.11.3: شريط سحبٍ ظاهر داخل الكشف، وللصفحة إن قصرت الشاشة
         from ui.widgets.common import statement_table
         statement_table(self.table)
         lay.addWidget(self.table, 1)
+        lay.addLayout(self.totals_row)
         lay.addLayout(actions)
-
-        lay.addLayout(totals)
         note = QtWidgets.QLabel(
             "التعديل يفتح الشاشة الأصلية معبّأة بالبيانات؛ عند الحفظ يُلغى "
             "أثر القيد القديم ويُرحَّل قيد جديد داخل معاملة واحدة. الحذف "
@@ -550,7 +542,8 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
             kind = self.op_kind.currentData()
             if kind:
                 rows = [r for r in rows
-                        if r["op"] == "رصيد سابق" or kind in (r["op"] or "")]
+                        if r["op"] == "رصيد سابق"
+                        or journal.op_matches(kind, r["op"])]
                 # إعادة حساب الأرصدة التراكمية للمعروض فقط
                 gb = cb = 0.0
                 for r in rows:
@@ -705,11 +698,13 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                       if r["op"] != "رصيد سابق")
             tcc = sum(float(r.get("cc") or 0) for r in rows
                       if r["op"] != "رصيد سابق")
-            self.g_debit.set_value(_nf.f2(self._g(tgd)), f"جم عيار {k}")
-            self.g_credit.set_value(_nf.f2(self._g(tgc)), f"جم عيار {k}")
+            self.g_debit.set_value(_nf.f2(self._g(tgd)), "")
+            self.g_credit.set_value(_nf.f2(self._g(tgc)), "")
+            self._gold_titles(k)
             self.g_bal.set_value(
                 _nf.f2(abs(self._g(g))),
-                f"{'مدين/عليه' if g >= 0 else 'دائن/له'} — عيار {k}")
+                # العيار في عنوان القسم «الذهب — جم عيار k» (5.12.66)
+                "مدين/عليه" if g >= 0 else "دائن/له")
             self.c_debit.set_value(_nf.f2(tcd))
             self.c_credit.set_value(_nf.f2(tcc))
             self.c_bal.set_value(
@@ -1111,6 +1106,11 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         return {"date_from": None, "date_to": dstr(self.d_to),
                 "karat": self._k()}
 
+    def _gold_titles(self, k):
+        """عنوانا مدين/دائن الذهب بعيار العرض (مدين ذهب 18…)."""
+        self.g_debit.title_lbl.setText(f"مدين ذهب {k}")
+        self.g_credit.title_lbl.setText(f"دائن ذهب {k}")
+
     def show_held_photos(self):
         """صور ما بقي عند الجهة — قالب لوحة «الصافي» في تحليل المبيعات."""
         try:
@@ -1200,7 +1200,8 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
 
         tg = sum(r["gold"] for r in rows)
         tc = sum(r["cash"] for r in rows)
-        self.g_debit.set_value(_nf.f2(self._g(tg)), f"جم عيار {k}")
+        self.g_debit.set_value(_nf.f2(self._g(tg)), "")
+        self._gold_titles(k)
         self.g_credit.set_value("—")
         self.g_bal.set_value(f"{len(rows):,}", "عدد المستندات")
         self.c_debit.set_value(_nf.f2(tc))

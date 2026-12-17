@@ -242,8 +242,32 @@ def _doc_info(conn, src, sid, cache):
             label = {"credit": "إشعار دائن ضريبي",
                      "debit": "إشعار مدين ضريبي"}.get(r["kind"],
                                                       "مبيعات ضريبية")
+    elif src == "fixing_ops":
+        # 5.12.66: «مشتريات تسكير» · «مبيعات تسكير» بحسب لوحة العملية
+        try:
+            r = conn.execute("SELECT * FROM fixing_ops WHERE id=?",
+                             (sid,)).fetchone()
+            if r:
+                from models import fixing as _fx
+                label = _fx.op_label(r)
+        except Exception:
+            pass
     cache[key] = (no, label)
     return no, label
+
+
+def op_matches(kind, label):
+    """هل يلتقط مرشّحُ «نوع العملية» `kind` هذا السطرَ؟
+
+    بالاحتواء كما كان («مبيعات» يلتقط «مبيعات ضريبية»)، إلا التسكير:
+    «مشتريات تسكير» و«مبيعات تسكير» (5.12.66) لا يلتقطهما مرشّح «مشتريات»
+    أو «مبيعات» — يلتقطهما «تسكير» أو اسمهما الكامل."""
+    if not kind:
+        return True
+    label = label or ""
+    if kind not in label:
+        return False
+    return not ("تسكير" in label and "تسكير" not in kind)
 
 
 SHORT_NAMES = {
@@ -669,7 +693,7 @@ def day_book(conn, date_from=None, date_to=None, kind=None, limit=3000):
     out = []
     for r in conn.execute(q, params):
         doc_no, label = _doc_info(conn, r["st"], r["sid"], dcache)
-        if kind and kind not in (label or ""):
+        if kind and not op_matches(kind, label):
             continue
         # الحسابات التي مسّها القيد — مختصرةً فتُقرأ في سطر
         accs = [f"{a['code']} {a['name']}" for a in conn.execute(

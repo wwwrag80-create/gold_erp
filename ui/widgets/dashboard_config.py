@@ -23,17 +23,26 @@ DEFAULT_HEIGHT = 0        # 0 = الارتفاع التلقائي
 COLUMNS = 4               # أعمدة الشبكة
 
 
-def config_path():
-    import config as _cfg
-    d = Path(_cfg.BASE_DIR) / "data"
-    d.mkdir(parents=True, exist_ok=True)
-    return d / CONFIG_FILE
+def config_path(read=False):
+    """5.12.66: بجوار قاعدة المصنع — لكل مصنعٍ لوحته (بطاقاته المخصّصة
+    تشير إلى حساباته هو). `read`: يُرجع ملف الجهاز القديم إن لم يُحفظ
+    للمصنع بعدُ ملفٌ والجهازُ لمصنعٍ واحد."""
+    try:
+        from services.tenant_db import factory_file
+        new, legacy = factory_file(CONFIG_FILE)
+        new.parent.mkdir(parents=True, exist_ok=True)
+        return (legacy or new) if read else new
+    except Exception:
+        import config as _cfg
+        d = Path(_cfg.BASE_DIR) / "data"
+        d.mkdir(parents=True, exist_ok=True)
+        return d / CONFIG_FILE
 
 
 def load_config():
     """يقرأ إعدادات البطاقات — الترتيب والأحجام والبطاقات المخصّصة."""
     try:
-        p = config_path()
+        p = config_path(read=True)
         if p.exists():
             data = json.loads(p.read_text(encoding="utf-8"))
             if isinstance(data, dict):

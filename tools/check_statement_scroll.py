@@ -218,7 +218,7 @@ gl.open_for_code("1100")
 pump(200)
 check("وحسابٌ ليس لجهة (الصندوق): بلا «عرض»", gl.btn_gview.isHidden())
 
-print("── 5.12.65) الكشف لا يتمدّد لليسار في الشاشة الضيقة")
+print("── 5.12.65/66) الكشف لا يتمدّد لليسار · اللوحات صفٌّ واحد صغير")
 with db() as c:
     big = add_entity(c, "مؤسسة الذهب الكبرى للمجوهرات والتجارة العامة",
                      "customer", username="t")
@@ -237,32 +237,35 @@ def _top(w):
     return w.mapTo(gl, QtCore.QPoint(0, 0)).y()
 
 
+CHIPS = (gl.g_debit, gl.g_credit, gl.g_bal, gl.c_debit, gl.c_credit,
+         gl.c_bal)
+
+
+def _x(w):
+    return w.mapTo(gl, QtCore.QPoint(0, 0)).x()
+
+
 for width in (1700, 1000, 820):
     host.resize(width, 760)
     pump(300)
     check(f"عرض {width}: بلا شريطٍ أفقي (لا يُقصّ طرفه الأيسر)",
           host.horizontalScrollBar().maximum() == 0,
           (host.horizontalScrollBar().maximum(), gl.minimumSizeHint()))
-    one = _top(gl.g_debit) == _top(gl.c_debit)
-    check(f"عرض {width}: لوحات الذهب الثلاث في سطرٍ واحد ولوحات النقد كذلك",
-          _top(gl.g_debit) == _top(gl.g_credit) == _top(gl.g_bal)
-          and _top(gl.c_debit) == _top(gl.c_credit) == _top(gl.c_bal),
-          [(_top(w), w.height()) for w in (gl.g_debit, gl.g_credit, gl.g_bal,
-                                           gl.c_debit, gl.c_credit, gl.c_bal)])
-    if width >= 1700:
-        check("الشاشة العريضة: اللوحات الست في صفٍّ واحد", one)
-    else:
-        check(f"عرض {width}: صفّ الذهب ثم صفّ النقد تحته",
-              not one and _top(gl.c_debit) > _top(gl.g_debit))
-        for a, b in ((gl.g_debit, gl.c_debit), (gl.g_credit, gl.c_credit),
-                     (gl.g_bal, gl.c_bal)):
-            xa = a.mapTo(gl, QtCore.QPoint(0, 0)).x()
-            xb = b.mapTo(gl, QtCore.QPoint(0, 0)).x()
-            if abs(xa - xb) > 1 or a.width() != b.width():
-                break
-        check(f"عرض {width}: كل لوحة ذهب فوق لوحة النقد المقابلة تماماً",
-              abs(xa - xb) <= 1 and a.width() == b.width(),
-              (a.title_lbl.text(), xa, xb, a.width(), b.width()))
+    tops = [_top(c) for c in CHIPS]
+    t_bot = _top(gl.table) + gl.table.height()
+    if width >= 1000:
+        check(f"عرض {width}: اللوحات الست صفٌّ واحد تحت الجدول",
+              len(set(tops)) == 1 and tops[0] >= t_bot, (tops, t_bot))
+    check(f"عرض {width}: لوحاتٌ صغيرة (ارتفاع ≤ 60) والجدول يأخذ الباقي",
+          max(c.height() for c in CHIPS) <= 60
+          and gl.table.height() >= 300,
+          ([c.height() for c in CHIPS], gl.table.height()))
+check("عناوين قصيرة: مدين/دائن ذهب بعياره · رصيد الذهب · مدين/دائن نقد",
+      [c.title_lbl.text() for c in CHIPS][2:]
+      == ["رصيد الذهب", "مدين نقد", "دائن نقد", "الرصيد النقدي"]
+      and CHIPS[0].title_lbl.text().startswith("مدين ذهب")
+      and CHIPS[1].title_lbl.text().startswith("دائن ذهب"),
+      [c.title_lbl.text() for c in CHIPS])
 check("أدنى عرضٍ للكشف أقل من 800 (لا مجموع اللوحات والأزرار)",
       gl.minimumSizeHint().width() < 800, gl.minimumSizeHint())
 host.resize(1280, 760)

@@ -52,9 +52,104 @@ def account_status(username, timeout=10):
     active = bool(row.get("is_active", True))
     try:
         cloud_auth._cache_put(name, row)
+        forget_block_memo()
     except Exception:
         pass
     return {"online": True, "known": True, "active": active}
+
+
+# ══════════════════════════════════════════════════════════════════
+#  5.12.66: مصنعٌ موقوف أو منتهٍ اشتراكه — يتوقف رابطه أيضاً
+# ══════════════════════════════════════════════════════════════════
+#
+# كان الإيقاف يغلق البرنامج ويمنع الدخول، ورابطُ المدير على جهاز المصنع
+# يبقى يخدم بياناته من شاشة الدخول — فالإيقاف ناقص. الآن يُسأل الرابط عن
+# حالة المصنع من الذاكرة المحلية (تحدّثها كل محاولة دخول، وحارس الحساب
+# أثناء العمل، ومراقبٌ خفيف وشاشة الدخول ظاهرة): موقوفٌ ⇒ صفحة «موقوف»
+# بلا بيانات ولا عمليات، ولا يُمسح شيءٌ من الجوال — فيعود كما كان فور
+# إعادة التفعيل.
+
+_BLOCK_MEMO = {}
+
+
+def tenant_blocked(tenant_id, ttl=60):
+    """«suspended» أوقفته الإدارة (كل حساباته) · «expired» انتهى اشتراكه ·
+    "" يعمل — من الذاكرة المحلية بلا اتصال، ومحفوظاً دقيقةً."""
+    tid = (tenant_id or "").strip()
+    if not tid:
+        return ""
+    now = time.time()
+    hit = _BLOCK_MEMO.get(tid)
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    state = ""
+    try:
+        from services import cloud_auth, plan
+        users = [u for u in cloud_auth._cache_read().get("users", {})
+                 .values() if (u.get("tenant_id") or "") == tid
+                 and u.get("role") != "super_admin"]
+        if users and all(not u.get("is_active", True) for u in users):
+            state = "suspended"
+        else:
+            plans = [u.get("plan") for u in users if u.get("plan")]
+            lefts = []
+            for pl in plans:
+                try:
+                    lefts.append(plan.days_left(plan.normalize(pl)))
+                except Exception:
+                    lefts.append(None)
+            if lefts and all(x is not None and x < 0 for x in lefts):
+                state = "expired"
+    except Exception:
+        state = ""
+    _BLOCK_MEMO[tid] = (now, state)
+    return state
+
+
+def forget_block_memo():
+    _BLOCK_MEMO.clear()
+
+
+class LinkStatusWatch(threading.Thread):
+    """يسأل كل 20 دقيقة عن حالة آخر حسابٍ دخل على الجهاز — فيعرف الرابط
+    الإيقاف والجهازُ على شاشة الدخول لا يدخله أحد. سؤالٌ صغير عن الحساب
+    وحده، وبلا إنترنت لا يتغيّر شيء."""
+
+    def __init__(self, interval=CHECK_EVERY_SEC, first_delay=120):
+        super().__init__(daemon=True, name="LinkStatusWatch")
+        self.interval = interval
+        self.first_delay = first_delay
+        self._stop = threading.Event()
+
+    def stop(self):
+        self._stop.set()
+
+    def run(self):
+        if self._stop.wait(timeout=self.first_delay):
+            return
+        while not self._stop.is_set():
+            try:
+                from services import login_flow
+                user = login_flow.load_last_user()
+                if user:
+                    st = account_status(user)
+                    if st.get("online"):
+                        forget_block_memo()
+            except Exception:
+                pass
+            if self._stop.wait(timeout=self.interval):
+                return
+
+
+_WATCH = None
+
+
+def start_link_status_watch():
+    global _WATCH
+    if _WATCH is None or not _WATCH.is_alive():
+        _WATCH = LinkStatusWatch()
+        _WATCH.start()
+    return _WATCH
 
 
 class AccountGuard(threading.Thread):

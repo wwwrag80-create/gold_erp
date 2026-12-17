@@ -121,6 +121,21 @@ def _after_auth(session, user, say=_noop):
     except Exception as e:                       # noqa: BLE001
         raise LoginError(f"تعذّر تجهيز مساحة عمل المصنع: {e}")
 
+    # ══ 5.12.66: الهوية والقائمة لهذا الحساب وحده ══
+    # ملف المدير يُطبَّق على قاعدة هذا الحساب (لا قاعدة من دخل قبله على
+    # الجهاز)، ثم تُقرأ الهوية من قاعدته هو — فلا يبقى في الواجهة والأوراق
+    # شعارُ حسابٍ آخر أو ما حمّله الإقلاع قبل الدخول.
+    try:
+        from services import cloud_auth
+        cloud_auth.apply_pending_profile(session, user)
+    except Exception:
+        pass
+    try:
+        from services import branding
+        branding.sync_from_db()
+    except Exception:
+        pass
+
     # ══ لا استرجاع سحابي (4.29) ══
     # بيانات المصنع على جهازه وحده ولا تُستقبل من السحابة. الجهاز
     # الجديد يبدأ فارغاً، أو يُسترجع إليه ملف نسخة محلية من «💾 نسخة».

@@ -153,6 +153,7 @@ def transfer_invoice(conn, invoice_id, new_entity_id, username, notes=""):
                  bool(inv["vat_applied"]),
                  (inv["description"] or "")
                  + f" [محوَّلة من {old_name} — {inv['invoice_no']}]",
+                 discount=invoices.discount_of(inv),
                  **_invoice_source(conn, inv))
 
     log_action(conn, username, "transfer", "invoices", invoice_id,
@@ -311,6 +312,7 @@ def flip_invoice(conn, invoice_id, entity_id, username, invoice_date=None,
             else invoices.create_sale_return)
     res = make(conn, entity_id, cart, invoice_date or inv["invoice_date"],
                username, bool(inv["vat_applied"]), desc,
+               discount=invoices.discount_of(inv),
                **_invoice_source(conn, inv))
     log_action(conn, username, "flip", "invoices", invoice_id,
                f"{pv['label']} {inv['invoice_no']} ({old_name}) ⇒ "
@@ -454,7 +456,9 @@ def edit_invoice_items(conn, invoice_id, new_cart, username,
         res = fn(conn, entity_id or inv["customer_id"], new_cart,
                  invoice_date or inv["invoice_date"], username,
                  bool(inv["vat_applied"] if apply_vat is None else apply_vat),
-                 inv["description"] or "", **_invoice_source(conn, inv))
+                 inv["description"] or "",
+                 discount=invoices.discount_of(inv),
+                 **_invoice_source(conn, inv))
     # الأطقم المزالة من الفاتورة: حالتها من سلسلة حركتها لا «قبلها» (4.75)
     # — يضبطها `_one_move` في آخره
     log_action(conn, username, "edit_items", "invoices", invoice_id,
@@ -640,6 +644,14 @@ def merge_invoices(conn, invoice_ids, username, keep_id=None, notes=""):
         "UPDATE invoices SET total_weight=?, total_wages=?, vat_amount=?,"
         " grand_total=?, qr_base64=?, description=? WHERE id=?",
         (tw, tg, vat, grand, qr, desc, keep["id"]))
+    # 5.12.66: خصومات المدموجة تُجمع على الباقية — فلا يضيع خصمٌ بالدمج
+    _dcs = [invoices.invoice_discount(i) for i in invs]
+    _sdc = round(sum(d[0] for d in _dcs), 2)
+    _sdg = round(sum(d[1] for d in _dcs), 3)
+    if _sdc or _sdg:
+        invoices.ensure_discount_columns(conn)
+        conn.execute("UPDATE invoices SET disc_cash=?, disc_gold=? WHERE id=?",
+                     (_sdc, _sdg, keep["id"]))
     _aw = invoices._rebuild_invoice_entry(conn, keep["id"])
     _src = keep["source_account_id"]
     invoices._sync_scrap_moves(
@@ -864,6 +876,7 @@ def flip_invoice_kind(conn, invoice_id, username, notes=""):
                  username, bool(inv["vat_applied"]),
                  (inv["description"] or "")
                  + f" [عُكس نوعها من {lbl[old_kind]}]",
+                 discount=invoices.discount_of(inv),
                  **_invoice_source(conn, inv))
 
     log_action(conn, username, "flip_kind", "invoices", invoice_id,

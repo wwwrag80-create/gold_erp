@@ -403,12 +403,40 @@ scr2.cancel_edit()
 with db() as conn:
     h_buy = pm._tpl_fixing(conn, r_ed["id"])
     h_sell = pm._tpl_fixing(conn, r_ui2["id"])
-check("سند مشتريات التسكير: قيمة الذهب والأجور وأثر كلٍّ على الجهة",
-      "مشتريات تسكير ذهب" in h_buy and "30,000.00" in h_buy
-      and "300.00" in h_buy and "30,300.00" in h_buy
-      and "قيمة الذهب" in h_buy and "دائن" in h_buy)
-check("وسند مبيعات بلا أجور: لا عمود أجور",
-      "مبيعات تسكير ذهب" in h_sell and "الأجور (ريال)" not in h_sell)
+check("سند «مشتريات تسكير» (5.12.66): بسيط — الجهة والوزن والسعر وقيمة"
+      " الذهب والأجور والإجمالي",
+      ">مشتريات تسكير<" in h_buy.replace("\n", "").replace("  ", "")
+      or "مشتريات تسكير" in h_buy)
+check("وأرقامه: 30,000 قيمة · 300 أجور · 30,300 إجمالي · والجهة",
+      "30,000.00" in h_buy and "300.00" in h_buy and "30,300.00" in h_buy
+      and "قيمة الذهب" in h_buy and "الإجمالي" in h_buy
+      and "أحمد" in h_buy, h_buy[-1500:])
+check("بلا تفاصيل زائدة: لا جدول أثرٍ (مدين/دائن) ولا تفقيط ولا أرصدة بعده",
+      "دائن" not in h_buy and "مدين" not in h_buy and "فقط:" not in h_buy
+      and "على حساب الجهة" not in h_buy and "مشتريات تسكير ذهب" not in h_buy)
+check("وسند «مبيعات تسكير» بلا أجور: لا سطر أجور",
+      "مبيعات تسكير" in h_sell and "الأجور" not in h_sell
+      and "15,000.00" in h_sell)
+with db() as conn:
+    from models import journal as _jr
+    _rows = _jr.statement(conn, entities.get_entity(conn, AH)["account_id"])
+_ops = {r["op"] for r in _rows}
+check("الكشف: نوع العملية «مشتريات تسكير» و«مبيعات تسكير» بحسب لوحتها",
+      {"مشتريات تسكير", "مبيعات تسكير"} <= _ops, _ops)
+check("ومرشّح «تسكير» يلتقطهما، و«مشتريات»/«مبيعات» لا يلتقطانهما",
+      _jr.op_matches("تسكير", "مشتريات تسكير")
+      and _jr.op_matches("مبيعات تسكير", "مبيعات تسكير")
+      and not _jr.op_matches("مشتريات", "مشتريات تسكير")
+      and not _jr.op_matches("مبيعات", "مبيعات تسكير")
+      and not _jr.op_matches("مشتريات تسكير", "مبيعات تسكير")
+      and _jr.op_matches("مبيعات", "مبيعات ضريبية"))
+from models import movement as _mv  # noqa: E402
+with db() as conn:
+    _br = _mv.analyze(conn, entities.get_entity(conn, AH)["account_id"],
+                      "2026-01-01", "2026-12-31")
+_labels = {b["label"] for b in _br["buckets"]}
+check("وجسر الحركة يجمعهما بنداً واحداً «تسكير» (لا «أخرى»)",
+      "تسكير" in _labels and "مشتريات تسكير" not in _labels, _labels)
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

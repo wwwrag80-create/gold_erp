@@ -176,7 +176,10 @@ def analyze(conn, account_id, date_from, date_to):
     buckets = {}
     daily = {}
     for r in moves:
-        key = r["op"] if r["op"] in ORDER else OTHER
+        # 5.12.66: مشتريات/مبيعات تسكير (وأنواعه السابقة) بندٌ واحد «تسكير»
+        op = r["op"] or ""
+        key = ("تسكير" if "تسكير" in op
+               else op if op in ORDER else OTHER)
         b = buckets.setdefault(key, {
             "label": key, "gold": 0.0, "cash": 0.0,
             "gold_up": 0.0, "gold_dn": 0.0,

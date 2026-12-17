@@ -170,7 +170,8 @@ def _reverse_invoice(conn, e, username, day):
         f"عكس الفاتورة {inv['invoice_no']}",
         qr_enabled=bool(inv["qr_enabled"]),
         source_account_id=inv["source_account_id"],
-        scrap_karat=inv["scrap_karat"] or None)
+        scrap_karat=inv["scrap_karat"] or None,
+        discount=invoices.discount_of(inv))      # 5.12.66: العكس بخصمه
     return ("invoices", res["id"], res["invoice_no"], res["entry_id"],
             f"عُكست الفاتورة {inv['invoice_no']} بفاتورة {word} "
             f"{res['invoice_no']} — وتبقى الأولى برقمها في الكشف")

@@ -168,6 +168,24 @@ def shared_dir():
     return p
 
 
+def factory_file(name):
+    """5.12.66: ملف إعدادٍ يخصّ المصنع (لوحة التحكم · حسابات الورشة…) —
+    في مجلّده لا في مجلّد الجهاز، فلا يرى مصنعٌ إعدادات مصنعٍ آخر على
+    الجهاز نفسه. ويعيد (المسار، مسار الجهاز القديم إن صحّ الرجوع إليه):
+    القديم يُقرأ مرةً لجهازٍ عليه مصنعٌ واحد فقط (لا يُفقد ما رتّبه)."""
+    import config
+    new = shared_dir() / name
+    old = Path(str(config.BASE_DIR)) / "data" / name
+    legacy = None
+    try:
+        if not new.exists() and old.exists() and old != new \
+                and len(list_tenant_dbs(config.BASE_DIR)) <= 1:
+            legacy = old
+    except Exception:
+        legacy = None
+    return new, legacy
+
+
 def _safe_id(tid):
     """اسم مجلد آمن من هوية المصنع."""
     keep = "-_"

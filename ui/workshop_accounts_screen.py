@@ -119,19 +119,32 @@ class WorkshopAccountsScreen(QtWidgets.QWidget):
             self.reload_all()
 
     # ══════════ الحفظ بين الجلسات ══════════
-    def _state_path(self):
-        import config
-        d = Path(config.BASE_DIR) / "data"
-        d.mkdir(parents=True, exist_ok=True)
-        return d / self.STATE_FILE
+    def _state_path(self, read=False):
+        # 5.12.66: بجوار قاعدة المصنع — حساباته هو (معرّفاتها تخصّه)
+        try:
+            from services.tenant_db import factory_file
+            new, legacy = factory_file(self.STATE_FILE)
+            new.parent.mkdir(parents=True, exist_ok=True)
+            return (legacy or new) if read else new
+        except Exception:
+            import config
+            d = Path(config.BASE_DIR) / "data"
+            d.mkdir(parents=True, exist_ok=True)
+            return d / self.STATE_FILE
 
     def _load_state(self):
         try:
-            p = self._state_path()
+            p = self._state_path(read=True)
             if p.exists():
                 data = json.loads(p.read_text(encoding="utf-8"))
-                return [x for x in data if isinstance(x, dict)
+                rows = [x for x in data if isinstance(x, dict)
                         and x.get("id")]
+                # ما لا يطابق حسابات هذا المصنع (رقماً واسماً) لا يُعرض
+                with db(readonly=True) as conn:
+                    have = {(r["id"], r["code"]) for r in conn.execute(
+                        "SELECT id, code FROM accounts")}
+                return [x for x in rows
+                        if (x.get("id"), x.get("code")) in have]
         except Exception:
             pass
         return []

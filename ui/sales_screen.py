@@ -523,6 +523,21 @@ class _Panel(QtWidgets.QFrame):
             self.sub.setVisible(bool(sub))
 
 
+class _ClickPanel(_Panel):
+    """لوحةٌ تُنقر (5.12.66 — «الخصم»): تفتح قائمة اختيار."""
+    clicked = QtCore.pyqtSignal()
+
+    def __init__(self, title, sub=""):
+        super().__init__(title, sub)
+        self.setCursor(QtCore.Qt.PointingHandCursor)
+        self.setToolTip("انقر لإضافة خصم: نقدي (ريال) أو وزن (جرام)")
+
+    def mousePressEvent(self, e):
+        if e.button() == QtCore.Qt.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(e)
+
+
 class NewSourceDialog(QtWidgets.QDialog):
     """حسابُ مخزنٍ جديد يخرج منه ذهب الفواتير.
 
@@ -1090,6 +1105,10 @@ class SalesScreen(QtWidgets.QWidget):
 
         self.p_weight = _Panel("إجمالي الوزن المقيد")
         self.p_wages = _Panel("إجمالي الأجور")
+        # 5.12.66: «الخصم» — انقر: خصم نقدي أو وزن، ويُطبع تحت إجمالي الأجور
+        self.p_disc = _ClickPanel("الخصم", "انقر: نقدي أو وزن")
+        self.p_disc.clicked.connect(self._discount_menu)
+        self._disc = {}                       # {"cash": ريال} أو {"gold": مكافئ 18}
         self.p_gold_bal = _Panel("رصيد ذهب العميل بعد الفاتورة")
         self.p_cash_bal = _Panel("رصيد أجور العميل بعد الفاتورة")
 
@@ -1110,7 +1129,7 @@ class SalesScreen(QtWidgets.QWidget):
         v.addWidget(self.items_table, 1)
         v.addWidget(hint)
         panels = QtWidgets.QHBoxLayout()
-        for p in (self.p_weight, self.p_wages,
+        for p in (self.p_weight, self.p_wages, self.p_disc,
                   self.p_gold_bal, self.p_cash_bal):
             panels.addWidget(p, 1)
         v.addLayout(panels)
@@ -2206,6 +2225,7 @@ class SalesScreen(QtWidgets.QWidget):
 
     def _clear_items_now(self):
         self.items = []
+        self._disc = {}                  # فاتورةٌ جديدة بلا خصم
         self.render_items()
 
     def _item_from_wo(self, wo, weight, wage, karat, item_id=None,
@@ -2337,6 +2357,12 @@ class SalesScreen(QtWidgets.QWidget):
             self._select_source(src["code"] if src else invoices.DEFAULT_SOURCE,
                                 inv["scrap_karat"] or None)
             self.items = cart
+            # 5.12.66: خصمها كما حُفظ
+            _dc, _dg = invoices.invoice_discount(inv)
+            self._disc = ({"cash": _dc} if _dc else {"gold": _dg} if _dg
+                          else {})
+            if _dc and _dg:
+                self._disc = {"cash": _dc, "gold": _dg}
             self.render_items()
             self._update_mode()
         except Exception as e:
@@ -3406,6 +3432,8 @@ class SalesScreen(QtWidgets.QWidget):
             self.p_weight.set_value(f"{_nf.f2(kv.g(w18))} {u}",
                                     "تحويل داخلي — بالوزن وحده")
             self.p_wages.set_value("—", "بلا أجور ولا ضريبة")
+            self._disc = {}
+            self._show_discount()
             self._update_live_balance(cid, w18, 0.0)
             return
         wages = round(sum(self._wages_of(i) for i in self.items), 2)
@@ -3420,7 +3448,71 @@ class SalesScreen(QtWidgets.QWidget):
         else:
             self.p_wages.set_value(f"{_nf.f2(wages)} ريال",
                                    "فاتورة غير ضريبية — بلا QR")
-        self._update_live_balance(cid, w18, wages)
+        self._show_discount()
+        dc, dg = self._disc_values()
+        self._update_live_balance(cid, round(w18 - dg, 3),
+                                  round(wages - dc, 2))
+
+    # ══ 5.12.66: الخصم — نقدي (ريال) أو وزن (جرام) ══
+    def _disc_values(self):
+        return (round(float(self._disc.get("cash") or 0), 2),
+                round(float(self._disc.get("gold") or 0), 3))
+
+    def _disc_payload(self):
+        dc, dg = self._disc_values()
+        return {"cash": dc, "gold": dg}
+
+    def _disc_confirm_line(self):
+        dc, dg = self._disc_values()
+        if dc:
+            return f"الخصم: {_nf.f2(dc)} ريال\n"
+        if dg:
+            return f"الخصم: {_nf.f2(kv.g(dg))} {kv.unit()}\n"
+        return ""
+
+    def _show_discount(self):
+        dc, dg = self._disc_values()
+        if dc:
+            self.p_disc.set_value(f"{_nf.f2(dc)} ريال", "خصم نقدي — انقر للتغيير")
+        elif dg:
+            self.p_disc.set_value(f"{_nf.f2(kv.g(dg))} {kv.unit()}",
+                                  "خصم وزن — انقر للتغيير")
+        else:
+            self.p_disc.set_value("—", "انقر: نقدي أو وزن")
+
+    def _discount_menu(self):
+        cid = self.customer.currentData()
+        if cid is not None and self._is_internal(cid):
+            info(self, "لا خصم في التحويل الداخلي.")
+            return
+        m = QtWidgets.QMenu(self)
+        a_cash = m.addAction("💵 خصم نقدي (ريال)…")
+        a_gold = m.addAction(f"⚖ خصم وزن ({kv.unit()})…")
+        a_clear = None
+        if any(self._disc_values()):
+            m.addSeparator()
+            a_clear = m.addAction("✕ إلغاء الخصم")
+        act = m.exec_(QtGui.QCursor.pos())
+        if act is None:
+            return
+        if act is a_clear:
+            self._disc = {}
+        elif act is a_cash:
+            dc, _dg = self._disc_values()
+            v, ok = QtWidgets.QInputDialog.getDouble(
+                self, "خصم نقدي", "مبلغ الخصم (ريال):", dc, 0, 1e9, 2)
+            if not ok:
+                return
+            self._disc = {"cash": round(v, 2)} if v > 0 else {}
+        elif act is a_gold:
+            _dc, dg = self._disc_values()
+            v, ok = QtWidgets.QInputDialog.getDouble(
+                self, "خصم وزن", f"وزن الخصم ({kv.unit()}):",
+                kv.g(dg) if dg else 0.0, 0, 1e7, 2)
+            if not ok:
+                return
+            self._disc = {"gold": kv.store(v)} if v > 0 else {}
+        self.recalc()
 
     def _update_live_balance(self, cid, weight18, wages):
         """رصيد العميل بعد ترحيل هذه الفاتورة — قبل أن تُرحَّل.
@@ -3521,7 +3613,8 @@ class SalesScreen(QtWidgets.QWidget):
                        if _by else "")
                     + f"الوزن المقيد: {_nf.f2(kv.g(tot_w))} {kv.unit()}\n"
                     f"الأجور: {_nf.f2(tot_wage)} ريال\n"
-                    f"التاريخ: {dstr(self.date)}"
+                    + self._disc_confirm_line()
+                    + f"التاريخ: {dstr(self.date)}"
                     + ("\n\nفاتورة ضريبية (15%)" if apply_vat else "")):
                 return
             # حارس وضع التعديل: لو حُذفت الفاتورة الأصلية بعد فتحها
@@ -3561,19 +3654,22 @@ class SalesScreen(QtWidgets.QWidget):
                             source_account_id=src_id, scrap_karat=karat,
                             # الطرف كما في الشاشة: إن غيّره المستخدم
                             # انتقلت الذمّة كلها إلى الطرف الجديد
-                            entity_id=cid)
+                            entity_id=cid,
+                            discount=self._disc_payload())
                     elif self.kind.currentData() == "sale":
                         res = invoices.create_sale(
                             conn, cid, cart, dstr(self.date),
                             self.user["username"], apply_vat, desc,
                             qr_enabled=self.qr_check.isChecked(),
-                            source_account_id=src_id, scrap_karat=karat)
+                            source_account_id=src_id, scrap_karat=karat,
+                            discount=self._disc_payload())
                     else:
                         res = invoices.create_sale_return(
                             conn, cid, cart, dstr(self.date),
                             self.user["username"], apply_vat, desc,
                             qr_enabled=self.qr_check.isChecked(),
-                            source_account_id=src_id, scrap_karat=karat)
+                            source_account_id=src_id, scrap_karat=karat,
+                            discount=self._disc_payload())
                     # سطرٌ بالوزن حُذف من فاتورةٍ تُعدَّل (أو تغيّر وزنه فصار
                     # سطراً جديداً): بطاقته المخفية تُطوى بلا ذهبٍ باقٍ
                     if old_wids:

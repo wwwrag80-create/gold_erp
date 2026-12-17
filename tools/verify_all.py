@@ -372,6 +372,8 @@ def _silence_dialogs(modules, captured):
     QtWidgets.QInputDialog.getInt = staticmethod(lambda *a, **k: (0, False))
     QtWidgets.QInputDialog.getDouble = staticmethod(lambda *a, **k: (0.0, False))
     QtWidgets.QDialog.exec_ = lambda self, *a, **k: QtWidgets.QDialog.Rejected
+    # قائمة اختيارٍ منبثقة (كلوحة «الخصم» 5.12.66) تنتظر نقرةً كالحوار تماماً
+    QtWidgets.QMenu.exec_ = lambda self, *a, **k: None
     for mod in modules:
         for name in ("info", "warn"):
             if hasattr(mod, name):
