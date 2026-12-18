@@ -89,6 +89,12 @@ check("وتُصغَّر الصورة في الجوال قبل الإرسال (16
 check("رمزٌ لا وجود له: «انتهت صلاحية الرمز»",
       http("GET", LOCAL + "xyz")[0] == 410)
 
+_old_ip = photo_server.lan_ip
+photo_server.lan_ip = lambda: "172.20.10.4"      # انتقل إلى نقطة اتصال الجوال
+check("الجهاز انتقل إلى نقطة اتصال الجوال بعد فتح البرنامج: الرمز بعنوانه الجديد",
+      pc.urls(tok)[0][1].startswith("http://172.20.10.4:"), pc.urls(tok))
+photo_server.lan_ip = _old_ip
+
 print("── 2) الاستلام وأمانه")
 check("طلبٌ بلا صورة: مرفوض", http("POST", LOCAL + tok, b"")[0] == 400)
 c, b = http("POST", LOCAL + tok, b"not an image at all", "text/plain")

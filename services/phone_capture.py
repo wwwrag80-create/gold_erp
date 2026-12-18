@@ -98,8 +98,15 @@ def urls(tok):
     out = []
     addr = photo_server.current()
     if addr:
-        out.append(("شبكة المصنع (الجوال على واي فاي المصنع)",
-                    f"http://{addr[0]}:{addr[1]}/{PREFIX}/{tok}"))
+        # 5.12.69: عنوان الجهاز يُقرأ **الآن** لا عند تشغيل الخادم — فإن
+        # انتقل الجهاز إلى شبكةٍ أخرى (نقطة اتصال الجوال مثلاً) بعد فتح
+        # البرنامج حمل الرمز عنوانه الجديد. والخادم يستمع على كل الشبكات
+        try:
+            host = photo_server.lan_ip() or addr[0]
+        except Exception:
+            host = addr[0]
+        out.append(("الشبكة نفسها (واي فاي المحل أو نقطة اتصال الجوال)",
+                    f"http://{host}:{addr[1]}/{PREFIX}/{tok}"))
     try:
         from services import models_web
         fx = models_web.fixed_url()
