@@ -104,6 +104,7 @@ jobs:
           python tools/check_fix_journal_guard.py
           python tools/check_identity_tenant.py
           python tools/check_sales_discount.py
+          python tools/check_phone_capture.py
           python tools/check_update_restart.py
           python tools/check_link_offline.py
           python tools/check_link_push.py

@@ -139,6 +139,9 @@ jobs:
       - name: 4.81) خصم المبيعات والمرتجع نقداً أو وزناً — القيد والقالب والشاشة (5.12.66)
         run: python tools/check_sales_discount.py
 
+      - name: 4.82) خانة الصورة — من الملفات أو تصويرها بالجوال برمز QR (5.12.68)
+        run: python tools/check_phone_capture.py
+
       - name: 4.7) حذف المستند وعكس قيده وتحرير رقمه · الدمج (5.7)
         run: |
           python tools/check_doc_delete.py

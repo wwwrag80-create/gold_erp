@@ -1902,10 +1902,12 @@ IMAGE_FILTER = "صور (*.png *.jpg *.jpeg *.webp *.bmp)"
 
 
 def pick_image_file(parent, title="اختر صورة"):
-    """مسار صورةٍ يختارها المستخدم من جهازه — أو "" إن تراجع."""
-    path, _ = QtWidgets.QFileDialog.getOpenFileName(parent, title, "",
-                                                    IMAGE_FILTER)
-    return path or ""
+    """مسار صورةٍ يختارها المستخدم — أو "" إن تراجع.
+
+    5.12.68: خياران — من ملفات الجهاز، أو تصويرها بالجوال برمز QR
+    (`ui.widgets.phone_capture_dialog`)."""
+    from ui.widgets.phone_capture_dialog import choose_image
+    return choose_image(parent, title)
 
 
 def add_model_photo(parent, model_no, username="admin", path=None):

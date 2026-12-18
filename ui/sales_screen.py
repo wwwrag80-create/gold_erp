@@ -1967,7 +1967,7 @@ class SalesScreen(QtWidgets.QWidget):
         if not mn:
             self.model_pic.setText("➕ صورة")
             self.model_pic.setToolTip(
-                "انقر لإضافة صورةٍ لهذا السطر — تُحفظ مع الفاتورة نفسها"
+                "انقر لإضافة صورةٍ لهذا السطر (من الملفات أو تصويرها بالجوال) — تُحفظ مع الفاتورة نفسها"
                 "\n(وإن كُتب رقم الموديل تُضاف صورته إلى دليل الموديلات)")
         elif mc.image_path(mn) is None:
             self.model_pic.setToolTip(

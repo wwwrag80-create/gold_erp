@@ -57,9 +57,10 @@ _docs = {}                       # token → {"no":…, "items":[…], "at":…}
 # من المسار، والدالة تعيد {code, body, ctype, headers}.
 _routes = {}
 MAX_POST = 128 * 1024           # أكبر جسم طلبٍ يُقبل (نموذج طلب العميل 4.65)
+_post_limits = {}               # 5.12.68: حدٌّ أكبر لمسارٍ بعينه (صورة الجوال)
 
 
-def add_route(prefix, fn):
+def add_route(prefix, fn, max_post=None):
     """يسجّل معالجاً لمسارٍ يبدأ بـ `/prefix/…`.
 
     `fn(method, parts, query, headers, body)` — `parts` بقية أجزاء المسار
@@ -68,6 +69,8 @@ def add_route(prefix, fn):
     """
     with _lock:
         _routes[str(prefix)] = fn
+        if max_post:
+            _post_limits[str(prefix)] = int(max_post)
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -308,7 +311,12 @@ class _Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = 0
-        if n < 0 or n > MAX_POST:
+        # 5.12.68: صورة الجوال أكبر من نموذجٍ نصّي — حدُّ مسارها هو
+        first = ([x for x in self.path.split("?")[0].split("/") if x]
+                 or [""])[0]
+        with _lock:
+            limit = _post_limits.get(first, MAX_POST)
+        if n < 0 or n > limit:
             return self._send(413, "<h3>الطلب أكبر من المسموح</h3>")
         body = self.rfile.read(n) if n else b""
         if not self._route("POST", body):
