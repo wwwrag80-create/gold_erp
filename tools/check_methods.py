@@ -46,27 +46,71 @@ problems = []
 import os
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-for path in sorted(glob.glob("ui/**/*.py", recursive=True)):
-    tree = ast.parse(open(path).read(), path)
+# 5.12.71: كل دوال أصناف Qt (وواجهة Fluent إن وُجدت) موروثةٌ مشروعة — لا
+# قائمةٌ يدوية تتقادم فتُنذر بـ`setLayoutDirection` وأخواتها زوراً
+try:
+    from PyQt5 import QtCore, QtGui, QtWidgets
+    _mods = [QtWidgets, QtCore, QtGui]
+    try:
+        import qfluentwidgets
+        _mods.append(qfluentwidgets)
+    except Exception:
+        pass
+    for _m in _mods:
+        for _nm in dir(_m):
+            _o = getattr(_m, _nm, None)
+            if isinstance(_o, type):
+                QT_INHERITED |= set(dir(_o))
+except Exception:
+    pass
+
+
+def _cls_info(path):
+    tree = ast.parse(open(path, encoding="utf-8").read(), path)
+    out = []
     for cls in [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)]:
         defined = {m.name for m in cls.body
                    if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        defined |= {t.id for m in cls.body if isinstance(m, ast.Assign)
+                    for t in m.targets if isinstance(t, ast.Name)}
         assigned = set()
         for n in ast.walk(cls):
             if (isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
                     and n.value.id == "self" and isinstance(n.ctx, ast.Store)):
                 assigned.add(n.attr)
-        # الوراثة من أصناف مشروعنا (مثل EditModeMixin)
         bases = {b.id if isinstance(b, ast.Name) else
-                 (b.attr if isinstance(b, ast.Attribute) else "") 
+                 (b.attr if isinstance(b, ast.Attribute) else "")
                  for b in cls.bases}
-        mixin_methods = set()
-        if "EditModeMixin" in bases:
-            mixin_methods = {"init_edit_mode", "edit_widgets", "begin_edit",
-                             "cancel_edit", "end_edit", "is_editing",
-                             "_sync_edit_ui", "edit_banner", "btn_cancel_edit",
-                             "editing_entry_id", "editing_source_id"}
-        known = defined | assigned | QT_INHERITED | mixin_methods | OPTIONAL
+        out.append((cls, defined | assigned, bases))
+    return out
+
+
+# أصناف المشروع كلها (الواجهة والخدمات) — للوراثة بينها (EditModeMixin …)
+_ALL = {}
+for _p in sorted(glob.glob("ui/**/*.py", recursive=True)
+                 + glob.glob("services/**/*.py", recursive=True)
+                 + glob.glob("models/**/*.py", recursive=True)):
+    for _c, _names, _b in _cls_info(_p):
+        _ALL.setdefault(_c.name, (set(), set()))
+        _ALL[_c.name][0].update(_names)
+        _ALL[_c.name][1].update(_b)
+
+
+def _inherited(bases, seen=None):
+    seen = seen or set()
+    acc = set()
+    for b in bases:
+        if b in seen or b not in _ALL:
+            continue
+        seen.add(b)
+        names, bb = _ALL[b]
+        acc |= names | _inherited(bb, seen)
+    return acc
+
+
+for path in sorted(glob.glob("ui/**/*.py", recursive=True)):
+    for cls, own, bases in _cls_info(path):
+        known = own | QT_INHERITED | OPTIONAL | _inherited(bases)
 
         used = {}
         for n in ast.walk(cls):
