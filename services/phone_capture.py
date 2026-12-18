@@ -9,7 +9,7 @@
 الأمان:
   · لكل صورةٍ رمزٌ عشوائي طويل (لا يُخمَّن) صالحٌ عشر دقائق ولصورةٍ واحدة
   · لا يُقبل إلا ملفّ صورة حقيقي (JPEG · PNG · WebP) وبحدٍّ أقصى للحجم
-  · لا يقرأ شيئاً من بيانات المصنع ولا يكتب فيها — يحفظ الصورة في مجلدٍ
+  · لا يقرأ شيئاً من بيانات البرنامج ولا يكتب فيها — يحفظ الصورة في مجلدٍ
     مؤقت، والشاشة تنسخها إلى مكانها كما تنسخ الصورة المختارة من الملفات
 """
 import json
@@ -91,7 +91,7 @@ def cancel(tok):
 
 
 def urls(tok):
-    """[(الوصف، الرابط)] — شبكة المصنع أولاً، ثم رابط المدير الثابت إن وُجد
+    """[(الوصف، الرابط)] — الشبكة نفسها أولاً، ثم رابط المدير الثابت إن وُجد
     (يصل من أي مكان: Tailscale)."""
     from urllib.parse import urlsplit
     from services import photo_server
@@ -105,7 +105,7 @@ def urls(tok):
             host = photo_server.lan_ip() or addr[0]
         except Exception:
             host = addr[0]
-        out.append(("الشبكة نفسها (واي فاي المحل أو نقطة اتصال الجوال)",
+        out.append(("الشبكة نفسها (الواي فاي أو نقطة اتصال الجوال)",
                     f"http://{host}:{addr[1]}/{PREFIX}/{tok}"))
     try:
         from services import models_web
@@ -223,7 +223,7 @@ body{margin:0;font-family:system-ui,-apple-system,Tahoma,sans-serif;
 <div class="box">
  <div id="s-pick">
   <p class="hint">صوّر ما تريد ثم راجع الصورة واضغط «موافق»<br>
-   فتظهر في الخانة على جهاز المصنع.</p>
+   فتظهر في الخانة على جهاز الكمبيوتر.</p>
   <label class="btn gold" for="cam">📷 افتح الكاميرا</label>
   <label class="btn ghost" for="gal">🖼 اختر من صور الجوال</label>
   <input id="cam" class="hide" type="file" accept="image/*" capture="environment">
@@ -281,7 +281,7 @@ body{margin:0;font-family:system-ui,-apple-system,Tahoma,sans-serif;
    else{say((j&&j.msg)||'تعذّر الإرسال',true);}
   })
   .catch(function(){busy=false;$('send').disabled=false;
-   say('تعذّر الإرسال — تأكد أن الجوال على شبكة المصنع نفسها ثم أعد المحاولة',
+   say('تعذّر الإرسال — تأكد أن الجوال والكمبيوتر على الشبكة نفسها ثم أعد المحاولة',
        true);});
  });
 })();

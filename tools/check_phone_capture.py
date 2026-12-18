@@ -74,7 +74,7 @@ PNG = png_bytes()
 print("── 1) الرمز والصفحة")
 tok = pc.new_session()
 urls = pc.urls(tok)
-check("رابطٌ على شبكة المصنع يحمل الرمز", urls and urls[0][1].startswith(
+check("رابطٌ على الشبكة نفسها يحمل الرمز", urls and urls[0][1].startswith(
     "http://") and urls[0][1].endswith(f"/cap/{tok}"), urls)
 addr = photo_server.current()
 LOCAL = f"http://127.0.0.1:{addr[1]}/cap/"
