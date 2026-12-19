@@ -22,6 +22,8 @@
 from services.audit import log_action
 
 KINDS = {"sale": "فاتورة المبيعات", "sale_return": "فاتورة المرتجع",
+         "purchase": "فاتورة المشتريات",
+         "purchase_return": "مرتجع المشتريات",
          "receipt": "سند القبض", "payment": "سند الصرف",
          "manual": "القيد اليومي", "fixing": "التسكير",
          "workshop": "فواقد الورشة"}
@@ -70,11 +72,26 @@ def _sides_text(conn, eid):
     return " ← ".join(out)
 
 
-def _row(conn, e, kind, rec_id, party, when, who, reason):
+def _amounts(conn, e):
+    """(الذهب، النقد) للمستند: وزن الفاتورة وإجماليها من جدولها — فقيدها
+    يحمل الوزن مرتين (الطرف ومقابل المبيعات أو المشتريات) — وإلا سطر
+    الطرف، وإلا مجموع المدين."""
+    if e["source_table"] == "invoices" and e["source_id"]:
+        r = conn.execute("SELECT total_weight, grand_total FROM invoices"
+                         " WHERE id=?", (e["source_id"],)).fetchone()
+        if r:
+            return (round(float(r["total_weight"] or 0), 3),
+                    round(float(r["grand_total"] or 0), 2))
     t = conn.execute(
         "SELECT ROUND(COALESCE(SUM(gold_debit),0),3) g,"
         " ROUND(COALESCE(SUM(cash_debit),0),2) c FROM journal_lines"
         " WHERE entry_id=?", (e["id"],)).fetchone()
+    return float(t["g"] or 0), float(t["c"] or 0)
+
+
+def _row(conn, e, kind, rec_id, party, when, who, reason):
+    g, c = _amounts(conn, e)
+    t = {"g": g, "c": c}
     return {"eid": e["id"], "kind": kind, "label": KINDS.get(kind, kind),
             "no": _orig_no(e["doc_no"]), "date": e["entry_date"] or "",
             "party": party or _sides_text(conn, e["id"]),
@@ -105,10 +122,12 @@ def deleted_docs(conn, limit=1000):
         seen.add(e["id"])
         kind, party = "manual", ""
         if t == "invoices":
-            r = conn.execute("SELECT kind, customer_id FROM invoices"
-                             " WHERE id=?", (rid,)).fetchone()
+            r = conn.execute("SELECT * FROM invoices WHERE id=?",
+                             (rid,)).fetchone()
             if r:
-                kind, party = r["kind"], _party_name(conn, r["customer_id"])
+                from models import invoices as _inv
+                kind = _inv.doc_kind(r["kind"], _inv.trade_of(r))
+                party = _party_name(conn, r["customer_id"])
         elif t == "vouchers":
             r = conn.execute("SELECT kind, customer_id FROM vouchers"
                              " WHERE id=?", (rid,)).fetchone()
@@ -190,9 +209,12 @@ def restore(conn, entry_id, username):
                            (sid,)).fetchone()
         if not inv:
             raise ValueError("الفاتورة غير موجودة")
-        if inv["vat_applied"]:
+        from models import invoices as _inv
+        _buy = _inv.trade_of(inv) == _inv.PURCHASE
+        if inv["vat_applied"] and not _buy:
             raise ValueError("الفاتورة الضريبية لا تُستعاد من هنا")
-        table, rec_id, kind = "invoices", inv["id"], inv["kind"]
+        table, rec_id = "invoices", inv["id"]
+        kind = _inv.doc_kind(inv["kind"], _inv.trade_of(inv))
         items = conn.execute(
             "SELECT it.work_order_id wid, it.registered_weight reg,"
             " w.is_bulk, w.is_deleted, w.work_order_no FROM invoice_items it"

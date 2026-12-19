@@ -774,9 +774,11 @@ class PurchasesScreen(EditModeMixin, QtWidgets.QWidget):
             row = self._reg_rows[r]
             try:
                 from services import print_manager
+                src = row.get("src")
                 print_manager.preview_document(
-                    self, "set_purchase" if row.get("src") == "set_purchases"
-                    else "purchases", row["id"])
+                    self, "set_purchase" if src == "set_purchases"
+                    else ("invoices" if src == "invoices" else "purchases"),
+                    row["id"])
             except Exception as e:
                 err(self, e)
 
@@ -789,6 +791,12 @@ class PurchasesScreen(EditModeMixin, QtWidgets.QWidget):
                 err(self, "فاتورة المشتريات الضريبية بالأطقم لا تُعدَّل بعد "
                           "ترحيلها — صحّحها بـ«مرتجع مشتريات» من شاشة "
                           "«المشتريات الضريبية».")
+                return
+            if row.get("src") == "invoices":
+                # 5.12.74: فاتورة «المشتريات/مرتجع المشتريات» تُعدَّل من شاشتها
+                win = self.window()
+                if hasattr(win, "open_document_for_edit"):
+                    win.open_document_for_edit("invoices", row["id"])
                 return
             self.tabs.setCurrentIndex(0)
             self.load_document(row["id"])

@@ -219,6 +219,9 @@ def _lines(conn, eid):
 def _group(d):
     src, op = d.get("src"), d.get("op") or ""
     if src == "invoices":
+        # 5.12.74: فاتورة المشتريات ومرتجعها (شاشة المشتريات) بابُ المشتريات
+        if "مشتريات" in op:
+            return "purchase"
         # 5.8.0: «مرتجع مبيعات ضريبي (إشعار دائن)» مرتجعٌ أيضاً
         return "sale_return" if op.startswith("مرتجع") else "sale"
     if src == "set_purchases":
@@ -254,7 +257,8 @@ def _doc(conn, d, rev_of, rev_src):
            "reverses": rev_src.get(d["eid"], ""), "party": "",
            "detail": None}
     try:
-        if g in ("sale", "sale_return"):
+        if g in ("sale", "sale_return") or (
+                g == "purchase" and d.get("src") == "invoices"):
             doc["detail"] = _invoice(conn, d["sid"])
         elif g in ("receipt", "payment"):
             doc["detail"] = _voucher(conn, d["sid"])
@@ -307,6 +311,8 @@ def _weight_of(doc):
     والمكافئ للسند، ومدين الذهب لغيرهما."""
     det = doc.get("detail") or {}
     if doc["group"] in ("sale", "sale_return", "supply") and det:
+        return round(float(det.get("weight") or 0), 3)
+    if doc["group"] == "purchase" and doc.get("src") == "invoices" and det:
         return round(float(det.get("weight") or 0), 3)
     if doc["group"] in ("receipt", "payment") and det:
         return round(float(det.get("gold_equiv") or 0), 3)

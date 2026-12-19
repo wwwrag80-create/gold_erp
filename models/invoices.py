@@ -45,6 +45,73 @@ DEFAULT_SOURCE = _acc.FINISHED_GOLD   # الذهب المشغول (بضاعة ت
 # الطرف. والمرتجع صورةُ البيع: يُعيد الخصم بنسبته (يُنقص ما يُردّ للطرف).
 DISC_CASH_ACC, DISC_GOLD_ACC = "5200", "5300"
 
+# ══ 5.12.74: فاتورة المشتريات ومرتجعها — صورة المبيعات والمرتجعات ══
+# في الجدول نفسه بعمود `trade='purchase'`. و`kind` يبقى **اتجاه البضاعة**
+# كما هو في كل النظام (السلسلة · الخزنة · الرقم التجميعي · صندوق الكسر):
+#   فاتورة المشتريات  ← kind='sale_return': تدخل الأطقم، والمورد دائن
+#   مرتجع المشتريات   ← kind='sale':        تخرج الأطقم، والمورد مدين
+# والفرق في القيد وحده: «مشتريات الأطقم» 5560 ومردوداتها 5565 بدل
+# الإيرادات، والمقابل الوزني 5549، وضريبة **المدخلات** 1900 بدل المخرجات.
+SALE, PURCHASE = "sale", "purchase"
+PURCHASES_ACC, PURCHASE_RETURNS_ACC = "5560", "5565"
+PURCHASE_OFFSET = "5549"         # الذهب المستلم للمخزون (مقابل الوزن)
+VAT_IN_ACC = "1900"              # ضريبة القيمة المضافة — المدخلات
+# خصم المورد: النقدي «خصم مكتسب من الموردين» 4600 والوزن 4610
+EARNED_CASH_ACC, EARNED_GOLD_ACC = "4600", "4610"
+# الحرف الأول من رقم المستند: B فاتورة مشتريات · BR مرتجعها
+_PREFIX = {(SALE, "sale"): "S", (SALE, "sale_return"): "R",
+           (PURCHASE, "sale_return"): "B", (PURCHASE, "sale"): "BR"}
+KIND_LABELS = {"sale": "فاتورة بيع", "sale_return": "مرتجع بيع",
+               "purchase": "فاتورة مشتريات",
+               "purchase_return": "مرتجع مشتريات"}
+
+
+def trade_of(inv):
+    """'purchase' لفاتورة المشتريات ومرتجعها — وإلا 'sale'."""
+    try:
+        keys = inv.keys() if hasattr(inv, "keys") else ()
+        t = inv["trade"] if "trade" in keys else None
+    except Exception:
+        t = None
+    return PURCHASE if (t or "") == PURCHASE else SALE
+
+
+def doc_kind(kind, trade=SALE):
+    """نوع المستند كما يقرؤه المستخدم: sale · sale_return · purchase ·
+    purchase_return (`kind` في الجدول اتجاه البضاعة لا اسم المستند)."""
+    if (trade or SALE) == PURCHASE:
+        return "purchase" if kind == "sale_return" else "purchase_return"
+    return kind
+
+
+def kind_label(kind, trade=SALE):
+    return KIND_LABELS.get(doc_kind(kind, trade), kind)
+
+
+def move_word(kind, trade=SALE, sale="بيع", ret="مرتجع"):
+    """كلمة الحركة القصيرة في سجلّ الطقم وسلسلته: «بيع/مرتجع» للمبيعات،
+    و«مشتريات/مرتجع مشتريات» لما جاء من شاشة المشتريات (5.12.74)."""
+    if (trade or SALE) == PURCHASE:
+        return "مشتريات" if kind == "sale_return" else "مرتجع مشتريات"
+    return sale if kind == "sale" else ret
+
+
+def _need_supplier_vat(ent):
+    """ضريبة المدخلات لا تُخصم إلا بفاتورةٍ ضريبية من مورّدٍ مسجّل — فلا
+    تُحتسب على فاتورة مشتريات من جهةٍ بلا رقمٍ ضريبي (5.12.74)."""
+    keys = ent.keys() if hasattr(ent, "keys") else ()
+    vn = (ent["vat_number"] if "vat_number" in keys else "") or ""
+    if not str(vn).strip():
+        raise ValueError(
+            f"«{ent['name']}» بلا رقمٍ ضريبي — ضريبة المدخلات لا تُخصم إلا "
+            "بفاتورةٍ ضريبية من مورّدٍ مسجّل.\n\nأضف رقمه الضريبي في بطاقة "
+            "الجهة، أو احفظ الفاتورة بلا ضريبة.")
+
+
+def inv_label(inv):
+    """اسم المستند لفاتورةٍ من الجدول."""
+    return kind_label(inv["kind"], trade_of(inv))
+
 
 def ensure_discount_columns(conn):
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(invoices)")}
@@ -86,21 +153,32 @@ def _check_discount(dc, dg, grand, total_w, internal, vat_on, tax=False):
                          f" ({_nf.f2(total_w)})")
 
 
-def _discount_lines(conn, kind, party_acc, dc, dg):
-    """سطرا كل خصم: حسابه مدين وحساب الطرف دائن (والمرتجع عكسه)."""
+def _discount_lines(conn, kind, party_acc, dc, dg, trade=SALE):
+    """سطرا كل خصم: حسابه مدين وحساب الطرف دائن (والمرتجع عكسه).
+
+    5.12.74 — المشتريات: خصم المورد يُنقص ما له علينا، فالمورد مدين
+    و«خصم مكتسب» دائن (4600 نقداً · 4610 وزناً)، ومرتجع المشتريات عكسه.
+    وهو اتجاه الخصم نفسه في البيع والمرتجع بحسب حركة البضاعة."""
     sale = kind == "sale"
+    buy = (trade or SALE) == PURCHASE
+    cash_acc = EARNED_CASH_ACC if buy else DISC_CASH_ACC
+    gold_acc = EARNED_GOLD_ACC if buy else DISC_GOLD_ACC
     lines = []
     if dc:
-        txt = "خصم نقدي" if sale else "ردّ الخصم النقدي بالمرتجع"
-        lines += [{"account_id": acc_id(conn, DISC_CASH_ACC),
+        txt = (("ردّ خصم المورد النقدي بالمرتجع" if sale
+                else "خصم نقدي من المورد") if buy else
+               ("خصم نقدي" if sale else "ردّ الخصم النقدي بالمرتجع"))
+        lines += [{"account_id": acc_id(conn, cash_acc),
                    ("cash_debit" if sale else "cash_credit"): dc,
                    "line_desc": txt},
                   {"account_id": party_acc,
                    ("cash_credit" if sale else "cash_debit"): dc,
                    "line_desc": txt}]
     if dg:
-        txt = "خصم وزن" if sale else "ردّ خصم الوزن بالمرتجع"
-        lines += [{"account_id": acc_id(conn, DISC_GOLD_ACC),
+        txt = (("ردّ خصم وزن المورد بالمرتجع" if sale
+                else "خصم وزن من المورد") if buy else
+               ("خصم وزن" if sale else "ردّ خصم الوزن بالمرتجع"))
+        lines += [{"account_id": acc_id(conn, gold_acc),
                    ("gold_debit" if sale else "gold_credit"): dg,
                    "line_desc": txt},
                   {"account_id": party_acc,
@@ -178,15 +256,14 @@ def _where_is(conn, work_order_id):
         from models import wo_moves
         last = wo_moves.last_move(conn, work_order_id)
         r = last and conn.execute(
-            "SELECT i.invoice_no, i.invoice_date, i.kind,"
-            "       COALESCE(e.name,'—') party"
+            "SELECT i.*, COALESCE(e.name,'—') party"
             "  FROM invoices i LEFT JOIN entities e ON e.id=i.customer_id"
             " WHERE i.id=?", (last["id"],)).fetchone()
     except Exception:
         return ""
     if not r:
         return ""
-    label = "بيع" if r["kind"] == "sale" else "مرتجع"
+    label = move_word(r["kind"], trade_of(r))
     return (f"\n\nآخر حركةٍ له: {label} بالفاتورة {r['invoice_no']} "
             f"بتاريخ {r['invoice_date']} — {r['party']}."
             f"\nاحذفه من تلك الفاتورة أو ارتجعه أولاً.")
@@ -389,8 +466,62 @@ def _scrap_karat(conn, lines_info, given):
 TAX_SALES, TAX_SALES_RETURNS = "4130", "4930"
 
 
+def _purchase_lines(conn, kind, ent, acc_weights, wages, vat, grand,
+                    apply_vat, nm):
+    """5.12.74: قيد فاتورة المشتريات (`kind='sale_return'`: تدخل الأطقم)
+    ومرتجعها (`kind='sale'`: تخرج) — صورة قيد البيع والمرتجع:
+
+      المشتريات:  من حـ/ مشتريات الأطقم 5560 (الوزن والأجور)
+                  من حـ/ المخزن (الوزن يدخل)      إلى حـ/ المقابل 5549 (الوزن)
+                  من حـ/ ضريبة المدخلات 1900      إلى حـ/ المورد (الوزن + الأجور والضريبة)
+      المرتجع:    عكسه — مردودات مشتريات الأطقم 5565 دائنة
+    """
+    total_w = round(sum(w for _a, w in acc_weights), 3)
+    ent_acc = ent["account_id"]
+    vat_word = "" if apply_vat else " (غير ضريبية)"
+    if kind == "sale_return":
+        desc = f"فاتورة مشتريات{vat_word} — {ent['name']}"
+        party_desc = ("دائنية ذهب + أجور" + (" وضريبة" if apply_vat
+                                             else ""))
+        lines = [{"account_id": acc_id(conn, PURCHASES_ACC),
+                  "gold_debit": total_w, "cash_debit": wages,
+                  "line_desc": party_desc}]
+        lines += [{"account_id": a, "gold_debit": w,
+                   "line_desc": f"دخول الذهب إلى {nm(a)}"}
+                  for a, w in acc_weights]
+        lines.append({"account_id": acc_id(conn, PURCHASE_OFFSET),
+                      "gold_credit": total_w,
+                      "line_desc": "الذهب المستلم للمخزون"})
+        if vat:
+            lines.append({"account_id": acc_id(conn, VAT_IN_ACC),
+                          "cash_debit": vat,
+                          "line_desc": "ضريبة المدخلات على المشتريات"})
+        lines.append({"account_id": ent_acc, "gold_credit": total_w,
+                      "cash_credit": grand, "line_desc": party_desc})
+    else:
+        desc = f"مرتجع مشتريات{vat_word} — {ent['name']}"
+        party_desc = "عكس دائنية الذهب والأجور"
+        lines = [{"account_id": ent_acc, "gold_debit": total_w,
+                  "cash_debit": grand, "line_desc": party_desc},
+                 {"account_id": acc_id(conn, PURCHASE_RETURNS_ACC),
+                  "gold_credit": total_w, "cash_credit": wages,
+                  "line_desc": party_desc},
+                 {"account_id": acc_id(conn, PURCHASE_OFFSET),
+                  "gold_debit": total_w,
+                  "line_desc": "عكس الذهب المستلم للمخزون"}]
+        lines += [{"account_id": a, "gold_credit": w,
+                   "line_desc": f"خروج الذهب من {nm(a)}"}
+                  for a, w in acc_weights]
+        if vat:
+            lines.append({"account_id": acc_id(conn, VAT_IN_ACC),
+                          "cash_credit": vat,
+                          "line_desc": "عكس ضريبة المدخلات بالمرتجع"})
+    return desc, lines
+
+
 def _entry_lines(conn, kind, internal, ent, acc_weights, wages, vat, grand,
-                 apply_vat, gold_value=0.0, riyal=False, tax_rev=False):
+                 apply_vat, gold_value=0.0, riyal=False, tax_rev=False,
+                 trade=SALE):
     """أسطر قيد الفاتورة — المرجع الواحد للإنشاء والتعديل.
 
     الذهب يخرج من **حساب كل طقم** (أو يعود إليه)، فقد تحمل الفاتورة
@@ -405,7 +536,13 @@ def _entry_lines(conn, kind, internal, ent, acc_weights, wages, vat, grand,
                          (a,)).fetchone()
         return r["name"] if r else str(a)
 
-    if internal:
+    if (trade or SALE) == PURCHASE:
+        if internal:
+            raise ValueError("المشتريات لا تكون من جهةٍ داخلية — التحويل"
+                             " الداخلي من شاشة المبيعات والمرتجعات")
+        desc, lines = _purchase_lines(conn, kind, ent, acc_weights, wages,
+                                      vat, grand, apply_vat, _nm)
+    elif internal:
         if kind == "sale":
             desc = f"تحويل داخلي (إعادة تشغيل) — إلى {ent['name']}"
             lines = [{"account_id": ent_acc, "gold_debit": total_w,
@@ -556,14 +693,15 @@ def _rebuild_invoice_entry(conn, invoice_id):
     grand = round(wages + vat, 2)
     _desc, lines = _entry_lines(conn, inv["kind"], internal, ent,
                                 list(acc_w.items()), wages, vat, grand,
-                                bool(inv["vat_applied"]))
+                                bool(inv["vat_applied"]),
+                                trade=trade_of(inv))
     # 5.12.66: خصم الفاتورة يُعاد معها — ويُتحقَّق أنه لا يزيد عنها بعد التعديل
     _dc, _dg = invoice_discount(inv)
     if _dc or _dg:
         _check_discount(_dc, _dg, grand, round(sum(acc_w.values()), 3),
                         internal, bool(inv["vat_applied"]))
         lines += _discount_lines(conn, inv["kind"], ent["account_id"],
-                                 _dc, _dg)
+                                 _dc, _dg, trade=trade_of(inv))
     # وصف القيد يحمل اسم الطرف — يتبعه إن تبدّل الطرف في التعديل
     conn.execute("UPDATE journal_entries SET description=? WHERE id=?",
                  (f"{_desc} — {inv['invoice_no'] or ''}", entry_id))
@@ -643,7 +781,7 @@ def _sync_wo_weight(conn, wo, new_reg, username):
 
 def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
          description="", qr_enabled=False, source_account_id=None,
-         scrap_karat=None, tax=None, discount=None):
+         scrap_karat=None, tax=None, discount=None, trade=SALE):
     # 5.5: `tax` ← فاتورة ضريبية بالأطقم (طريقة التسعير وسعر الجرام ومرجع
     # الإشعار) — انظر `models.tax_invoices`. بدونه كل شيءٍ كما كان.
     from models import tax_invoices as _tx
@@ -658,6 +796,20 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
     lines_info = _fetch_cart_lines(conn, cart, kind,
                                    invoice_date=invoice_date)
     internal = ent["entity_type"] == "internal"
+    trade = PURCHASE if trade == PURCHASE else SALE
+    buy = trade == PURCHASE
+    if buy:
+        # 5.12.74: المشتريات من مورّدٍ أو أي جهة — لا تحويلٌ داخلي ولا
+        # فاتورةٌ ضريبية بالأطقم (تلك لها شاشة «المشتريات الضريبية»)
+        if internal:
+            raise ValueError("المشتريات لا تكون من جهةٍ داخلية — التحويل"
+                             " الداخلي من شاشة المبيعات والمرتجعات")
+        if tx:
+            raise ValueError("فاتورة المشتريات لا تُسعَّر بالريال هنا —"
+                             " استعمل شاشة «المشتريات الضريبية»")
+        if apply_vat:
+            _need_supplier_vat(ent)
+        qr_enabled = False
     if internal:
         apply_vat = False
         if any(li.get("wage_only") for li in lines_info):
@@ -708,14 +860,16 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
     desc, lines = _entry_lines(conn, kind, internal, ent, acc_weights,
                                wages, vat, grand, apply_vat,
                                gold_value=gold_value, riyal=riyal,
-                               tax_rev=bool(tx) and not internal)
+                               tax_rev=bool(tx) and not internal,
+                               trade=trade)
     # 5.12.66: خصم الفاتورة (نقداً أو وزناً)
     _dc, _dg = norm_discount(discount)
     if _dc or _dg:
         _check_discount(_dc, _dg, grand, total_w, internal, apply_vat,
                         tax=bool(tx))
         ensure_discount_columns(conn)
-        lines += _discount_lines(conn, kind, ent["account_id"], _dc, _dg)
+        lines += _discount_lines(conn, kind, ent["account_id"], _dc, _dg,
+                                 trade=trade)
     if tx and disc:
         lines.append({"account_id": acc_id(conn, _tf.DISC_ALLOWED),
                       ("cash_debit" if kind == "sale" else "cash_credit"):
@@ -730,12 +884,15 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
         new_status, prefix = ("sold", "T") if kind == "sale" \
             else ("in_stock", "TR")
         qr_b64 = ""
-    elif kind == "sale":
-        new_status, prefix = "sold", "S"
     else:
-        new_status, prefix = "in_stock", "R"
+        new_status = "sold" if kind == "sale" else "in_stock"
+        prefix = _PREFIX[(trade, kind)]
 
-    if apply_vat and not internal:
+    if buy:
+        # فاتورة المورد ليست فاتورتنا: لا رمز QR للهيئة ولا مستند إلكتروني
+        # (البائع هو من يصدرها) — وضريبتها مدخلاتٌ تُخصم في الإقرار
+        qr_b64 = ""
+    elif apply_vat and not internal:
         ts = f"{invoice_date}T{datetime.now():%H:%M:%S}"
         qr_b64 = zatca.build_tlv_base64(config.COMPANY_NAME,
                                         config.COMPANY_VAT_NUMBER, ts, grand, vat)
@@ -748,13 +905,13 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
     cur = conn.execute(
         "INSERT INTO invoices(kind,customer_id,invoice_date,wage_per_gram,"
         "total_weight,total_wages,vat_amount,grand_total,qr_base64,vat_applied,"
-        "qr_enabled,description,source_account_id,scrap_karat,created_by)"
-        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "qr_enabled,description,source_account_id,scrap_karat,created_by,"
+        "trade) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (kind, entity_id, invoice_date, 0.0 if internal else
          (lines_info[0]["wage"] if lines_info else 0.0),
          total_w, wages, vat, grand, qr_b64, int(apply_vat),
          int(bool(qr_enabled)), description.strip(), src_id, _karat,
-         username))
+         username, trade))
     inv_id = cur.lastrowid
     if tx:
         conn.execute(
@@ -827,12 +984,14 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
     # معاً أو لا يُحفظ شيء — فلا رقمٌ في سلسلة الهيئة لفاتورةٍ أُلغيت.
     # لا يفعل شيئاً ما لم يُفعَّل الربط (services/fatoora/ledger.py).
     from services.fatoora import ledger as _fatoora
-    _edoc = _fatoora.on_invoice_saved(conn, inv_id, username)
+    _edoc = None if buy else _fatoora.on_invoice_saved(conn, inv_id,
+                                                       username)
     if _edoc:
         qr_b64 = _edoc["qr"]
     _resync_wos(conn, _invoice_wos(conn, inv_id), username)
     log_action(conn, username, "create", "invoices", inv_id,
-              f"{inv_no} vat={int(apply_vat)}")
+              f"{inv_no} vat={int(apply_vat)}"
+              + (f" — {kind_label(kind, trade)}" if buy else ""))
     return {"id": inv_id, "invoice_no": inv_no, "total_weight": total_w,
             "total_wages": wages, "vat": vat, "grand_total": grand,
             "gold_value": gold_value, "discount": disc,
@@ -842,7 +1001,7 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
             "vat_applied": bool(apply_vat), "internal": internal,
             "source_account_id": src_id,
             "source_name": f"{src_name['code']} — {src_name['name']}",
-            "scrap_karat": _karat,
+            "scrap_karat": _karat, "trade": trade, "kind": kind,
             "customer_name": ent["name"]}
 
 
@@ -872,7 +1031,7 @@ def split_cart(conn, cart):
 
 def _save_split(conn, kind, entity_id, cart, invoice_date, username,
                 apply_vat, description, qr_enabled, source_account_id,
-                scrap_karat, tax=None, discount=None):
+                scrap_karat, tax=None, discount=None, trade=SALE):
     parts = split_cart(conn, cart)
     if not parts:
         # فاتورة إيطالي وحده: حسابها في رأسها حساب الإيطالي كسطورها
@@ -886,37 +1045,63 @@ def _save_split(conn, kind, entity_id, cart, invoice_date, username,
             scrap_karat = None
         return _save(conn, kind, entity_id, cart, invoice_date, username,
                      apply_vat, description, qr_enabled, source_account_id,
-                     scrap_karat, tax=tax, discount=discount)
+                     scrap_karat, tax=tax, discount=discount, trade=trade)
     sets_cart, italian_cart = parts
     # الخصم على فاتورة الأطقم (الأولى) — والايطالي بلا خصم
     res = _save(conn, kind, entity_id, sets_cart, invoice_date, username,
                 apply_vat, description, qr_enabled, source_account_id,
-                scrap_karat, tax=tax, discount=discount)
+                scrap_karat, tax=tax, discount=discount, trade=trade)
     ita = stock_home.italian_account(conn)
     res["split"] = _save(conn, kind, entity_id, italian_cart, invoice_date,
                          username, apply_vat, description, qr_enabled,
-                         ita or source_account_id, None, tax=tax)
+                         ita or source_account_id, None, tax=tax,
+                         trade=trade)
     return res
 
 
 def create_sale(conn, entity_id, cart, invoice_date, username,
                 apply_vat=True, description="", qr_enabled=False,
                 source_account_id=None, scrap_karat=None, tax=None,
-                discount=None):
+                discount=None, trade=SALE):
+    # `trade`: عمليات النقل والعكس وتعديل البنود تُعيد إصدار المستند بنوعه
+    # — فاتورة المشتريات تبقى مشترياتٍ (5.12.74)
     return _save_split(conn, "sale", entity_id, cart, invoice_date,
                        username, apply_vat, description, qr_enabled,
                        source_account_id, scrap_karat, tax=tax,
-                       discount=discount)
+                       discount=discount, trade=trade)
 
 
 def create_sale_return(conn, entity_id, cart, invoice_date, username,
                        apply_vat=True, description="", qr_enabled=False,
                        source_account_id=None, scrap_karat=None, tax=None,
-                       discount=None):
+                       discount=None, trade=SALE):
+    # `trade`: عمليات النقل والعكس وتعديل البنود تُعيد إصدار المستند بنوعه
+    # — فاتورة المشتريات تبقى مشترياتٍ (5.12.74)
     return _save_split(conn, "sale_return", entity_id, cart, invoice_date,
                        username, apply_vat, description, qr_enabled,
                        source_account_id, scrap_karat, tax=tax,
-                       discount=discount)
+                       discount=discount, trade=trade)
+
+
+def create_purchase(conn, entity_id, cart, invoice_date, username,
+                    apply_vat=False, description="", source_account_id=None,
+                    scrap_karat=None, discount=None, **_kw):
+    """5.12.74: فاتورة مشتريات — تدخل الأطقم الخزنة والمورد دائن."""
+    return _save_split(conn, "sale_return", entity_id, cart, invoice_date,
+                       username, apply_vat, description, False,
+                       source_account_id, scrap_karat, discount=discount,
+                       trade=PURCHASE)
+
+
+def create_purchase_return(conn, entity_id, cart, invoice_date, username,
+                           apply_vat=False, description="",
+                           source_account_id=None, scrap_karat=None,
+                           discount=None, **_kw):
+    """5.12.74: مرتجع مشتريات — تخرج الأطقم من الخزنة والمورد مدين."""
+    return _save_split(conn, "sale", entity_id, cart, invoice_date,
+                       username, apply_vat, description, False,
+                       source_account_id, scrap_karat, discount=discount,
+                       trade=PURCHASE)
 
 
 # ملاحظة: `update_sale` القديمة أُزيلت في 4.6.0.
@@ -1236,13 +1421,13 @@ _VAT_NOTE = {True: "تشغيل الضريبة", False: "إلغاء الضريب�
 def _apply_vat_totals(conn, invoice_id, vat):
     """5.12.71: ضريبة الفاتورة وإجماليها ورمزها من أجورها كلها — بعد تشغيل
     الضريبة أو إلغائها في التعديل. يعيد (الضريبة، الإجمالي)."""
-    r = conn.execute("SELECT total_wages, invoice_date FROM invoices"
-                     " WHERE id=?", (invoice_id,)).fetchone()
+    r = conn.execute("SELECT * FROM invoices WHERE id=?",
+                     (invoice_id,)).fetchone()
     wages = round(float(r["total_wages"] or 0), 2)
     tvat = round(gold_math.wages_vat(wages), 2) if vat else 0.0
     grand = round(wages + tvat, 2)
     qr = ""
-    if vat:
+    if vat and trade_of(r) != PURCHASE:     # فاتورة المورد بلا رمزٍ منّا
         ts = f"{r['invoice_date']}T{datetime.now():%H:%M:%S}"
         qr = zatca.build_tlv_base64(config.COMPANY_NAME,
                                     config.COMPANY_VAT_NUMBER, ts, grand, tvat)
@@ -1438,7 +1623,10 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
     if vat != bool(inv["vat_applied"]):
         if vat and internal:
             raise ValueError("لا ضريبة في التحويل الداخلي")
-        if vat and _fatoora.factory_on(conn):
+        if vat and trade_of(inv) == PURCHASE:
+            _need_supplier_vat(ent)
+        if vat and _fatoora.factory_on(conn) and \
+                trade_of(inv) != PURCHASE:
             raise ValueError(
                 "الفوترة الإلكترونية مفعّلة لهذا المصنع: الفاتورة الضريبية "
                 "تصدر بمستندها الإلكتروني عند إنشائها.\n\nلتصير هذه "

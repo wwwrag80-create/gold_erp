@@ -583,6 +583,8 @@ def sales_register(conn, date_from, date_to, q="", kind=None, subtype=None):
                " FROM invoices i JOIN entities e ON e.id=i.customer_id"
                " LEFT JOIN invoices o ON o.id=i.ref_invoice_id"
                " WHERE i.is_deleted=0 AND i.vat_applied=1"
+               # 5.12.74: فاتورة المشتريات ضريبتها مدخلات — لا في سجل المبيعات
+               " AND COALESCE(i.trade,'sale')='sale'"
                " AND i.invoice_date BETWEEN ? AND ?")
         args = [date_from, date_to]
         if kind in ("sale", "sale_return"):

@@ -356,7 +356,8 @@ _ITEMS_SQL = (
     " COALESCE(w.model_no,'') model_no, w.status, w.is_bulk"
     " FROM invoice_items ii JOIN invoices i ON i.id=ii.invoice_id"
     " JOIN work_orders w ON w.id=ii.work_order_id"
-    " WHERE i.is_deleted=0 AND i.kind='sale'")
+    " WHERE i.is_deleted=0 AND i.kind='sale'"
+    " AND COALESCE(i.trade,'sale')='sale'")
 
 
 def _still_with(conn, it):

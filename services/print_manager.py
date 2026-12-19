@@ -225,6 +225,9 @@ BASE_CSS = """
 # عند التوليد لمحرك المتصفح يُضبط هذا إلى True لأن المتصفح يطبّق RTL
 # بشكل صحيح، فلا حاجة لعكس الأعمدة فيزيائياً.
 RTL_ORDER_OVERRIDE = None
+# 5.12.74: صفحة عارض الطباعة تحمل قالبي الفاتورة (مفصّلة · مختصرة) وزرّاً
+# يبدّل بينهما — يُفعَّل في `browser_print.build_page` وحده
+INVOICE_LAYOUTS = False
 
 
 def cells(*items):
@@ -620,6 +623,11 @@ def _tpl_invoice(conn, invoice_id):
     if (dict(inv).get("pricing") or ""):
         return _tpl_tax_invoice(conn, inv, items, cust)
     kind = "المبيعات" if inv["kind"] == "sale" else "المرتجعات"
+    # 5.12.74: فاتورة المشتريات ومرتجعها — من المورد، فلا «مبيعات»
+    _buy = invoices.trade_of(inv) == invoices.PURCHASE
+    if _buy:
+        kind = "مرتجع المشتريات" if inv["kind"] == "sale" else "المشتريات"
+    _party = "اسم المورد" if _buy else "اسم العميل"
     # ══ الفاتورة الإلكترونية (المرحلة الثانية) ══
     # ما صدر له مستندٌ إلكتروني يُطبع بالعنوان الذي يشترطه نظام الفوترة
     # («فاتورة ضريبية» · «فاتورة ضريبية مبسطة» · «إشعار دائن») ومعه
@@ -646,6 +654,10 @@ def _tpl_invoice(conn, invoice_id):
     # الوزن القائم · الذهب · الفصوص · الأحجار · الأحجار بعد الخصم ·
     # الأجر · الأجور
     body_rows = ""
+    # 5.12.74: الفاتورة المختصرة — رقم التشغيل والوزن المقيد والأجر والأجور
+    # فقط. تُبنى مع المفصّلة في صفحة المتصفح، وزرٌّ في شريط العارض يبدّل
+    # بينهما (`browser_print`) — ومحرّك Qt الاحتياطي يبقى على المفصّلة
+    simple_rows = ""
     t_reg = t_standing = t_gold = t_small = t_big = t_after = 0.0
     # 5.0: عمود «الماس» يظهر في الورقة متى كان في الفاتورة ماس — للعرض،
     # لا يدخل الوزن المقيد ولا الأجور. وبلا ماس تبقى الورقة كما كانت.
@@ -676,6 +688,9 @@ def _tpl_invoice(conn, invoice_id):
                 tdw("—"), tdw("أجر فقط" + (f" — {_nt}" if _nt else "")),
                 tdw(""), tdw(""), tdw(""), tdw(""), tdw(""), tdw(""),
                 *_dcell(0), tdw("—"), tdw(_w(it["wages"], 2))) + "</tr>"
+            simple_rows += "<tr>" + cells(
+                tdw("أجر فقط" + (f" — {_nt}" if _nt else "")), tdw(""),
+                tdw("—"), tdw(_w(it["wages"], 2))) + "</tr>"
             continue
         # الرقم التجميعي سجلٌّ واحد يحمل **الرصيد الكلي**، فطباعة
         # أعمدته كما هي تُظهر كل الرصيد بدل الوزن المُدخل في السطر.
@@ -711,8 +726,13 @@ def _tpl_invoice(conn, invoice_id):
             *_dcell(_dv),
             tdw(_w(_krate(it["wage_per_gram"]), 2)),
             tdw(_w(it["wages"], 2))) + "</tr>"
+        simple_rows += "<tr>" + cells(
+            tdw(en(shown_no(wo["work_order_no"]) if wo else "—")),
+            tdw(_gw(reg)), tdw(_w(_krate(it["wage_per_gram"]), 2)),
+            tdw(_w(it["wages"], 2))) + "</tr>"
     if not body_rows:
         body_rows = f'<tr><td {TD} colspan="9">لا توجد أصناف</td></tr>'
+        simple_rows = f'<tr><td {TD} colspan="4">لا توجد أصناف</td></tr>'
 
     gold_bal = cash_bal = 0.0
     if cust:
@@ -792,7 +812,7 @@ def _tpl_invoice(conn, invoice_id):
       </td>
     </tr></table>
     <table class="wide" width="100%" cellspacing="0" cellpadding="6">
-      <tr><td {TH} width="18%">اسم العميل</td>
+      <tr><td {TH} width="18%">{_party}</td>
           <td style="text-align:right; border:1px solid #D3CCBC; padding:6px;
                      font-weight:bold; font-size:12pt;">
             {cust['name'] if cust else '—'}</td>
@@ -802,12 +822,20 @@ def _tpl_invoice(conn, invoice_id):
             {en(n_sets)}</td></tr>
     </table>'''
 
+    items_tbl = (f"{TBL}<tr>{head_cells}</tr>{body_rows}"
+                 f"<tr>{total_cells}</tr></table>")
+    if INVOICE_LAYOUTS:
+        # صفحة المتصفح: المفصّلة ظاهرة والمختصرة مخفية حتى يُختار زرّها
+        s_head = cells(_th("رقم<br/>التشغيل", 34),
+                       _th(f"الوزن المقيد<br/>{_u}", 24),
+                       _th("الأجر", 18), _th("الأجور", 24))
+        s_total = cells(thw("الإجمالي"), thw(_gw(t_reg)), thw("—"),
+                        thw(_w(inv["total_wages"], 2)))
+        items_tbl = (f'<div class="inv-full">{items_tbl}</div>'
+                     f'<div class="inv-simple">{TBL}<tr>{s_head}</tr>'
+                     f'{simple_rows}<tr>{s_total}</tr></table></div>')
     body = f'''{info}{_fatoora_block(conn, inv, cust, edoc)}
-    {TBL}
-      <tr>{head_cells}</tr>
-      {body_rows}
-      <tr>{total_cells}</tr>
-    </table>
+    {items_tbl}
     {TBL}
       <tr><td {TH} width="70%">إجمالي الوزن (المقيد) — {_u}</td>
           <td>{_gw(t_reg)}</td></tr>
@@ -5209,7 +5237,15 @@ def _tpl_invoice_models(conn, invoice_id=0, per_page=None, with_bg=False,
         raise ValueError("الفاتورة غير موجودة")
     inv = dict(inv)
     sub = inv.get("tax_subtype") or ""
-    if inv["kind"] == "sale":
+    # 5.12.74: فاتورة المشتريات ومرتجعها باسمها — والجهة «المورد»
+    _buy = False
+    if _has_cols(conn, "invoices", ("trade",)):
+        _t = conn.execute("SELECT trade FROM invoices WHERE id=?",
+                          (invoice_id,)).fetchone()
+        _buy = bool(_t) and (_t[0] or "") == "purchase"
+    if _buy:
+        kind = "مرتجع مشتريات" if inv["kind"] == "sale" else "فاتورة مشتريات"
+    elif inv["kind"] == "sale":
         kind = ("فاتورة ضريبية" if sub == "standard" else
                 "فاتورة ضريبية مبسطة" if sub == "simplified" else
                 "فاتورة مبيعات")
@@ -5218,7 +5254,7 @@ def _tpl_invoice_models(conn, invoice_id=0, per_page=None, with_bg=False,
     buyer = (inv.get("buyer_name") or "").strip() or inv["name"] or "—"
     n, wt, wg = _invoice_totals(conn, [invoice_id])
     models = _invoice_model_groups(conn, [invoice_id])
-    info = [("العميل", buyer), ("الوزن", f'{_gw(wt)} {_kunit()}'),
+    info = [("المورد" if _buy else "العميل", buyer), ("الوزن", f'{_gw(wt)} {_kunit()}'),
             ("الأجور", _w(wg, 2))]
     if float(inv.get("gold_value") or 0) > 0:
         info.append(("الصافي", _w(float(inv["total_wages"] or 0)
@@ -6962,6 +6998,8 @@ def _tpl_invoices_combined(conn, _id=0, invoice_ids=None):
 
     blocks = ""
     grand_w = grand_wages = grand_vat = 0.0
+    from models import invoices as _iv
+    _buy_all = all(_iv.trade_of(v) == _iv.PURCHASE for v in invs.values())
     for kind in ("sale", "sale_return"):
         for part in ("sets", "italian"):
             lines = sections.get((kind, part))
@@ -6970,6 +7008,8 @@ def _tpl_invoices_combined(conn, _id=0, invoice_ids=None):
             lines = sorted(lines, key=lambda x: (rank[x["invoice_id"]],
                                                  x["id"]))
             k_lbl = "مبيعات" if kind == "sale" else "مرتجع"
+            if _buy_all:      # 5.12.74: مشترياتٌ كلها من مورد
+                k_lbl = "مرتجع مشتريات" if kind == "sale" else "مشتريات"
             p_lbl = ("الأطقم — أرقام التشغيل" if part == "sets"
                      else "الايطالي — الرقم التجميعي")
             rows_html = ""
@@ -7026,7 +7066,7 @@ def _tpl_invoices_combined(conn, _id=0, invoice_ids=None):
                 if inv["vat_applied"] and tw > 0:
                     vat += float(inv["vat_amount"] or 0) * wsum / tw
             vat = round(vat, 2)
-            sign = 1 if kind == "sale" else -1
+            sign = 1 if (kind == "sale") != _buy_all else -1
             grand_w += sign * t["reg"]
             grand_wages += sign * t["wg"]
             grand_vat += sign * vat

@@ -902,6 +902,7 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
             with db(readonly=True) as conn:
                 rows = [dict(r) for r in conn.execute(
                     "SELECT i.id, i.invoice_no, i.invoice_date, i.kind,"
+                    " COALESCE(i.trade,'sale') trade,"
                     " COALESCE(e.name,'—') party, COUNT(it.id) n,"
                     " COALESCE(SUM(it.registered_weight),0) wt"
                     " FROM invoices i LEFT JOIN entities e"
@@ -909,8 +910,10 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                     f" ON it.invoice_id=i.id WHERE i.id IN ({q})"
                     " AND i.is_deleted=0 AND i.kind IN ('sale','sale_return')"
                     " GROUP BY i.id ORDER BY i.invoice_date, i.id", sids)]
+            from models import invoices as _iv
             for r in rows:
-                r["note"] = "مبيعات" if r["kind"] == "sale" else "مرتجع"
+                r["note"] = _iv.move_word(r["kind"], r["trade"],
+                                          "مبيعات", "مرتجع")
             if not rows:
                 raise ValueError("لا فواتير مبيعات أو مرتجع في هذا الكشف")
             from ui.sales_sets_screen import InvoicePicker

@@ -161,6 +161,10 @@ CREATE TABLE IF NOT EXISTS invoices(
   description TEXT DEFAULT '',
   entry_id INTEGER REFERENCES journal_entries(id),
   is_deleted INTEGER NOT NULL DEFAULT 0,
+  -- 5.12.74: 'sale' فاتورة بيعٍ أو مرتجعه · 'purchase' فاتورة مشترياتٍ أو
+  -- مرتجعها (شاشة «المشتريات/مرتجع المشتريات»). `kind` يبقى اتجاه البضاعة:
+  -- المشتريات تُدخل الأطقم كالمرتجع ('sale_return')، ومرتجعها يُخرجها كالبيع
+  trade TEXT NOT NULL DEFAULT 'sale',
   created_by TEXT, created_at TEXT DEFAULT (datetime('now','localtime'))
 );
 
@@ -745,6 +749,30 @@ def create_tables() -> None:
         conn.close()
 
 
+TRADE_COLUMN_SQL = ("ALTER TABLE invoices ADD COLUMN trade TEXT NOT NULL"
+                    " DEFAULT 'sale'")
+
+
+def ensure_trade_column(path) -> bool:
+    """5.12.74: عمود `invoices.trade` في قاعدةٍ بمسارها — سنةٌ سابقة لا تُفتح
+    للعمل تُقرأ منها التقارير ورابط المدير، فيلزمها العمود قبل أن يُسأل عنه.
+    يعيد True إن أُضيف."""
+    import sqlite3 as _sq
+    from pathlib import Path as _P
+    if not _P(str(path)).exists():
+        return False
+    c = _sq.connect(str(path), timeout=5)
+    try:
+        cols = [r[1] for r in c.execute("PRAGMA table_info(invoices)")]
+        if cols and "trade" not in cols:
+            c.execute(TRADE_COLUMN_SQL)
+            c.commit()
+            return True
+        return False
+    finally:
+        c.close()
+
+
 @_system_op
 def migrate_schema() -> None:
     """ترقية قواعد البيانات القائمة دون فقد بيانات (إضافة أعمدة/جداول جديدة)."""
@@ -759,6 +787,9 @@ def migrate_schema() -> None:
             if cols and _dc not in cols:
                 conn.execute(f"ALTER TABLE invoices ADD COLUMN {_dc}"
                              " REAL NOT NULL DEFAULT 0")
+        # 5.12.74: فاتورة المشتريات ومرتجعها في جدول الفواتير نفسه
+        if cols and "trade" not in cols:
+            conn.execute(TRADE_COLUMN_SQL)
 
         # 2) work_orders.entry_id [ترقية سابقة]
         wo_cols = [r["name"] for r in conn.execute("PRAGMA table_info(work_orders)")]

@@ -1058,6 +1058,8 @@ def main():
                 # 5.6.0: عمليات يومٍ واحد كلها وفرزها بنوعها
                 "الحركة اليومية",
                 "الوارد من التصنيع", "مبيعات/مرتجعات",
+                # 5.12.74: شاشة المشتريات ومرتجعها — صورة المبيعات والمرتجعات
+                "المشتريات/مرتجع المشتريات",
                 # 5.2.4: «المبيعات» — أطقم فواتير مختارة وأين صارت
                 "المبيعات",
                 "المبيعات الضريبية", "المشتريات الضريبية",
@@ -9540,10 +9542,15 @@ def main():
                                     "jv-box", "jv-note", "jvUndo",
                                     "jvClear", "contentEditable")))
     import re as _re117
+    # 5.12.74: في المتصفح جدولان — المفصّلة (10 أعمدة) والمختصرة (4)
+    _full117, _, _simp117 = _hv117.partition('class="inv-simple"')
     _w117 = [int(x) for x in _re117.findall(
-        r'<th width="(\d+)%"', _hv117)]
+        r'<th width="(\d+)%"', _full117)]
+    _s117 = [int(x) for x in _re117.findall(
+        r'<th width="(\d+)%"', _simp117)]
     check("فاتورة الطباعة: عرضٌ صريح لكل عمود (مجموعه 100) فلا يُقصّ الأخير",
-          len(_w117) == 10 and sum(_w117) == 100, str(_w117))
+          len(_w117) == 10 and sum(_w117) == 100
+          and len(_s117) == 4 and sum(_s117) == 100, str((_w117, _s117)))
     try:
         from PIL import Image as _Im117
         import base64 as _b64
@@ -9760,7 +9767,11 @@ def main():
                                         "journal_screen")}
         check("المسوّدة تُحفظ وهي تُكتب في المبيعات والوارد والسندات والصب"
               " والقيود — لا عند المغادرة وحدها",
-              all("keep_draft(self, DRAFT_KEY" in v for v in _srcs.values())
+              # 5.12.74: المبيعات بمفتاح شاشتها (`self.DRAFT`) — والمشتريات
+              # ترثها بمفتاحٍ مستقل فلا تختلط مسوّدتاهما
+              all("keep_draft(self, DRAFT_KEY" in v
+                  or "keep_draft(self, self.DRAFT" in v
+                  for v in _srcs.values())
               and callable(_dk119.flush_all)
               and "flush_all" in (Path(ROOT) / "ui" / "main_window.py")
               .read_text(encoding="utf-8"))

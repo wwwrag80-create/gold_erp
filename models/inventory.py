@@ -1251,8 +1251,7 @@ def item_history(conn, wo_no):
     # المبيعات والمرتجعات من بنود الفواتير — بترتيب السلسلة المنظّمة
     # (4.75): حركات اليوم الواحد بالتناوب بيع ← مرتجع، لا بمعرّف الفاتورة
     _its = conn.execute(
-            "SELECT i.id, i.kind, i.invoice_no, i.invoice_date,"
-            " it.registered_weight rw,"
+            "SELECT i.*, it.registered_weight rw,"
             " e.name party FROM invoice_items it"
             " JOIN invoices i ON i.id=it.invoice_id"
             " LEFT JOIN entities e ON e.id=i.customer_id"
@@ -1302,9 +1301,11 @@ def item_history(conn, wo_no):
         _its = sorted(_its, key=lambda r: (r["invoice_date"] or "",
                                            _rank.get(r["id"], 10 ** 9),
                                            r["id"]))
+    from models import invoices as _iv
     for it in _its:
         rows.append({
-            "kind": "مبيعات" if it["kind"] == "sale" else "مرتجع",
+            "kind": _iv.move_word(it["kind"], _iv.trade_of(it),
+                                  "مبيعات", "مرتجع"),
             "date": it["invoice_date"], "party": it["party"] or "—",
             "gold": "", "small": "", "big": "", "reg": it["rw"],
             "left": _left.get(it["id"], ""), "inv": it["invoice_no"],

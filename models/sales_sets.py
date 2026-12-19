@@ -47,6 +47,7 @@ def pick_list(conn, entity_id=None, date_from=None, date_to=None):
            " LEFT JOIN invoice_items it ON it.invoice_id=i.id"
            " LEFT JOIN work_orders w ON w.id=it.work_order_id"
            " WHERE i.is_deleted=0 AND i.kind='sale'"
+           " AND COALESCE(i.trade,'sale')='sale'"
            " AND COALESCE(e.entity_type,'')<>'internal'")
     args = []
     if entity_id:
@@ -97,7 +98,7 @@ def track(conn, invoice_ids):
         "SELECT i.id, i.invoice_no, i.invoice_date, i.entry_id,"
         f" COALESCE(e.name,'—') party FROM invoices i LEFT JOIN entities e"
         f" ON e.id=i.customer_id WHERE i.id IN ({q}) AND i.is_deleted=0"
-        " AND i.kind='sale'", ids)}
+        " AND i.kind='sale' AND COALESCE(i.trade,'sale')='sale'", ids)}
     items = conn.execute(
         "SELECT it.invoice_id, it.registered_weight wt, w.* FROM"
         " invoice_items it JOIN work_orders w ON w.id=it.work_order_id"

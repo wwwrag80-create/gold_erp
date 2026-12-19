@@ -48,7 +48,10 @@ QUERIES = {
         SELECT i.id, i.invoice_no doc_no, i.invoice_date d,
                COALESCE(e.name,'—') party, i.grand_total cash,
                i.total_weight gold, i.is_deleted,
-               CASE WHEN COALESCE(i.pricing,'')<>'' THEN
+               CASE WHEN COALESCE(i.trade,'sale')='purchase' THEN
+                    CASE i.kind WHEN 'sale_return' THEN 'فاتورة مشتريات'
+                         ELSE 'مرتجع مشتريات' END
+                    WHEN COALESCE(i.pricing,'')<>'' THEN
                     CASE i.kind WHEN 'sale' THEN 'فاتورة ضريبية'
                          ELSE 'مرتجع مبيعات (إشعار دائن)' END
                     WHEN i.kind='sale' THEN 'فاتورة مبيعات'

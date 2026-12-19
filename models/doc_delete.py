@@ -31,6 +31,9 @@ KINDS = {"sale": "فاتورة المبيعات", "sale_return": "فاتورة �
          "receipt": "سند القبض", "payment": "سند الصرف",
          "manual": "القيد اليومي", "fixing": "التسكير"}
 INVOICE_KINDS = ("sale", "sale_return")
+# 5.12.74: فاتورة المشتريات ومرتجعها (`invoices.trade='purchase'`) — اسمها
+PURCHASE_LABELS = {"sale_return": "فاتورة المشتريات",
+                   "sale": "مرتجع المشتريات"}
 MANUAL_SOURCES = (None, "", "manual")
 
 VAT_MSG = ("فاتورةٌ ضريبية (عليها ضريبة القيمة المضافة) — لا تُحذف نظاماً"
@@ -49,15 +52,18 @@ def _doc(conn, entry_id):
     d = {"eid": e["id"], "src": src, "sid": sid, "date": e["entry_date"],
          "deleted": bool(e["is_deleted"]), "no": e["doc_no"] or "",
          "kind": None, "table": None, "col": None, "rec_id": None,
-         "vat": False, "party_id": None}
+         "vat": False, "party_id": None, "purchase": False}
     if src == "invoices" and sid:
-        r = conn.execute("SELECT id, kind, invoice_no, vat_applied,"
-                         " customer_id FROM invoices WHERE id=?",
+        r = conn.execute("SELECT * FROM invoices WHERE id=?",
                          (sid,)).fetchone()
         if r:
+            _buy = ("trade" in r.keys() and (r["trade"] or "") == "purchase")
+            # فاتورة المورد ليست فاتورتنا: حذفُ قيدنا لها لا يمسّ ما أصدرته
+            # الهيئة — فضريبتها لا تمنع الحذف (5.12.74)
             d.update(kind=r["kind"], no=r["invoice_no"] or d["no"],
                      table="invoices", col="invoice_no", rec_id=r["id"],
-                     vat=bool(r["vat_applied"]), party_id=r["customer_id"])
+                     vat=bool(r["vat_applied"]) and not _buy,
+                     party_id=r["customer_id"], purchase=_buy)
     elif src == "vouchers" and sid:
         r = conn.execute("SELECT id, kind, voucher_no, customer_id"
                          " FROM vouchers WHERE id=?", (sid,)).fetchone()
@@ -77,6 +83,12 @@ def _doc(conn, entry_id):
     return e, d
 
 
+def label_of(d):
+    if d.get("purchase"):
+        return PURCHASE_LABELS.get(d["kind"], "")
+    return KINDS.get(d["kind"], "")
+
+
 def describe(conn, entry_id):
     """وصف المستند للواجهات: نوعه ورقمه وهل يُحذف (أو يُعكس) ولماذا."""
     try:
@@ -84,7 +96,7 @@ def describe(conn, entry_id):
     except ValueError as ex:
         return {"eid": entry_id, "kind": None, "can_delete": False,
                 "can_reverse": False, "why": str(ex)}
-    d["label"] = KINDS.get(d["kind"], "")
+    d["label"] = label_of(d)
     try:
         check(conn, entry_id)
         d["can_delete"], d["why"] = True, ""
@@ -190,7 +202,7 @@ def delete(conn, entry_id, username, reason=""):
         # كان مستندَ عكسٍ لغيره: بحذفه يعود الأصل سارياً كما كان
         conn.execute("DELETE FROM doc_reversals WHERE rev_entry_id=?",
                      (d["eid"],))
-    label = KINDS[d["kind"]]
+    label = label_of(d)
     log_action(conn, username, "delete_doc", d["table"] or "manual",
                d["rec_id"] or d["eid"],
                f"حذف {label} {no or d['eid']} نهائياً وعكس قيده — الرقم"
@@ -212,7 +224,7 @@ def reverse_vat(conn, entry_id, username):
     from models import reversal
     msg = reversal.reverse(conn, d["eid"], username, day=d["date"])
     return {"ok": True, "no": d["no"], "kind": d["kind"],
-            "label": KINDS[d["kind"]], "msg": msg}
+            "label": label_of(d), "msg": msg}
 
 
 # ══════════════════════════════════════════════════════════════════

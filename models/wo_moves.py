@@ -383,6 +383,14 @@ def refusal(conn, wo, kind, date, weight=None):
         m0 = later[0]
         no = _inv_no(conn, m0["id"])
         lbl = "بيع" if m0["kind"] == SALE else "مرتجع"
+        try:
+            from models import invoices as _iv
+            _r = conn.execute("SELECT * FROM invoices WHERE id=?",
+                              (int(m0["id"]),)).fetchone()
+            if _r is not None:
+                lbl = _iv.move_word(_r["kind"], _iv.trade_of(_r))
+        except Exception:
+            pass
         return (f"الطقم {wo['work_order_no']}: تاريخ الفاتورة {new['date']}"
                 f" يسبق حركةً له — {lbl} بالفاتورة {no} بتاريخ"
                 f" {m0['date']}.\nاجعل تاريخ الفاتورة {last} أو بعده.")

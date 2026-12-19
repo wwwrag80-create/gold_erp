@@ -43,7 +43,9 @@ DEFAULT_ACCOUNT = {"expense": "5500", "asset": "1710"}
 # والخصومات والفروقات تسويات — فلا تظهر في قائمة حساب المصروف.
 _NOT_PURCHASABLE = ("5860", "5700", "5710", "5200", "5250", "5300", "5600",
                     # 5.8.1: حسابات شراء الذهب (من شاشة المشتريات الضريبية)
-                    "5530", "5540", "5545")
+                    "5530", "5540", "5545",
+                    # 5.12.74: حسابات شاشة المشتريات/مرتجع المشتريات
+                    "5560", "5565")
 
 
 def split_amount(value, price_mode="net", treatment="standard", rate=None,
@@ -428,6 +430,43 @@ def _set_purchase_rows(conn, date_from, date_to):
              "acc_code": "", "acc_name": "مشتريات أطقم"} for r in got]
 
 
+def _inv_purchase_rows(conn, date_from, date_to):
+    """5.12.74: فواتير «المشتريات/مرتجع المشتريات» (أطقمٌ بالوزن والأجور)
+    الخاضعة للضريبة — ضريبتها مدخلات على 1900. `src`=invoices: معاينتها
+    قالب الفاتورة، وتعديلها من شاشتها."""
+    try:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(invoices)")}
+        if "trade" not in cols:
+            return []
+        _gv = " + COALESCE(i.gold_value,0)" if "gold_value" in cols else ""
+        _ds = " - COALESCE(i.discount,0)" if "discount" in cols else ""
+        got = conn.execute(
+            f"SELECT i.*, (i.total_wages{_gv}{_ds}) base,"
+            " e.name supplier_name, e.vat_number supplier_vat"
+            " FROM invoices i JOIN entities e ON e.id=i.customer_id"
+            " WHERE i.is_deleted=0 AND i.trade='purchase'"
+            " AND i.vat_applied=1 AND i.invoice_date BETWEEN ? AND ?",
+            (date_from, date_to)).fetchall()
+    except Exception:
+        return []
+    return [{"src": "invoices", "id": r["id"],
+             "purchase_no": r["invoice_no"], "purchase_date": r["invoice_date"],
+             "supplier_name": r["supplier_name"],
+             "supplier_vat": r["supplier_vat"],
+             "supplier_invoice_no": (r["description"] or "").strip(),
+             "invoice_type": "standard", "pay_mode": "credit",
+             "tax_treatment": "standard",
+             "amount": round(float(r["base"] or 0), 2),
+             "vat_amount": float(r["vat_amount"] or 0),
+             "total": float(r["grand_total"] or 0),
+             "discount": float(r["discount"] or 0) if "discount" in r.keys()
+             else 0.0,
+             # مرتجع المشتريات = خروج البضاعة (kind=sale)
+             "is_return": 1 if r["kind"] == "sale" else 0,
+             "acc_code": "5560", "acc_name": "مشتريات الأطقم (وزن وأجور)"}
+            for r in got]
+
+
 def vat_register(conn, date_from, date_to):
     """سجل المشتريات الضريبية للفترة — ما يُطلب عند الفحص الضريبي:
     رقم فاتورة المورد ورقمه الضريبي والصافي والضريبة لكل فاتورة.
@@ -440,6 +479,7 @@ def vat_register(conn, date_from, date_to):
         " WHERE p.is_deleted=0 AND p.purchase_date BETWEEN ? AND ?"
         " ORDER BY p.purchase_date, p.id", (date_from, date_to))]
     rows += _set_purchase_rows(conn, date_from, date_to)
+    rows += _inv_purchase_rows(conn, date_from, date_to)
     rows.sort(key=lambda r: (str(r["purchase_date"] or ""),
                              r.get("src") or "", r["id"]))
     tot = {"n": len(rows), "net": 0.0, "vat": 0.0, "claimed": 0.0,

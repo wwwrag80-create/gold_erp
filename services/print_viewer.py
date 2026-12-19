@@ -149,8 +149,9 @@ VIEWER_CSS = """
 """
 
 
-def toolbar(title, landscape=False):
-    """شريط العارض: طباعة · PDF · عمودي/أفقي · تكبير · إغلاق."""
+def toolbar(title, landscape=False, extra=""):
+    """شريط العارض: طباعة · PDF · عمودي/أفقي · تكبير · إغلاق.
+    و`extra` أزرارٌ خاصة بالمستند (اختيار قالب الفاتورة مثلاً)."""
     import html as _h
     return (
         '<div class="jv-bar noprint">'
@@ -178,6 +179,7 @@ def toolbar(title, landscape=False):
         '<button onclick="jvUndo()" title="تراجع عن آخر تظليل أو نص">↶</button>'
         '<button onclick="jvClear()" title="مسح كل التظليل والنصوص">🧹</button>'
         '<span class="jv-sep"></span>'
+        + (extra + '<span class="jv-sep"></span>' if extra else "") +
         '<button onclick="window.close()" title="Esc">✕ إغلاق</button>'
         '</div>'
         f'<style id="jvpage"></style><style id="jvzoom"></style>'

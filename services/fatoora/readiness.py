@@ -252,6 +252,7 @@ def run(conn, deep=True):
         missing = conn.execute(
             "SELECT COUNT(*) FROM invoices i JOIN entities e ON"
             " e.id=i.customer_id WHERE i.is_deleted=0 AND i.vat_applied=1"
+            " AND COALESCE(i.trade,'sale')='sale'"
             " AND e.entity_type<>'internal' AND i.created_at>=? AND NOT"
             " EXISTS (SELECT 1 FROM fatoora_documents d WHERE"
             " d.source_table='invoices' AND d.source_id=i.id AND"
@@ -272,6 +273,7 @@ def run(conn, deep=True):
         nonvat = conn.execute(
             "SELECT COUNT(*) FROM invoices i JOIN entities e ON"
             " e.id=i.customer_id WHERE i.is_deleted=0 AND i.vat_applied=0"
+            " AND COALESCE(i.trade,'sale')='sale'"
             " AND e.entity_type<>'internal' AND i.created_at>=?",
             (act,)).fetchone()[0]
         _item(items, sec, "فواتير بيع بلا ضريبة بعد التفعيل", WARN if nonvat

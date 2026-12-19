@@ -18,7 +18,15 @@ from services import karat_view as kv
 from ui.widgets.common import ask, err, info, make_table
 from services import numfmt as _nf
 
-KINDS = (("sale", "المبيعات"), ("sale_return", "المرتجع"))
+KINDS = (("sale", "المبيعات"), ("sale_return", "المرتجع"),
+         # 5.12.74: المشتريات ومرتجعها — لا تُدمج مع المبيعات
+         ("purchase", "المشتريات"), ("purchase_return", "مرتجع المشتريات"))
+
+
+def _dk(r):
+    """نوع المستند للاختيار: sale · sale_return · purchase · purchase_return."""
+    from models import invoices as _iv
+    return _iv.doc_kind(r["kind"], r.get("trade") or "sale")
 
 
 def candidates(conn, invoice_ids):
@@ -30,6 +38,7 @@ def candidates(conn, invoice_ids):
     out = []
     for r in conn.execute(
             "SELECT i.id, i.invoice_no, i.kind, i.invoice_date,"
+            " COALESCE(i.trade,'sale') trade,"
             " i.total_weight, i.total_wages, i.customer_id,"
             " (SELECT GROUP_CONCAT(w.work_order_no, '، ') FROM invoice_items"
             "  it JOIN work_orders w ON w.id=it.work_order_id"
@@ -56,11 +65,13 @@ class MergeInvoicesDialog(QtWidgets.QDialog):
         self.setMinimumSize(820, 480)
         self.setLayoutDirection(QtCore.Qt.RightToLeft)
         pre = {int(i) for i in preselect}
-        first = next((r["kind"] for r in rows if r["id"] in pre), None)
+        first = next((_dk(r) for r in rows if r["id"] in pre), None)
 
         self.kind = kit.ComboBox()
+        have = {_dk(r) for r in rows}
         for k, t in KINDS:
-            self.kind.addItem(t, k)
+            if k in ("sale", "sale_return") or k in have:
+                self.kind.addItem(t, k)
         if first:
             self.kind.setCurrentIndex(max(self.kind.findData(first), 0))
         self.kind.currentIndexChanged.connect(self._fill)
@@ -104,7 +115,7 @@ class MergeInvoicesDialog(QtWidgets.QDialog):
 
     def _shown(self):
         k = self.kind.currentData()
-        return [r for r in self.rows if r["kind"] == k]
+        return [r for r in self.rows if _dk(r) == k]
 
     def _fill(self, *_):
         rows = self._shown()

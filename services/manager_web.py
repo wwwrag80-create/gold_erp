@@ -3236,7 +3236,8 @@ def _acts_ctx(conn, rows):
         return conn.execute(sql.format(",".join("?" * len(ids))),
                             ids).fetchall()
     invs = {r["id"]: r for r in grab(
-        "SELECT id, kind, COALESCE(vat_applied,0) vat FROM invoices"
+        "SELECT id, kind, COALESCE(vat_applied,0) vat,"
+        " COALESCE(trade,'sale') trade FROM invoices"
         " WHERE id IN ({})", inv_ids)}
     vs = {r["id"]: r["kind"] for r in grab(
         "SELECT id, kind FROM vouchers WHERE id IN ({})", v_ids)}
@@ -3255,6 +3256,13 @@ def _acts_ctx(conn, rows):
         src, sid = r.get("src"), r.get("sid")
         info = None
         if src == "invoices" and sid in invs and invs[sid]["kind"] in (
+                "sale", "sale_return") and invs[sid]["trade"] == "purchase":
+            # 5.12.74: فاتورة المشتريات — تُحذف من الرابط ولا تُعدَّل منه
+            # (نموذج الرابط للمبيعات)، والحذف مسموحٌ ولو بضريبة: ليست فاتورتنا
+            info = {"kind": ("purchase" if invs[sid]["kind"] == "sale_return"
+                             else "purchase_return"), "vat": False,
+                    "rec": sid}
+        elif src == "invoices" and sid in invs and invs[sid]["kind"] in (
                 "sale", "sale_return"):
             info = {"kind": invs[sid]["kind"], "vat": bool(invs[sid]["vat"]),
                     "rec": sid}
@@ -3413,10 +3421,16 @@ def _sum_attr(d):
             if d else "")
 
 
+def _inv_group(d):
+    """مستند فاتورة: مبيعات أو مرتجع — أو مشتريات من شاشتها (5.12.74)."""
+    return d["group"] in ("sale", "sale_return") or (
+        d["group"] == "purchase" and d.get("src") == "invoices")
+
+
 def _amount_txt(d):
     det = d.get("detail") or {}
     g = d["group"]
-    if g in ("sale", "sale_return") and det:
+    if _inv_group(d) and det:
         return f'أجور {_m(det.get("wages"))}'
     if g in ("receipt", "payment") and det:
         ks = " · ".join(f'عيار {k["karat"]}: {_m(k["weight"])}'
@@ -3430,7 +3444,7 @@ def _amount_val(d):
     """5.11.15: رقم عمود «الأجور / النقد» وحده — لصفّ الإجمالي في كل قسم."""
     det = d.get("detail") or {}
     g = d["group"]
-    if g in ("sale", "sale_return") and det:
+    if _inv_group(d) and det:
         v = det.get("wages")
     elif g in ("receipt", "payment") and det:
         v = det.get("cash")
@@ -5160,6 +5174,9 @@ def _doc_for_edit(conn, kind, eid):
     want = "manual" if kind == "journal" else kind
     if d["deleted"] or d["kind"] != want:
         raise ValueError("المستند غير موجود أو تغيّر — حدّث الصفحة")
+    if d.get("purchase"):
+        raise ValueError("فاتورة المشتريات ومرتجعها تُعدَّل من البرنامج —"
+                         " شاشة «المشتريات/مرتجع المشتريات»")
     from models import fiscal
     fiscal.assert_open(conn, e["entry_date"])
     return e, d

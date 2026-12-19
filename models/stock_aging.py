@@ -99,12 +99,18 @@ def items(conn, as_of=None, model=None):
         "  (SELECT MAX(i.invoice_date) FROM invoice_items it"
         "    JOIN invoices i ON i.id=it.invoice_id"
         "   WHERE it.work_order_id=w.id AND i.is_deleted=0"
-        "     AND i.kind='sale_return' AND i.invoice_date <= ?) ret_date"
+        "     AND i.kind='sale_return' AND i.invoice_date <= ?) ret_date,"
+        # 5.12.74: دخل بفاتورة مشتريات لا بمرتجع بيع؟
+        "  (SELECT COALESCE(i.trade,'sale') FROM invoice_items it"
+        "    JOIN invoices i ON i.id=it.invoice_id"
+        "   WHERE it.work_order_id=w.id AND i.is_deleted=0"
+        "     AND i.kind='sale_return' AND i.invoice_date <= ?"
+        "   ORDER BY i.invoice_date DESC, i.id DESC LIMIT 1) ret_trade"
         " FROM work_orders w"
         " LEFT JOIN journal_entries e ON e.id=w.entry_id"
         " WHERE w.is_deleted=0 AND w.status='in_stock'"
         "   AND COALESCE(e.entry_date, substr(w.created_at,1,10)) <= ?"
-        + extra, [as_of] + p).fetchall()
+        + extra, [as_of, as_of] + p).fetchall()
 
     out = []
     for r in rows:
@@ -120,7 +126,8 @@ def items(conn, as_of=None, model=None):
             "weight": round(wt, 3), "wage_per_gram": round(wpg, 2),
             "idle_wage": round(wt * wpg, 2),
             "in_date": in_date,
-            "how": "مرتجع" if ret and ret >= sup else "توريد",
+            "how": (("مشتريات" if r["ret_trade"] == "purchase"
+                     else "مرتجع") if ret and ret >= sup else "توريد"),
             "days": n, "bucket": _bucket(n),
             "is_bulk": bool(r["is_bulk"]),
             "item_type": (r["item_type"] or "").strip(),

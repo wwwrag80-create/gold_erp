@@ -47,6 +47,7 @@ from ui.sales_sets_screen import SalesSetsScreen
 from ui.models_screen import ModelsScreen
 from ui.sales_analytics_screen import SalesAnalyticsScreen
 from ui.sales_screen import SalesScreen
+from ui.purchase_invoices_screen import PurchaseInvoicesScreen
 from ui.tax_sales_screen import TaxSalesScreen
 from ui.tax_purchases_screen import TaxPurchasesScreen
 from ui.daily_moves_screen import DailyMovesScreen
@@ -192,6 +193,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if user.get("role_local", "accountant") == "accountant":
             self.mfg_screen = Lazy(lambda: MfgCostsScreen(user), "mfg_screen")
             self.sales_screen = Lazy(lambda: SalesScreen(user), "sales_screen")
+            # 5.12.74: شاشة المبيعات نفسها للمشتريات ومرتجعها
+            self.purchase_inv_screen = Lazy(
+                lambda: PurchaseInvoicesScreen(user), "purchase_inv_screen")
             self.gl_screen = Lazy(lambda: GeneralLedgerScreen(
                 user, on_edit_doc=self.open_document_for_edit), "gl_screen")
             self.analytics_screen = Lazy(lambda: SalesAnalyticsScreen(user), "analytics_screen")
@@ -238,6 +242,9 @@ class MainWindow(QtWidgets.QMainWindow):
                                             "الحركة اليومية")),
                     ("الوارد من التصنيع", self.production_screen),
                     ("مبيعات/مرتجعات", self.sales_screen),
+                    # 5.12.74: صورة «مبيعات/مرتجعات» — المورد دائن بالشراء
+                    # ومدين بالمرتجع، وضريبتها مدخلات
+                    ("المشتريات/مرتجع المشتريات", self.purchase_inv_screen),
                     # 5.2.4: أطقم فواتير بيعٍ مختارة — معه أم رجعت، وإلى
                     # أين ذهبت (الخزنة أو مندوبٌ آخر)، وطباعتها بالصور
                     ("المبيعات", Lazy(lambda: SalesSetsScreen(user),
@@ -2835,8 +2842,15 @@ class MainWindow(QtWidgets.QMainWindow):
             try:
                 from database.database import db as _db
                 from models import tax_invoices as _ti
+                from models import invoices as _inv
                 with _db(readonly=True) as conn:
                     _ti.guard(conn, source_id, "تعديل")
+                    _r = conn.execute("SELECT * FROM invoices WHERE id=?",
+                                      (source_id,)).fetchone()
+                # 5.12.74: فاتورة المشتريات ومرتجعها تُفتح في شاشتها
+                if _r is not None and _inv.trade_of(_r) == "purchase" and \
+                        getattr(self, "purchase_inv_screen", None) is not None:
+                    target = (self.purchase_inv_screen, "load_invoice")
             except ValueError as e:
                 err(self, e)
                 return

@@ -71,6 +71,7 @@ def movements(conn, ids=None):
                     "_id": r["lid"]})
     for r in conn.execute(
             "SELECT i.invoice_date d, i.id iid, i.invoice_no inv, i.kind k,"
+            " COALESCE(i.trade,'sale') t,"
             " COALESCE(en.name,'—') party, it.registered_weight w,"
             " it.id itid, w.work_order_no no"
             " FROM invoice_items it"
@@ -82,9 +83,11 @@ def movements(conn, ids=None):
         if abs(w) < EPS:
             continue
         sale = r["k"] == "sale"
+        lbl = LABEL["sale" if sale else "return"]
+        if r["t"] == "purchase":       # 5.12.74: من شاشة المشتريات
+            lbl = "مرتجع مشتريات" if sale else "مشتريات"
         out.append({"date": r["d"] or "", "kind": "sale" if sale
-                    else "return", "label": LABEL["sale" if sale
-                                                   else "return"],
+                    else "return", "label": lbl,
                     "doc": r["inv"] or "",
                     "party": ("إلى " if sale else "من ") + r["party"],
                     "no": r["no"], "debit": 0.0 if sale else w,

@@ -54,10 +54,27 @@ def bootstrap_tenant_db():
     run_migrations_files()
     seed_initial_data()
     ensure_new_accounts()
+    _trade_all_years()
     with db() as conn:
         ensure_internal_counterparties(conn)
         ensure_employee_accrual_accounts(conn)
         ensure_system_tags(conn)
+
+
+def _trade_all_years():
+    """5.12.74: عمود «المشتريات» في كل قواعد السنوات — لا المفتوحة وحدها."""
+    try:
+        from database.database import ensure_trade_column
+        from services import year_db
+        paths = [year_db.main_db_path()]
+        paths += [year_db.year_db_path(y) for y in year_db.fresh_years()]
+        for p in paths:
+            try:
+                ensure_trade_column(p)
+            except Exception:
+                pass
+    except Exception:
+        pass
 
 
 def sign_in(username, password, on_progress=None, on_restored=None):

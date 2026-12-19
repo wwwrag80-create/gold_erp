@@ -11,6 +11,7 @@ from ui import kit
 from database.database import db
 from models import doc_restore as dr
 from services import numfmt as _nf
+from services import karat_view as kv
 from ui.widgets.common import ask, err, fill, info, make_table, title_label
 from ui.widgets.table_tools import enhance as _enhance
 
@@ -101,7 +102,7 @@ class DeletedDocsScreen(QtWidgets.QWidget):
         fill(self.table, COLS, [[
             (d["deleted_at"] or "")[:16], d["label"], d["no"], d["date"],
             d["party"], d["desc"],
-            f"{d['gold']:,.3f}" if d["gold"] else "",
+            _nf.f2(kv.g(d["gold"])) if d["gold"] else "",
             _nf.f2(d["cash"]) if d["cash"] else "",
             d["deleted_by"], d["reason"]] for d in out])
         self.count.setText(

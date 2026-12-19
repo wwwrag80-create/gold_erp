@@ -30,6 +30,13 @@ AUDIT_COLS = ["التاريخ والوقت", "المستخدم", "نوع الت�
               "رقم السجل", "التفاصيل"]
 
 
+
+def _op_lbl(lbl, kind, trade=None):
+    """اسم العملية في الجدول — والمشتريات باسمها (5.12.74)."""
+    if (trade or "sale") == "purchase":
+        return "مشتريات" if kind == "sale_return" else "مرتجع مشتريات"
+    return lbl.get(kind, kind)
+
 class OperationsScreen(QtWidgets.QWidget):
     def __init__(self, user):
         super().__init__()
@@ -173,6 +180,7 @@ class OperationsScreen(QtWidgets.QWidget):
                 if src == "invoices":
                     rows = conn.execute(
                         "SELECT i.id, i.invoice_no no, i.kind k,"
+                        " COALESCE(i.trade,'sale') t,"
                         " i.invoice_date d, e.name party,"
                         " i.total_weight w, i.grand_total v"
                         " FROM invoices i LEFT JOIN entities e"
@@ -191,10 +199,12 @@ class OperationsScreen(QtWidgets.QWidget):
                         " ORDER BY v.id DESC", (f, t)).fetchall()
                     lbl = {"receipt": "قبض", "payment": "صرف"}
             self.docs = [{"id": r["id"], "no": r["no"], "kind": r["k"],
-                          "src": src, "party": r["party"] or "—"}
+                          "src": src, "party": r["party"] or "—",
+                          "trade": (r["t"] if "t" in r.keys() else "sale")}
                          for r in rows]
             fill(self.table, _doc_cols(),
-                 [(r["no"], lbl.get(r["k"], r["k"]), r["d"],
+                 [(r["no"], _op_lbl(lbl, r["k"], r["t"] if "t" in r.keys()
+                                    else "sale"), r["d"],
                    r["party"] or "—", f"{_nf.f2(kv.g(r['w'] or 0))}",
                    f"{_nf.f2(r['v'] or 0)}") for r in rows])
             self.picked.setText(f"{len(rows)} عملية — اختر سطراً للتحويل")
@@ -218,7 +228,8 @@ class OperationsScreen(QtWidgets.QWidget):
         if 0 <= i < len(self.docs):
             d = self.docs[i]
             hint = ("   ·   مرتجع: يمكن إصدار فاتورة مبيعات منه لجهةٍ أخرى"
-                    if d["kind"] == "sale_return" else "")
+                    if d["kind"] == "sale_return"
+                    and (d.get("trade") or "sale") == "sale" else "")
             self.picked.setText(
                 f"المحدَّد: {d['no']} — الجهة الحالية: {d['party']}{hint}")
 
@@ -303,11 +314,13 @@ class OperationsScreen(QtWidgets.QWidget):
             self.kind.setCurrentIndex(0 if d["src"] == "invoices" else 1)
             self.kind.blockSignals(False)
             self.docs = [{"id": d["id"], "no": d["no"], "kind": d["kind"],
-                          "src": d["src"], "party": d["party"]}]
+                          "src": d["src"], "party": d["party"],
+                          "trade": d.get("trade") or "sale"}]
             lbl = {"sale": "مبيعات", "sale_return": "مرتجع",
                    "receipt": "قبض", "payment": "صرف"}
             fill(self.table, DOC_COLS,
-                 [(d["no"], lbl.get(d["kind"], d["kind"]), d["date"],
+                 [(d["no"], _op_lbl(lbl, d["kind"], d.get("trade")),
+                   d["date"],
                    d["party"], "—", "—")])
             # setCurrentCell لا selectRow: الأخير لا يحدّد شيئاً في RTL
             self.table.setCurrentCell(0, 0)
@@ -324,6 +337,9 @@ class OperationsScreen(QtWidgets.QWidget):
                 raise ValueError("عكس النوع يخص الفواتير فقط")
             lbl = {"sale": "مبيعات", "sale_return": "مرتجع"}
             new = "مرتجع" if d["kind"] == "sale" else "مبيعات"
+            if (d.get("trade") or "sale") == "purchase":
+                lbl = {"sale": "مرتجع مشتريات", "sale_return": "مشتريات"}
+                new = lbl["sale_return" if d["kind"] == "sale" else "sale"]
             if not ask(self, f"عكس نوع {d['no']} من «{lbl[d['kind']]}» إلى "
                              f"«{new}»؟\n\nتبقى الفاتورة برقمها ويُلغى أثرها بمستندٍ "
                              f"عكسي جديد، ثم تُرحَّل بالنوع الصحيح — لا شيء "

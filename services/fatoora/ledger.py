@@ -363,6 +363,10 @@ def on_invoice_saved(conn, invoice_id, username=None):
                        " WHERE i.id=?", (invoice_id,)).fetchone()
     if not inv or inv["entity_type"] == "internal" or not inv["vat_applied"]:
         return None
+    # 5.12.74: فاتورة المشتريات ومرتجعها مستندُ المورد لا مستندنا — يصدرها
+    # البائع لهيئة الزكاة، ونحن نحفظ ضريبتها مدخلاتٍ فقط
+    if "trade" in inv.keys() and (inv["trade"] or "") == "purchase":
+        return None
     if not on:
         raise ValueError(DEVICE_MSG)
     ensure_tables(conn)

@@ -220,11 +220,39 @@ function fit(){
 }
 function go(){ if(document.fonts&&document.fonts.ready){
   document.fonts.ready.then(fit);} else {fit();} }
+window.jvFit=go;
 window.addEventListener('load',go);
 window.addEventListener('beforeprint',fit);
 if(window.matchMedia){var m=window.matchMedia('print');
   if(m.addListener){m.addListener(function(e){if(e.matches){fit();}});}}
 })();</script>"""
+
+
+# 5.12.74: قالبا الفاتورة — المفصّلة ظاهرة افتراضاً، والمختصرة بزرّها
+INV_LAYOUT_CSS = (
+    "<style>.inv-simple{display:none}"
+    "body.jv-simple .inv-simple{display:block}"
+    "body.jv-simple .inv-full{display:none}"
+    ".jv-lay.on{outline:2px solid #B8860B;font-weight:bold}</style>")
+INV_LAYOUT_BAR = (
+    '<button id="jvlf" class="jv-lay on" onclick="jvLayout(\'f\')"'
+    ' title="كل الأعمدة: الموديل والذهب والفصوص والأحجار">📋 مفصّلة</button>'
+    '<button id="jvls" class="jv-lay" onclick="jvLayout(\'s\')"'
+    ' title="رقم التشغيل والوزن المقيد والأجر والأجور فقط">📄 مختصرة'
+    '</button>'
+    "<script>(function(){"
+    "window.jvLayout=function(m){var s=(m==='s');"
+    "document.body.classList.toggle('jv-simple',s);"
+    "var a=document.getElementById('jvlf'),b=document.getElementById('jvls');"
+    "if(a){a.classList.toggle('on',!s);}if(b){b.classList.toggle('on',s);}"
+    "try{localStorage.setItem('jv_inv_layout',s?'s':'f');}catch(e){}"
+    "if(window.jvFit){window.jvFit();}};"
+    "function init(){var m='f';"
+    "try{m=localStorage.getItem('jv_inv_layout')||'f';}catch(e){}"
+    "if(m==='s'){window.jvLayout('s');}}"
+    "if(document.body){init();}"
+    "else{document.addEventListener('DOMContentLoaded',init);}"
+    "})();</script>")
 
 
 _TITLES = {"panel_photos": "صور اللوحة",
@@ -254,10 +282,12 @@ def build_page(doc_type, doc_id, auto_print=True, viewer=False, **kw):
     # المتصفح يطبّق RTL صحيحاً، فتُكتب الأعمدة بترتيبها الطبيعي
     prev = print_manager.RTL_ORDER_OVERRIDE
     print_manager.RTL_ORDER_OVERRIDE = True
+    print_manager.INVOICE_LAYOUTS = True
     try:
         inner = print_manager.build_body(doc_type, doc_id, **kw)
     finally:
         print_manager.RTL_ORDER_OVERRIDE = prev
+        print_manager.INVOICE_LAYOUTS = False
     # 5.1: عناوين أعمدة كل جدول تتكرّر أعلى كل صفحة مطبوعة
     inner = print_manager.mark_table_heads(inner)
     setup = _page_setup(doc_type)
@@ -270,12 +300,18 @@ def build_page(doc_type, doc_id, auto_print=True, viewer=False, **kw):
     toolbar = ""
     script = ""
     extra_css = ""
+    # 5.12.74: الفاتورة بقالبين — مفصّلة (كما كانت) ومختصرة (رقم التشغيل
+    # والوزن المقيد والأجر والأجور). والاختيار يبقى للفواتير التالية
+    inv_pick = 'class="inv-simple"' in inner
+    if inv_pick:
+        extra_css += INV_LAYOUT_CSS
     if viewer:
         from services import print_viewer
-        extra_css = print_viewer.VIEWER_CSS
+        extra_css = print_viewer.VIEWER_CSS + extra_css
         toolbar = print_viewer.toolbar(
             (kw.get("title") if doc_type == "screen_view" else None)
-            or _title(doc_type), landscape="landscape" in setup["size"])
+            or _title(doc_type), landscape="landscape" in setup["size"],
+            extra=INV_LAYOUT_BAR if inv_pick else "")
         if auto_print:
             script = ("<script>window.addEventListener('load',function(){"
                       "setTimeout(function(){window.print();},450);});"
@@ -285,6 +321,7 @@ def build_page(doc_type, doc_id, auto_print=True, viewer=False, **kw):
             '<div class="toolbar noprint">'
             '<button onclick="window.print()">🖨 طباعة</button>'
             '<button onclick="window.close()">إغلاق</button>'
+            + (INV_LAYOUT_BAR if inv_pick else "") +
             ' &nbsp; اضغط «طباعة» ثم اختر الطابعة أو «حفظ بصيغة PDF»'
             '</div>')
         script = ("<script>window.addEventListener('load',function(){"

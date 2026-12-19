@@ -291,13 +291,28 @@ def vat_return(conn, date_from, date_to):
     # 5.8.0: والخصم النقدي على الفاتورة يُطرح من الوعاء
     if "discount" in _icols:
         _gv += " - COALESCE(discount,0)"
+    # 5.12.74: فواتير المشتريات (من شاشة المشتريات) ضريبتها مدخلات لا
+    # مخرجات — فلا تُطرح من المبيعات، وتُضاف إلى تفصيل المشتريات أدناه
+    _sale = ""
+    if "trade" in _icols:
+        _sale = " AND COALESCE(trade,'sale')='sale'"
     s = conn.execute(
         f"SELECT COALESCE(SUM(CASE WHEN kind='sale' THEN total_wages{_gv}"
         f" ELSE -(total_wages{_gv}) END),0) base,"
         " COALESCE(SUM(CASE WHEN kind='sale' THEN vat_amount"
         " ELSE -vat_amount END),0) vat, COUNT(*) n"
-        " FROM invoices WHERE is_deleted=0 AND vat_applied=1"
+        " FROM invoices WHERE is_deleted=0 AND vat_applied=1" + _sale +
         " AND invoice_date BETWEEN ? AND ?", (date_from, date_to)).fetchone()
+    b = {"base": 0.0, "vat": 0.0, "n": 0}
+    if "trade" in _icols:
+        b = conn.execute(
+            "SELECT COALESCE(SUM(CASE WHEN kind='sale_return'"
+            f" THEN total_wages{_gv} ELSE -(total_wages{_gv}) END),0) base,"
+            " COALESCE(SUM(CASE WHEN kind='sale_return' THEN vat_amount"
+            " ELSE -vat_amount END),0) vat, COUNT(*) n"
+            " FROM invoices WHERE is_deleted=0 AND vat_applied=1"
+            " AND trade='purchase' AND invoice_date BETWEEN ? AND ?",
+            (date_from, date_to)).fetchone()
     p = conn.execute(
         "SELECT COALESCE(SUM(CASE WHEN COALESCE(is_return,0)=1 THEN -amount"
         " ELSE amount END),0) base, COALESCE(SUM(CASE WHEN"
@@ -349,9 +364,12 @@ def vat_return(conn, date_from, date_to):
             "tax_sales_credits": ts["credits"]["n"],
             "sales_base": round(s["base"], 2), "sales_vat": round(s["vat"], 2),
             "sales_count": s["n"], "output_vat": output_vat,
-            "purchases_base": round(p["base"] + sp["base"], 2),
-            "purchases_vat": round(p["vat"] + sp["vat"], 2),
-            "purchases_count": p["n"] + sp["n"],
+            "purchases_base": round(p["base"] + sp["base"] + b["base"], 2),
+            "purchases_vat": round(p["vat"] + sp["vat"] + b["vat"], 2),
+            "purchases_count": p["n"] + sp["n"] + b["n"],
+            "inv_purchases_base": round(b["base"], 2),
+            "inv_purchases_vat": round(b["vat"], 2),
+            "inv_purchases_count": b["n"],
             "input_vat": input_vat, "tdn_vat": round(tdn["vat"], 2),
             "tdn_count": tdn["n"], "net": net,
             "status": "مستحق الدفع لهيئة الزكاة والضريبة والجمارك" if net > 0

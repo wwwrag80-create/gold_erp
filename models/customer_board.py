@@ -223,6 +223,8 @@ def _other_label(sub):
     src, _, kind = (sub or ":").partition(":")
     if src == "cancelled":
         return "فواتير ملغاة بعكس"
+    if src == "purchase":
+        return "مرتجع مشتريات" if kind == "sale" else "فواتير مشتريات"
     if src == "vouchers":
         return "صرف" if kind == "payment" else "سند"
     if src in ("", "manual"):
@@ -260,6 +262,9 @@ def board(conn, date_from=None, date_to=None):
     # «فواتير ملغاة» — فلا يتضخّم العمودان، والرصيد والباقي كما هما
     from models import reversal as _rv
     cancelled = _rv.cancelled_sql(conn, "i")
+    # 5.12.74: فاتورة المشتريات ومرتجعها ليسا بيعاً ولا مرتجع بيع
+    buy = ("COALESCE(i.trade,'sale')='purchase'" if _rv._has_trade(conn)
+           else "0")
     # تجميعٌ واحد: الحساب × الفئة × (قبل الفترة؟) × المصدر. والقيد
     # المقروء بحساباته يبقى قيداً قيداً (`reid`) ليُقسَّم بحصصه.
     q = f"""
@@ -271,6 +276,8 @@ def board(conn, date_from=None, date_to=None):
                  CASE
                    WHEN {open_cond} THEN 'open'
                    WHEN e.source_table='invoices' AND {cancelled}
+                        THEN 'other'
+                   WHEN e.source_table='invoices' AND {buy}
                         THEN 'other'
                    WHEN e.source_table='invoices' AND i.kind='sale'
                         THEN 'sales'
@@ -287,6 +294,8 @@ def board(conn, date_from=None, date_to=None):
                  END cat,
                  CASE WHEN e.source_table='invoices' AND {cancelled}
                       THEN 'cancelled:'
+                      WHEN e.source_table='invoices' AND {buy}
+                      THEN 'purchase:' || i.kind
                       ELSE COALESCE(e.source_table,'') || ':'
                            || COALESCE(v.kind,'') END sub,
                  CASE WHEN e.entry_date < ? THEN 1 ELSE 0 END before,
@@ -369,7 +378,7 @@ def board(conn, date_from=None, date_to=None):
     for r in conn.execute(
             f"""SELECT l.account_id aid,
                    MAX(CASE WHEN e.source_table='invoices' AND i.kind='sale'
-                                 AND NOT {cancelled}
+                                 AND NOT {cancelled} AND NOT {buy}
                             THEN e.entry_date END) ls,
                    MAX(CASE WHEN (e.source_table='vouchers'
                                   AND v.kind='receipt')

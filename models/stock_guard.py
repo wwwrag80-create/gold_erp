@@ -711,11 +711,12 @@ def _doc_msg(conn, ids, keys):
 def _chain_msg(conn, new):
     q = ",".join("?" * len(new))
     rows = conn.execute(
-        "SELECT id, invoice_no, invoice_date, kind FROM invoices"
+        "SELECT * FROM invoices"
         f" WHERE is_deleted=0 AND id IN ({q})", list(new)).fetchall()
+    from models import invoices as _iv
     lines = []
     for r in rows[:12]:
-        kind = "بيع" if r["kind"] == "sale" else "مرتجع"
+        kind = _iv.move_word(r["kind"], _iv.trade_of(r))
         lines.append(f"   - الطقم {new[r['id']]}: {kind} {r['invoice_no'] or ''}"
                      f" بتاريخ {r['invoice_date']}")
     more = (f"\n   … و{len(rows) - 12} غيرها" if len(rows) > 12 else "")

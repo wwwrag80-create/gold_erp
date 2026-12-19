@@ -174,8 +174,11 @@ def drop_held(conn, held_id, username=None, reason="أُثبتت"):
     return bool(n)
 
 
-def list_held(conn):
+def list_held(conn, trade=None):
     """المعلّقات — الأحدث أولاً، مع ما يلزم لقراءتها دون فتحها.
+
+    `trade` (5.12.74): 'sale' معلّقات المبيعات والمرتجعات وحدها، و'purchase'
+    معلّقات المشتريات — كلّ شاشةٍ ترى معلّقاتها.
 
     `unavailable`: أطقمٌ فيها لم تعد في المخزن (بِيعت في فاتورةٍ أخرى
     بعد التعليق) — تُنبَّه عند العرض والفتح.
@@ -190,6 +193,8 @@ def list_held(conn):
             st = json.loads(r["payload"])
         except Exception:
             st = {}
+        if trade and (st.get("trade") or "sale") != trade:
+            continue
         items = st.get("items") or []
         bad = 0
         if st.get("kind", "sale") == "sale":

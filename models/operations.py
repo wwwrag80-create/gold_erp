@@ -154,6 +154,7 @@ def transfer_invoice(conn, invoice_id, new_entity_id, username, notes=""):
                  (inv["description"] or "")
                  + f" [محوَّلة من {old_name} — {inv['invoice_no']}]",
                  discount=invoices.discount_of(inv),
+                 trade=invoices.trade_of(inv),
                  **_invoice_source(conn, inv))
 
     log_action(conn, username, "transfer", "invoices", invoice_id,
@@ -189,6 +190,9 @@ def resell_return(conn, return_id, new_entity_id, username,
         raise ValueError("الفاتورة غير موجودة أو محذوفة")
     if inv["kind"] != "sale_return":
         raise ValueError("هذا الخيار لفواتير المرتجع فقط — اختر فاتورة مرتجع")
+    if invoices.trade_of(inv) != invoices.SALE:
+        raise ValueError("هذا الخيار لمرتجع المبيعات وحده — فاتورة المشتريات"
+                         " ليست مرتجعاً يُعاد بيعه")
     if not new_entity_id:
         raise ValueError("اختر الجهة التي تُصدَر لها الفاتورة الجديدة")
     cart = _invoice_cart(conn, return_id)
@@ -223,6 +227,9 @@ OPPOSITE = {"sale": "sale_return", "sale_return": "sale"}
 
 def flip_marker(inv, party_name):
     """بيان الفاتورة المعاكسة — يُكتب فيها ويُبحث به (فلا تُعكس مرتين)."""
+    if invoices.trade_of(inv) == invoices.PURCHASE:
+        return (f"عكس {invoices.inv_label(inv)} {party_name} — رقم"
+                f" {inv['invoice_no']}")
     if inv["kind"] == "sale_return":
         return resale_marker(inv, party_name)          # كما كانت (4.96)
     return f"عكس مبيعات {party_name} — فاتورة المبيعات رقم {inv['invoice_no']}"
@@ -240,10 +247,13 @@ def flip_preview(conn, invoice_id):
         raise ValueError("الفاتورة غير موجودة أو محذوفة")
     if inv["kind"] not in OPPOSITE:
         raise ValueError("عكس النوع لفواتير المبيعات والمرتجع")
+    _t = invoices.trade_of(inv)
+    _lbl = (KIND_LABEL if _t == invoices.SALE else
+            {k: invoices.kind_label(k, _t) for k in OPPOSITE})
     return {"id": inv["id"], "no": inv["invoice_no"], "date": inv["invoice_date"],
-            "kind": inv["kind"], "label": KIND_LABEL[inv["kind"]],
-            "to_kind": OPPOSITE[inv["kind"]],
-            "to_label": KIND_LABEL[OPPOSITE[inv["kind"]]],
+            "kind": inv["kind"], "label": _lbl[inv["kind"]],
+            "to_kind": OPPOSITE[inv["kind"]], "trade": _t,
+            "to_label": _lbl[OPPOSITE[inv["kind"]]],
             "party_id": inv["customer_id"], "party": inv["party"],
             "items": inv["n"], "weight": round(float(inv["w"] or 0), 3),
             "wages": round(float(inv["total_wages"] or 0), 2)}
@@ -276,7 +286,8 @@ def flip_invoice(conn, invoice_id, entity_id, username, invoice_date=None,
     marker = flip_marker(inv, old_name)
     dup = conn.execute(
         "SELECT invoice_no FROM invoices WHERE kind=? AND is_deleted=0"
-        " AND description LIKE ?", (pv["to_kind"], f"%{marker}%")).fetchone()
+        " AND COALESCE(trade,'sale')=? AND description LIKE ?",
+        (pv["to_kind"], pv["trade"], f"%{marker}%")).fetchone()
     if dup:
         raise ValueError(f"عُكست هذه الفاتورة من قبل: {pv['to_label']} "
                          f"{dup['invoice_no']}")
@@ -298,8 +309,9 @@ def flip_invoice(conn, invoice_id, entity_id, username, invoice_date=None,
                 " JOIN entities e ON e.id=i.customer_id JOIN work_orders w"
                 " ON w.id=x.work_order_id WHERE x.work_order_id=? AND"
                 " i.is_deleted=0 AND i.kind IN ('sale','sale_return')"
+                " AND COALESCE(i.trade,'sale')=?"
                 " ORDER BY i.invoice_date DESC, i.id DESC LIMIT 1",
-                (it["work_order_id"],)).fetchone()
+                (it["work_order_id"], pv["trade"])).fetchone()
             if last is None or last["kind"] != "sale" \
                     or int(last["customer_id"]) != int(entity_id):
                 where = ("في الخزنة" if last is None or last["kind"] != "sale"
@@ -312,7 +324,7 @@ def flip_invoice(conn, invoice_id, entity_id, username, invoice_date=None,
             else invoices.create_sale_return)
     res = make(conn, entity_id, cart, invoice_date or inv["invoice_date"],
                username, bool(inv["vat_applied"]), desc,
-               discount=invoices.discount_of(inv),
+               discount=invoices.discount_of(inv), trade=pv["trade"],
                **_invoice_source(conn, inv))
     log_action(conn, username, "flip", "invoices", invoice_id,
                f"{pv['label']} {inv['invoice_no']} ({old_name}) ⇒ "
@@ -458,6 +470,7 @@ def edit_invoice_items(conn, invoice_id, new_cart, username,
                  bool(inv["vat_applied"] if apply_vat is None else apply_vat),
                  inv["description"] or "",
                  discount=invoices.discount_of(inv),
+                 trade=invoices.trade_of(inv),
                  **_invoice_source(conn, inv))
     # الأطقم المزالة من الفاتورة: حالتها من سلسلة حركتها لا «قبلها» (4.75)
     # — يضبطها `_one_move` في آخره
@@ -494,6 +507,8 @@ def merge_check(conn, invoice_ids):
     if len(kinds) != 1 or not kinds <= {"sale", "sale_return"}:
         raise ValueError("الدمج لفواتير من نوعٍ واحد: مبيعات مع مبيعات، أو"
                          " مرتجع مع مرتجع")
+    if len({invoices.trade_of(i) for i in invs}) != 1:
+        raise ValueError("لا تُدمج فاتورة مبيعات مع فاتورة مشتريات")
     if len({i["customer_id"] for i in invs}) != 1:
         raise ValueError("الفواتير لجهاتٍ مختلفة — الدمج لفواتير الجهة"
                          " الواحدة")
@@ -633,7 +648,7 @@ def merge_invoices(conn, invoice_ids, username, keep_id=None, notes=""):
     vat = gold_math.wages_vat(tg) if vat_on else 0.0
     grand = round(tg + vat, 2)
     qr = keep["qr_base64"] or ""
-    if vat_on:
+    if vat_on and invoices.trade_of(keep) == invoices.SALE:
         ts = f"{keep['invoice_date']}T{(keep['created_at'] or '')[11:19] or '00:00:00'}"
         qr = zatca.build_tlv_base64(config.COMPANY_NAME,
                                     config.COMPANY_VAT_NUMBER, ts, grand, vat)
@@ -816,12 +831,13 @@ def find_document(conn, number):
         raise ValueError("أدخل رقم الفاتورة أو السند")
     inv = conn.execute(
         "SELECT i.id, i.invoice_no no, i.kind k, i.invoice_date d,"
+        " COALESCE(i.trade,'sale') t,"
         " i.customer_id ent, e.name party FROM invoices i"
         " LEFT JOIN entities e ON e.id=i.customer_id"
         " WHERE i.is_deleted=0 AND i.invoice_no=?", (num,)).fetchone()
     if inv:
         return {"src": "invoices", "id": inv["id"], "no": inv["no"],
-                "kind": inv["k"], "date": inv["d"],
+                "kind": inv["k"], "date": inv["d"], "trade": inv["t"],
                 "entity_id": inv["ent"], "party": inv["party"] or "—"}
     v = conn.execute(
         "SELECT v.id, v.voucher_no no, v.kind k, v.voucher_date d,"
@@ -860,7 +876,10 @@ def flip_invoice_kind(conn, invoice_id, username, notes=""):
 
     old_kind = inv["kind"]
     new_kind = "sale_return" if old_kind == "sale" else "sale"
-    lbl = {"sale": "مبيعات", "sale_return": "مرتجع"}
+    _t = invoices.trade_of(inv)
+    lbl = ({"sale": "مبيعات", "sale_return": "مرتجع"} if _t == invoices.SALE
+           else {k: invoices.kind_label(k, _t)
+                 for k in ("sale", "sale_return")})
 
     # 5.2.4: الأصل يبقى برقمه ويُلغى أثره بمستندٍ مقابل، ثم يُرحَّل النوع
     # الصحيح — وحركة كل طقمٍ تُفحص كما في أي فاتورة (فما يُخرج طقماً
@@ -876,7 +895,7 @@ def flip_invoice_kind(conn, invoice_id, username, notes=""):
                  username, bool(inv["vat_applied"]),
                  (inv["description"] or "")
                  + f" [عُكس نوعها من {lbl[old_kind]}]",
-                 discount=invoices.discount_of(inv),
+                 discount=invoices.discount_of(inv), trade=_t,
                  **_invoice_source(conn, inv))
 
     log_action(conn, username, "flip_kind", "invoices", invoice_id,

@@ -91,10 +91,22 @@ def cancelled_invoice_ids(conn):
     return out
 
 
+def _has_trade(conn):
+    try:
+        return any(r[1] == "trade"
+                   for r in conn.execute("PRAGMA table_info(invoices)"))
+    except Exception:                            # noqa: BLE001
+        return False
+
+
 def live(conn, alias="i"):
     """« AND …» تُلحق بأي استعلامٍ يعدّ المبيعات أو المرتجع: تُبقي الفواتير
-    التجارية وحدها — لا الملغاة بعكس ولا مستندات العكس."""
-    return f" AND NOT ({cancelled_sql(conn, alias)})"
+    التجارية وحدها — لا الملغاة بعكس ولا مستندات العكس.
+    5.12.74: ولا فواتير المشتريات ومرتجعها — شراءٌ من مورد ليس بيعاً."""
+    out = f" AND NOT ({cancelled_sql(conn, alias)})"
+    if _has_trade(conn):
+        out += f" AND COALESCE({alias}.trade,'sale')='sale'"
+    return out
 
 
 def supported(conn, entry_id):
@@ -162,6 +174,8 @@ def _reverse_invoice(conn, e, username, day):
     if not cart:
         raise ValueError("الفاتورة بلا بنود — لا شيء يُعكس")
     word = "مرتجع" if opp == "sale_return" else "بيع"
+    if invoices.trade_of(inv) == invoices.PURCHASE:
+        word = ("مشتريات" if opp == "sale_return" else "مرتجع مشتريات")
     # `_save` مباشرةً لا `create_*`: العكس صورةُ الفاتورة كما هي — فلا
     # تُقسَّم إلى أطقمٍ وإيطالي ولو اجتمعا فيها (فاتورةٌ قبل 5.2.0)
     res = invoices._save(
@@ -171,7 +185,8 @@ def _reverse_invoice(conn, e, username, day):
         qr_enabled=bool(inv["qr_enabled"]),
         source_account_id=inv["source_account_id"],
         scrap_karat=inv["scrap_karat"] or None,
-        discount=invoices.discount_of(inv))      # 5.12.66: العكس بخصمه
+        discount=invoices.discount_of(inv),      # 5.12.66: العكس بخصمه
+        trade=invoices.trade_of(inv))            # 5.12.74: والمشتريات بنوعها
     return ("invoices", res["id"], res["invoice_no"], res["entry_id"],
             f"عُكست الفاتورة {inv['invoice_no']} بفاتورة {word} "
             f"{res['invoice_no']} — وتبقى الأولى برقمها في الكشف")

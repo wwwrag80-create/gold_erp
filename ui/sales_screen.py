@@ -629,6 +629,18 @@ class SalesScreen(QtWidgets.QWidget):
     C_WAGE, C_AMOUNT = 12, 13
     WAGE_COLS = (C_WAGE, C_AMOUNT)
 
+    # ══ 5.12.74: الشاشة نفسها للمشتريات (`ui.purchase_invoices_screen`) ══
+    # ما يفرق بينهما هنا وحده: نوع التجارة، ومفتاح المسوّدة والتفضيلات،
+    # وأسماء النوعين — والبيانات في القيد (`models.invoices`). و`kind`
+    # اتجاه البضاعة: "sale" تخرج · "sale_return" تدخل
+    TRADE = "sale"
+    DRAFT = DRAFT_KEY
+    PREF = "sales"
+    KINDS = (("فاتورة بيع", "sale"), ("مرتجع بيع", "sale_return"))
+    HELD_KINDS = {"sale": "مبيعات", "sale_return": "مرتجع"}
+    PARTY = "العميل"
+    SECTION_TITLE = "المبيعات والمرتجعات والتحويلات الداخلية — فوترة ZATCA"
+
     def __init__(self, user):
         super().__init__()
         self.user = user
@@ -663,8 +675,7 @@ class SalesScreen(QtWidgets.QWidget):
         il.addWidget(self._build_entry())
         il.addWidget(self._build_items(), 1)
         il.addLayout(self._build_footer())
-        self.tabs = TitledSections(
-            "المبيعات والمرتجعات والتحويلات الداخلية — فوترة ZATCA")
+        self.tabs = TitledSections(self.SECTION_TITLE)
         self.tabs.addTab(issue, "إصدار فاتورة")
         self.tabs.addTab(self._build_held(), "⏸ المعلّقات")
         self.tabs.currentChanged.connect(
@@ -684,8 +695,8 @@ class SalesScreen(QtWidgets.QWidget):
         box = QtWidgets.QGroupBox("① العملية والطرف")
         box.setProperty("dense", True)
         self.kind = kit.ComboBox()
-        self.kind.addItem("فاتورة بيع", "sale")
-        self.kind.addItem("مرتجع بيع", "sale_return")
+        for _lbl, _k in self.KINDS:
+            self.kind.addItem(_lbl, _k)
         self.kind.setMinimumWidth(118)
         self.kind.currentIndexChanged.connect(self.clear_items)
         self.kind.currentIndexChanged.connect(self._clear_held)
@@ -694,7 +705,8 @@ class SalesScreen(QtWidgets.QWidget):
         self.kind.currentIndexChanged.connect(lambda *_: self._apply_tone())
         self._apply_tone(notify=False)
         self.date = date_edit()
-        self.customer = search_combo("اكتب اسم العميل أو الطرف المقابل…")
+        self.customer = search_combo(
+            f"اكتب اسم {self.PARTY} أو الطرف المقابل…")
         self.customer.currentIndexChanged.connect(self.customer_changed)
         self.customer.setMinimumWidth(180)
         btn_new_cust = kit.PushButton("+ جهة")
@@ -746,11 +758,12 @@ class SalesScreen(QtWidgets.QWidget):
             "وما لم يُفعَّل لا يُنشأ رمز ولا تُرفع صورة ولا تُستهلك "
             "مساحة.")
         self.qr_check.setChecked(
-            str(load_pref("sales_qr_enabled", "0")).strip() == "1")
+            str(load_pref(f"{self.PREF}_qr_enabled", "0")).strip() == "1")
         self.qr_check.stateChanged.connect(self._qr_pref_changed)
         btn_tax_note = kit.PushButton("إشعار مدين ضريبي")
         btn_tax_note.setObjectName("ghost")
         btn_tax_note.clicked.connect(self.open_tax_note)
+        self.btn_tax_note = btn_tax_note
 
         self.internal_note = QtWidgets.QLabel(
             "🏭 تحويل داخلي (إعادة تشغيل): تخرج الأطقم إلى خزينة التصنيع "
@@ -785,7 +798,7 @@ class SalesScreen(QtWidgets.QWidget):
         g.setVerticalSpacing(4)
         g.addWidget(QtWidgets.QLabel("نوع العملية:"), 0, 0)
         g.addWidget(self.kind, 0, 1)
-        g.addWidget(QtWidgets.QLabel("العميل:"), 0, 2)
+        g.addWidget(QtWidgets.QLabel(f"{self.PARTY}:"), 0, 2)
         g.addWidget(self.customer, 0, 3)
         g.addWidget(btn_new_cust, 0, 4)
         # العنوان يتبع نوع العملية: البيع **يخرج من** حساب، والمرتجع
@@ -1109,8 +1122,8 @@ class SalesScreen(QtWidgets.QWidget):
         self.p_disc = _ClickPanel("الخصم", "انقر: نقدي أو وزن")
         self.p_disc.clicked.connect(self._discount_menu)
         self._disc = {}                       # {"cash": ريال} أو {"gold": مكافئ 18}
-        self.p_gold_bal = _Panel("رصيد ذهب العميل بعد الفاتورة")
-        self.p_cash_bal = _Panel("رصيد أجور العميل بعد الفاتورة")
+        self.p_gold_bal = _Panel(f"رصيد ذهب {self.PARTY} بعد الفاتورة")
+        self.p_cash_bal = _Panel(f"رصيد أجور {self.PARTY} بعد الفاتورة")
 
         self.live_note = QtWidgets.QLabel("")
         self.live_note.setObjectName("ok")
@@ -1152,7 +1165,7 @@ class SalesScreen(QtWidgets.QWidget):
             " الحسابات — تُفتح لاحقاً لاستكمالها وإثباتها")
         self.btn_hold.clicked.connect(self.hold_invoice)
         keys = QtWidgets.QLabel(
-            "⌨ F3 رقم التشغيل  ·  F4 العميل  ·  Enter ينتقل ويضيف  ·  "
+            f"⌨ F3 رقم التشغيل  ·  F4 {self.PARTY}  ·  Enter ينتقل ويضيف  ·  "
             "F2 ترحيل الفاتورة  ·  Delete حذف السطر المحدد  ·  "
             "Esc إلغاء التعديل   |   سجل الفواتير وحذفها: شاشة "
             "«سجل العمليات».")
@@ -1200,9 +1213,9 @@ class SalesScreen(QtWidgets.QWidget):
     def load_held(self):
         try:
             with db(readonly=True) as conn:
-                self.held_rows = pending.list_held(conn)
+                self.held_rows = pending.list_held(conn, trade=self.TRADE)
             u = kv.unit()
-            kinds = {"sale": "مبيعات", "sale_return": "مرتجع"}
+            kinds = self.HELD_KINDS
             fill(self.held_tbl,
                  ["رقم", "النوع", "الطرف", "التاريخ", "عدد\nالأطقم",
                   f"الوزن\n({u})", "الأجور\n(ريال)", "تنبيه",
@@ -1259,7 +1272,7 @@ class SalesScreen(QtWidgets.QWidget):
             self._clear_items_now()
             self._clear_entry()
             self.live_note.setVisible(False)
-            drafts.clear(DRAFT_KEY, self.user.get("username"))
+            drafts.clear(self.DRAFT, self.user.get("username"))
             self.load_held()
             info(self, f"عُلّقت الفاتورة برقم {hid} في «المعلّقات» — بلا قيد"
                        " ولا أثر على المخزون أو الحسابات.")
@@ -1320,7 +1333,7 @@ class SalesScreen(QtWidgets.QWidget):
         تعديل فاتورة يعيد «آخر اختيار» المحفوظ مكان حسابها — فتنتقل
         أطقمها عند الحفظ إلى حسابٍ لم يختره أحد.
         """
-        want = str(load_pref("sales_source_account", "")).strip()
+        want = str(load_pref(f"{self.PREF}_source_account", "")).strip()
         if self.editing_id is not None or getattr(self, "_loading_doc",
                                                   False):
             cur = self._source_code()
@@ -1347,7 +1360,8 @@ class SalesScreen(QtWidgets.QWidget):
         self.source.blockSignals(False)
         # عيار الكسر: آخر ما اختاره المستخدم، وإلا عيار المصنع المختار
         # في أعلى النافذة — فتبديل العيار إلى 21 يجعل الصندوق بمكافئ 21
-        k = str(load_pref("sales_scrap_karat", "") or kv.active()).strip()
+        k = str(load_pref(f"{self.PREF}_scrap_karat", "")
+                or kv.active()).strip()
         if k.isdigit():
             i = self.scrap_karat.findData(int(k))
             if i >= 0:
@@ -1441,9 +1455,9 @@ class SalesScreen(QtWidgets.QWidget):
     def _save_source_pref(self, *_):
         code = self._source_code()
         if code:
-            save_pref("sales_source_account", code,
+            save_pref(f"{self.PREF}_source_account", code,
                       self.user.get("username"))
-        save_pref("sales_scrap_karat",
+        save_pref(f"{self.PREF}_scrap_karat",
                   str(self.scrap_karat.currentData() or ""),
                   self.user.get("username"))
 
@@ -1458,7 +1472,7 @@ class SalesScreen(QtWidgets.QWidget):
 
     def _qr_pref_changed(self):
         """يحفظ آخر اختيار لرمز QR فيبقى بعد الخروج من الشاشة والنظام."""
-        save_pref("sales_qr_enabled",
+        save_pref(f"{self.PREF}_qr_enabled",
                   "1" if self.qr_check.isChecked() else "0",
                   self.user.get("username"))
 
@@ -1482,6 +1496,7 @@ class SalesScreen(QtWidgets.QWidget):
             return None
         return {
             "kind": self.kind.currentData(),
+            "trade": self.TRADE,
             "customer_id": self.customer.currentData(),
             "date": dstr(self.date),
             "description": self.description.text().strip(),
@@ -1593,7 +1608,7 @@ class SalesScreen(QtWidgets.QWidget):
             return
         self._draft_done = True
         try:
-            if self.apply_draft(drafts.load(DRAFT_KEY,
+            if self.apply_draft(drafts.load(self.DRAFT,
                                             self.user.get("username"))):
                 self.live_note.setText(
                     "↩ استُعيدت فاتورة لم تُرحَّل بعد — أكملها أو "
@@ -1602,11 +1617,11 @@ class SalesScreen(QtWidgets.QWidget):
         except Exception:
             pass          # المسوّدة راحةٌ لا تُعطّل الشاشة
         # 5.0: تُحفظ وهي تُكتب — لا عند المغادرة وحدها (انقطاع الكهرباء)
-        keep_draft(self, DRAFT_KEY, self.user.get("username"))
+        keep_draft(self, self.DRAFT, self.user.get("username"))
 
     def _save_draft(self):
         try:
-            drafts.save(DRAFT_KEY, self.user.get("username"),
+            drafts.save(self.DRAFT, self.user.get("username"),
                         self.draft_state())
         except Exception:
             pass
@@ -2298,6 +2313,13 @@ class SalesScreen(QtWidgets.QWidget):
                     raise ValueError("الفاتورة غير موجودة")
                 if inv["is_deleted"]:
                     raise ValueError("الفاتورة محذوفة — لا يمكن تعديلها")
+                # 5.12.74: فاتورة المشتريات تُعدَّل من شاشتها — والبيع من هنا
+                if invoices.trade_of(inv) != self.TRADE:
+                    raise ValueError(
+                        f"«{invoices.inv_label(inv)}» تُعدَّل من شاشة "
+                        + ("المشتريات/مرتجع المشتريات"
+                           if invoices.trade_of(inv) == "purchase"
+                           else "المبيعات والمرتجعات"))
                 cart = []
                 for it in items:
                     wo = conn.execute("SELECT * FROM work_orders WHERE id=?",
@@ -3553,6 +3575,24 @@ class SalesScreen(QtWidgets.QWidget):
     #  الترحيل
     # ══════════════════════════════════════════════════════════════
 
+    def _parties(self, rows):
+        """الجهات في قائمة الطرف — المشتريات تُخرج الجهات الداخلية."""
+        return rows
+
+    def _doc_label(self):
+        """اسم المستند في نافذة تأكيد الترحيل."""
+        return ("فاتورة مبيعات" if self.kind.currentData() == "sale"
+                else "فاتورة مرتجع")
+
+    def _create_doc(self, conn, cid, cart, apply_vat, desc, src_id, karat):
+        """يرحّل فاتورةً جديدة بنوعها المختار — المشتريات تعيد تعريفه."""
+        fn = (invoices.create_sale if self.kind.currentData() == "sale"
+              else invoices.create_sale_return)
+        return fn(conn, cid, cart, dstr(self.date), self.user["username"],
+                  apply_vat, desc, qr_enabled=self.qr_check.isChecked(),
+                  source_account_id=src_id, scrap_karat=karat,
+                  discount=self._disc_payload())
+
     def save(self):
         # أجرٌ كُتب في خانته ولم تُغادَر بعد (F2 والخانة مفتوحة) يُعتمد أولاً
         self._wage_delegate.flush()
@@ -3585,9 +3625,7 @@ class SalesScreen(QtWidgets.QWidget):
                     for i in self.items]
             desc = self.description.text().strip()
             # تأكيد الترحيل: أثر محاسبي لا يُلغى إلا بقيد عكسي
-            kind_label = ("فاتورة مبيعات"
-                          if self.kind.currentData() == "sale"
-                          else "فاتورة مرتجع")
+            kind_label = self._doc_label()
             tot_w = round(sum(c["weight"] for c in cart), 3)
             tot_wage = sum(self._wages_of(i) for i in self.items)
             # الذهب موزّعاً على حساباته: كل طقمٍ يخرج من حسابه
@@ -3656,20 +3694,9 @@ class SalesScreen(QtWidgets.QWidget):
                             # انتقلت الذمّة كلها إلى الطرف الجديد
                             entity_id=cid,
                             discount=self._disc_payload())
-                    elif self.kind.currentData() == "sale":
-                        res = invoices.create_sale(
-                            conn, cid, cart, dstr(self.date),
-                            self.user["username"], apply_vat, desc,
-                            qr_enabled=self.qr_check.isChecked(),
-                            source_account_id=src_id, scrap_karat=karat,
-                            discount=self._disc_payload())
                     else:
-                        res = invoices.create_sale_return(
-                            conn, cid, cart, dstr(self.date),
-                            self.user["username"], apply_vat, desc,
-                            qr_enabled=self.qr_check.isChecked(),
-                            source_account_id=src_id, scrap_karat=karat,
-                            discount=self._disc_payload())
+                        res = self._create_doc(conn, cid, cart, apply_vat,
+                                               desc, src_id, karat)
                     # سطرٌ بالوزن حُذف من فاتورةٍ تُعدَّل (أو تغيّر وزنه فصار
                     # سطراً جديداً): بطاقته المخفية تُطوى بلا ذهبٍ باقٍ
                     if old_wids:
@@ -3745,7 +3772,7 @@ class SalesScreen(QtWidgets.QWidget):
                            f"الوزن: {_nf.f2(kv.g(res['total_weight']), sep=False)} "
                            f"{kv.unit()} — إلى "
                            f"{res['customer_name']}", "invoices", res["id"])
-            elif res["vat_applied"]:
+            elif res["vat_applied"] and self.TRADE == "sale":
                 QRDialog(self, res).exec_()
             else:
                 posted(self, f"تم ترحيل الفاتورة {res['invoice_no']} "
@@ -3765,7 +3792,7 @@ class SalesScreen(QtWidgets.QWidget):
                            stage="نشر صفحة الفاتورة", timeout=10.0)
                 except Exception:
                     pass
-                if sp.get("vat_applied"):
+                if sp.get("vat_applied") and self.TRADE == "sale":
                     QRDialog(self, sp).exec_()
                 else:
                     posted(self, f"فُصلت الإيطاليات في الفاتورة "
@@ -3787,7 +3814,7 @@ class SalesScreen(QtWidgets.QWidget):
             # المسوّدة تُمحى فور الترحيل — بديلٌ عن الذاكرة لا عن
             # الدفتر، فلا يجوز أن تُعيد أسطراً صارت قيداً.
             self.live_note.setVisible(False)
-            drafts.clear(DRAFT_KEY, self.user.get("username"))
+            drafts.clear(self.DRAFT, self.user.get("username"))
             with busy(self, "جارٍ تحديث الشاشة…", stage="تحديث المبيعات"):
                 self.refresh()
         except Exception as e:
@@ -3796,7 +3823,7 @@ class SalesScreen(QtWidgets.QWidget):
     def refresh(self):
         self._reload_models()
         with db() as conn:
-            self.customers = entities.list_customers(conn)
+            self.customers = self._parties(entities.list_customers(conn))
             self._reload_sources(conn)
         reload_combo(self.customer, self.customers,
                     lambda r: ("🏭 " if r["is_internal"] else

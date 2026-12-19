@@ -210,7 +210,8 @@ def _trial_docs(conn, p):
         r = conn.execute(
             "SELECT i.id FROM invoices i JOIN entities e ON"
             " e.id=i.customer_id WHERE i.is_deleted=0 AND i.vat_applied=1"
-            " AND i.kind='sale' AND e.entity_type<>'internal'"
+            " AND i.kind='sale' AND COALESCE(i.trade,'sale')='sale'"
+            " AND e.entity_type<>'internal'"
             " ORDER BY i.id DESC LIMIT 1").fetchone()
         if r:
             d = ledger.build_doc(conn, r["id"], p)
