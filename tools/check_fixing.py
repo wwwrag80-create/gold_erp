@@ -355,9 +355,20 @@ check("قسمان رئيسيان: «مشتريات تسكير ذهب» و«مب�
       "مشتريات تسكير ذهب" in scr2.buy.box.title()
       and "مبيعات تسكير ذهب" in scr2.sell.box.title()
       and not scr2.buy.box.isHidden() and not scr2.sell.box.isHidden())
-check("والأنواع السابقة باقية في صندوقٍ مطويّ (لا تُعطَّل)",
-      scr2.legacy_box.isHidden() and not scr2.btn_legacy.isChecked()
-      and scr2.gold.box.parent() is scr2.legacy_box)
+_tabs = [scr2.sections.tabText(i) for i in range(scr2.sections.count())]
+_sub = [scr2.buy_tabs.tabText(i) for i in range(scr2.buy_tabs.count())]
+check("5.12.71: قسمان في تبويبين — «مبيعات تسكير» ثم «مشتريات تسكير»",
+      len(_tabs) == 2 and "مبيعات تسكير" in _tabs[0]
+      and "مشتريات تسكير" in _tabs[1], _tabs)
+check("وفي المشتريات: مشتريات تسكير ذهب · تسكير ذهب · تسكير نقد",
+      _sub == ["مشتريات تسكير ذهب", "تسكير ذهب", "تسكير نقد"], _sub)
+check("لوحةٌ واحدة ظاهرة في كل مرة (الشاشة قصيرة مرتّبة)",
+      scr2.sell.box.isVisibleTo(scr2.sections.widget(0))
+      and scr2.sections.currentIndex() == 0)
+scr2.show_section("cash")
+check("وكل لوحةٍ في تبويبها (تسكير نقد ← المشتريات/الثالث)",
+      scr2.sections.currentIndex() == 1 and scr2.buy_tabs.currentIndex() == 2)
+scr2.show_section("sell")
 scr2.customer.setCurrentIndex(scr2.customer.findData(AH))
 scr2.buy.weight.setValue(100.0)
 scr2.buy.price.setValue(300.0)
@@ -385,8 +396,10 @@ check("مبيعات التسكير بلا أجور من الشاشة: تُحفظ
       r_ui2 and r_ui2["wages"] == 0.0 and round(gb2 - gb1, 3) == -50.0
       and round(cb2 - cb1, 2) == 15000.0, (r_ui2, MSG))
 ok = scr2.load_document(r_ui["id"])
-check("تعديل مشتريات التسكير يفتحها في قسمها بسعرها وأجرها",
-      ok and scr2.is_editing and scr2.buy.weight.value() == 100.0
+check("تعديل مشتريات التسكير يفتحها في قسمها (تبويبها) بسعرها وأجرها",
+      ok and scr2.is_editing and scr2.sections.currentIndex() == 1
+      and scr2.buy_tabs.currentIndex() == 0
+      and scr2.buy.weight.value() == 100.0
       and scr2.buy.price.value() == 300.0 and scr2.buy.wage.value() == 2.0
       and not scr2.sell.box.isEnabled())
 scr2.buy.wage.setValue(3.0)
@@ -395,8 +408,9 @@ check("ويُحفظ برقمه نفسه بالأجور الجديدة (300)",
       r_ed and r_ed["op_no"] == r_ui["op_no"] and r_ed["wages"] == 300.0,
       r_ed)
 ok = scr2.load_document(r3["id"])
-check("وعمليةٌ من الأنواع السابقة تفتح صندوقها وتُعدَّل كما كانت",
-      ok and scr2.btn_legacy.isChecked() and not scr2.legacy_box.isHidden()
+check("و«تسكير ذهب» السابقة تفتح تبويبها (المشتريات/تسكير ذهب) وتُعدَّل",
+      ok and scr2.sections.currentIndex() == 1
+      and scr2.buy_tabs.currentIndex() == 1
       and scr2.gold.box.isEnabled() and not scr2.buy.box.isEnabled())
 scr2.cancel_edit()
 with db() as conn:

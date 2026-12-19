@@ -192,20 +192,19 @@ def run(conn, deep=True):
           "مُشغِّلات الحماية مفعّلة" if lock_ok else "الحماية غير مركّبة")
     _item(items, sec, "منع تعديل/حذف/نقل الفاتورة بعد إصدار مستندها — "
           "التصحيح بإشعار دائن", OK, "مُطبَّق في كل مسارات التعديل والحذف")
-    docs = conn.execute(
-        "SELECT id, icv, pih, invoice_hash, xml, doc_no FROM"
-        " fatoora_documents ORDER BY icv").fetchall()
+    # 5.12.71: السلسلة للمصنع كله — من قواعد سنواته المستقلة كلها
+    docs = ledger.chain_docs(conn)
     gaps, chain_bad, tamper, sig_bad = [], [], [], []
     prev_hash, prev_icv = ubl.FIRST_PIH, None
     tail = docs[-200:] if deep else []
-    tail_ids = {d["id"] for d in tail}
+    tail_ids = {d["key"] for d in tail}
     for d in docs:
         if prev_icv is not None and d["icv"] != prev_icv + 1:
             gaps.append(f"{prev_icv}→{d['icv']}")
         if d["pih"] != prev_hash:
             chain_bad.append(d["doc_no"])
         if deep:
-            v = ubl.verify_document(d["xml"]) if d["id"] in tail_ids else \
+            v = ubl.verify_document(d["xml"]) if d["key"] in tail_ids else \
                 {"hash": ubl.hash_of_xml(d["xml"]), "signature_ok": True}
             if v["hash"] != d["invoice_hash"]:
                 tamper.append(d["doc_no"])

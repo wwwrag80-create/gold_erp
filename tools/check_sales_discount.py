@@ -176,6 +176,86 @@ with db() as c:
 doc_delete.delete_document(e, "t")
 check("حذف فاتورةٍ بخصم وزنٍ يعكسه من 5300", bal("5300") == g0
       and clean() == [], (bal("5300"), g0))
+# 5.12.71: تشغيل الضريبة في تعديل فاتورةٍ محفوظة — كان يُتجاهَل بصمت أو
+# يفشل برسالة «قيمة سالبة في cash_credit» (ضريبةٌ سالبة)
+with db() as c:
+    before = tuple(c.execute("SELECT total_wages, vat_amount, vat_applied,"
+                             " disc_cash FROM invoices WHERE id=?",
+                             (a["id"],)).fetchone())
+    full_cart = cart_of(a["id"])
+errs = []
+for cart in (full_cart, full_cart[:1]):
+    try:
+        with db() as c:
+            invoices.update_invoice(c, a["id"], cart, "t", apply_vat=True)
+        errs.append("")
+    except ValueError as e:
+        errs.append(str(e))
+with db() as c:
+    after = tuple(c.execute("SELECT total_wages, vat_amount, vat_applied,"
+                            " disc_cash FROM invoices WHERE id=?",
+                            (a["id"],)).fetchone())
+check("فاتورةٌ بخصمٍ نقدي: تشغيل الضريبة يُرفض برسالة الخصم الواضحة",
+      len(errs) == 2 and all("بلا ضريبة" in x and "cash_credit" not in x
+                             for x in errs), errs)
+check("والفاتورة كما هي وقيدها يطابقها", after == before and clean() == [],
+      (before, after, clean()))
+
+
+def vat_row(iid):
+    with db() as c:
+        return tuple(c.execute(
+            "SELECT total_wages, vat_amount, grand_total, vat_applied,"
+            " qr_base64 <> '' FROM invoices WHERE id=?", (iid,)).fetchone())
+
+
+with db() as c:
+    v = invoices.create_sale(c, C, [{"work_order_id": W["816"]},
+                                    {"work_order_id": W["817"]}], D, "t",
+                             apply_vat=False)["id"]
+w0 = vat_row(v)
+with db() as c:
+    invoices.update_invoice(c, v, cart_of(v), "t", apply_vat=True)
+w1 = vat_row(v)
+check("تشغيل الضريبة في التعديل (البنود نفسها): ضريبة 15% ورمزٌ ضريبي",
+      w1[3] == 1 and w1[1] == round(w0[0] * 0.15, 2)
+      and w1[2] == round(w0[0] * 1.15, 2) and w1[4] and clean() == [],
+      (w0, w1, clean()))
+with db() as c:
+    invoices.update_invoice(c, v, cart_of(v)[:1], "t", apply_vat=True)
+w2 = vat_row(v)
+check("وحذف بندٍ بعدها: الضريبة تتبع الأجور (لا سالبة)",
+      w2[1] == round(w2[0] * 0.15, 2) and w2[1] > 0 and clean() == [],
+      (w2, clean()))
+with db() as c:
+    invoices.update_invoice(c, v, cart_of(v) + [{"work_order_id": W["817"]}],
+                            "t", apply_vat=False)
+w3 = vat_row(v)
+check("إلغاء الضريبة مع إضافة بند: صفرٌ بلا رمز · والقيد يطابق",
+      w3[3] == 0 and w3[1] == 0 and w3[2] == w3[0] and not w3[4]
+      and clean() == [], (w3, clean()))
+with db() as c:
+    v_ent = c.execute("SELECT entry_id FROM invoices WHERE id=?",
+                      (v,)).fetchone()[0]
+    vat_lines = c.execute(
+        "SELECT COUNT(*) FROM journal_lines jl JOIN accounts a ON"
+        " a.id=jl.account_id WHERE jl.entry_id=? AND a.name LIKE '%ضريب%'",
+        (v_ent,)).fetchone()[0]
+check("ولا سطر ضريبةٍ في قيدها بعد الإلغاء", vat_lines == 0, vat_lines)
+from services.fatoora import profile as _pf  # noqa: E402
+with db() as c:
+    _pf.save(c, {"enabled": True})
+_e = ""
+try:
+    with db() as c:
+        invoices.update_invoice(c, v, cart_of(v), "t", apply_vat=True)
+except ValueError as e:
+    _e = str(e)
+with db() as c:
+    _pf.save(c, {"enabled": False})
+check("والفوترة الإلكترونية مفعّلة: لا تصير ضريبيةً بالتعديل (تصدر بمستندها)",
+      "الفوترة الإلكترونية مفعّلة" in _e and vat_row(v)[3] == 0, _e)
+doc_delete.delete_document(v_ent, "t")
 
 print("── 5) القالب: الخصم تحت «إجمالي الأجور» ثم الصافي")
 from services import print_manager as pm  # noqa: E402

@@ -17,6 +17,7 @@
     ولا تُجمّد الواجهة، والمبسطة تُبلَّغ خلال 24 ساعة كما يُشترط.
 """
 import json
+import os
 import threading
 from datetime import datetime
 
@@ -144,10 +145,83 @@ def guard_change(conn, source_table, source_id, action="تعديل"):
         "صحيحة.")
 
 
+# ══ 5.12.71: العدّاد والسلسلة للمصنع كله لا لسنةٍ واحدة ══
+# لكل سنةٍ مستقلة قاعدتها، لكن جهاز الفوترة (EGS) واحدٌ للمصنع: عدّاده لا
+# يُعاد ضبطه وسلسلته لا تنقطع عند بدء سنةٍ جديدة. فرأس السلسلة أعلى عدّادٍ
+# في قواعد سنوات **هذا المصنع** كلها — ولو أُصدرت فاتورةٌ في السنة السابقة
+# بعد بدء الجديدة. ولا تُقرأ إلا قواعد المصنع نفسه (مجلّده).
+def _db_file(conn):
+    try:
+        f = conn.execute("PRAGMA database_list").fetchone()[2]
+        return os.path.realpath(f) if f else ""
+    except Exception:
+        return ""
+
+
+def _other_year_dbs(conn):
+    """قواعد سنوات المصنع الأخرى — [] إن لم تكن القاعدة إحدى قواعده."""
+    here = _db_file(conn)
+    if not here:
+        return []
+    try:
+        from services import year_db
+        paths = [year_db.main_db_path()] + [
+            year_db.year_db_path(y) for y in year_db.fresh_years()]
+        real = [os.path.realpath(str(p)) for p in paths]
+    except Exception:
+        return []
+    if here not in real:
+        return []
+    return [p for p in dict.fromkeys(real)
+            if p != here and os.path.isfile(p)]
+
+
+def _read_other(path, sql, args=()):
+    import sqlite3
+    try:
+        c = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+    except Exception:
+        return []
+    try:
+        c.row_factory = sqlite3.Row
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table'"
+                         " AND name='fatoora_documents'").fetchone():
+            return []
+        return [dict(r) for r in c.execute(sql, args)]
+    except Exception:
+        return []
+    finally:
+        c.close()
+
+
 def _chain_head(conn):
     r = conn.execute("SELECT icv, invoice_hash FROM fatoora_documents"
                      " ORDER BY icv DESC LIMIT 1").fetchone()
-    return (int(r["icv"]), r["invoice_hash"]) if r else (0, ubl.FIRST_PIH)
+    best = (int(r["icv"]), r["invoice_hash"]) if r else (0, ubl.FIRST_PIH)
+    for p in _other_year_dbs(conn):
+        for o in _read_other(p, "SELECT icv, invoice_hash FROM"
+                             " fatoora_documents ORDER BY icv DESC LIMIT 1"):
+            if int(o["icv"]) > best[0]:
+                best = (int(o["icv"]), o["invoice_hash"])
+    return best
+
+
+def chain_docs(conn):
+    """مستندات السلسلة كاملةً بترتيب العدّاد — من قواعد سنوات المصنع كلها
+    (ما في هذه القاعدة أولى، وما انتقل منها إلى سنةٍ جديدة لا يُكرَّر).
+    لكل صفٍّ `key` فريدٌ بين القواعد."""
+    cols = "id, icv, pih, invoice_hash, xml, doc_no"
+    out = {}
+    for r in conn.execute(f"SELECT {cols} FROM fatoora_documents"):
+        d = dict(r)
+        d["key"] = f"0:{d['id']}"
+        out[int(d["icv"])] = d
+    for i, p in enumerate(_other_year_dbs(conn), 1):
+        for d in _read_other(p, f"SELECT {cols} FROM fatoora_documents"):
+            if int(d["icv"]) not in out:
+                d["key"] = f"{i}:{d['id']}"
+                out[int(d["icv"])] = d
+    return [out[k] for k in sorted(out)]
 
 
 # ══════════════════════════ من الفاتورة إلى المستند ══════════════════════════
@@ -418,7 +492,27 @@ def interpret(st, payload):
 
 
 def process_queue(limit=25):
-    """يرسل المستندات المعلّقة بالترتيب — الشبكة خارج أي معاملة."""
+    """يرسل المستندات المعلّقة بالترتيب — الشبكة خارج أي معاملة.
+
+    5.12.71: الدفعة كلها لمصنعٍ واحد وسنةٍ واحدة — يُثبَّت للخيط المصنعُ
+    والسنة المفتوحان عند بدئها. كان الخروج ثم الدخول بمصنعٍ آخر أثناء
+    الإرسال (عشرات الثواني مع الشبكة) يجعل بقية الدفعة تُختم بشهادة المصنع
+    الآخر وتُكتب نتائجها في قاعدته على أرقام مستنداتٍ ليست له."""
+    from services import tenant_db
+    tid = tenant_db.active_tenant()
+    if not tid:
+        return 0
+    year = tenant_db.effective_year()
+    tenant_db.pin_thread_tenant(tid)
+    tenant_db.pin_thread_year(year)
+    try:
+        return _process_queue(limit)
+    finally:
+        tenant_db.unpin_thread_tenant()
+        tenant_db.unpin_thread_year()
+
+
+def _process_queue(limit):
     from database.database import db
     with db(readonly=True) as conn:
         if not _has_table(conn) or not enabled(conn):

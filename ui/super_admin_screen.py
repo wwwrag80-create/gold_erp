@@ -541,7 +541,14 @@ class SuperAdminScreen(QtWidgets.QWidget):
                                 if not active else
                                 "يستطيع الدخول والعمل من جديد.")):
                 return
-            n = licensing.set_factory_active(tid, active, users=self.users)
+            users = list(self.users)
+            try:
+                n = self._admin(lambda: licensing.set_factory_active(
+                    tid, active, users=users))
+            except licensing.PartialFactoryChange as pe:
+                if pe.changed:
+                    self.load_users()        # الجدول بالحالة الفعلية
+                raise
             info(self, f"تم {word} المصنع «{name}» — {n} حساب تغيّر.")
             self.load_users()
         except Exception as e:
@@ -564,11 +571,21 @@ class SuperAdminScreen(QtWidgets.QWidget):
                 QtWidgets.QLineEdit.Password)
             if not ok or not pwd:
                 return
+            # 5.12.71: مستخدمٌ جديد لمصنعٍ موقوف كان يُنشأ نشطاً — فيعود
+            # المصنع يعمل (يدخل به ورابطه يعود) دون أن يُفعَّل. الآن يُنشأ
+            # موقوفاً مثل حساباته، ويعمل كلّه معاً عند «تفعيل المصنع»
+            stopped = licensing.factory_suspended(self.users,
+                                                  u.get("tenant_id"))
             r = self._admin(lambda: cloud_auth.create_user(
                 usr.strip(), pwd, role=cloud_auth.ROLE_FACTORY,
                 tenant_id=u.get("tenant_id"), full_name=fac,
                 factory_name=fac))
-            info(self, f"أُنشئ المستخدم «{r['username']}» لمصنع «{fac}».")
+            if stopped:
+                self._admin(lambda: cloud_auth.set_user_active(
+                    r["username"], False))
+            info(self, f"أُنشئ المستخدم «{r['username']}» لمصنع «{fac}»."
+                 + ("\n\nالمصنع موقوف، فأُنشئ موقوفاً مثل حساباته — "
+                    "ويعمل معها عند «تفعيل المصنع»." if stopped else ""))
             self.load_users()
         except Exception as e:
             err(self, e)

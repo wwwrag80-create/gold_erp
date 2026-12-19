@@ -2043,10 +2043,17 @@ def _blur_file():
 
 
 def _blur_load():
-    if _BLUR_STATE["loaded"]:
-        return
-    _BLUR_STATE["loaded"] = True
+    # 5.12.71: المعاينات لكل مصنعٍ وحده — إن تبدّل المصنع في التشغيل نفسه
+    # (خروجٌ ثم دخولٌ بحساب مصنعٍ آخر) أُسقط ما في الذاكرة وقُرئ ملفّه هو
     f = _blur_file()
+    where = str(f) if f is not None else ""
+    if _BLUR_STATE["loaded"] and _BLUR_STATE.get("where") == where:
+        return
+    _BLUR.clear()
+    _BLUR_STATE["queue"] = []
+    _BLUR_STATE["models"] = {}
+    _BLUR_STATE["loaded"] = True
+    _BLUR_STATE["where"] = where
     try:
         if f is not None and f.is_file():
             _BLUR.update(json.loads(f.read_text(encoding="utf-8")) or {})

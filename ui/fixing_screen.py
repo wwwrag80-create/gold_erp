@@ -11,8 +11,9 @@
 بالريال في الميزان النقدي، والمقابل «مركز التسكير» 6100 — فلا ربح ولا
 إيراد لمجرّد الترحيل.
 
-و«الأنواع السابقة» (تسكير ذهب فقط · تسكير نقداً فقط — 5.12.38) باقيةٌ في
-صندوقٍ مطويّ أسفل الشاشة، وتُفتح عملياتها القديمة وتُعدَّل كما رُحِّلت.
+5.12.71: قسمان في تبويبين — «🔵 مبيعات تسكير» (مبيعات تسكير ذهب) و«🟢
+مشتريات تسكير» وفيه: مشتريات تسكير ذهب · تسكير ذهب · تسكير نقد. لوحةٌ واحدة
+ظاهرة في كل مرة، والتعديل يفتح تبويب عمليته.
 """
 from PyQt5 import QtCore, QtWidgets
 
@@ -280,20 +281,19 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
         self.gold.btn.clicked.connect(lambda *_: self.save("gold"))
         self.cash.btn.clicked.connect(lambda *_: self.save("cash"))
         self.gold.legacy_both.stateChanged.connect(self.gold.recalc)
-        self.btn_legacy = QtWidgets.QToolButton()
-        self.btn_legacy.setText("الأنواع السابقة: تسكير ذهب فقط · تسكير نقداً"
-                                " فقط")
-        self.btn_legacy.setCheckable(True)
-        self.btn_legacy.setToolButtonStyle(
-            QtCore.Qt.ToolButtonTextBesideIcon)
-        self.btn_legacy.setArrowType(QtCore.Qt.LeftArrow)
-        self.legacy_box = QtWidgets.QWidget()
-        lrow = QtWidgets.QHBoxLayout(self.legacy_box)
-        lrow.setContentsMargins(0, 0, 0, 0)
-        lrow.addWidget(self.gold.box, 1)
-        lrow.addWidget(self.cash.box, 1)
-        self.legacy_box.setVisible(False)
-        self.btn_legacy.toggled.connect(self._toggle_legacy)
+        # 5.12.71: قسمان في تبويبين — «مبيعات تسكير» و«مشتريات تسكير» (وفي
+        # المشتريات: مشتريات تسكير ذهب · تسكير ذهب · تسكير نقد) — لوحةٌ واحدة
+        # ظاهرة في كل مرة، فالشاشة قصيرة مرتّبة بلا لوحاتٍ متراكمة
+        self.sections = QtWidgets.QTabWidget()
+        self.sections.setObjectName("fixingSections")
+        self.sections.setDocumentMode(True)
+        self.buy_tabs = QtWidgets.QTabWidget()
+        self.buy_tabs.setObjectName("fixingBuyTabs")
+        self.buy_tabs.addTab(self._page(self.buy.box), "مشتريات تسكير ذهب")
+        self.buy_tabs.addTab(self._page(self.gold.box), "تسكير ذهب")
+        self.buy_tabs.addTab(self._page(self.cash.box), "تسكير نقد")
+        self.sections.addTab(self._page(self.sell.box), "🔵  مبيعات تسكير")
+        self.sections.addTab(self._page(self.buy_tabs), "🟢  مشتريات تسكير")
 
         self.init_edit_mode(self.buy.btn, "التسكير")
         self._edit_kind = None
@@ -304,28 +304,20 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
         top.addRow("التاريخ:", self.date)
         top.addRow("البيان:", self.notes)
 
-        secs = QtWidgets.QHBoxLayout()
-        secs.addWidget(self.buy.box, 1)
-        secs.addWidget(self.sell.box, 1)
-
         lay = QtWidgets.QVBoxLayout(self)
-        lay.addWidget(title_label("التسكيرات — مشتريات · مبيعات تسكير ذهب"))
+        lay.addWidget(title_label("التسكيرات — مبيعات تسكير · مشتريات تسكير"))
         lay.addLayout(top)
-        lay.addLayout(secs)
+        lay.addWidget(self.sections)
         lay.addWidget(self.edit_banner)
         crow = QtWidgets.QHBoxLayout()
         crow.addStretch(1)
         crow.addWidget(self.btn_cancel_edit)
         lay.addLayout(crow)
-        lay.addWidget(self.btn_legacy, 0, QtCore.Qt.AlignLeading)
-        lay.addWidget(self.legacy_box)
         lay.addStretch(1)
         note = QtWidgets.QLabel(
-            "الأجور اختيارية: فارغةً أو صفراً تُرحَّل العملية بالذهب وقيمته"
-            " وحدهما. والذهب بالجرام مستقلٌّ عن القيمة والأجور بالريال، "
-            "والمقابل «مركز التسكير» — فلا ربح ولا إيراد لمجرّد الترحيل. "
-            "لعرض عمليات التسكير السابقة أو تعديلها: افتح كشف الجهة أو "
-            "(سجل العمليات) واضغط «تعديل».")
+            "السعر والأجور اختياريان: بلاهما يُرحَّل الذهب وحده. والمقابل"
+            " «مركز التسكير» — فلا ربح ولا إيراد لمجرّد الترحيل. ولتعديل"
+            " عمليةٍ سابقة: افتح كشف الجهة أو «سجل العمليات» واضغط «تعديل».")
         note.setObjectName("cardSub")
         note.setWordWrap(True)
         lay.addWidget(note)
@@ -338,10 +330,23 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
         enter_chain(self, [self.cash.weight, self.cash.price],
                     lambda: self.save("cash"))
 
-    def _toggle_legacy(self, on):
-        self.legacy_box.setVisible(bool(on))
-        self.btn_legacy.setArrowType(QtCore.Qt.DownArrow if on
-                                     else QtCore.Qt.LeftArrow)
+    @staticmethod
+    def _page(w):
+        page = QtWidgets.QWidget()
+        v = QtWidgets.QVBoxLayout(page)
+        v.setContentsMargins(0, 6, 0, 0)
+        v.addWidget(w)
+        v.addStretch(1)
+        return page
+
+    def show_section(self, kind):
+        """يُظهر قسم النوع: مبيعات تسكير ← تبويبها؛ والبقية في المشتريات."""
+        if kind == "sell":
+            self.sections.setCurrentIndex(0)
+            return
+        self.sections.setCurrentIndex(1)
+        self.buy_tabs.setCurrentIndex({"buy": 0, "gold": 1, "both": 1,
+                                       "cash": 2}.get(kind, 0))
 
     def _section(self, kind):
         return {"buy": self.buy, "sell": self.sell, "gold": self.gold,
@@ -491,6 +496,7 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
             if kind in fixing.TRADE_KINDS:
                 # 5.12.58: مشتريات/مبيعات تسكير — في قسمها بسعرها وأجرها
                 sec = self._section(kind)
+                self.show_section(kind)
                 k = int(op.get("karat") or kv.active())
                 i = sec.karat.findData(k)
                 sec.karat.setCurrentIndex(i if i >= 0 else 0)
@@ -506,8 +512,8 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
                 sec.recalc()
                 sec.weight.setFocus()
                 return True
-            # الأنواع السابقة — يُفتح صندوقها وتُعدَّل كما رُحِّلت
-            self.btn_legacy.setChecked(True)
+            # تسكير ذهب · تسكير نقد — يُفتح تبويبها وتُعدَّل كما رُحِّلت
+            self.show_section(kind)
             sec = self.cash if kind == "cash" else self.gold
             k = int(op.get("karat") or kv.active())
             i = sec.karat.findData(k)

@@ -227,12 +227,39 @@ def set_factory_active(tenant_id, active, users=None):
         users if users is not None else cloud_auth.list_users(), tenant_id)
     if not rows:
         raise ValueError("لا حسابات لهذا المصنع")
-    n = 0
+    # 5.12.71: انقطاعٌ في منتصف الحسابات كان يوقف الحلقة ويترك المصنع
+    # نصفَ موقوف (حسابٌ يدخل ورابطه يعمل). الآن تُكمَّل البقية، ويُذكر ما
+    # تعذّر بالاسم لتُعاد المحاولة — والمحاولة الثانية تكمل الناقص وحده
+    n, bad = 0, []
     for u in rows:
         if bool(u.get("is_active")) != bool(active):
-            cloud_auth.set_user_active(u.get("username"), bool(active))
-            n += 1
+            try:
+                cloud_auth.set_user_active(u.get("username"), bool(active))
+                n += 1
+            except Exception as e:
+                if cloud_auth.is_token_error(e):
+                    raise            # صلاحية الإدارة انتهت: تُجدَّد ثم يُعاد كلّه
+                bad.append(f"{u.get('username')}: {str(e)[:80]}")
+    if bad:
+        word = "تفعيل" if active else "إيقاف"
+        e = PartialFactoryChange(
+            f"لم يكتمل {word} المصنع — تغيّر {n} حساب وتعذّر:\n"
+            + "\n".join(bad) + "\n\nتحقّق من الاتصال ثم أعد المحاولة "
+            "(تُكمَّل الحسابات الناقصة وحدها).")
+        e.changed = n
+        raise e
     return n
+
+
+class PartialFactoryChange(ValueError):
+    """تغيّر بعض حسابات المصنع وتعذّر بعضها — `changed` عدد ما تغيّر."""
+    changed = 0
+
+
+def factory_suspended(users, tenant_id):
+    """كل حسابات المصنع موقوفة (أوقفه المدير)؟"""
+    rows = factory_accounts(users, tenant_id)
+    return bool(rows) and all(not u.get("is_active", True) for u in rows)
 
 
 def _ver_tuple(v):

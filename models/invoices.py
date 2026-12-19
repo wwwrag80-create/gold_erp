@@ -1230,6 +1230,27 @@ def is_last_movement(conn, work_order_id, invoice_id):
     return wo_moves.is_last(conn, work_order_id, invoice_id)
 
 
+_VAT_NOTE = {True: "تشغيل الضريبة", False: "إلغاء الضريبة"}
+
+
+def _apply_vat_totals(conn, invoice_id, vat):
+    """5.12.71: ضريبة الفاتورة وإجماليها ورمزها من أجورها كلها — بعد تشغيل
+    الضريبة أو إلغائها في التعديل. يعيد (الضريبة، الإجمالي)."""
+    r = conn.execute("SELECT total_wages, invoice_date FROM invoices"
+                     " WHERE id=?", (invoice_id,)).fetchone()
+    wages = round(float(r["total_wages"] or 0), 2)
+    tvat = round(gold_math.wages_vat(wages), 2) if vat else 0.0
+    grand = round(wages + tvat, 2)
+    qr = ""
+    if vat:
+        ts = f"{r['invoice_date']}T{datetime.now():%H:%M:%S}"
+        qr = zatca.build_tlv_base64(config.COMPANY_NAME,
+                                    config.COMPANY_VAT_NUMBER, ts, grand, tvat)
+    conn.execute("UPDATE invoices SET vat_amount=?, grand_total=?,"
+                 " qr_base64=? WHERE id=?", (tvat, grand, qr, invoice_id))
+    return tvat, grand
+
+
 def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
                    description=None, preserve_stock=True,
                    invoice_date=None, source_account_id=None,
@@ -1408,6 +1429,23 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
                                inv["entry_id"])
     internal = ent["entity_type"] == "internal"
     vat = bool(inv["vat_applied"]) if apply_vat is None else bool(apply_vat)
+    # ══ 5.12.71: تشغيل الضريبة أو إلغاؤها في التعديل ══
+    # كان يُتجاهَل بصمت إن لم تتغيّر البنود (والشاشة تقول «تمّ»)، ومع
+    # تغييرها تُحسب الضريبة فرقاً على غير أساسها: ضريبةٌ سالبة ورسالة
+    # «قيمة سالبة في cash_credit». الآن تُحسب من جديد من أجور الفاتورة
+    # كلها، ويُعاد رمزها وقيدها — والرقم كما هو (لا يتبع الضريبة)
+    _vat_moved = None
+    if vat != bool(inv["vat_applied"]):
+        if vat and internal:
+            raise ValueError("لا ضريبة في التحويل الداخلي")
+        if vat and _fatoora.factory_on(conn):
+            raise ValueError(
+                "الفوترة الإلكترونية مفعّلة لهذا المصنع: الفاتورة الضريبية "
+                "تصدر بمستندها الإلكتروني عند إنشائها.\n\nلتصير هذه "
+                "الفاتورة ضريبية: احذفها وأعد إدخالها بالضريبة.")
+        _vat_moved = (bool(inv["vat_applied"]), vat)
+        conn.execute("UPDATE invoices SET vat_applied=? WHERE id=?",
+                     (int(vat), invoice_id))
 
     # ══ 5.12.66: خصم الفاتورة (نقداً · وزناً) — None: يبقى كما هو ══
     _disc_moved = None
@@ -1589,7 +1627,9 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
         # صحّح تاريخاً فقط رأى رسالةً تقول إنه لم يغيّر شيئاً —
         # والمستند قد انتقل فعلاً. فيُسجَّل هنا كما يُسجَّل هناك.
         # وكذلك نقلُ حساب المصدر وحده، وتبديلُ الطرف وحده.
-        if _moved_src or _moved_cust or _disc_moved:
+        if _vat_moved:
+            _apply_vat_totals(conn, invoice_id, vat)
+        if _moved_src or _moved_cust or _disc_moved or _vat_moved:
             _aw = _rebuild_invoice_entry(conn, invoice_id)
             _sync_scrap_moves(conn, invoice_id, _scrap_acc(conn, _aw, _src),
                               _karat, _scrap_weight(conn, _aw), kind)
@@ -1613,6 +1653,8 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
             _notes.append("البيان")
         if _disc_moved:
             _notes.append("الخصم")
+        if _vat_moved:
+            _notes.append(_VAT_NOTE[vat])
         if _notes:
             log_action(conn, username, "update", "invoices", invoice_id,
                        f"تعديل {inv['invoice_no']}: " + " · ".join(_notes))
@@ -1660,6 +1702,8 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
         ((tw, tg, tvat, tgrand, description, invoice_id)
          if description is not None
          else (tw, tg, tvat, tgrand, invoice_id)))
+    if _vat_moved:                      # الضريبة من الأجور كلها لا فرقاً
+        tvat, tgrand = _apply_vat_totals(conn, invoice_id, vat)
 
     # ── أسطر القيد تُبنى من البنود بعد التعديل ──
     # كانت تُضرب بنسبة التغيّر — يصحّ ذلك ومخزن الفاتورة واحد. أما
@@ -1681,6 +1725,10 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
         pass
 
     _mv = f" · التاريخ {_moved[0]} ← {_moved[1]}" if _moved else ""
+    if _vat_moved:
+        _mv += f" · {_VAT_NOTE[vat]}"
+    if _disc_moved:
+        _mv += " · الخصم"
     if _moved_cust:
         _mv += f" · الطرف {_moved_cust[0]} ← {_moved_cust[1]}"
     if _moved_src:

@@ -41,6 +41,11 @@ KEEP_TABLES = {
     "fatoora_buyers", "wage_agreements", "users", "cloud_assets",
     "doc_sequences", "schema_baseline", "schema_migrations",
 }
+# 5.12.71: سجلّ الفوترة الإلكترونية لا يُحذف (مُشغِّلٌ يمنعه) — كانت «بدء سنة
+# جديدة» تتوقف لأي مصنعٍ أصدر فاتورةً إلكترونية. فينتقل كما هو **مؤرشفاً**:
+# لا يُنسب لفواتير السنة الجديدة (أرقامها تبدأ من جديد) ولا يُعاد إرساله منها،
+# ويبقى العدّاد والسلسلة متّصلين كما تشترط الهيئة
+ARCHIVE_TABLES = {"fatoora_documents": "UPDATE fatoora_documents SET archived=1"}
 # إعداداتٌ تخصّ سنةً بعينها — لا تنتقل
 DROP_SETTINGS_EXACT = {"fiscal_lock_date", "fiscal_started_through"}
 DROP_SETTINGS_PREFIX = ("fiscal_work_year:",)
@@ -327,6 +332,9 @@ def purge(path, username="", year=None):
         emptied = []
         for t in tables:
             if t in KEEP_TABLES:
+                continue
+            if t in ARCHIVE_TABLES:
+                c.execute(ARCHIVE_TABLES[t])
                 continue
             c.execute(f'DELETE FROM "{t}"')
             emptied.append(t)
