@@ -38,6 +38,7 @@ from ui.reports.year_end_screen import YearEndScreen
 from ui.reports.bank_recon_screen import BankReconScreen
 from ui.reports.analysis_hub_screen import AnalysisHubScreen
 from ui.reports.doc_edits_screen import DocEditsScreen
+from ui.deleted_docs_screen import DeletedDocsScreen
 from ui.reports.day_close_screen import DayCloseScreen
 from ui.reports.diagnostics_screen import DiagnosticsScreen
 from ui.reports.integrity_screen import IntegrityScreen
@@ -298,6 +299,10 @@ class MainWindow(QtWidgets.QMainWindow):
                     ("من عدّل ماذا بعد الترحيل",
                      Lazy(lambda: DocEditsScreen(user),
                           "من عدّل ماذا بعد الترحيل")),
+                    # 5.12.73: ما حُذف من أي عملية — ويُستعاد كما كان
+                    ("المستندات المحذوفة",
+                     Lazy(lambda: DeletedDocsScreen(user),
+                          "المستندات المحذوفة")),
                     # الأصول الثابتة والإهلاك صارت تبويباً في شاشة
                     # المشتريات: الأصل يُشترى هناك، فإهلاكُه بجانبه
                     # 4.54: شاشة «إنزال رواتب الموظفين» أُلغيت — كل
