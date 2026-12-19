@@ -816,6 +816,51 @@ check("الخزنة = أطقمها", not rep["broken"]
       and abs((rep["worked"] or {}).get("diff", 0)) < 0.001, rep)
 check("كل ترحيلٍ في سجل التتبع باسم «رابط المدير»", n_audit >= 6, n_audit)
 
+print("── 5.12.72) حركة المصنع: اليوم افتراضاً · فواقد الورشة · طرفا القيد · البيان")
+from models import journal as _jr, workshop_losses as _wl  # noqa: E402
+from models.accounts import acc_id as _aid  # noqa: E402
+Y5 = (datetime.date.today() - datetime.timedelta(days=5)).isoformat()
+with db() as c:
+    _box, _cust = _aid(c, "1100"), _aid(c, "5200")
+    _jr.manual_entry(c, D0, "تسوية بين الخزينة والخصم — اليوم", [
+        {"account_id": _cust, "cash_debit": 75.0},
+        {"account_id": _box, "cash_credit": 75.0}], "t")
+    _jr.manual_entry(c, Y5, "قيدٌ قديم قبل خمسة أيام", [
+        {"account_id": _cust, "cash_debit": 5.0},
+        {"account_id": _box, "cash_credit": 5.0}], "t")
+    _loss_acc = _wl.add_loss_type(c, "فاقد الصبّ", "t")
+    _loss_acc = _loss_acc["id"] if isinstance(_loss_acc, dict) else _loss_acc
+    _wl.create_loss(c, _loss_acc, 1.25, D0, "t",
+                    description="فاقد مرحلة الصبّ")
+code, h = call("GET", "moves", {"g": "manual"})
+check("اللوحة تُفتح على «اليوم» (زرّه مضاء) — لا القيد القديم",
+      code == 200 and 'class="chip on"' in h
+      and h.index('class="chip on"') < h.index("أمس")
+      and "تسوية بين الخزينة والخصم" in h
+      and "قيدٌ قديم قبل خمسة أيام" not in h)
+check("والقيد اليومي بطرفيه: مدين ودائن بأسماء الحسابات",
+      'class="sides"' in h and "<small>مدين</small>" in h
+      and "<small>دائن</small>" in h and "خزينة التصنيع" in h)
+check("وعمود «البيان» في الجدول بنصّ القيد",
+      "<th>البيان</th>" in h and '<td class="bn">تسوية بين الخزينة' in h)
+code, h = call("GET", "moves", {"g": "manual", "per": "all"})
+check("و«كل الحركة» بزرّها يُظهر القديم", "قيدٌ قديم قبل خمسة أيام" in h)
+code, h = call("GET", "moves", {})
+check("لوحة «فواقد الورشة» بين اللوحات (ولو بلا عمليات)",
+      "فواقد الورشة" in h and "g=workshop" in h)
+code, h = call("GET", "moves", {"g": "workshop"})
+check("وتُظهر عمليات خزينة التصنيع بطرفيها وبيانها",
+      code == 200 and "فاقد مرحلة الصبّ" in h and 'class="sides"' in h
+      and "خزينة التصنيع" in h and "WL-" in h, h[-1500:])
+code, h = call("GET", "moves", {"g": "other"})
+check("ولم تعد في «عمليات أخرى»", "فاقد مرحلة الصبّ" not in h)
+with db(readonly=True) as c:
+    _off = [x["u"] for x in mweb.offline_list(c, "/" + TOK, True)]
+check("ونسخة الجوال تحفظ اللوحة و«كل الحركة» بزرّها (فواقد الورشة أيضاً)",
+      any(u.endswith("/moves?g=workshop") for u in _off)
+      and any(u.endswith("/moves?per=all&g=workshop") for u in _off),
+      [u for u in _off if "moves" in u][:6])
+
 print()
 print(f"{len(OK)} ✔ · {len(BAD)} ✘")
 for b in BAD:

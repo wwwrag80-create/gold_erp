@@ -26,6 +26,8 @@ GROUPS = (
     # 5.6.0: القيد اليومي والتسكير بابان مستقلان (كانا في «عمليات أخرى»)
     ("manual", "القيود اليومية"),
     ("fixing", "التسكيرات"),
+    # 5.12.72: عمليات خزينة التصنيع (تسوية فواقد الورشة) بابٌ مستقل
+    ("workshop", "فواقد الورشة"),
     ("other", "عمليات أخرى"),
 )
 GROUP_LABEL = dict(GROUPS)
@@ -229,6 +231,8 @@ def _group(d):
         return "purchase"
     if src == "fixing_ops":
         return "fixing"
+    if src == "workshop_losses":
+        return "workshop"
     if src in (None, "", "manual"):
         return "manual"
     return "other"
@@ -242,6 +246,7 @@ def _doc(conn, d, rev_of, rev_src):
            "date": d.get("date") or "",
            "time": (d.get("when") or "")[11:16],
            "who": d.get("who") or "", "desc": d.get("desc") or "",
+           "note": d.get("note") or "",
            "gold": float(d.get("gold") or 0),
            "cash": float(d.get("cash") or 0),
            "accounts": d.get("accounts") or "",
@@ -260,12 +265,32 @@ def _doc(conn, d, rev_of, rev_src):
     if doc["detail"] is None:
         doc["lines"] = _lines(conn, d["eid"])
         doc["party"] = _line_party(doc["lines"])
+        doc["sides"] = _sides(doc["lines"])
     else:
         doc["party"] = doc["detail"].get("party", "")
         if g in ("supply",):
             doc["lines"] = []
     doc["weight"] = _weight_of(doc)
     return doc
+
+
+def _acc_name(account):
+    """«1100 — خزينة التصنيع» ← «خزينة التصنيع»."""
+    a = account or ""
+    return a.split(" — ", 1)[1] if " — " in a else a
+
+
+def _sides(lines):
+    """5.12.72: طرفا القيد — {"debit": [...], "credit": [...]} بأسماء
+    الحسابات (بلا تكرار، بترتيب القيد)؛ ما له مدينٌ ودائنٌ معاً في الطرفين."""
+    dr, cr = [], []
+    for ln in lines or []:
+        name = _acc_name(ln.get("account"))
+        if (ln.get("gd") or ln.get("cd")) and name not in dr:
+            dr.append(name)
+        if (ln.get("gc") or ln.get("cc")) and name not in cr:
+            cr.append(name)
+    return {"debit": dr, "credit": cr}
 
 
 def _line_party(lines):

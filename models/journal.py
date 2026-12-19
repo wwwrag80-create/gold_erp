@@ -708,6 +708,8 @@ def day_book(conn, date_from=None, date_to=None, kind=None, limit=3000):
             "doc_no": doc_no or r["jdoc"] or f"#{r['eid']}",
             "accounts": shown, "n_accounts": len(accs),
             "desc": (r["un"] or "").strip() or (r["dsc"] or "").strip(),
+            # 5.12.72: بيان المستخدم وحده (لعمود «البيان» في رابط المدير)
+            "note": (r["un"] or "").strip(),
             "gold": r["gd"] or 0.0, "cash": r["cd"] or 0.0,
             "who": r["who"] or "", "when": r["whn"] or "",
             "src": r["st"], "sid": r["sid"]})

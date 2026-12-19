@@ -622,6 +622,8 @@ def offline_list(conn, base, unlocked=False):
     if ok("moves"):
         for k, _t in MOVE_KINDS:
             agg(_link(base, "/moves", g=k), 60)
+            # 5.12.72: اللوحة تُفتح على اليوم — و«كل الحركة» بزرّها محفوظةٌ أيضاً
+            agg(_link(base, "/moves", per="all", g=k), 120)
     fp = {}
     for r in conn.execute(
             "SELECT l.account_id a, COUNT(*) n, MAX(l.id) m,"
@@ -886,6 +888,9 @@ _ICON = {
     "manual": '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0'
               ' 1 0-5H20"/><path d="M8 7h8"/><path d="M8 11h6"/>',
     "fixing": '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    "workshop": '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l'
+                '3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3'
+                'l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
     "purchase": '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/>'
                 '<path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0'
                 ' 0 0 1.95-1.57l1.65-7.43H5.12"/>',
@@ -1229,6 +1234,7 @@ background:#F3ECDD;color:var(--brown)}
 .pill.supply{background:#F7EFD9;color:#8a6a1e}
 .pill.manual{background:#ECECEC;color:#444}
 .pill.fixing{background:#E2F0EF;color:#2F6F6F}
+.pill.workshop{background:#F4E6DD;color:#8A4B2A}
 @media (max-width:640px){.mmain{padding:12px}.kpi .v{font-size:19px}
 .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .kpi{padding:10px 12px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));
@@ -3350,7 +3356,8 @@ MOVES_TITLE = "فواتير / حركة المصنع"    # 5.7.4: كان «حرك
 MOVE_KINDS = (("supply", "الوارد"), ("sale", "المبيعات"),
               ("sale_return", "المرتجعات"), ("receipt", "القبض"),
               ("payment", "الصرف"), ("manual", "القيود اليومية"),
-              ("fixing", "التسكير"), ("purchase", "المشتريات"),
+              ("fixing", "التسكير"), ("workshop", "فواقد الورشة"),
+              ("purchase", "المشتريات"),
               ("other", "عمليات أخرى"), ("all", "الكل"))
 
 # البحث في الكشف — و5.8.6: «فرز» بالعملية (مبيعات · مرتجع · قبض · صرف · …):
@@ -3432,11 +3439,51 @@ def _amount_val(d):
     return round(float(v or 0), 2)
 
 
+# 5.12.72: قيدٌ بلا فاتورةٍ ولا سند (يومي · فواقد الورشة · أخرى) يُعرض
+# بطرفيه: المدين والدائن — لا بحسابٍ واحدٍ منه
+_SIDES_GROUPS = ("manual", "workshop", "other")
+# وعمود «البيان»: بيان المستخدم، وإلا وصف القيد لما وصفه بيانٌ بطبيعته
+_DESC_GROUPS = ("supply", "manual", "workshop", "other")
+MOVES_DEFAULT = "today"
+
+_MOVES_CSS = """
+.tbl td.bn{min-width:150px;max-width:300px;white-space:normal;
+color:var(--muted);font-size:13px;line-height:1.6}
+.sides{display:grid;gap:2px;min-width:160px}.sides small{display:inline-block;min-width:34px;
+color:var(--muted);font-weight:400}
+"""
+
+
+def _sides_html(sides, cap=3):
+    """«مدين: …» و«دائن: …» — أسماء الحسابات في كل طرف."""
+    out = []
+    for key, label in (("debit", "مدين"), ("credit", "دائن")):
+        names = list(sides.get(key) or [])
+        if not names:
+            continue
+        txt = "، ".join(names[:cap])
+        if len(names) > cap:
+            txt += f" (+{len(names) - cap})"
+        out.append(f'<span><small>{label}</small> <b>{_e(txt)}</b></span>')
+    return f'<div class="sides">{"".join(out)}</div>' if out else ""
+
+
+def _move_note(d):
+    """نص عمود «البيان» لسطر في حركة المصنع."""
+    note = (d.get("note") or "").strip()
+    if note:
+        return note
+    if d.get("group") in _DESC_GROUPS:
+        return (d.get("desc") or "").strip()
+    return ""
+
+
 def moves_page(conn, base, csrf, query):
     from models import day_feed
     g = query.get("g") if query.get("g") in dict(MOVE_KINDS) else ""
-    # 5.7.3: كل الحركة افتراضاً — الأحدث أولاً، وآخر LATEST_ROWS مستنداً
-    d1, d2, key = _period(query, "all")
+    # 5.12.72: تُفتح على **اليوم** (كانت «كل الحركة» منذ 5.7.3) — وبقية
+    # الفترات بأزرارها؛ الأحدث أولاً، وآخر LATEST_ROWS مستنداً
+    d1, d2, key = _period(query, MOVES_DEFAULT)
     data = day_feed.period(conn, d1, d2, g or "all",
                            limit=(LATEST_ROWS if key == "all" else 1500)
                            if g else 1)
@@ -3444,12 +3491,12 @@ def moves_page(conn, base, csrf, query):
     total = sum(counts.values())
     tiles = "".join(
         f'<a class="tile{" main" if k == g else ""}" style="min-height:118px"'
-        f' href="{_e(_link(base, "/moves", g=k, per=key if key != "custom" else None, **({"from": d1, "to": d2} if key == "custom" else {})))}">'
+        f' href="{_e(_link(base, "/moves", g=k, per=key if key not in ("custom", MOVES_DEFAULT) else None, **({"from": d1, "to": d2} if key == "custom" else {})))}">'
         f'{icon(k, 32)}<b>{_e(t)}</b><span class="n">'
         f'{total if k == "all" else counts.get(k, 0)}</span></a>'
         for k, t in MOVE_KINDS
         if k in ("all", "supply", "sale", "sale_return", "receipt", "payment",
-                 "manual", "fixing") or counts.get(k))
+                 "manual", "fixing", "workshop") or counts.get(k))
     keep = {"g": g}
     head = (f'<div class="ptitle"><h2>{icon("moves", 22)}{MOVES_TITLE}</h2>'
             f'<span class="hint">{_e(_span(d1, d2))} — اختر نوعاً يظهر '
@@ -3467,7 +3514,11 @@ def moves_page(conn, base, csrf, query):
     rows = []
     for d in docs:
         det = d.get("detail") or {}
-        keys = [d["no"], d.get("party"), d.get("op"), d.get("desc")]
+        keys = [d["no"], d.get("party"), d.get("op"), d.get("desc"),
+                d.get("note")]
+        sides = d.get("sides") if d["group"] in _SIDES_GROUPS else None
+        for side in (sides or {}).values():
+            keys += side
         for m in det.get("models") or []:
             keys.append(m["model"])
             keys += [i["wo"] for i in m["items"]]
@@ -3484,11 +3535,11 @@ def moves_page(conn, base, csrf, query):
             f'<br><small>{_e(d.get("time") or "")}</small></td>'
             f'<td><span class="pill {_e(d["group"])}">{_e(d.get("op") or "")}'
             f'</span></td><td class="n">{_e(d["no"])}</td>'
-            f'<td><b>{_e(d.get("party") or d.get("desc") or "—")}</b>{rev}'
-            + (f'<br><small class="note">{_e(d["desc"])}</small>'
-               if d["group"] == "supply" and d.get("party")
-               and d.get("desc") else "")
-            + f'</td><td class="n" data-v="{_gv(w)}">{_w(w) + " " + u if w else "—"} {sets}</td>'
+            f'<td>{_sides_html(sides) if sides else ""}'
+            + ("" if sides and (sides.get("debit") or sides.get("credit"))
+               else f'<b>{_e(d.get("party") or d.get("desc") or "—")}</b>')
+            + f'{rev}</td><td class="bn">{_e(_move_note(d)) or "—"}</td>'
+            f'<td class="n" data-v="{_gv(w)}">{_w(w) + " " + u if w else "—"} {sets}</td>'
             + (f'<td data-v="{_amount_val(d)}">' if g != "all" else '<td>')
             + f'{_e(_amount_txt(d))}</td>'
             f'<td class="acts">{_doc_links(base, d.get("src"), d.get("sid"), d.get("eid"))}'
@@ -3502,6 +3553,7 @@ def moves_page(conn, base, csrf, query):
             f'…" style="min-width:240px"></h3>' + _OPSUM
             + ('<div class="scroll"><table class="tbl"><tr><th>التاريخ</th>'
                '<th>العملية</th><th>المستند</th><th>الطرف</th>'
+               '<th>البيان</th>'
                '<th class="n">الوزن</th><th>الأجور / النقد</th><th></th></tr>'
                + "".join(rows) + '</table></div>'
                '<div id="mnone" class="empty" style="display:none">لا نتائج'
@@ -3512,7 +3564,7 @@ def moves_page(conn, base, csrf, query):
                f'<div class="empty">لا {_e(title)} في {_e(_span(d1, d2))}'
                '</div>') + '</div>')
     return frame(base, "moves", f"{MOVES_TITLE} — {title}", head + body, csrf,
-                 css=_ACTS_CSS, js=_SEARCH_JS + _ACTS_JS)
+                 css=_ACTS_CSS + _MOVES_CSS, js=_SEARCH_JS + _ACTS_JS)
 
 
 # ══════════════════════════════════════════════════════════════════
