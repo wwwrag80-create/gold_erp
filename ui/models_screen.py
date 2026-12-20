@@ -156,7 +156,9 @@ class ModelsScreen(QtWidgets.QWidget):
         for lbl, val in (("أ ← ي", "az"), ("ي ← أ", "za"),
                          ("الأكثر عدداً", "most"),
                          ("الأقل عدداً", "least"),
-                         ("💎 أحجار فقط", "stones")):
+                         ("💎 أحجار فقط", "stones"),
+                         # 5.12.77: لا طقم فيه أحجار أو أحجار بعد الخصم
+                         ("🚫 بدون أحجار", "nostones")):
             self.sort_mode.addItem(lbl, val)
         self.sort_mode.currentIndexChanged.connect(
             lambda: self.refresh(force=True))
@@ -687,10 +689,14 @@ class ModelsScreen(QtWidgets.QWidget):
         # 5.12.41: «💎 أحجار فقط» في عرض الوارد بالتاريخ أيضاً (كان يُتجاهل
         # فيظهر كل طقمٍ فيه ذهب)
         stones = self.sort_mode.currentData() == "stones"
+        nost = self.sort_mode.currentData() == "nostones"
         models = []
         for m in res["models"]:
             # 5.12.43: كل أطقم الموديل في الفترة أحجار — وإلا لا يظهر
             if stones and not mc.all_stones(m["items"]):
+                continue
+            # 5.12.77: «بدون أحجار» — طقمٌ واحد فيه أحجار يُخرج الموديل
+            if nost and not mc.no_stones(m["items"]):
                 continue
             items = [i for i in m["items"]
                      if (mode == "all"
@@ -811,6 +817,10 @@ class ModelsScreen(QtWidgets.QWidget):
                 stones = self.sort_mode.currentData() == "stones"
                 if stones:
                     models = [dict(m) for m in models if m.get("stones")]
+                # 5.12.77: «بدون أحجار» — الموديل الذي في أي طقمٍ منه أحجار
+                # أو أحجار بعد الخصم يُستبعد كلّه
+                if self.sort_mode.currentData() == "nostones":
+                    models = [m for m in models if not m.get("any_stones")]
                 mode = self._view()
                 # الموديلات التي لا شيء لها في الفرع المطلوب تُستبعد
                 if mode == "in_stock":
@@ -861,7 +871,7 @@ class ModelsScreen(QtWidgets.QWidget):
     def _sort(self):
         """ترتيب الطباعة: «أحجار فقط» يُطبع أ ← ي."""
         v = self.sort_mode.currentData() or "az"
-        return "az" if v == "stones" else v
+        return "az" if v in ("stones", "nostones") else v
 
     def _sorted(self, models):
         """يرتّب الموديلات بحسب الاختيار.
@@ -1426,14 +1436,18 @@ class ModelsScreen(QtWidgets.QWidget):
                 opts = self._ask_photo_options(received=True)
                 if not opts:
                     return
+                # 5.12.77: بقالب صور الدليل نفسه — اسم الموديل وبجانبه
+                # (أصغر وزن — أكبر وزن)، وتحته كم بالخزنة وكم عند المناديب
+                # — من قطع الوارد في التاريخ المختار
                 print_manager.preview_document(
-                    self, "models_received_photos", 0,
+                    self, "model_photos", 0,
                     date_from=dstr(self.d_from), date_to=dstr(self.d_to),
                     mode=self._view(),
                     sort=self._sort(),
                     min_count=int(opts[0]), per_page=int(opts[1]),
                     with_bg=opts[2], only=self._shown_models(),
-                    stones=self.sort_mode.currentData() == "stones")
+                    stones=self.sort_mode.currentData() == "stones",
+                    nostones=self.sort_mode.currentData() == "nostones")
                 return
             opts = self._ask_photo_options()
             if not opts:
@@ -1445,7 +1459,8 @@ class ModelsScreen(QtWidgets.QWidget):
                 sort=self._sort(),
                 per_page=int(per_page), with_bg=with_bg,
                 only=self._shown_models(),
-                stones=self.sort_mode.currentData() == "stones")
+                stones=self.sort_mode.currentData() == "stones",
+                nostones=self.sort_mode.currentData() == "nostones")
         except Exception as e:
             err(self, e)
 
@@ -1464,7 +1479,9 @@ class ModelsScreen(QtWidgets.QWidget):
             o = ask_photo_print(
                 self, getattr(self, "user", None), title="طباعة صور الوارد",
                 min_pref="models.recv_min", per_pref="models.recv_per_page",
-                per_default=per_def, caption=cap, header_mm=hdr)
+                per_default=per_def,
+                # 5.12.77: الورقة بقالب صور الدليل نفسه
+                caption="اسم الموديل وكم بالخزنة وكم عند المناديب")
         else:
             o = ask_photo_print(
                 self, getattr(self, "user", None),

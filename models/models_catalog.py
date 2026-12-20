@@ -90,6 +90,17 @@ STONES_SQL = ("(COALESCE(w.big_stones,0)>=0.005"
               " AND COALESCE(w.stones_after_discount,0)>=0.005)")
 
 
+# 5.12.77: «بدون أحجار» — أي طقمٍ فيه أحجار **أو** أحجار بعد الخصم يُستبعد
+ANY_STONES_SQL = ("(COALESCE(w.big_stones,0)>=0.005"
+                  " OR COALESCE(w.stones_after_discount,0)>=0.005)")
+
+
+def no_stones(items):
+    """الموديل «بدون أحجار» إذا لم يكن في أي طقمٍ منه أحجار ولا أحجار بعد
+    الخصم — طقمٌ واحد فيه أحجار يُخرج الموديل كلّه (5.12.77)."""
+    return not any(i.get("any_stones") for i in (items or []))
+
+
 def all_stones(items):
     """5.12.43: الموديل «أحجار» إذا كانت **كل** أطقمه أحجاراً — طقمٌ واحد
     ذهبٌ فقط أو ذهبٌ وفصوص يُخرجه من الأحجار."""
@@ -125,7 +136,8 @@ def list_models(conn, date_from=None, date_to=None):
         "   THEN w.registered_weight ELSE 0 END),2) out_w,"
         # 5.12.40: «أحجار فقط» — طقمٌ فيه أحجار **وأحجار بعد الخصم**؛
         # الفصوص وحدها لا تُعدّ أحجاراً
-        " MAX(CASE WHEN " + STONES_SQL + " THEN 1 ELSE 0 END) has_st"
+        " MAX(CASE WHEN " + STONES_SQL + " THEN 1 ELSE 0 END) has_st,"
+        " MAX(CASE WHEN " + ANY_STONES_SQL + " THEN 1 ELSE 0 END) has_any"
         " FROM work_orders w WHERE w.is_deleted=0"
         " AND COALESCE(w.is_service,0)=0 AND w.work_order_no NOT LIKE '⚖%'" + clause +
         " GROUP BY mno ORDER BY mno", p).fetchall()
@@ -133,7 +145,8 @@ def list_models(conn, date_from=None, date_to=None):
              "in_count": r["in_n"] or 0, "out_count": r["out_n"] or 0,
              "in_weight": r["in_w"] or 0.0,
              "out_weight": r["out_w"] or 0.0,
-             "stones": bool(r["has_st"])} for r in rows]
+             "stones": bool(r["has_st"]),
+             "any_stones": bool(r["has_any"])} for r in rows]
 
 
 def weight_range(conn, mode="all"):
@@ -209,7 +222,7 @@ def full_catalog(conn):
         " w.standing_gold standing, w.gold_weight gold, w.status st,"
         " COALESCE(NULLIF(TRIM(w.model_no),''),'— بلا موديل —') mno,"
         " substr(w.created_at,1,10) created,"
-        " " + STONES_SQL + " has_st"
+        " " + STONES_SQL + " has_st, " + ANY_STONES_SQL + " has_any"
         " FROM work_orders w WHERE w.is_deleted=0"
         " AND COALESCE(w.is_service,0)=0 AND w.work_order_no NOT LIKE '⚖%'"
         " AND w.status IN ('sold','in_stock')"
@@ -237,6 +250,7 @@ def full_catalog(conn):
             "gold": round(r["gold"] or 0, 2),
             "holder": (names.get(r["id"]) or "—") if sold else "—",
             "stones": bool(r["has_st"]),
+            "any_stones": bool(r["has_any"]),
             "date": (dates.get(r["id"]) or r["created"] or "") if sold
             else (r["created"] or "")})
     return out
@@ -273,7 +287,8 @@ SELECT e.entry_date d, w.id wid, w.work_order_no wo,
        w.status st, w.is_bulk bulk,
        (COALESCE(l.big_stones,0)>=0.005
         AND COALESCE(l.big_stones,0)*(1-COALESCE(l.discount_rate,0))>=0.005)
-         has_st
+         has_st,
+       (COALESCE(l.big_stones,0)>=0.005) has_any
   FROM wo_batch_lines l
   JOIN journal_entries e ON e.id=l.entry_id AND e.is_deleted=0
   JOIN work_orders w ON w.id=l.work_order_id AND w.is_deleted=0
@@ -282,7 +297,8 @@ UNION ALL
 SELECT e.entry_date d, w.id wid, w.work_order_no wo,
        NULLIF(TRIM(w.model_no),'') mno,
        w.registered_weight reg, w.wage_per_gram wage,
-       w.status st, w.is_bulk bulk, {STONES_SQL} has_st
+       w.status st, w.is_bulk bulk, {STONES_SQL} has_st,
+       {ANY_STONES_SQL} has_any
   FROM work_orders w
   JOIN journal_entries e ON e.id=w.entry_id AND e.is_deleted=0
  WHERE w.is_deleted=0
@@ -356,6 +372,7 @@ def received(conn, date_from, date_to, models=None):
                 "date": r["d"] or "", "bulk": bool(r["bulk"]),
                 # 5.12.43: أحجار هذا السطر نفسه (لا مجموع الرقم التجميعي)
                 "stones": bool(r["has_st"]),
+                "any_stones": bool(r["has_any"]),
                 "safe": safe,
                 "holder": SAFE if safe else (names.get(r["wid"]) or "جهة"),
             })

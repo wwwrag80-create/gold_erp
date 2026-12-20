@@ -3015,7 +3015,10 @@ def build_body(doc_type, doc_id, **kw):
                                         kw.get("per_page", 4),
                                         kw.get("with_bg", False),
                                         kw.get("only"),
-                                        stones=bool(kw.get("stones"))))
+                                        stones=bool(kw.get("stones")),
+                                        date_from=kw.get("date_from"),
+                                        date_to=kw.get("date_to"),
+                                        nostones=bool(kw.get("nostones"))))
         if doc_type == "italian_statement":
             return en(_tpl_italian(conn, 0, kw.get("date_from"),
                                    kw.get("date_to")))
@@ -5663,7 +5666,8 @@ def photo_grid(n, width_mm=190.0, height_mm=258.0, caption_mm=14.0):
 
 
 def _tpl_model_photos(conn, _id=0, min_count=3, mode="all", sort="az",
-                      per_page=4, with_bg=False, only=None, stones=False):
+                      per_page=4, with_bg=False, only=None, stones=False,
+                      date_from=None, date_to=None, nostones=False):
     """ورقة صور الموديلات — بالعدد الذي يختاره المستخدم في كل صفحة.
 
     تُطبع صور الموديلات التي بلغ عددها الحدّ المطلوب، و**عدد الصور في
@@ -5675,14 +5679,46 @@ def _tpl_model_photos(conn, _id=0, min_count=3, mode="all", sort="az",
     """
     from models import models_catalog as mc
 
-    models = mc.list_models(conn)
-    if only is not None:          # 5.0.1: ما أبقاه بحث الشاشة وحده
+    _st_rng = {}
+    _title = "صور الموديلات"
+    dated = bool(date_from or date_to)
+    if dated:
+        # 5.12.77: الوارد بتاريخ — بقالب صور الدليل نفسه، من قطع الوارد:
+        # كم منها بالخزنة الآن وكم عند المناديب، وأصغر وزنٍ وأكبره بينها
+        d1 = str(date_from or date_to)
+        d2 = str(date_to or date_from)
+        res = mc.received(conn, d1, d2)
+        _keep = None if only is None else {str(x) for x in only}
+        models = []
+        for m in res["models"]:
+            if _keep is not None and str(m["model"]) not in _keep:
+                continue
+            its = m["items"]
+            if stones and not mc.all_stones(its):
+                continue
+            if nostones and not mc.no_stones(its):
+                continue
+            ins = [i for i in its if i["safe"]]
+            outs = [i for i in its if not i["safe"]]
+            regs = [i["reg"] for i in (ins if mode == "in_stock" else
+                                       outs if mode == "sold" else its)]
+            if regs:
+                _st_rng[str(m["model"])] = (min(regs), max(regs))
+            models.append({"model": m["model"], "in_count": len(ins),
+                           "out_count": len(outs), "count": len(its)})
+        _title = ("صور الوارد " + en(d1) if d1 == d2 else
+                  "صور الوارد " + en(min(d1, d2)) + " ← " + en(max(d1, d2)))
+    else:
+        models = mc.list_models(conn)
+    if only is not None and not dated:   # 5.0.1: ما أبقاه بحث الشاشة وحده
         _keep = {str(x) for x in only}
         models = [m for m in models if str(m["model"]) in _keep]
+    # 5.12.77: «بدون أحجار» — الموديل الذي في أي طقمٍ منه أحجار يُستبعد
+    if nostones and not dated:
+        models = [m for m in models if not m.get("any_stones")]
     # 5.12.42: «💎 أحجار فقط» — الأطقم التي فيها أحجار وأحجار بعد الخصم وحدها:
     # تُعدّ وتُوزن هي فقط، والموديل الذي ليس فيه طقمٌ منها لا يظهر
-    _st_rng = {}
-    if stones:
+    if stones and not dated:
         cat = mc.full_catalog(conn)
         kept = []
         for m in models:
@@ -5732,7 +5768,7 @@ def _tpl_model_photos(conn, _id=0, min_count=3, mode="all", sort="az",
         body = ('<div style="text-align:center;padding:40px">'
                 'لا توجد موديلات بصور تبلغ الحدّ المطلوب '
                 f'({en(min_count)} قطع فأكثر)</div>')
-        return _slim_title("صور الموديلات", today) + body
+        return _slim_title(_title, today) + body
 
     per_page = max(1, min(int(per_page or 4), 60))
     cols, rows, cw, ch = photo_grid(per_page)
@@ -5743,7 +5779,8 @@ def _tpl_model_photos(conn, _id=0, min_count=3, mode="all", sort="az",
 
     # 5.3.3: بجانب اسم الموديل أصغر وزنٍ وأكبر وزنٍ بين أطقمه
     try:
-        _rng = _st_rng if stones else mc.weight_range(conn, mode)
+        _rng = (_st_rng if (stones or dated)
+                else mc.weight_range(conn, mode))
     except Exception:
         _rng = {}
 
@@ -5818,7 +5855,7 @@ def _tpl_model_photos(conn, _id=0, min_count=3, mode="all", sort="az",
             + en(len(cells_html)) + '</b> &nbsp;·&nbsp; الصفحات: <b>'
             + en(total_pages) + "</b> &nbsp;·&nbsp; بجانب اسم الموديل:"
             " (أصغر وزن — أكبر وزن) بين أطقمه</div>")
-    return (_slim_title("صور الموديلات", today)
+    return (_slim_title(_title, today)
             + css + meta + pages)
 
 
