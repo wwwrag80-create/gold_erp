@@ -2908,7 +2908,7 @@ DOC_TITLES = {
     "italian_statement": "كشف ايطالي / نواعم",
     "balances": "أرصدة الحسابات", "turnover": "حركة الأطقم",
     "sales_sets": "المبيعات — أين صارت الأطقم",
-    "invoices_combined": "مبيعات / مرتجعات — للعرض",
+    "invoices_combined": "مبيعات / مرتجعات",
     "invoices_models_combined": "مبيعات / مرتجعات — صور الموديلات",
     "aging": "أعمار الديون", "tax_sales_register": "سجل المبيعات الضريبية",
     "purchases_register": "سجل المشتريات", "day_close": "إقفال اليوم",
@@ -6957,10 +6957,13 @@ def _kinds_title(kinds):
 
 
 def _tpl_invoices_combined(conn, _id=0, invoice_ids=None):
-    """معاينة مجمّعة (5.2.5): فواتير مختارة من كشف الحساب في **فاتورةٍ
-    واحدة للعرض** — الأطقم (أرقام التشغيل) في فاتورة، والايطالي (الرقم
-    التجميعي) في فاتورة، ولكلٍّ من المبيعات والمرتجع قسمه. عرضٌ فقط: لا
+    """معاينة مجمّعة: فواتير مختارة من كشف الحساب في **فاتورةٍ واحدة**
+    بقالب فاتورة المبيعات نفسه (5.12.76) — جدولٌ واحد فيه الأطقم والرقم
+    التجميعي معاً، بلا فترةٍ ولا ملاحظات. ولكلٍّ من المبيعات والمرتجع
+    جدوله إن اختيرا معاً. وفي المتصفح: مفصّلة أو مختصرة. عرضٌ فقط: لا
     تُدمج الفواتير في الدفاتر ولا يتغيّر في الكشف شيء."""
+    from services.accounting_engine import account_balance
+    from models import invoices as _iv
     ids = [int(i) for i in (invoice_ids or []) if i]
     if not ids:
         raise ValueError("اختر فاتورتين أو أكثر للمعاينة المجمّعة")
@@ -6981,163 +6984,166 @@ def _tpl_invoices_combined(conn, _id=0, invoice_ids=None):
         f" WHERE it.invoice_id IN ({q}) ORDER BY it.invoice_id, it.id",
         ids).fetchall()
     _u = _kunit()
-    today = _qd(QtCore.QDate.currentDate())
     order = sorted(invs, key=lambda k: (invs[k]["invoice_date"], k))
     rank = {k: n for n, k in enumerate(order)}
-    sections = {}
+    by_kind = {}
     for it in items:
-        inv = invs.get(it["invoice_id"])
-        if inv is None:
-            continue
-        bulk = bool(it["is_bulk"]) or is_bulk_no(it["work_order_no"] or "")
-        key = (inv["kind"], "italian" if bulk else "sets")
-        sections.setdefault(key, []).append(it)
+        if it["invoice_id"] in invs:
+            by_kind.setdefault(invs[it["invoice_id"]]["kind"], []).append(it)
+    _buy_all = all(_iv.trade_of(v) == _iv.PURCHASE for v in invs.values())
+
+    def _kname(kind):
+        if _buy_all:
+            return "مرتجع المشتريات" if kind == "sale" else "المشتريات"
+        return "المبيعات" if kind == "sale" else "المرتجعات"
 
     def _th(label, pct):
         return f'<th width="{pct}%" style="width:{pct}%;">{label}</th>'
 
+    kinds = [k for k in ("sale", "sale_return") if by_kind.get(k)]
+    if _buy_all:
+        kinds.reverse()               # المشتريات أولاً ثم مرتجعها
+    parties = sorted({invs[k]["party"] for k in invs})
+    one_party = len({invs[k]["customer_id"] for k in invs}) == 1
     blocks = ""
-    grand_w = grand_wages = grand_vat = 0.0
-    from models import invoices as _iv
-    _buy_all = all(_iv.trade_of(v) == _iv.PURCHASE for v in invs.values())
-    for kind in ("sale", "sale_return"):
-        for part in ("sets", "italian"):
-            lines = sections.get((kind, part))
-            if not lines:
+    n_all = 0
+    for bi, kind in enumerate(kinds):
+        lines = sorted(by_kind[kind], key=lambda x: (rank[x["invoice_id"]],
+                                                     x["id"]))
+        body_rows = simple_rows = ""
+        t = {"reg": 0.0, "st": 0.0, "g": 0.0, "sm": 0.0, "bg": 0.0,
+             "af": 0.0}
+        for it in lines:
+            wages = float(it["wages"] or 0)
+            if it["is_service"]:
+                nt = (it["line_note"] if "line_note" in it.keys()
+                      else "") or ""
+                lbl = "أجر فقط" + (f" — {nt}" if nt else "")
+                body_rows += "<tr>" + cells(
+                    tdw("—"), tdw(lbl), tdw(""), tdw(""), tdw(""), tdw(""),
+                    tdw(""), tdw(""), tdw("—"), tdw(_w(wages, 2))) + "</tr>"
+                simple_rows += "<tr>" + cells(
+                    tdw(lbl), tdw(""), tdw("—"), tdw(_w(wages, 2))) + "</tr>"
                 continue
-            lines = sorted(lines, key=lambda x: (rank[x["invoice_id"]],
-                                                 x["id"]))
-            k_lbl = "مبيعات" if kind == "sale" else "مرتجع"
-            if _buy_all:      # 5.12.74: مشترياتٌ كلها من مورد
-                k_lbl = "مرتجع مشتريات" if kind == "sale" else "مشتريات"
-            p_lbl = ("الأطقم — أرقام التشغيل" if part == "sets"
-                     else "الايطالي — الرقم التجميعي")
-            rows_html = ""
-            t = {"reg": 0.0, "st": 0.0, "g": 0.0, "sm": 0.0, "bg": 0.0,
-                 "af": 0.0, "wg": 0.0}
-            by_inv_wages = {}
-            n_sets = 0
-            for it in lines:
-                inv = invs[it["invoice_id"]]
-                wages = float(it["wages"] or 0)
-                by_inv_wages[inv["id"]] = by_inv_wages.get(inv["id"], 0) \
-                    + wages
-                t["wg"] += wages
-                if it["is_service"]:
-                    nt = (it["line_note"] if "line_note" in it.keys()
-                          else "") or ""
-                    rows_html += "<tr>" + cells(
-                        tdw("—"), tdw("أجر فقط" + (f" — {nt}" if nt else "")),
-                        tdw(""), tdw(""), tdw(""), tdw(""), tdw(""),
-                        tdw(""), tdw("—"), tdw(_w(wages, 2)),
-                        f'<td style="white-space:nowrap;font-size:8pt">'
-                    f'{en(inv["invoice_no"])}</td>') + "</tr>"
-                    continue
-                n_sets += 1
-                reg = float(it["registered_weight"] or 0)
-                if part == "italian":
-                    st = g = reg
-                    sm = bg = af = 0.0
-                else:
-                    st = float(it["standing_gold"] or 0)
-                    g = float(it["gold_weight"] or 0)
-                    sm = float(it["small_stones"] or 0)
-                    bg = float(it["big_stones"] or 0)
-                    af = float(it["stones_after_discount"] or 0)
-                for k2, v in (("reg", reg), ("st", st), ("g", g),
-                              ("sm", sm), ("bg", bg), ("af", af)):
-                    t[k2] += v
-                mn = (it["model_no"] or "").strip() or "—"
-                pic = _model_thumb(mn) if mn != "—" else ""
-                rows_html += "<tr>" + cells(
-                    (f'<td align="center" style="padding:1px 2px;">{pic}'
-                     '</td>' if pic else tdw(en(mn))),
-                    tdw(en(shown_no(it["work_order_no"]) or "—")),
-                    tdw(_gw(reg)), tdw(_gw(st)), tdw(_gw(g)),
-                    tdw(_gw(sm)), tdw(_gw(bg)), tdw(_gw(af)),
-                    tdw(_w(_krate(it["wage_per_gram"]), 2)),
-                    tdw(_w(wages, 2)), f'<td style="white-space:nowrap;font-size:8pt">'
-                    f'{en(inv["invoice_no"])}</td>') + "</tr>"
-            # الضريبة: حصّة هذا القسم من ضريبة كل فاتورة بنسبة أجوره فيها
-            vat = 0.0
-            for iid, wsum in by_inv_wages.items():
-                inv = invs[iid]
-                tw = float(inv["total_wages"] or 0)
-                if inv["vat_applied"] and tw > 0:
-                    vat += float(inv["vat_amount"] or 0) * wsum / tw
-            vat = round(vat, 2)
-            sign = 1 if (kind == "sale") != _buy_all else -1
-            grand_w += sign * t["reg"]
-            grand_wages += sign * t["wg"]
-            grand_vat += sign * vat
-            head = cells(
-                _th("الموديل", 9), _th("رقم<br/>التشغيل", 10),
-                _th(f"الوزن المقيد<br/>{_u}", 10),
-                _th(f"الوزن القائم<br/>{_u}", 9), _th("الذهب", 8),
-                _th("الفصوص", 7), _th("الأحجار", 7),
-                _th("الأحجار<br/>بعد الخصم", 9), _th("الأجر", 8),
-                _th("الأجور", 12), _th("من فاتورة", 11))
-            tot = cells(
-                thw(""), thw(f"الإجمالي ({en(n_sets)})"), thw(_gw(t["reg"])),
-                thw(_gw(t["st"])), thw(_gw(t["g"])), thw(_gw(t["sm"])),
-                thw(_gw(t["bg"])), thw(_gw(t["af"])), thw("—"),
-                thw(_w(t["wg"], 2)), thw(""))
-            nos = []
-            for it in lines:
-                n = invs[it["invoice_id"]]["invoice_no"]
-                if n not in nos:
-                    nos.append(n)
-            vat_rows = (f'<tr><th>ضريبة القيمة المضافة</th>'
-                        f'<td>{_w(vat, 2)}</td></tr>'
-                        f'<tr><th>الإجمالي شامل الضريبة</th>'
-                        f'<td>{_w(t["wg"] + vat, 2)}</td></tr>'
-                        if vat else "")
-            blocks += f'''
-    <table class="titlebar" width="100%" cellspacing="0" cellpadding="6">
-      <tr><td width="100%">فاتورة {k_lbl} — {p_lbl}</td></tr>
-    </table>
-    <div class="note">من الفواتير: {en("، ".join(nos))}</div>
+            n_all += 1
+            reg = float(it["registered_weight"] or 0)
+            if bool(it["is_bulk"]) or is_bulk_no(it["work_order_no"] or ""):
+                st = g = reg
+                sm = bg = af = 0.0
+            else:
+                st = float(it["standing_gold"] or 0)
+                g = float(it["gold_weight"] or 0)
+                sm = float(it["small_stones"] or 0)
+                bg = float(it["big_stones"] or 0)
+                af = float(it["stones_after_discount"] or 0)
+            for k2, v in (("reg", reg), ("st", st), ("g", g), ("sm", sm),
+                          ("bg", bg), ("af", af)):
+                t[k2] += v
+            mn = (it["model_no"] or "").strip() or "—"
+            pic = _model_thumb(mn) if mn != "—" else ""
+            wo_no = en(shown_no(it["work_order_no"]) or "—")
+            body_rows += "<tr>" + cells(
+                (f'<td align="center" style="padding:1px 2px;">{pic}</td>'
+                 if pic else tdw(en(mn))),
+                tdw(wo_no), tdw(_gw(reg)), tdw(_gw(st)), tdw(_gw(g)),
+                tdw(_gw(sm)), tdw(_gw(bg)), tdw(_gw(af)),
+                tdw(_w(_krate(it["wage_per_gram"]), 2)),
+                tdw(_w(wages, 2))) + "</tr>"
+            simple_rows += "<tr>" + cells(
+                tdw(wo_no), tdw(_gw(reg)),
+                tdw(_w(_krate(it["wage_per_gram"]), 2)),
+                tdw(_w(wages, 2))) + "</tr>"
+        k_invs = [invs[i] for i in order if invs[i]["kind"] == kind]
+        wg = sum(float(v["total_wages"] or 0) for v in k_invs)
+        vat = sum(float(v["vat_amount"] or 0) for v in k_invs
+                  if v["vat_applied"])
+        grand = sum(float(v["grand_total"] or 0) for v in k_invs)
+        _keys = k_invs[0].keys() if k_invs else ()
+        disc = {"disc_cash": sum(float(v["disc_cash"] or 0) for v in k_invs)
+                if "disc_cash" in _keys else 0.0,
+                "disc_gold": sum(float(v["disc_gold"] or 0) for v in k_invs)
+                if "disc_gold" in _keys else 0.0,
+                "grand_total": grand, "total_weight": t["reg"]}
+        head = cells(
+            _th("الموديل", 10), _th("رقم<br/>التشغيل", 11),
+            _th(f"الوزن المقيد<br/>{_u}", 10),
+            _th(f"الوزن القائم<br/>{_u}", 10),
+            _th("الذهب", 9), _th("الفصوص", 8), _th("الأحجار", 8),
+            _th("الأحجار<br/>بعد الخصم", 10), _th("الأجر", 9),
+            _th("الأجور", 15))
+        tot = cells(
+            thw(""), thw("الإجمالي"), thw(_gw(t["reg"])), thw(_gw(t["st"])),
+            thw(_gw(t["g"])), thw(_gw(t["sm"])), thw(_gw(t["bg"])),
+            thw(_gw(t["af"])), thw("—"), thw(_w(wg, 2)))
+        tbl = f"{TBL}<tr>{head}</tr>{body_rows}<tr>{tot}</tr></table>"
+        if INVOICE_LAYOUTS:
+            s_head = cells(_th("رقم<br/>التشغيل", 34),
+                           _th(f"الوزن<br/>{_u}", 24),
+                           _th("الأجر", 18), _th("الأجور", 24))
+            s_tot = cells(thw("الإجمالي"), thw(_gw(t["reg"])), thw("—"),
+                          thw(_w(wg, 2)))
+            tbl = (f'<div class="inv-full">{tbl}</div>'
+                   f'<div class="inv-simple">{TBL}<tr>{s_head}</tr>'
+                   f'{simple_rows}<tr>{s_tot}</tr></table></div>')
+        bal_rows = ""
+        if one_party and bi == len(kinds) - 1:
+            cust = conn.execute("SELECT account_id FROM entities WHERE id=?",
+                                (k_invs[0]["customer_id"],)).fetchone()
+            if cust:
+                gb, cb = account_balance(conn, cust["account_id"])
+                bal_rows = (
+                    f'<tr><th>إجمالي الذهب الكلي في حسابكم</th>'
+                    f'<td>{_gw(gb)}</td></tr>'
+                    f'<tr><th>إجمالي الأجور الكلي في حسابكم</th>'
+                    f'<td>{_w(cb, 2)}</td></tr>')
+        vat_block = ""
+        if vat:
+            vat_block = f'''
     {TBL}
-      <tr>{head}</tr>
-      {rows_html}
-      <tr>{tot}</tr>
-    </table>
+      <tr><td {TH} width="70%">إجمالي الأجور قبل الضريبة</td>
+          <td>{_w(wg, 2)}</td></tr>
+      <tr><th>ضريبة القيمة المضافة (15%)</th><td>{_w(vat, 2)}</td></tr>
+      <tr><td>الإجمالي شامل الضريبة</td><td>{_w(grand, 2)}</td></tr>
+    </table>'''
+        bar = (f'''
+    <table class="titlebar" width="100%" cellspacing="0" cellpadding="6">
+      <tr><td width="100%">{_kname(kind)}</td></tr>
+    </table>''' if len(kinds) > 1 else "")
+        blocks += f'''{bar}
+    {tbl}
     {TBL}
       <tr><td {TH} width="70%">إجمالي الوزن (المقيد) — {_u}</td>
           <td>{_gw(t["reg"])}</td></tr>
-      <tr><th>إجمالي الأجور</th><td>{_w(t["wg"], 2)}</td></tr>
-      {vat_rows}
-    </table><br/>'''
-    parties = sorted({invs[k]["party"] for k in invs})
-    d1 = min(invs[k]["invoice_date"] for k in invs)
+      <tr><th>إجمالي الأجور</th><td>{_w(wg, 2)}</td></tr>
+      {_disc_rows(disc)}
+      {bal_rows}
+    </table>
+    {vat_block}<br/>'''
     d2 = max(invs[k]["invoice_date"] for k in invs)
+    _party = "اسم المورد" if _buy_all else "اسم العميل"
     info = f'''
+    {TBL_PLAIN}<tr>
+      <td width="55%"></td>
+      <td width="45%">
+        {TBL}
+          <tr><th>التاريخ</th><td>{en(d2)}</td></tr>
+        </table>
+      </td>
+    </tr></table>
     <table class="wide" width="100%" cellspacing="0" cellpadding="6">
-      <tr><td {TH} width="16%">اسم العميل</td>
+      <tr><td {TH} width="18%">{_party}</td>
           <td style="text-align:right; border:1px solid #D3CCBC; padding:6px;
                      font-weight:bold; font-size:12pt;">
             {"، ".join(parties)}</td>
-          <td {TH} width="12%">الفترة</td>
-          <td width="24%" style="text-align:center; border:1px solid #D3CCBC;
-                     padding:6px;">{en(d1)} ← {en(d2)}</td></tr>
-    </table>
-    <div class="note">للعرض فقط — {en(len(invs))} فاتورة:
-      {en("، ".join(invs[k]["invoice_no"] for k in order))}. الفواتير في
-      الكشف والدفاتر كما هي، لم يُدمج منها شيء.</div><br/>'''
-    net = ""
-    if ("sale_return" in {k[0] for k in sections}
-            and "sale" in {k[0] for k in sections}):
-        net = f'''
-    {TBL}
-      <tr><td {TH} width="70%">الصافي (المبيعات − المرتجع) — الوزن {_u}</td>
-          <td>{_gw(grand_w)}</td></tr>
-      <tr><th>الصافي — الأجور شامل الضريبة</th>
-          <td>{_w(grand_wages + grand_vat, 2)}</td></tr>
+          <td {TH} width="13%">عدد الأطقم</td>
+          <td width="9%" style="text-align:center; border:1px solid #D3CCBC;
+                     padding:6px; font-weight:bold; font-size:12pt;">
+            {en(n_all)}</td></tr>
     </table>'''
-    title = _kinds_title(invs[k]["kind"] for k in invs)
-    return (_header(title, "—", today, show_meta=False)
-            + info + blocks + net + _footer(""))
-
+    title = (_kname(kinds[0]) if len(kinds) == 1 else
+             ("المشتريات ومرتجعها" if _buy_all else "المبيعات والمرتجعات"))
+    return (_header(title, "—", d2, show_meta=False)
+            + info + blocks + _footer(""))
 
 BUILDERS = {
     "invoice": _tpl_invoice, "invoices": _tpl_invoice,
