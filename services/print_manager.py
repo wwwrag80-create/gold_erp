@@ -827,7 +827,7 @@ def _tpl_invoice(conn, invoice_id):
     if INVOICE_LAYOUTS:
         # صفحة المتصفح: المفصّلة ظاهرة والمختصرة مخفية حتى يُختار زرّها
         s_head = cells(_th("رقم<br/>التشغيل", 34),
-                       _th(f"الوزن المقيد<br/>{_u}", 24),
+                       _th(f"الوزن<br/>{_u}", 24),
                        _th("الأجر", 18), _th("الأجور", 24))
         s_total = cells(thw("الإجمالي"), thw(_gw(t_reg)), thw("—"),
                         thw(_w(inv["total_wages"], 2)))
