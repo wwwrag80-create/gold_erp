@@ -943,3 +943,113 @@ def view_buttons(table, col, count, on_view, text="عرض"):
         bl.setContentsMargins(4, 2, 4, 2)
         bl.addWidget(b)
         table.setCellWidget(r, col, box)
+
+
+# ══ صورة السطر (5.12.79) — كما في شاشة المبيعات والمرتجع ══
+PIC = 28                      # مقاس المصغّرة في جدول الأصناف
+PIC_TIP = ("انقر لإضافة صورةٍ لهذا السطر (من الملفات أو تصويرها بالجوال)"
+           " — تُحفظ مع الفاتورة وتظهر في المعاينة")
+
+
+def photo_dialog(parent, current):
+    """يعرض صورة السطر (تغيير · حذف) أو يختار صورةً جديدة — من الملفات
+    أو تصويرها بالجوال برمز QR (`pick_image_file`).
+
+    يعيد المسار الجديد، أو None إن حُذفت، أو False إن لم يتغيّر شيء."""
+    from models import line_photos
+    from ui.widgets.common import pick_image_file, show_image_file
+    if current:
+        act = show_image_file(parent, current, "صورة السطر",
+                              (("🔄 تغيير الصورة", "change"),
+                               ("🗑 حذف الصورة", "delete")))
+        if act == "delete":
+            return None
+        if act != "change":
+            return False
+    path = pick_image_file(parent, "اختر صورة السطر")
+    if not path:
+        return False
+    return line_photos.stage(path)
+
+
+class LinePhotos:
+    """مزيجٌ لشاشتي المبيعات والمشتريات الضريبية (5.12.79).
+
+    خانة «الصورة» في سطر الإدخال (من الملفات أو بالجوال)، ومصغّرتها في
+    عمود «الصورة» بجدول الأصناف — نقرةٌ عليها تعرضها أو تغيّرها أو
+    تحذفها — وتعود مع السطر حين يُصحَّح. والشاشة تحفظها بعد الترحيل."""
+
+    C_PIC = 2
+
+    def _render(self):
+        """تعيد الشاشةُ رسم جدول أصنافها — تعرّفها كلٌّ منهما."""
+        raise NotImplementedError
+
+    def _make_pic(self):
+        from ui.widgets.model_pic import ModelPic
+        self._line_photo = None
+        self.pic = ModelPic(size=(52, 36))
+        self.pic.clicked.connect(self._open_pic)
+        self._show_pic()
+        return self.pic
+
+    def _show_pic(self):
+        p = self.__dict__.get("_line_photo")
+        if p:
+            self.pic.show_file(p, "صورة هذا السطر (تُحفظ مع الفاتورة) — "
+                                  "انقر لعرضها أو تغييرها")
+            return
+        self.pic.show_model("")
+        self.pic.setText("➕ صورة")
+        self.pic.setToolTip(PIC_TIP)
+
+    def _set_line_photo(self, path):
+        self._line_photo = path or None
+        self._show_pic()
+
+    def _open_pic(self):
+        from ui.widgets.common import info
+        try:
+            new = photo_dialog(self, self.__dict__.get("_line_photo"))
+        except Exception as e:                     # noqa: BLE001
+            info(self, str(e), "الصورة")
+            return
+        if new is not False:
+            self._set_line_photo(new)
+
+    def _pic_clicked(self, r, c):
+        """نقرة خانة «الصورة» في جدول الأصناف."""
+        from ui.widgets.common import info
+        if c != self.C_PIC or not (0 <= r < len(self.items)):
+            return
+        it = self.items[r]
+        try:
+            new = photo_dialog(self, it.get("photo"))
+        except Exception as e:                     # noqa: BLE001
+            info(self, str(e), "الصورة")
+            return
+        if new is False:
+            return
+        if new:
+            it["photo"] = new
+        else:
+            it.pop("photo", None)
+        self._render()
+
+    def _fill_pics(self):
+        """مصغّرات عمود «الصورة» — تُستدعى من `_render`."""
+        from ui.widgets.model_pic import thumb_file
+        t = self.tbl
+        t.setIconSize(QtCore.QSize(PIC, PIC))
+        for r, it in enumerate(self.items):
+            x = QtWidgets.QTableWidgetItem("")
+            x.setTextAlignment(QtCore.Qt.AlignCenter)
+            x.setFlags(x.flags() & ~QtCore.Qt.ItemIsEditable)
+            pm = thumb_file(it["photo"], PIC) if it.get("photo") else None
+            if pm is not None:
+                x.setIcon(QtGui.QIcon(pm))
+                x.setToolTip("صورة هذا السطر — انقر لعرضها أو تغييرها")
+            else:
+                x.setText("➕")
+                x.setToolTip(PIC_TIP)
+            t.setItem(r, self.C_PIC, x)

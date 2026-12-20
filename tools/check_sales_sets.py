@@ -79,7 +79,10 @@ with db() as conn:
 combo = print_manager.build_html("invoices_combined", 0, invoice_ids=[s1["id"], s2["id"], it["id"]])
 with db() as conn:
     n_after = conn.execute("SELECT COUNT(*) FROM invoices WHERE is_deleted=0").fetchone()[0]
-check("المعاينة المجمّعة: فاتورة أطقم وفاتورة ايطالي", "الأطقم — أرقام التشغيل" in combo and "الايطالي — الرقم التجميعي" in combo
+# 5.12.76: فاتورةٌ واحدة طبيعية باسم «المبيعات» — الأطقم والايطالي معاً
+check("المعاينة المجمّعة: فاتورة «المبيعات» واحدة بالأطقم والايطالي معاً",
+      "المبيعات" in combo and "الأطقم — أرقام التشغيل" not in combo
+      and "الايطالي — الرقم التجميعي" not in combo
       and "800" in combo and "0010" in combo)
 check("والمعاينة عرضٌ فقط: لا فاتورة تُنشأ ولا تُحذف", n_before == n_after, (n_before, n_after))
 # لوحة التحكم: النسب

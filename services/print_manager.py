@@ -1007,6 +1007,31 @@ def _line_gram_price(li, doc, k):
     return round(g0 * int(k) / pk, 2) if pk else g0
 
 
+def _tax_line_pics(conn, invoice_id, items):
+    """5.12.79: صورة كل سطرٍ في الفاتورة الضريبية (أو None) — بطاقة الطقم
+    من الخزنة، أو رقم السطر في الإدخال اليدوي (`line_photos`)."""
+    from models import line_photos as _lp
+    out = []
+    for it in items:
+        it = dict(it)
+        try:
+            out.append(_lp.tax_line_photo(conn, invoice_id,
+                                          it.get("_line_no") or 0,
+                                          it.get("work_order_id")))
+        except Exception:                            # noqa: BLE001
+            out.append(None)
+    return out
+
+
+def _pic_td(path):
+    """خانة «الصورة» في جدول الأسطر — المصغّرة أو «—»."""
+    img = _model_thumb(None, path=path) if path else ""
+    if not img:
+        return tdw("—")
+    return (f'<td align="center" style="padding:1px 2px;'
+            f' background-clip:padding-box;">{img}</td>')
+
+
 def _tpl_tax_invoice(conn, inv, items, cust):
     """الفاتورة الضريبية/المبسطة بالأطقم (5.5) — أو مرتجعها «إشعار دائن».
 
@@ -1060,11 +1085,14 @@ def _tpl_tax_invoice(conn, inv, items, cust):
                           "piece_price": ln["piece_price"],
                           "gold_price": ln["gold_price"],
                           "wage_per_gram": ln["wage_per_gram"],
+                          "_line_no": ln["line_no"],
                           "_wo": {"model_no": ln["model_no"],
                                   "work_order_no": ln["wo_no"]}})
     else:
         items = conn.execute("SELECT * FROM invoice_items WHERE invoice_id=?"
                              " ORDER BY id", (inv["id"],)).fetchall()
+    # 5.12.79: صور الأسطر — عمود «الصورة» يظهر إن كان لسطرٍ صورة
+    pics = _tax_line_pics(conn, inv["id"], items)
     for i, it in enumerate(items, 1):
         it = dict(it)
         wo = it.get("_wo") or conn.execute(
@@ -1083,7 +1111,7 @@ def _tpl_tax_invoice(conn, inv, items, cust):
         rate = (_w(it.get("piece_price") or 0, 2) if piece
                 else _w(_kv.rate(it["wage_per_gram"], k), 2))
         body_rows += "<tr>" + cells(
-            tdw(en(i)),
+            tdw(en(i)), *([_pic_td(pics[i - 1])] if any(pics) else []),
             tdw(en(shown_no(wo["work_order_no"]) if wo else "—")),
             tdw(en(pcs) if pcs else "—"), tdw(_w(_kv.g(reg, k), 2)),
             tdw(en(k)),
@@ -1099,12 +1127,17 @@ def _tpl_tax_invoice(conn, inv, items, cust):
     # 5.8.1: «رقم الباركود/الصنف» ولا عمود موديل
     # 5.12.24: الضريبة بعد الأجور ثم «شامل الضريبة» — كما في الشاشة
     rate_h = en(f"{float(inv.get('vat_rate') or config.VAT_RATE) * 100:g}")
-    if riyal:
+    if any(pics):
+        # بعمود «الصورة» بعد «م» — ومجموع النسب 100 كما بدونه
+        wd = ((4, 9, 10, 5, 8, 6, 9, 8, 9, 11, 9, 12) if riyal
+              else (4, 10, 14, 6, 9, 6, 10, 12, 12, 17))
+    elif riyal:
         wd = (4, 13, 6, 9, 6, 9, 9, 10, 11, 10, 13)
     else:
         wd = (4, 18, 7, 10, 7, 11, 13, 13, 17)
-    labels = (["م", "رقم الباركود/الصنف", "العدد",
-               "وزن المرتجع" if credit else "الوزن", "العيار"]
+    labels = (["م"] + (["الصورة"] if any(pics) else [])
+              + ["رقم الباركود/الصنف", "العدد",
+                 "وزن المرتجع" if credit else "الوزن", "العيار"]
               + (["سعر الجرام"] if riyal else [])
               + ["سعر الطقم" if piece else "الأجر/جم"]
               + (["قيمة الذهب"] if riyal else [])
@@ -1118,7 +1151,8 @@ def _tpl_tax_invoice(conn, inv, items, cust):
     grand = float(inv["grand_total"] or 0)
     # سطر الإجمالي: ضريبة المستند وشامله (بلا خصمٍ نقدي) — ومع الخصم تظهر
     # في مربع الإجماليات أسفل الجدول لا هنا
-    tot = cells(thw(""), thw("الإجمالي"), thw(en(n_pcs or "—")),
+    tot = cells(thw(""), *([thw("")] if any(pics) else []),
+                thw("الإجمالي"), thw(en(n_pcs or "—")),
                 thw(_gw(t_w) + f"<br/><small>{u}</small>"), thw(""),
                 *([thw("")] if riyal else []), thw(""),
                 *([thw(_w(t_gv, 2))] if riyal else []),
@@ -1208,14 +1242,23 @@ def _tpl_set_purchase(conn, doc_id):
     rows = ""
     t_w = 0.0
     n_pcs = 0
-    for li in d["lines"]:
+    # 5.12.79: صور الأسطر — عمود «الصورة» يظهر إن كان لسطرٍ صورة
+    from models import line_photos as _lp
+    try:
+        pics = [_lp.set_purchase_photo(conn, doc_id, li["line_no"])
+                for li in d["lines"]]
+    except Exception:                                # noqa: BLE001
+        pics = [None] * len(d["lines"])
+    for n, li in enumerate(d["lines"]):
         k = int(li["karat"] or 0) or int(_kactive())
         t_w += float(li["registered_weight"] or 0)
         n_pcs += int(li["pieces"] or 0)
         rate = (_w(li["piece_price"], 2) if piece
                 else _w(_kv.rate(li["wage_per_gram"], k), 2))
         rows += "<tr>" + cells(
-            tdw(en(li["line_no"])), tdw(en(li["wo_no"])),
+            tdw(en(li["line_no"])),
+            *([_pic_td(pics[n])] if any(pics) else []),
+            tdw(en(li["wo_no"])),
             tdw(en(li["pieces"] or "—")),
             tdw(_w(_kv.g(li["registered_weight"], k), 2)), tdw(en(k)),
             *([tdw(_w(_line_gram_price(li, d, k), 2))] if riyal else []),
@@ -1228,7 +1271,8 @@ def _tpl_set_purchase(conn, doc_id):
     # 5.8.1: «رقم الباركود/الصنف» ولا عمود موديل
     # 5.12.24: الضريبة بعد الأجور ثم «شامل الضريبة»
     rate_h = en(f"{float(d['vat_rate'] or config.VAT_RATE) * 100:g}")
-    head = cells(thw("م"), thw("رقم الباركود/الصنف"), thw("العدد"),
+    head = cells(thw("م"), *([thw("الصورة")] if any(pics) else []),
+                 thw("رقم الباركود/الصنف"), thw("العدد"),
                  thw("وزن المرتجع" if ret else "الوزن"),
                  thw("العيار"),
                  *([thw("سعر الجرام")] if riyal else []),
@@ -1236,7 +1280,8 @@ def _tpl_set_purchase(conn, doc_id):
                  *([thw("قيمة الذهب")] if riyal else []),
                  thw("قبل الضريبة" if riyal else "الأجور"),
                  thw(f"الضريبة {rate_h}%"), thw("شامل الضريبة"))
-    tot = cells(thw(""), thw("الإجمالي"), thw(en(n_pcs or "—")),
+    tot = cells(thw(""), *([thw("")] if any(pics) else []),
+                thw("الإجمالي"), thw(en(n_pcs or "—")),
                 thw(_gw(t_w) + f"<br/><small>{u}</small>"), thw(""),
                 *([thw("")] if riyal else []), thw(""),
                 *([thw(_w(d["gold_value"], 2))] if riyal else []),

@@ -93,11 +93,19 @@ def _is_pending(path):
 def attach(conn, invoice_id, work_order_id, src_path, username=None):
     """ينسخ الصورة إلى مساحة المصنع ويربطها بسطر الفاتورة — وتحلّ محلّ
     صورةٍ سابقة للسطر نفسه. يعيد مسار النسخة."""
+    import uuid
     ensure_schema(conn)
     src = check_file(src_path)
     iid, wid = int(invoice_id), int(work_order_id or 0)
-    dst = photos_dir() / f"inv{iid}_wo{wid}{src.suffix.lower()}"
     old = path_for(conn, iid, wid)
+    # 5.12.79: اسمٌ فريد لكل صورة — المجلد مشتركٌ بين سنوات المصنع، وأرقام
+    # الفواتير تبدأ من 1 في السنة الجديدة؛ فالاسم برقمها وحده كان يكتب فوق
+    # صورة فاتورةٍ بالرقم نفسه في سنةٍ سابقة
+    if old is not None and old.resolve() == src.resolve():
+        dst = old                    # صورته نفسها — لا نسخ
+    else:
+        dst = photos_dir() / (f"inv{iid}_wo{wid}_{uuid.uuid4().hex[:10]}"
+                              f"{src.suffix.lower()}")
     if src.resolve() != dst.resolve():
         shutil.copyfile(src, dst)
     os.utime(dst, None)
@@ -161,6 +169,33 @@ def remove(conn, invoice_id, work_order_id):
         except OSError:
             pass
     return p is not None
+
+
+# ══ 5.12.79: صور أسطر المبيعات والمشتريات الضريبية ══
+# الجدول نفسه بلا تغييرٍ في بنيته — بمفاتيح لا تلتقي بمفاتيح المبيعات:
+#   · الفاتورة الضريبية من الخزنة: (رقم الفاتورة، معرّف الطقم) كالمبيعات
+#   · الإدخال اليدوي (بلا بطاقة طقم): (رقم الفاتورة، سالبُ رقم السطر)
+#   · المشتريات الضريبية (جدولها مستقل): (سالبُ رقم المستند، رقم السطر)
+def free_key(line_no):
+    """مفتاح سطرٍ بلا بطاقة طقم: سالبُ رقمه — فلا يلتقي بمعرّف طقمٍ أبداً."""
+    return -abs(int(line_no))
+
+
+def set_purchase_key(doc_id):
+    """مفتاح مستند المشتريات الضريبية في خانة الفاتورة: سالبُ رقمه —
+    فلا يلتقي بفاتورةٍ حقيقية (أرقامها موجبة)."""
+    return -abs(int(doc_id))
+
+
+def tax_line_photo(conn, invoice_id, line_no, work_order_id=None):
+    """صورة سطر الفاتورة الضريبية: بطاقة الطقم إن كانت، وإلا رقم السطر."""
+    if work_order_id:
+        return path_for(conn, invoice_id, work_order_id)
+    return path_for(conn, invoice_id, free_key(line_no))
+
+
+def set_purchase_photo(conn, doc_id, line_no):
+    return path_for(conn, set_purchase_key(doc_id), int(line_no))
 
 
 def line_image(conn, invoice_id, work_order_id, model_no=""):

@@ -306,8 +306,10 @@ STATE.update(min=1, per=2, bg=True)
 ms.print_photos()
 t, i, kw = last()
 s = SEEN[-1]
+# 5.12.77: الوارد بتاريخ بقالب «صور الموديلات» نفسه — مقيّداً بالفترة
 check("وصور الوارد صارت بالخيارات الثلاثة كذلك",
-      t == "models_received_photos" and kw.get("per_page") == 2
+      t == "model_photos" and kw.get("date_from") and kw.get("date_to")
+      and kw.get("per_page") == 2
       and kw.get("with_bg") is True and "min_count" in kw
       and "الموديلات التي عددها (قطعة فأكثر):" in s["labels"], (t, kw))
 

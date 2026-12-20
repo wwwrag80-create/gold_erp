@@ -55,16 +55,18 @@ def _buyer_label(row):
     return name or row.get("customer_name") or "—"
 
 
-class SetsInvoiceTab(QtWidgets.QWidget):
+class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
     """فاتورةٌ ضريبية (أو مبسطة) بالأطقم من الخزنة."""
 
     # 5.8.1: «رقم الباركود/الصنف» بدل رقم التشغيل، ولا عمود موديل
-    COLS = ["", "م", tk.ITEM_NO, "العدد", "الوزن", "العيار",
+    # 5.12.79: «الصورة» بعد «م» — كما في شاشة المبيعات والمرتجع
+    COLS = ["", "م", "الصورة", tk.ITEM_NO, "العدد", "الوزن", "العيار",
             "سعر الجرام", "الأجر/جم", "قيمة الذهب", "قبل الضريبة",
             tk.VAT_HEAD, tk.INCL_HEAD]
-    C_GP, C_RATE, C_GV, C_NET = 6, 7, 8, 9
+    C_PIC = 2
+    C_GP, C_RATE, C_GV, C_NET = 7, 8, 9, 10
     # 5.12.24: الضريبة بعد الأجور ثم «شامل الضريبة» — الصافي النهائي
-    C_VAT, C_INCL = 10, 11
+    C_VAT, C_INCL = 11, 12
 
     def __init__(self, user, new_customer=None):
         super().__init__()
@@ -251,17 +253,20 @@ class SetsInvoiceTab(QtWidgets.QWidget):
         self.l_rate = tk.sub("الأجر/جم")
         self.btn_add = kit.PushButton("+ إضافة سطر")
         self.btn_add.clicked.connect(self.add_item)
+        # 5.12.79: «الصورة» — من الملفات أو تصويرها بالجوال (رمز QR)
         fields = [(tk.ITEM_NO, self.e_wo, 4), ("العدد", self.e_pieces, 1),
                   ("الوزن", self.e_reg, 2), ("العيار", self.e_karat, 2),
                   ("gp", self.e_gp, 2), (None, self.e_rate, 2),
-                  ("vat", self.e_vat, 2), ("net", self.e_net, 2)]
+                  ("vat", self.e_vat, 2), ("net", self.e_net, 2),
+                  ("الصورة", self._make_pic(), 0)]
         g = QtWidgets.QGridLayout(box)
         g.setHorizontalSpacing(8)
         g.setVerticalSpacing(2)
         # عمود «سعر الجرام» يُطوى مع خانته في «الأجر فقط» — فلا فجوة
         self._egrid, self._gp_col = g, 4
         for c, (label, wd, st) in enumerate(fields):
-            wd.setMinimumWidth(86)
+            if wd is not self.pic:
+                wd.setMinimumWidth(86)
             lbl = (self.l_rate if label is None else
                    self.l_gp if label == "gp" else
                    self.l_vat if label == "vat" else
@@ -283,7 +288,8 @@ class SetsInvoiceTab(QtWidgets.QWidget):
         self.tbl.setColumnCount(len(self.COLS))
         self.tbl.setHorizontalHeaderLabels(self.COLS)
         self.tbl.setMinimumHeight(220)
-        fit_columns(self.tbl, [7, 4, 14, 5, 9, 6, 9, 9, 10, 10, 9, 11])
+        fit_columns(self.tbl, [7, 4, 5, 14, 5, 9, 6, 9, 9, 10, 10, 9, 11])
+        self.tbl.cellClicked.connect(guard_click(self._pic_clicked, 0.3))
         self.totals = tk.TotalsRow("ضريبة المخرجات")
         self.hint = QtWidgets.QLabel("")
         self.hint.setObjectName("cardSub")
@@ -476,6 +482,8 @@ class SetsInvoiceTab(QtWidgets.QWidget):
         self._wage18 = 0.0
         self._incl_total = None
         self._wage_from_incl = False
+        if "pic" in self.__dict__:
+            self._set_line_photo(None)
         for f in (self.e_wo, self.e_model, self.e_net, self.e_vat):
             f.clear()
         self.e_pieces.setValue(1)
@@ -688,6 +696,8 @@ class SetsInvoiceTab(QtWidgets.QWidget):
                             else 0.0), "wo": self._wo})
         if incl is not None:
             self.items[-1]["incl"] = incl
+        if self.__dict__.get("_line_photo"):
+            self.items[-1]["photo"] = self._line_photo
         self._clear_entry()
         self._render()
         return True
@@ -702,6 +712,7 @@ class SetsInvoiceTab(QtWidgets.QWidget):
             return
         it = self.items.pop(r)
         self._wo = it["wo"]
+        self._set_line_photo(it.get("photo"))
         self._avail18 = it["avail18"]
         self._wage18 = it["wage18"]
         tk.set_karat(self.e_karat, it["karat"])
@@ -758,7 +769,7 @@ class SetsInvoiceTab(QtWidgets.QWidget):
             twg += wg
             npcs += int(it["pieces"])
             k = it["karat"]
-            vals = [r + 1, it["wo_no"], str(it["pieces"]),
+            vals = [r + 1, None, it["wo_no"], str(it["pieces"]),
                     tk.wk(it["w18"], k), str(k),
                     tk.m(it.get("gold_price") or 0) if riyal else "—",
                     tk.m(it["piece_price"]) if piece
@@ -767,11 +778,15 @@ class SetsInvoiceTab(QtWidgets.QWidget):
                     tk.m(net) if not why else "—",
                     *(tk.vat_cells(net) if not why else ("—", "—"))]
             for c, v in enumerate(vals, 1):
-                cell = (text_item(v) if c == 2 else num_item(v))
+                if c == self.C_PIC:
+                    continue                 # المصغّرة من `_fill_pics`
+                cell = (text_item(v) if c == self.C_PIC + 1
+                        else num_item(v))
                 if why and c == self.C_NET:
                     cell.setForeground(red)
                     cell.setToolTip(why)
                 t.setItem(r, c, cell)
+        self._fill_pics()
         row_action_buttons(t, len(self.items), self._edit, self._del,
                            edit_tip="تصحيح السطر", del_tip="حذف السطر")
         tk.fix_rows(t, 10)
@@ -883,7 +898,10 @@ class SetsInvoiceTab(QtWidgets.QWidget):
                                      else ""),
                         pay_mode=pay, discount=disc,
                         pay_account_id=pay_acc)
+            pics = [(n, it) for n, it in enumerate(self.items, 1)
+                    if it.get("photo")]
             self.clear()
+            self._save_photos(res, free, pics)
             msg = (f"تم ترحيل {tx.SUBTYPE_LABEL[self._subtype()]} "
                    f"{res['invoice_no']} — «{buyer}» — الإجمالي "
                    f"{tk.m(res['grand_total'])} ريال")
@@ -895,6 +913,37 @@ class SetsInvoiceTab(QtWidgets.QWidget):
             posted(self, msg, "invoice", res["id"])
         except Exception as e:
             err(self, e)
+
+    def _save_photos(self, res, free, pics):
+        """5.12.79: صور الأسطر مع الفاتورة — بعد ترحيلها. الإدخال اليدوي
+        برقم السطر، والخزنة بالطقم في فاتورته (والإيطالي قد يُفصل
+        بفاتورةٍ مستقلة)."""
+        if not pics:
+            return
+        from models import line_photos
+        from ui.widgets.common import info
+        ids = [res["id"]] + ([res["split"]["id"]] if res.get("split")
+                             else [])
+        q = ",".join("?" * len(ids))
+        try:
+            with db() as conn:
+                for n, it in pics:
+                    if free or not it.get("wo_id"):
+                        line_photos.attach(
+                            conn, res["id"], line_photos.free_key(n),
+                            it["photo"], self.user["username"])
+                        continue
+                    r = conn.execute(
+                        f"SELECT invoice_id FROM invoice_items WHERE"
+                        f" work_order_id=? AND invoice_id IN ({q})"
+                        f" ORDER BY id LIMIT 1",
+                        (it["wo_id"], *ids)).fetchone()
+                    line_photos.attach(conn, r[0] if r else res["id"],
+                                       it["wo_id"], it["photo"],
+                                       self.user["username"])
+        except Exception as e:                    # noqa: BLE001
+            info(self, f"رُحِّلت الفاتورة، ولم تُحفظ صور بعض أسطرها:\n{e}",
+                 "صور الأسطر")
 
     def reload(self):
         with db(readonly=True) as conn:
