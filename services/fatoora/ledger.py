@@ -160,38 +160,16 @@ def _db_file(conn):
 
 def _other_year_dbs(conn):
     """قواعد سنوات المصنع الأخرى — [] إن لم تكن القاعدة إحدى قواعده."""
-    here = _db_file(conn)
-    if not here:
-        return []
     try:
         from services import year_db
-        paths = [year_db.main_db_path()] + [
-            year_db.year_db_path(y) for y in year_db.fresh_years()]
-        real = [os.path.realpath(str(p)) for p in paths]
+        return year_db.other_year_dbs(conn)
     except Exception:
         return []
-    if here not in real:
-        return []
-    return [p for p in dict.fromkeys(real)
-            if p != here and os.path.isfile(p)]
 
 
 def _read_other(path, sql, args=()):
-    import sqlite3
-    try:
-        c = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
-    except Exception:
-        return []
-    try:
-        c.row_factory = sqlite3.Row
-        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table'"
-                         " AND name='fatoora_documents'").fetchone():
-            return []
-        return [dict(r) for r in c.execute(sql, args)]
-    except Exception:
-        return []
-    finally:
-        c.close()
+    from services import year_db
+    return year_db.read_other(path, sql, args, table="fatoora_documents")
 
 
 def _chain_head(conn):

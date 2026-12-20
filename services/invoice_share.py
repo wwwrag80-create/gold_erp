@@ -1200,7 +1200,7 @@ def orphan_images(conn):
     محجوزة بلا مقابل.
     """
     try:
-        return [(r["sha"], int(r["size_bytes"] or 0)) for r in conn.execute(
+        rows = [(r["sha"], int(r["size_bytes"] or 0)) for r in conn.execute(
             "SELECT a.sha, a.size_bytes FROM cloud_assets a"
             " WHERE NOT EXISTS ("
             "   SELECT 1 FROM invoice_assets ia"
@@ -1209,6 +1209,43 @@ def orphan_images(conn):
             "     AND COALESCE(i.share_url,'')<>'')")]
     except Exception:
         return []
+    # 5.12.80: الصورة المرفوعة تشترك فيها فواتير **كل سنوات** المصنع — وسنةٌ
+    # جديدة بلا فواتير كانت تعدّها كلها يتيمة فتحذفها من التخزين، فتنكسر
+    # روابط فواتير السنوات السابقة عند عملائها
+    if rows:
+        from services import year_db
+        used = set()
+        try:
+            for p in year_db.other_year_dbs(conn):
+                used.update(r["sha"] for r in year_db.read_other(
+                    p, "SELECT DISTINCT ia.sha FROM invoice_assets ia"
+                       " JOIN invoices i ON i.id=ia.invoice_id"
+                       " WHERE i.is_deleted=0"
+                       " AND COALESCE(i.share_url,'')<>''",
+                    table="invoice_assets", strict=True))
+        except Exception:
+            return []          # سنةٌ لم تُقرأ: لا نحذف ما قد تستعمله
+        rows = [r for r in rows if r[0] not in used]
+    return rows
+
+
+def _forget_in_other_years(conn, shas):
+    import sqlite3
+    from services import year_db
+    qs = ",".join("?" * len(shas))
+    for p in year_db.other_year_dbs(conn):
+        try:
+            o = sqlite3.connect(p, timeout=5)
+        except Exception:
+            continue
+        try:
+            with o:
+                o.execute(f"DELETE FROM cloud_assets WHERE sha IN ({qs})",
+                          list(shas))
+        except Exception:
+            pass
+        finally:
+            o.close()
 
 
 def purge_orphan_images(conn, username=None):
@@ -1241,6 +1278,10 @@ def purge_orphan_images(conn, username=None):
         qs = ",".join("?" * len(shas))
         conn.execute(f"DELETE FROM cloud_assets WHERE sha IN ({qs})", shas)
         conn.execute(f"DELETE FROM invoice_assets WHERE sha IN ({qs})", shas)
+        # 5.12.80: سجلّ «ما رُفع» انتقل إلى كل سنةٍ جديدة — فالمحذوف من
+        # التخزين يُمحى من سجلّها أيضاً، وإلا ربطته فاتورةٌ قادمة فيها
+        # برابطٍ لم يعد موجوداً بدل رفعه من جديد
+        _forget_in_other_years(conn, shas)
         try:
             from services.audit import log_action
             log_action(conn, username, "delete", "cloud_assets", None,

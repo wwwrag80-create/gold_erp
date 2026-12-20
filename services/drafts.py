@@ -36,7 +36,7 @@ import threading
 # ثم يكتب وهو ممسكٌ به، فلا يسبقه كاتبٌ خلفيٌّ بنسخةٍ أقدم)
 _LOCK = threading.RLock()
 _COND = threading.Condition(threading.Lock())
-_PENDING = {}             # (الشاشة، المستخدم) ← (النص، الجيل)
+_PENDING = {}             # (الشاشة، المستخدم) ← (النص، الجيل، الملف)
 _EPOCH = {}               # جيلُ كل مفتاح — يتقدّم مع كل حفظٍ مباشر أو محو
 _FAILED = set()           # مفاتيح فشلت كتابتها الخلفية — تُعاد
 _BUSY = [0]
@@ -54,8 +54,8 @@ def _path():
     return str(p.with_name(p.name + ".drafts"))
 
 
-def _connect():
-    conn = sqlite3.connect(_path(), timeout=5, isolation_level=None)
+def _connect(path=None):
+    conn = sqlite3.connect(path or _path(), timeout=5, isolation_level=None)
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA journal_mode=WAL")
@@ -75,10 +75,11 @@ def _connect():
     return conn
 
 
-def _write(k, payload, keep_newer=False):
-    """يكتب نصّ المسوّدة (أو يمحوها إن كان فارغاً)."""
+def _write(k, payload, keep_newer=False, path=None):
+    """يكتب نصّ المسوّدة (أو يمحوها إن كان فارغاً) — في ملف `path` إن
+    سُمّي، وإلا ملف القاعدة المفتوحة الآن."""
     with _LOCK:
-        conn = _connect()
+        conn = _connect(path)
         try:
             if not payload:
                 conn.execute(
@@ -131,7 +132,9 @@ def save(screen, username, data):
 def save_async(screen, username, payload):
     k = _key(screen, username)
     with _COND:
-        _PENDING[k] = (payload or "", _EPOCH.get(k, 0))
+        # 5.12.80: الملف يُحدَّد ساعةَ التسليم لا ساعةَ الكتابة — فما سُلّم
+        # في سنةٍ لا يُكتب في ملف سنةٍ أخرى انتقل إليها البرنامج قبل الكاتب
+        _PENDING[k] = (payload or "", _EPOCH.get(k, 0), _path())
         t = _THREAD[0]
         if t is None or not t.is_alive():
             t = threading.Thread(target=_run, name="draft-writer",
@@ -146,14 +149,14 @@ def _run():
         with _COND:
             while not _PENDING:
                 _COND.wait()
-            k, (payload, ep) = _PENDING.popitem()
+            k, (payload, ep, path) = _PENDING.popitem()
             _BUSY[0] += 1
         try:
             with _LOCK:
                 with _COND:
                     stale = _EPOCH.get(k, 0) != ep
                 if not stale:
-                    _write(k, payload)
+                    _write(k, payload, path=path)
                     with _COND:
                         _FAILED.discard(k)
         except Exception:

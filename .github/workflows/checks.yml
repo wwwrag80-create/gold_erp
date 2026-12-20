@@ -151,6 +151,9 @@ jobs:
       - name: 4.85) صورة السطر في المبيعات والمشتريات الضريبية — الشاشة والحفظ والطباعة (5.12.79)
         run: python tools/check_tax_line_photos.py
 
+      - name: 4.86) السنة الجديدة مستقلة بعملياتها وفواتيرها — الصور والمسوّدات ورابط المدير والتخزين (5.12.80)
+        run: python tools/check_year_independence.py
+
       - name: 4.7) حذف المستند وعكس قيده وتحرير رقمه · الدمج (5.7)
         run: |
           python tools/check_doc_delete.py

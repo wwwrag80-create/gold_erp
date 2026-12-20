@@ -27,6 +27,7 @@
 مستخدم — يُقرأ قبل فتح أي قاعدة.
 """
 import json
+import pathlib
 import sqlite3
 import threading
 
@@ -207,6 +208,58 @@ def set_user_year(username, year):
         reg = registry()
         reg.setdefault("work", {})[str(username or "")] = int(year)
         _save(reg)
+
+
+def other_year_dbs(conn):
+    """مسارات قواعد سنوات المصنع الأخرى غير قاعدة `conn` — [] إن لم تكن
+    إحدى قواعده. لما يخصّ المصنع كله لا سنةً واحدة (سلسلة الفوترة · صورٌ
+    مرفوعة تشترك فيها فواتير السنوات)."""
+    import os
+    try:
+        f = conn.execute("PRAGMA database_list").fetchone()[2]
+        here = os.path.realpath(f) if f else ""
+    except Exception:
+        return []
+    if not here:
+        return []
+    try:
+        paths = [main_db_path()] + [year_db_path(y) for y in fresh_years()]
+        real = [os.path.realpath(str(x)) for x in paths]
+    except Exception:
+        return []
+    if here not in real:
+        return []
+    return [x for x in dict.fromkeys(real)
+            if x != here and os.path.isfile(x)]
+
+
+def read_other(path, sql, args=(), table=None, strict=False):
+    """صفوف استعلامٍ من قاعدة سنةٍ أخرى — للقراءة فقط، و[] إن لم يكن فيها
+    الجدول `table`. وعند تعذّر القراءة: [] — أو يرفع الخطأ مع `strict`
+    (لمن يحذف شيئاً بناءً على ما لم يجده فيها)."""
+    try:
+        uri = pathlib.Path(str(path)).resolve().as_uri() + "?mode=ro"
+    except Exception:
+        uri = f"file:{path}?mode=ro"
+    try:
+        c = sqlite3.connect(uri, uri=True, timeout=5)
+    except Exception:
+        if strict:
+            raise
+        return []
+    try:
+        c.row_factory = sqlite3.Row
+        if table and not c.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                (table,)).fetchone():
+            return []
+        return [dict(r) for r in c.execute(sql, args)]
+    except Exception:
+        if strict:
+            raise
+        return []
+    finally:
+        c.close()
 
 
 # ══════════════════════════ التفعيل ══════════════════════════

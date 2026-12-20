@@ -125,6 +125,46 @@ def _pick_year(query):
     return yv
 
 
+def _db_tag(page=True):
+    """هوية القاعدة: «main» أو رقم السنة المستقلة (5.12.80).
+
+    `page`: قاعدة الصفحة الجارية (سنةٌ أخرى للاطلاع أو سنة اليوم)؛ وبدونها
+    قاعدة التسجيل الآن (سنة اليوم)."""
+    try:
+        yv = getattr(_YV, "v", None) if page else None
+        if yv:
+            return str(yv.get("db") or "main")
+        from services import year_db
+        return str(year_db.link_year() or "main")
+    except Exception:                            # noqa: BLE001
+        return ""
+
+
+# 5.12.80: عملياتٌ تشير إلى مستندٍ بمعرّفه في القاعدة — والمعرّفات تبدأ من 1
+# في كل سنةٍ مستقلة؛ فصفحةٌ فُتحت قبل بدء السنة الجديدة لا تُنفَّذ بعده
+_ID_OPS_API = ("edit", "delete", "merge")
+_ID_OPS_TAX = ("tax_sale_ret", "tax_pur_ret")
+
+
+def _stale_year(data, head, rest):
+    """رسالة الرفض إن كانت الصفحة من قاعدة سنةٍ غير قاعدة التسجيل الآن."""
+    got = str((data or {}).get("db") or "").strip()
+    if not got:
+        return None
+    if head == "api" and rest[1:2] and rest[1] in _ID_OPS_API:
+        pass
+    elif head == "tax" and len(rest) == 3 and rest[1] == "post" \
+            and rest[2] in _ID_OPS_TAX:
+        pass
+    else:
+        return None
+    now = _db_tag(page=False)
+    if not now or got == now:
+        return None
+    return ("بدأت سنةٌ جديدة منذ فُتحت هذه الصفحة — والمستندات فيها غير "
+            "مستندات السنة السابقة. حدّث الصفحة ثم أعد المحاولة.")
+
+
 def _year_view():
     """سنة الصفحة الجارية — None لسنة اليوم أو لطلبٍ بلا صفحة."""
     yv = getattr(_YV, "v", None)
@@ -1269,6 +1309,7 @@ _BASE_JS = r"""
    u.searchParams.delete(k);});a.href=u.pathname+u.search;}catch(_){}});
  MW.post=function(path,data){data=data||{};data.csrf=MW.csrf;
   var yr=document.documentElement.getAttribute('data-yr');if(yr)data.yr=yr;
+  var dbt=document.documentElement.getAttribute('data-db');if(dbt)data.db=dbt;
   return fetch(MW.base+path,{method:'POST',credentials:'same-origin',
   headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
   .then(function(r){return r.json().catch(function(){return {ok:false,
@@ -1346,7 +1387,7 @@ def frame(base, active, title, inner, csrf="", css="", js="", sub=""):
                 f'title="اضغط لقفل التعديل والحذف في الرابط كله بالرمز">'
                 f'🔓 قفل التعديل والحذف</button>')
     return f"""<!DOCTYPE html>
-<html dir="rtl" lang="ar" data-base="{_e(base)}" data-csrf="{_e(csrf)}" data-ver="{_e(_mw().data_version())}" data-app="{_e(_mw()._version())}" data-today="{_e(_today().isoformat())}"{(' data-yr="' + _e(str(_yv["year"])) + '"') if _yv else ""}><head>
+<html dir="rtl" lang="ar" data-base="{_e(base)}" data-csrf="{_e(csrf)}" data-ver="{_e(_mw().data_version())}" data-app="{_e(_mw()._version())}" data-today="{_e(_today().isoformat())}"{(' data-yr="' + _e(str(_yv["year"])) + '"') if _yv else ""} data-db="{_e(_db_tag())}"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">{_mw()._install_head(base)}
@@ -1684,6 +1725,9 @@ def route(method, rest, query, headers, body, base, csrf, pin_set=False):
                 f"هذه صفحة سنة {_e(str(data.get('yr'))[:4])} للاطلاع فقط — "
                 "التسجيل والتعديل في سنة اليوم: افتح الصفحة بلا تاريخٍ من "
                 "تلك السنة.")})
+        _stale = _stale_year(data, head, rest)
+        if _stale:
+            return _json({"ok": False, "error": _stale})
         if head == "sec":
             # الرموز والأقفال — خلف رمزها لهذه الزيارة (5.9: تُقفل عند الخروج)
             with db(readonly=True) as conn:

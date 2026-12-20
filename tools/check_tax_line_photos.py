@@ -71,6 +71,8 @@ IMG1, IMG2, IMG3 = (make_img("a.png", (200, 30, 30)),
                     make_img("b.jpg", (30, 160, 30)),
                     make_img("c.png", (30, 30, 200)))
 USER = {"username": "t", "role": "admin"}
+# مصغّرةٌ داخل خانة «الصورة» نفسها (لا رمز QR الفاتورة)
+PIC = 'background-clip:padding-box;"><img src="data:image/png'
 
 
 def pic_cell(tab, r):
@@ -148,7 +150,7 @@ check("المشتريات: الصورة محفوظة لسطرها (برقم ال
       p1 is not None and p2 is None and neg == 1, (p1, p2, neg))
 html = pm.build_body("set_purchase", pdoc)
 check("المشتريات: الفاتورة المطبوعة فيها عمود «الصورة» والمصغّرة",
-      ">الصورة<" in html and "data:image/png" in html)
+      ">الصورة<" in html and PIC in html)
 
 # ══ 3) المبيعات الضريبية — من الخزنة (بالطقم) ══
 sa = tss.SetsInvoiceTab(USER)
@@ -183,7 +185,7 @@ check("المبيعات (الخزنة): الصورة محفوظة بالطقم �
       (sdoc, sp1, own, ERRS))
 html = pm.build_body("invoice", sdoc)
 check("المبيعات (الخزنة): الفاتورة المطبوعة فيها عمود «الصورة»",
-      ">الصورة<" in html and "data:image/png" in html)
+      ">الصورة<" in html and PIC in html)
 
 # ══ 4) المبيعات الضريبية — الإدخال اليدوي (برقم السطر) ══
 sa.src_mode.set_mode("free")
@@ -217,7 +219,7 @@ check("المبيعات (اليدوي): الصورة محفوظة برقم ال�
       (fdoc, f1, f2, keys, ERRS))
 html = pm.build_body("invoice", fdoc)
 check("المبيعات (اليدوي): الفاتورة المطبوعة فيها عمود «الصورة»",
-      ">الصورة<" in html and html.count("data:image/png") >= 1)
+      ">الصورة<" in html and html.count(PIC) == 1)
 
 # ══ 5) بلا صور: القالب كما كان ══
 line(sa, "N-1", 3, 20)
@@ -225,7 +227,36 @@ sa.post()
 app.processEvents()
 ndoc = POSTED[-1][1]
 html = pm.build_body("invoice", ndoc)
-check("فاتورةٌ بلا صور: لا عمود «الصورة» في الطباعة", ">الصورة<" not in html)
+# 5.12.80: العمود ثابتٌ في فاتورة المبيعات والمشتريات الضريبية — ولو بلا صور
+check("فاتورةٌ بلا صور: عمود «الصورة» ظاهرٌ وخانته «—»",
+      ">الصورة<" in html and PIC not in html,
+      (ndoc, ">الصورة<" in html, PIC in html))
+from models import models_catalog as mc  # noqa: E402
+from models import set_purchases as sp  # noqa: E402
+from models import tax_invoices as tx  # noqa: E402
+with db() as c:
+    rl = tx.returnable(c, ndoc)
+    cn = tx.create_credit_note(c, ndoc, D, [
+        {"item_id": rl[0]["item_id"], "weight": 1}], "مرتجع جزئي", "t")
+    rr = sp.returnable(c, pdoc)
+    pr = sp.create_return(c, pdoc, D, [
+        {"line_id": next(r for r in rr if r["wo_no"] != "PH-1")["line_id"],
+         "weight": 1}], "عيب", "t")
+check("الإشعار الدائن بلا صور: بلا عمود «الصورة» كما كان",
+      ">الصورة<" not in pm.build_body("invoice", cn["id"]))
+check("مرتجع المشتريات بلا صور: بلا عمود «الصورة» كما كان",
+      ">الصورة<" not in pm.build_body("set_purchase", pr["id"]))
+check("المشتريات: عمود «الصورة» ثابتٌ في الفاتورة",
+      ">الصورة<" in pm.build_body("set_purchase", pdoc))
+# سطرٌ بلا صورةٍ له وموديله في الدليل بصورة ← صورة الموديل
+mc.set_image("M-55", IMG2, "t")
+with db() as c:
+    c.execute("UPDATE work_orders SET model_no='M-55' WHERE"
+              " work_order_no='PH-1'")
+    line_photos.remove(c, sdoc, wid)
+html = pm.build_body("invoice", sdoc)
+check("بلا صورة سطر: تظهر صورة موديله من «دليل الموديلات»",
+      ">الصورة<" in html and PIC in html)
 
 # ══ 6) اسمٌ فريد لكل صورة: السنة الجديدة تبدأ أرقامها من 1 والمجلد مشترك ══
 with db() as c:

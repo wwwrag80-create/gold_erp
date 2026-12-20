@@ -3023,9 +3023,8 @@ class MainWindow(QtWidgets.QMainWindow):
         m.addAction("ℹ كيف تعمل السنوات المالية؟").triggered.connect(
             self._years_help)
 
-    def _rebuild_screens(self):
-        """بعد تبديل السنة: تُهدم الشاشات المبنيّة فتُبنى بفترات السنة الجديدة،
-        والشاشة الحالية تُعاد في مكانها."""
+    def _release_screens(self):
+        """تُهدم الشاشات المبنيّة — وكلٌّ تحفظ مسوّدتها عند إغلاقها."""
         row = getattr(self, "_current_row", 0)
         for r in list(self.__dict__.get("_alive", [])) + [row]:
             if r and r > 0:
@@ -3037,6 +3036,12 @@ class MainWindow(QtWidgets.QMainWindow):
                         pass
         self.__dict__["_alive"] = []
         self.__dict__["_history"] = []
+
+    def _rebuild_screens(self):
+        """بعد تبديل السنة: تُهدم الشاشات المبنيّة فتُبنى بفترات السنة الجديدة،
+        والشاشة الحالية تُعاد في مكانها."""
+        row = getattr(self, "_current_row", 0)
+        self._release_screens()
         if row > 0:
             self._current_row = 0
             self.switch(row)
@@ -3047,6 +3052,20 @@ class MainWindow(QtWidgets.QMainWindow):
         y = int(y)
         if y == work_year.year():
             return
+        # 5.12.80: ما لم يُرحَّل في الشاشات يُحفظ مسوّدةً في **سنته** قبل
+        # الانتقال. كانت الشاشات تُغلق بعد تبديل القاعدة فتُكتب مسوّدة فاتورة
+        # 2026 في ملف 2027 — وتُستعاد فيها بمعرّفات أطقمٍ من سنةٍ أخرى
+        try:
+            from ui.widgets.draft_keeper import flush_all
+            flush_all()
+        except Exception:
+            pass
+        self._release_screens()
+        try:
+            from services import drafts as _drafts
+            _drafts.flush(3.0)
+        except Exception:
+            pass
         try:
             moved = year_db.activate(y)
             if moved:
@@ -3060,6 +3079,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 work_year.set_year(c, self.user.get("username"), y)
         except Exception as e:
             err(self, e)
+            self._rebuild_screens()        # الشاشة الحالية تعود في مكانها
             return
         self._refresh_year_button()
         self._rebuild_screens()
