@@ -281,8 +281,13 @@ SUPPLY_ENTRY = ("e.source_table='work_orders' AND NOT EXISTS ("
 
 _RECV_SQL = f"""
 SELECT e.entry_date d, w.id wid, w.work_order_no wo,
-       COALESCE(NULLIF(TRIM(l.model_no),''),
-                NULLIF(TRIM(w.model_no),'')) mno,
+       -- 5.12.77: موديل الطقم **الآن** (بعد إعادة التسمية أو الربط في
+       -- الدليل) لا ما كُتب في سطر التوريد أول مرة — والتجميعي بسطره
+       CASE WHEN COALESCE(w.is_bulk,0)=1
+            THEN COALESCE(NULLIF(TRIM(l.model_no),''),
+                          NULLIF(TRIM(w.model_no),''))
+            ELSE COALESCE(NULLIF(TRIM(w.model_no),''),
+                          NULLIF(TRIM(l.model_no),'')) END mno,
        l.registered_weight reg, l.wage_per_gram wage,
        w.status st, w.is_bulk bulk,
        (COALESCE(l.big_stones,0)>=0.005
