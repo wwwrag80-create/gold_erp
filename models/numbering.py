@@ -111,6 +111,48 @@ def migrate(conn):
         } >= {"doc_no"}:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_journal_entries_doc_no"
                      " ON journal_entries(doc_no)")
+    _own_year_numbers(conn)
+
+
+_OWN_YEAR_KEY = "numbering_own_year"
+
+
+def _is_year_db(conn):
+    """هل القاعدة قاعدة سنةٍ مستقلة (years/<السنة>/…)؟"""
+    try:
+        from pathlib import Path
+        from services import year_db
+        f = conn.execute("PRAGMA database_list").fetchone()[2]
+        p = Path(f) if f else None
+        return bool(p and p.parent.parent.name == year_db.YEARS_DIR
+                    and p.parent.name.isdigit())
+    except Exception:
+        return False
+
+
+def _own_year_numbers(conn):
+    """5.12.81 — السنة المستقلة بأرقامها من 1. السنة التي بُدئت قبل هذا
+    الإصدار نُسخت إليها عدّادات السنة السابقة: كل دفترٍ لم يصدر فيه مستندٌ
+    بعد فيها يبدأ من 1 الآن، وما صدر فيه مستندٌ يكمل كما هو (المستند
+    الصادر لا يُعاد ترقيمه). مرةً واحدة لكل سنة."""
+    if not _is_year_db(conn):
+        return
+    try:
+        if conn.execute("SELECT 1 FROM app_settings WHERE key=?",
+                        (_OWN_YEAR_KEY,)).fetchone():
+            return
+        for r in conn.execute("SELECT prefix FROM doc_sequences").fetchall():
+            pre = r["prefix"]
+            if max_existing(conn, pre) == 0 and not conn.execute(
+                    "SELECT 1 FROM doc_number_pool WHERE prefix=?",
+                    (pre,)).fetchone():
+                conn.execute("DELETE FROM doc_sequences WHERE prefix=?",
+                             (pre,))
+        conn.execute("INSERT OR REPLACE INTO app_settings(key,value,"
+                     "updated_by) VALUES(?,?,?)",
+                     (_OWN_YEAR_KEY, "1", "system"))
+    except Exception:
+        pass
 
 
 def _sources(conn):

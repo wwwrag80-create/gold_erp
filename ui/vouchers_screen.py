@@ -30,6 +30,60 @@ def _sub(t):
     return lbl
 
 
+class NewGoldAccountDialog(QtWidgets.QDialog):
+    """5.12.81: حساب ذهبٍ جديد **باسمه** من لوحة الذهب نفسها — «الأمانات»
+    مثلاً: يُضاف تحت «الذهب والمخازن» بقياسٍ وزني، فيُرحَّل إليه ذهب السند
+    بعياراته ولا تُمسّ صناديق الكسر."""
+
+    def __init__(self, parent=None, username=""):
+        super().__init__(parent)
+        from ui.tax_trade_kit import field, hbox
+        self.setWindowTitle("حساب ذهبٍ جديد")
+        self.setLayoutDirection(QtCore.Qt.RightToLeft)
+        self.username = username
+        self.account_id = None
+        self.name = kit.LineEdit()
+        self.name.setPlaceholderText("مثال: الأمانات · مخزن المعرض")
+        ok = kit.PushButton("✔ إضافة")
+        ok.clicked.connect(self._save)
+        cancel = kit.PushButton("إلغاء")
+        cancel.setObjectName("ghost")
+        cancel.clicked.connect(self.reject)
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.addWidget(field("اسم الحساب", self.name))
+        note = QtWidgets.QLabel(
+            "يُضاف تحت «الذهب والمخازن» في دليل الحسابات بقياسٍ وزني، ويظهر "
+            "في «حساب الذهب» بالسندات وله كشف حسابٍ مستقل. ذهب السند يدخله "
+            "بوزنه الفعلي وعياره — وصناديق الكسر لا تتأثر.")
+        note.setObjectName("cardSub")
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        lay.addLayout(hbox(ok, cancel, stretch=[1, 0]))
+        self.resize(420, 200)
+        self.name.setFocus()
+
+    def _save(self):
+        try:
+            from models import coa
+            from models.accounts import GOLD_GROUP, acc_id
+            with db() as conn:
+                res = coa.add_sub_account(
+                    conn, acc_id(conn, GOLD_GROUP), self.name.text().strip(),
+                    self.username, measurement="gold")
+            self.account_id = res["id"]
+            self.accept()
+        except Exception as e:
+            err(self, e)
+
+
+def new_gold_account(parent, username=""):
+    """يفتح نافذة حساب الذهب الجديد — ويعيد معرّفه (أو None)."""
+    dlg = NewGoldAccountDialog(parent, username)
+    if dlg.exec_() == QtWidgets.QDialog.Accepted:
+        return dlg.account_id
+    return None
+
+
 class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
     def __init__(self, user):
         super().__init__()
@@ -100,6 +154,29 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         gg.addWidget(self.g_note, 1, 2)
         gg.addWidget(self.g_equiv, 2, 0, 1, 2)
         gg.addWidget(btn_add_gold, 2, 2)
+        # 5.12.81: حساب الذهب — صندوق الكسر افتراضاً، أو مخزن ذهبٍ آخر
+        # (الأمانات · حسابٌ جديد) فلا تُمسّ صناديق الكسر
+        from ui.tax_trade_kit import add_button as _addb
+        from ui.tax_trade_kit import pick_combo as _pick
+        self.g_acc = _pick("الحساب الذي يدخله ذهب السند أو يخرج منه —"
+                           " صندوق الكسر افتراضاً، أو أي حساب ذهبٍ آخر"
+                           " (الأمانات مثلاً) فلا تتأثر صناديق الكسر")
+        self.g_acc.currentIndexChanged.connect(self._gold_acc_changed)
+        self.g_acc_add = _addb("حساب ذهبٍ جديد (الأمانات مثلاً) — تكتب اسمه"
+                               " فقط، ويُحفظ ويُختار")
+        self.g_acc_add.clicked.connect(self._new_gold_account)
+        self.g_acc_bal = QtWidgets.QLabel("")
+        self.g_acc_bal.setObjectName("cardSub")
+        self.g_acc_bal.setWordWrap(True)
+        _ga = QtWidgets.QWidget()
+        _gl = QtWidgets.QHBoxLayout(_ga)
+        _gl.setContentsMargins(0, 0, 0, 0)
+        _gl.setSpacing(4)
+        _gl.addWidget(QtWidgets.QLabel("حساب الذهب:"))
+        _gl.addWidget(self.g_acc, 1)
+        _gl.addWidget(self.g_acc_add)
+        gg.addWidget(_ga, 3, 0, 1, 3)
+        gg.addWidget(self.g_acc_bal, 4, 0, 1, 3)
         gg.setColumnStretch(0, 2)
         gg.setColumnStretch(1, 1)
         gg.setColumnStretch(2, 3)
@@ -287,6 +364,51 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         karat = self.g_karat.currentData() or 18
         eq = gold_math.to_base_karat(self.g_weight.value(), karat)
         self.g_equiv.setText(f"المكافئ بـ{kv.label()}: {_nf.f2(kv.g(eq), sep=False)} جم")
+
+    # ══ حساب الذهب (5.12.81) ══
+    def _reload_gold_accounts(self, conn, keep=None):
+        from models.accounts import SCRAP_BOX, acc_id
+        keep = keep or self.g_acc.currentData() or acc_id(conn, SCRAP_BOX)
+        self.g_acc.blockSignals(True)
+        self.g_acc.clear()
+        for r in vouchers.gold_accounts(conn):
+            self.g_acc.addItem(f"{r['name']} ({r['code']})", r["id"])
+        i = self.g_acc.findData(keep)
+        self.g_acc.setCurrentIndex(i if i >= 0 else 0)
+        self.g_acc.blockSignals(False)
+        self._show_gold_acc(conn)
+
+    def _gold_acc_changed(self, *_):
+        self._show_gold_acc()
+
+    def _show_gold_acc(self, conn=None):
+        """رصيد حساب الذهب المختار بعياراته — تحت الخانة."""
+        aid = self.g_acc.currentData()
+        if aid is None:
+            self.g_acc_bal.setText("")
+            return
+        try:
+            if conn is None:
+                with db(readonly=True) as c:
+                    kb = vouchers.karat_balances(c, aid)
+                    g, _c = account_balance(c, aid)
+            else:
+                kb = vouchers.karat_balances(conn, aid)
+                g, _c = account_balance(conn, aid)
+        except Exception:
+            self.g_acc_bal.setText("")
+            return
+        parts = [f"عيار {k}: {_nf.f2(w)} جم" for k, w in sorted(kb.items())
+                 if abs(w) >= 0.005]
+        self.g_acc_bal.setText(
+            f"رصيده: {_nf.f2(kv.g(g))} جم {kv.label()}"
+            + (" — " + " · ".join(parts) if parts else ""))
+
+    def _new_gold_account(self):
+        aid = new_gold_account(self, self.user.get("username", ""))
+        if aid:
+            with db(readonly=True) as conn:
+                self._reload_gold_accounts(conn, keep=aid)
 
     def _current_target(self):
         """(entity، معرّف الجهة) إن كان الحساب المختار حسابَ جهة، وإلا
@@ -571,7 +693,9 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
                     self,
                     f"{k_label}\n\n"
                     f"الجهة: {self._target_label()}\n"
-                    f"الذهب: {_nf.f2(tg)} جم\n"
+                    f"الذهب: {_nf.f2(tg)} جم"
+                    + (f" — في «{self.g_acc.currentText()}»" if tg else "")
+                    + "\n"
                     f"النقد: {_nf.f2(tc)} ريال\n"
                     f"التاريخ: {dstr(self.date)}"):
                 return
@@ -582,6 +706,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
                     cash_account_code=self._cash_code(tc),
                     net_diff=nd, disc_cash=dc, disc_gold=dg,
                     notes=self.notes.text(),
+                    gold_account_id=self.g_acc.currentData(),
                     # مصروفٌ على الحساب المختار، أو 0 = سدادٌ/سلفة صراحةً
                     expense_account_id=(
                         (self.exp_account.currentData() or 0)
@@ -693,6 +818,12 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
             i = self.g_karat.findData(v.get("gold_karat") or 18)
             if i >= 0:
                 self.g_karat.setCurrentIndex(i)
+            # 5.12.81: حساب ذهب السند كما رُحِّل (فارغاً = صندوق الكسر)
+            with db(readonly=True) as conn:
+                from models.accounts import SCRAP_BOX, acc_id
+                self._reload_gold_accounts(
+                    conn, keep=v.get("gold_account_id")
+                    or acc_id(conn, SCRAP_BOX))
             # الخصم والفرق مقفلان ما لم يُفعَّلا — والسند المفتوح للتعديل
             # يحملهما فيُفعَّلان أولاً، وإلا صُفّرا عند الحفظ بصمت
             self._staff_touched = True
@@ -735,6 +866,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
             "account_id": self.account_combo.currentData(),
             "date": dstr(self.date),
             "notes": self.notes.text().strip(),
+            "gold_account_id": self.g_acc.currentData(),
             "rows": [dict(r) for r in self.rows],
         }
 
@@ -753,6 +885,10 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
             self.date.setDate(QtCore.QDate.fromString(d["date"],
                                                       "yyyy-MM-dd"))
         self.notes.setText(d.get("notes") or "")
+        if d.get("gold_account_id"):
+            i = self.g_acc.findData(d["gold_account_id"])
+            if i >= 0:
+                self.g_acc.setCurrentIndex(i)
         self.rows = [dict(r) for r in d["rows"]]
         self.render_rows()
         return True
@@ -820,6 +956,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
     def refresh(self):
         with db() as conn:
             self._reload_cash_targets(conn)
+            self._reload_gold_accounts(conn)
             reload_combo(self.entity_combo, entities.list_entities(conn),
                         lambda r: (("🏭 " if r["is_internal"] else
                                    f"[{entities.TYPE_LABELS[r['entity_type']]}] ")

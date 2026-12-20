@@ -263,7 +263,9 @@ _TITLES = {"panel_photos": "صور اللوحة",
            "income_statement": "قائمة الدخل", "customer_board":
            "العملاء — المبيعات والسداد", "aging": "أعمار الديون",
            "dash_panel": "لوحة التحكم", "invoice_models": "موديلات الفاتورة",
-           "set_purchase_models": "موديلات فاتورة المشتريات"}
+           "set_purchase_models": "موديلات فاتورة المشتريات",
+           "tax_line_photos": "صور أسطر الفاتورة",
+           "set_purchase_line_photos": "صور أسطر فاتورة المشتريات"}
 
 
 def _title(doc_type):

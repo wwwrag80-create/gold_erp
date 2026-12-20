@@ -66,6 +66,10 @@ def ensure_schema(conn):
         # 4.46: الحساب الذي حُمِّل عليه سند الصرف (لأي جهة)
         conn.execute("ALTER TABLE vouchers ADD COLUMN expense_account_id"
                      " INTEGER REFERENCES accounts(id)")
+    if vcols and "gold_account_id" not in vcols:
+        # 5.12.81: حساب ذهب السند — فارغاً = صندوق الكسر (models.vouchers)
+        conn.execute("ALTER TABLE vouchers ADD COLUMN gold_account_id"
+                     " INTEGER REFERENCES accounts(id)")
     # الطقم الخدمي لا تتغيّر حالته من أي مسار (حذف فاتورة، تعديلها،
     # إلغاء عملية): تُتجاهل الكتابة بصمت فيبقى «مباعاً» بلا وزن.
     conn.execute(

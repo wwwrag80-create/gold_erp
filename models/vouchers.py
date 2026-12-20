@@ -12,6 +12,68 @@ from services.audit import log_action
 from services import numfmt as _nf
 
 
+# ══ 5.12.81: حساب الذهب في السند ══
+# ذهب السند كان يُرحَّل إلى صندوق الكسر دائماً. الآن يُختار: صندوق الكسر
+# افتراضاً، أو أي مخزن ذهبٍ في الشجرة (تحت «الذهب والمخازن») — «الأمانات»
+# مثلاً أو حسابٌ جديد. فيُرحَّل إليه الذهب بمكافئه، ويُحفظ لكل سطرٍ وزنه
+# الفعلي وعياره، ولا تُمسّ صناديق الكسر ولا عياراتها.
+# الذهب المشغول وايطالي/نواعم لا يُختاران: رصيدهما أوزان الأطقم وبطاقتيهما.
+_NOT_FOR_VOUCHERS = ("1200", "1210")
+
+
+def gold_accounts(conn):
+    """مخازن الذهب التي يصلح لها السند — صندوق الكسر أولاً."""
+    from models.accounts import SCRAP_BOX
+    from models.accounts import gold_accounts as _all
+    rows = [r for r in _all(conn) if r["code"] not in _NOT_FOR_VOUCHERS]
+    return sorted(rows, key=lambda r: (r["code"] != SCRAP_BOX, r["code"]))
+
+
+def resolve_gold_account(conn, account_id=None):
+    """(معرّف حساب الذهب، هل هو صندوق الكسر؟) — وبلا اختيارٍ صندوق الكسر."""
+    from models.accounts import SCRAP_BOX
+    from models.accounts import resolve_gold_account as _resolve
+    scrap = acc_id(conn, SCRAP_BOX)
+    if not account_id or int(account_id) == int(scrap):
+        return scrap, True
+    r = conn.execute("SELECT code FROM accounts WHERE id=?",
+                     (account_id,)).fetchone()
+    if r and r["code"] in _NOT_FOR_VOUCHERS:
+        raise ValueError("الذهب المشغول وايطالي/نواعم رصيدهما أوزان الأطقم"
+                         " وبطاقتيهما — لا يُرحَّل إليهما ذهب سند. اختر صندوق"
+                         " الكسر أو مخزن ذهبٍ آخر")
+    return _resolve(conn, account_id, SCRAP_BOX,
+                    verb="يُرحَّل إليه أو منه"), False
+
+
+def voucher_gold_account(conn, v):
+    """(معرّف حساب ذهب السند، هل هو صندوق الكسر؟) لسندٍ محفوظ."""
+    from models.accounts import SCRAP_BOX
+    scrap = acc_id(conn, SCRAP_BOX)
+    g = v["gold_account_id"] if "gold_account_id" in v.keys() else None
+    if not g or int(g) == int(scrap):
+        return scrap, True
+    return int(g), False
+
+
+def karat_balances(conn, account_id=None):
+    """{العيار: الوزن الفعلي} لحساب الذهب — صندوق الكسر بعياراته كما في
+    لوحته، وغيره من أسطر سنداته (ما دخله وما خرج منه بكل عيار)."""
+    gid, on_scrap = resolve_gold_account(conn, account_id)
+    if on_scrap:
+        from models.inventory import scrap_actuals
+        return {int(k): float(w) for k, w in scrap_actuals(conn).items()}
+    out = {}
+    for r in conn.execute(
+            "SELECT l.gold_karat k, SUM(CASE WHEN v.kind='receipt'"
+            " THEN l.gold_weight ELSE -l.gold_weight END) w"
+            " FROM voucher_lines l JOIN vouchers v ON v.id=l.voucher_id"
+            " WHERE v.is_deleted=0 AND v.gold_account_id=?"
+            " AND l.line_kind='gold' GROUP BY l.gold_karat", (gid,)):
+        out[int(r["k"] or 18)] = round(float(r["w"] or 0), 3)
+    return out
+
+
 def _resolve_target(conn, entity_id, account_id):
     """يحلّ طرف السند إلى (account_id فعلي، تسمية عرض) — إما من جهة
     تعامل أو من حساب مباشر بالشجرة، أحدهما إلزامي."""
@@ -174,8 +236,11 @@ def create_voucher(conn, kind, voucher_date, username, *,
                    cash_account_code="1400", net_diff=0.0,
                    disc_cash=0.0, disc_gold=0.0, notes="", rows=None,
                    staff_expense=None, expense_account_id=None,
-                   _number=None):
+                   gold_account_id=None, _number=None):
     """سند قبض/صرف يقبل **أسطراً متعددة** في السند الواحد.
+
+    `gold_account_id` (5.12.81): حساب ذهب السند — صندوق الكسر افتراضاً
+    (بحركة عياره)، أو مخزن ذهبٍ آخر يختاره المستخدم فلا تُمسّ صناديق الكسر.
 
     `expense_account_id` (سند صرفٍ لجهة): يُحمَّل المصروف على هذا
     الحساب بقيدٍ مقابلٍ على حساب الجهة في السند نفسه (0 = لا تحميل؛
@@ -190,6 +255,7 @@ def create_voucher(conn, kind, voucher_date, username, *,
     وإن لم تُمرَّر `rows` يعمل بالمعاملات المفردة كما كان (توافق خلفي).
     """
     target_acc, target_label = _resolve_target(conn, entity_id, account_id)
+    gold_acc, on_scrap = resolve_gold_account(conn, gold_account_id)
     if kind not in ("receipt", "payment"):
         raise ValueError("نوع سند غير صحيح")
 
@@ -236,11 +302,11 @@ def create_voucher(conn, kind, voucher_date, username, *,
 
     lines = []
     if norm:
-        # كل سطر ذهب يُرحَّل لصندوق عياره الخاص
+        # كل سطر ذهب يُرحَّل لحساب ذهب السند (صندوق الكسر افتراضاً)
         equiv = round(sum(x["equiv"] for x in norm if x["kind"] == "gold"), 2)
         for x in norm:
             if x["kind"] == "gold":
-                box = acc_id(conn, BOX_CODE[x["karat"]])
+                box = gold_acc
                 d = (f"وزن فعلي {_nf.f2(x['weight'], sep=False)} جم عيار {x['karat']}"
                      f" = {_nf.f2(x['equiv'], sep=False)} جم عيار 18")
                 if kind == "receipt":
@@ -273,7 +339,7 @@ def create_voucher(conn, kind, voucher_date, username, *,
         equiv = (gold_math.to_base_karat(gold_weight, gold_karat)
                  if gold_weight else 0.0)
         if gold_weight:
-            box = acc_id(conn, BOX_CODE[gold_karat])
+            box = gold_acc
             d = (f"وزن فعلي {_nf.f2(gold_weight, sep=False)} جم عيار {gold_karat}"
                  f" = {_nf.f2(equiv, sep=False)} جم عيار 18")
             if kind == "receipt":
@@ -345,11 +411,13 @@ def create_voucher(conn, kind, voucher_date, username, *,
         "INSERT INTO vouchers(kind,customer_id,target_account_id,voucher_date,"
         "gold_weight,gold_karat,gold_equiv18,cash_amount,cash_account_code,"
         "net_diff,disc_cash,disc_gold,notes,created_by,staff_expense,"
-        "expense_account_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "expense_account_id,gold_account_id)"
+        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (kind, entity_id, target_acc, voucher_date, gold_weight, gold_karat,
          equiv, cash_amount, cash_account_code, net_diff, disc_cash, disc_gold,
          notes, username, 1 if staff_exp else 0,
-         staff_exp[0] if staff_exp else None))
+         staff_exp[0] if staff_exp else None,
+         None if on_scrap else gold_acc))
     v_id = cur.lastrowid
     # `_number`: سندٌ مؤقّت يبنيه التعديل في مكانه — لا يستهلك رقماً من
     # التسلسل (وإلا ظهرت فجوةٌ في أرقام السندات بعد كل تعديل)
@@ -369,7 +437,7 @@ def create_voucher(conn, kind, voucher_date, username, *,
                 " VALUES(?,?,?,?,?,?,?)",
                 (v_id, x["kind"], x["weight"], x["karat"] or 18, x["equiv"],
                  x["amount"], x["notes"]))
-            if x["kind"] == "gold":
+            if x["kind"] == "gold" and on_scrap:
                 delta = x["weight"] if kind == "receipt" else -x["weight"]
                 add_scrap_move(conn, x["karat"], delta, "vouchers", v_id)
     else:
@@ -382,12 +450,13 @@ def create_voucher(conn, kind, voucher_date, username, *,
             conn.execute(
                 "INSERT INTO voucher_lines(voucher_id,line_kind,cash_amount)"
                 " VALUES(?,'cash',?)", (v_id, cash_amount))
-        if gold_weight:
+        if gold_weight and on_scrap:
             delta = gold_weight if kind == "receipt" else -gold_weight
             add_scrap_move(conn, gold_karat, delta, "vouchers", v_id)
     log_action(conn, username, "create", "vouchers", v_id, v_no)
     return {"id": v_id, "voucher_no": v_no, "equiv18": equiv,
-            "entry_id": entry_id, "target_label": target_label}
+            "entry_id": entry_id, "target_label": target_label,
+            "gold_account_id": gold_acc}
 
 
 def recent_vouchers(conn, limit=20):
@@ -423,13 +492,18 @@ def voucher_lines(conn, voucher_id):
         (voucher_id,)).fetchall()
 
 
+_KEEP = object()            # «كما هو في السند» — لما لم يُمرَّر
+
+
 def update_voucher(conn, voucher_id, username, kind=None, entity_id=None,
                    account_id=None, rows=None, gold_weight=0.0,
                    gold_karat=18, cash_amount=0.0, cash_account_code=None,
                    net_diff=0.0, disc_cash=0.0, disc_gold=0.0, notes="",
                    voucher_date=None, staff_expense=None,
-                   expense_account_id=None):
+                   expense_account_id=None, gold_account_id=_KEEP):
     """يعدّل سنداً مُرحَّلاً **في مكانه** — بنفس رقمه وتاريخه.
+
+    `gold_account_id` (5.12.81): حساب ذهب السند — وبلا تمريره يبقى حسابه.
 
     **لماذا لا نعكس ونُعيد**: العكس يُنشئ سنداً برقم ووقت جديدين،
     فيبدو للمراجع أن سندين صدرا لا سنداً صُحّح. والأصل المحاسبي أن
@@ -493,10 +567,13 @@ def update_voucher(conn, voucher_id, username, kind=None, entity_id=None,
                              if "cash_account_code" in v.keys() else None) \
             or "1400"
 
-    # ── عكس الأثر الوزني للأسطر القديمة ──
-    for ln in conn.execute(
+    # ── عكس الأثر الوزني للأسطر القديمة — في صندوق الكسر وحده ──
+    _old_gacc, _old_scrap = voucher_gold_account(conn, v)
+    if gold_account_id is _KEEP:
+        gold_account_id = _old_gacc
+    for ln in (conn.execute(
             "SELECT * FROM voucher_lines WHERE voucher_id=?",
-            (voucher_id,)):
+            (voucher_id,)) if _old_scrap else ()):
         if ln["line_kind"] == "gold" and (ln["gold_weight"] or 0):
             back = (-(ln["gold_weight"] or 0) if v["kind"] == "receipt"
                     else (ln["gold_weight"] or 0))
@@ -527,7 +604,7 @@ def update_voucher(conn, voucher_id, username, kind=None, entity_id=None,
         disc_cash=disc_cash, disc_gold=disc_gold, notes=notes,
         # التعديل يُبقي تحميل السند الأصلي (حسابه) ما لم يُغيَّر صراحةً
         staff_expense=_staff_keep, expense_account_id=_exp_keep,
-        _number=f"~TMP-{voucher_id}")
+        gold_account_id=gold_account_id, _number=f"~TMP-{voucher_id}")
 
     # أسطر السند تنتقل للسند الأصلي
     conn.execute("UPDATE voucher_lines SET voucher_id=? WHERE voucher_id=?",
@@ -574,13 +651,14 @@ def update_voucher(conn, voucher_id, username, kind=None, entity_id=None,
         "UPDATE vouchers SET kind=?, customer_id=?, target_account_id=?,"
         " gold_weight=?, gold_karat=?, gold_equiv18=?, cash_amount=?,"
         " cash_account_code=?, net_diff=?, disc_cash=?, disc_gold=?,"
-        " notes=?, staff_expense=?, expense_account_id=? WHERE id=?",
+        " notes=?, staff_expense=?, expense_account_id=?,"
+        " gold_account_id=? WHERE id=?",
         (src["kind"], src["customer_id"], src["target_account_id"],
          src["gold_weight"], src["gold_karat"], src["gold_equiv18"],
          src["cash_amount"], src["cash_account_code"],
          src["net_diff"], src["disc_cash"], src["disc_gold"],
          src["notes"], src["staff_expense"], src["expense_account_id"],
-         voucher_id))
+         src["gold_account_id"], voucher_id))
 
     # ── حارس التوازن ──
     chk = conn.execute(

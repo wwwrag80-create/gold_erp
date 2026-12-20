@@ -347,11 +347,20 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         from services import print_manager
         try:
             if src in ("invoices", "invoice"):
+                # 5.12.81: الفاتورة الضريبية — «عرض الصور» يُري الصور
+                # المُدخلة مع أسطرها وحدها (لا تُطبع في الفاتورة)
+                from models import tax_invoices as _ti
+                with db(readonly=True) as c:
+                    tax = _ti.is_tax(c, sid)
                 menu = QtWidgets.QMenu(self)
                 a_inv = menu.addAction("📄 معاينة الفاتورة")
-                a_mdl = menu.addAction("🖼 صور موديلات الفاتورة")
+                a_mdl = menu.addAction("🖼 عرض الصور" if tax
+                                       else "🖼 صور موديلات الفاتورة")
                 picked = menu.exec_(QtGui.QCursor.pos())
-                if picked is a_mdl:
+                if picked is a_mdl and tax:
+                    print_manager.preview_document(
+                        self, "tax_line_photos", sid)
+                elif picked is a_mdl:
                     # 5.12.7: نافذة خيارات طباعة الصور أولاً
                     from ui.widgets.common import preview_photos
                     preview_photos(self, "invoice_models", sid)
@@ -361,13 +370,14 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
             if src in ("set_purchases", "set_purchase"):
                 # 5.5.2: المشتريات الضريبية كالفاتورة — المستند أو صور
                 # موديلاته بأرقام تشغيلها
+                # 5.12.81: «عرض الصور» — الصور المُدخلة مع أسطره وحدها
                 menu = QtWidgets.QMenu(self)
                 a_doc = menu.addAction("📄 معاينة المستند")
-                a_mdl = menu.addAction("🖼 صور موديلات المستند")
+                a_mdl = menu.addAction("🖼 عرض الصور")
                 picked = menu.exec_(QtGui.QCursor.pos())
                 if picked is a_mdl:
-                    from ui.widgets.common import preview_photos
-                    preview_photos(self, "set_purchase_models", sid)
+                    print_manager.preview_document(
+                        self, "set_purchase_line_photos", sid)
                 elif picked is a_doc:
                     print_manager.preview_document(self, src, sid)
                 return

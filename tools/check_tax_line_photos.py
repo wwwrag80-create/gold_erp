@@ -6,7 +6,8 @@
 * الصورة تذهب مع سطرها، وتعود حين يُصحَّح، وتُمسح بعد الإضافة.
 * تُحفظ مع المستند عند الترحيل: الإدخال اليدوي برقم السطر، والخزنة بالطقم،
   والمشتريات الضريبية برقم المستند (مفاتيح لا تلتقي بالمبيعات).
-* تظهر في الفاتورة المطبوعة بعمود «الصورة» — ولا عمود بلا صور.
+* 5.12.81: لا تُطبع في الفاتورة (لا عمود «الصورة» في القالب) — تُرى من كشف
+  الحساب «🖼 عرض الصور»: الصور المُدخلة وحدها، لا صور الموديلات.
 """
 import datetime
 import os
@@ -71,8 +72,19 @@ IMG1, IMG2, IMG3 = (make_img("a.png", (200, 30, 30)),
                     make_img("b.jpg", (30, 160, 30)),
                     make_img("c.png", (30, 30, 200)))
 USER = {"username": "t", "role": "admin"}
-# مصغّرةٌ داخل خانة «الصورة» نفسها (لا رمز QR الفاتورة)
-PIC = 'background-clip:padding-box;"><img src="data:image/png'
+# صورةٌ في ورقة «عرض الصور» (5.12.81)
+IMG_TAG = '<img src="data:'
+NO_PICS = "لا صور مُدخلة"
+
+
+def sheet(kind, doc_id):
+    return pm.build_body(kind, doc_id)
+
+
+def no_col(html):
+    """القالب المطبوع بلا عمود «الصورة» ولا مصغّرةٍ في جدوله."""
+    return ">الصورة<" not in html and \
+        'background-clip:padding-box;"><img' not in html
 
 
 def pic_cell(tab, r):
@@ -148,9 +160,12 @@ with db(readonly=True) as c:
                     " invoice_id=?", (-pdoc,)).fetchone()[0]
 check("المشتريات: الصورة محفوظة لسطرها (برقم المستند السالب) — والآخر بلا",
       p1 is not None and p2 is None and neg == 1, (p1, p2, neg))
-html = pm.build_body("set_purchase", pdoc)
-check("المشتريات: الفاتورة المطبوعة فيها عمود «الصورة» والمصغّرة",
-      ">الصورة<" in html and PIC in html)
+check("المشتريات: الفاتورة المطبوعة بلا عمود «الصورة»",
+      no_col(pm.build_body("set_purchase", pdoc)))
+html = sheet("set_purchase_line_photos", pdoc)
+check("المشتريات: «عرض الصور» من الكشف يُري صورة السطر المُدخلة وحدها",
+      html.count(IMG_TAG) == 1 and "PH-1" in html and "PH-2" not in html,
+      html.count(IMG_TAG))
 
 # ══ 3) المبيعات الضريبية — من الخزنة (بالطقم) ══
 sa = tss.SetsInvoiceTab(USER)
@@ -183,9 +198,11 @@ with db(readonly=True) as c:
 check("المبيعات (الخزنة): الصورة محفوظة بالطقم في فاتورته",
       sdoc is not None and sp1 is not None and list(own) == [wid],
       (sdoc, sp1, own, ERRS))
-html = pm.build_body("invoice", sdoc)
-check("المبيعات (الخزنة): الفاتورة المطبوعة فيها عمود «الصورة»",
-      ">الصورة<" in html and PIC in html)
+check("المبيعات (الخزنة): الفاتورة المطبوعة بلا عمود «الصورة»",
+      no_col(pm.build_body("invoice", sdoc)))
+html = sheet("tax_line_photos", sdoc)
+check("المبيعات (الخزنة): «عرض الصور» يُري صورة السطر المُدخلة",
+      html.count(IMG_TAG) == 1 and "PH-1" in html, html.count(IMG_TAG))
 
 # ══ 4) المبيعات الضريبية — الإدخال اليدوي (برقم السطر) ══
 sa.src_mode.set_mode("free")
@@ -217,20 +234,22 @@ with db(readonly=True) as c:
 check("المبيعات (اليدوي): الصورة محفوظة برقم السطر (2) لا بطقم",
       fdoc is not None and f2 is not None and f1 is None and keys == [-2],
       (fdoc, f1, f2, keys, ERRS))
-html = pm.build_body("invoice", fdoc)
-check("المبيعات (اليدوي): الفاتورة المطبوعة فيها عمود «الصورة»",
-      ">الصورة<" in html and html.count(PIC) == 1)
+check("المبيعات (اليدوي): الفاتورة المطبوعة بلا عمود «الصورة»",
+      no_col(pm.build_body("invoice", fdoc)))
+html = sheet("tax_line_photos", fdoc)
+check("المبيعات (اليدوي): «عرض الصور» يُري صورة السطر الثاني وحده",
+      html.count(IMG_TAG) == 1 and "F-1" in html, html.count(IMG_TAG))
 
 # ══ 5) بلا صور: القالب كما كان ══
 line(sa, "N-1", 3, 20)
 sa.post()
 app.processEvents()
 ndoc = POSTED[-1][1]
-html = pm.build_body("invoice", ndoc)
-# 5.12.80: العمود ثابتٌ في فاتورة المبيعات والمشتريات الضريبية — ولو بلا صور
-check("فاتورةٌ بلا صور: عمود «الصورة» ظاهرٌ وخانته «—»",
-      ">الصورة<" in html and PIC not in html,
-      (ndoc, ">الصورة<" in html, PIC in html))
+check("فاتورةٌ بلا صور: بلا عمود «الصورة»",
+      no_col(pm.build_body("invoice", ndoc)))
+html = sheet("tax_line_photos", ndoc)
+check("وورقة «عرض الصور» لها: لا صور مُدخلة",
+      NO_PICS in html and IMG_TAG not in html)
 from models import models_catalog as mc  # noqa: E402
 from models import set_purchases as sp  # noqa: E402
 from models import tax_invoices as tx  # noqa: E402
@@ -242,21 +261,52 @@ with db() as c:
     pr = sp.create_return(c, pdoc, D, [
         {"line_id": next(r for r in rr if r["wo_no"] != "PH-1")["line_id"],
          "weight": 1}], "عيب", "t")
-check("الإشعار الدائن بلا صور: بلا عمود «الصورة» كما كان",
-      ">الصورة<" not in pm.build_body("invoice", cn["id"]))
-check("مرتجع المشتريات بلا صور: بلا عمود «الصورة» كما كان",
-      ">الصورة<" not in pm.build_body("set_purchase", pr["id"]))
-check("المشتريات: عمود «الصورة» ثابتٌ في الفاتورة",
-      ">الصورة<" in pm.build_body("set_purchase", pdoc))
+check("الإشعار الدائن: بلا عمود «الصورة»",
+      no_col(pm.build_body("invoice", cn["id"])))
+check("مرتجع المشتريات: بلا عمود «الصورة»",
+      no_col(pm.build_body("set_purchase", pr["id"])))
 # سطرٌ بلا صورةٍ له وموديله في الدليل بصورة ← صورة الموديل
 mc.set_image("M-55", IMG2, "t")
 with db() as c:
     c.execute("UPDATE work_orders SET model_no='M-55' WHERE"
               " work_order_no='PH-1'")
     line_photos.remove(c, sdoc, wid)
-html = pm.build_body("invoice", sdoc)
-check("بلا صورة سطر: تظهر صورة موديله من «دليل الموديلات»",
-      ">الصورة<" in html and PIC in html)
+html = sheet("tax_line_photos", sdoc)
+check("«عرض الصور» لا يُري صورة الموديل من الدليل — المُدخلة وحدها",
+      NO_PICS in html and IMG_TAG not in html, html.count(IMG_TAG))
+check("والفاتورة المطبوعة بلا صورة الموديل أيضاً",
+      no_col(pm.build_body("invoice", sdoc)))
+
+# ══ 5.5) كشف الحساب: «🖼 عرض الصور» للفاتورة الضريبية والمشتريات ══
+import ui.general_ledger_screen as _gl  # noqa: E402
+_gl.err = lambda _p, e: ERRS.append(str(e))
+SHOWN = []
+_pv = pm.preview_document
+pm.preview_document = lambda _p, t, i, **kw: SHOWN.append((t, i, kw))
+_mx = QtWidgets.QMenu.exec_
+LABELS = []
+
+
+def _pick(menu, *a):
+    LABELS.append([x.text() for x in menu.actions()])
+    return menu.actions()[1]
+
+
+QtWidgets.QMenu.exec_ = _pick
+try:
+    g = _gl.GeneralLedgerScreen(USER)
+    g._preview("invoices", fdoc)
+    g._preview("set_purchases", pdoc)
+finally:
+    QtWidgets.QMenu.exec_ = _mx
+    pm.preview_document = _pv
+check("كشف الحساب: الفاتورة الضريبية «🖼 عرض الصور» ← صورها المُدخلة",
+      LABELS[:1] == [["📄 معاينة الفاتورة", "🖼 عرض الصور"]]
+      and SHOWN[:1] == [("tax_line_photos", fdoc, {})], (LABELS, SHOWN))
+check("والمشتريات الضريبية «🖼 عرض الصور» ← صورها المُدخلة",
+      LABELS[1:2] == [["📄 معاينة المستند", "🖼 عرض الصور"]]
+      and SHOWN[1:2] == [("set_purchase_line_photos", pdoc, {})],
+      (LABELS, SHOWN))
 
 # ══ 6) اسمٌ فريد لكل صورة: السنة الجديدة تبدأ أرقامها من 1 والمجلد مشترك ══
 with db() as c:

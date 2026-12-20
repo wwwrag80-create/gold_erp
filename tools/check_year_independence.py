@@ -4,8 +4,9 @@
 
 * تبدأ بلا فواتير ولا مشتريات ولا صور أسطر — ومعرّفاتها من 1 من جديد.
 * فاتورتها الأولى بالمعرّف نفسه لفاتورةٍ في السنة السابقة: صورتها ملفٌّ
-  آخر، وطباعة كلٍّ منهما بصورتها هي — والقديمة لا تُمسّ.
-* أرقام الفواتير تستمرّ فلا يتكرّر رقمٌ بين سنتين.
+  آخر، و«عرض الصور» لكلٍّ منهما بصورتها هي — والقديمة لا تُمسّ.
+* 5.12.81: أرقام المستندات تبدأ من 1 في كل سنةٍ مستقلة؛ وسنةٌ بُدئت قبل هذا
+  الإصدار: ما لم يصدر فيه مستندٌ يبدأ من 1، وما صدر فيه يكمل.
 * الفاتورة الإلكترونية للسنة السابقة لا تُنسب لفاتورة السنة الجديدة.
 * المسوّدة تُكتب في ملف سنتها ولو انتقل البرنامج قبل أن يكتبها الكاتب،
   وتبديل السنة يحفظ مسوّدات الشاشات قبل نقل القاعدة.
@@ -99,13 +100,18 @@ RED, GREEN, BLUE, GREY = (make_img("r.png", (210, 20, 20)),
 
 
 def thumb(html):
-    """الصورة المصغّرة في خانة «الصورة» الأولى."""
-    m = 'background-clip:padding-box;"><img src="data:image/png;base64,'
+    """أول صورةٍ في ورقة «عرض الصور» (5.12.81)."""
+    m = '<div class="gimg"><img src="data:'
     i = html.find(m)
     if i < 0:
         return None
-    j = html.find('"', i + len(m))
-    return html[i + len(m):j]
+    i = html.find("base64,", i) + len("base64,")
+    j = html.find('"', i)
+    return html[i:j]
+
+
+def pics(kind, doc_id):
+    return pm.build_body(kind, doc_id)
 
 
 def dominant(b64):
@@ -200,8 +206,8 @@ with db() as c:
         " subtype, uuid, icv, pih, invoice_hash, qr, xml) VALUES"
         " ('invoices', ?, ?, 'invoice', 'simplified', 'u-old', 1, 'p', 'h',"
         " 'q', 'x')", (OLD_SALE, OLD_NO))
-OLD_HTML = pm.build_body("invoice", OLD_SALE)
-check("السابقة: طباعة فاتورتها بصورتها (الأحمر)",
+OLD_HTML = pics("tax_line_photos", OLD_SALE)
+check("السابقة: «عرض الصور» لفاتورتها بصورتها (الأحمر)",
       dominant(thumb(OLD_HTML)) == "r", dominant(thumb(OLD_HTML)))
 OLD_SPIC_BYTES = pathlib.Path(OLD_SPIC).read_bytes()
 
@@ -260,8 +266,10 @@ with db(readonly=True) as c:
     NEW_SPIC = line_photos.tax_line_photo(c, NEW_SALE, 1)
     NEW_PPIC = line_photos.set_purchase_photo(c, NEW_PUR, 1)
     edoc = ledger.doc_for(c, "invoices", NEW_SALE)
-check("أرقام الفواتير تستمرّ ولا تتكرّر",
-      NEW_NO != OLD_NO and NEW_PNO != OLD_PNO, (OLD_NO, NEW_NO, OLD_PNO, NEW_PNO))
+check("أرقام الفواتير تبدأ من 1 في السنة الجديدة (كأول فاتورةٍ في السابقة)",
+      NEW_NO == OLD_NO and NEW_PNO == OLD_PNO
+      and NEW_NO.endswith("-00001") and NEW_PNO.endswith("-00001"),
+      (OLD_NO, NEW_NO, OLD_PNO, NEW_PNO))
 check("صورة سطرها ملفٌّ آخر غير صورة فاتورة السابقة بالمعرّف نفسه",
       NEW_SPIC and NEW_PPIC and str(NEW_SPIC) != str(OLD_SPIC)
       and str(NEW_PPIC) != str(OLD_PPIC), (OLD_SPIC, NEW_SPIC))
@@ -269,12 +277,32 @@ check("وصورة السابقة باقيةٌ كما هي",
       pathlib.Path(OLD_SPIC).exists()
       and pathlib.Path(OLD_SPIC).read_bytes() == OLD_SPIC_BYTES
       and pathlib.Path(OLD_PPIC).exists())
-NEW_HTML = pm.build_body("invoice", NEW_SALE)
-check("طباعة فاتورة الجديدة بصورتها هي (الأخضر)",
-      dominant(thumb(NEW_HTML)) == "g" and NEW_NO in NEW_HTML
-      and OLD_NO not in NEW_HTML, dominant(thumb(NEW_HTML)))
+NEW_HTML = pics("tax_line_photos", NEW_SALE)
+check("«عرض الصور» لفاتورة الجديدة بصورتها هي (الأخضر)",
+      dominant(thumb(NEW_HTML)) == "g" and "NEW-1" in NEW_HTML
+      and "OLD-1" not in NEW_HTML, dominant(thumb(NEW_HTML)))
 check("ومشترياتها بصورتها هي (الرمادي لا الأزرق)",
-      dominant(thumb(pm.build_body("set_purchase", NEW_PUR))) != "b")
+      dominant(thumb(pics("set_purchase_line_photos", NEW_PUR))) != "b")
+check("وفاتورتها المطبوعة بلا عمود «الصورة»",
+      ">الصورة<" not in pm.build_body("invoice", NEW_SALE)
+      and ">الصورة<" not in pm.build_body("set_purchase", NEW_PUR))
+# سنةٌ بُدئت قبل 5.12.81 (نُسخت إليها عدّادات السابقة)
+from models import numbering  # noqa: E402
+with db() as c:
+    _pre = numbering.split_no(NEW_NO)[0]
+    c.execute("INSERT OR REPLACE INTO doc_sequences(prefix,last)"
+              " VALUES('RV',40)")
+    c.execute("UPDATE doc_sequences SET last=150 WHERE prefix=?", (_pre,))
+    c.execute("DELETE FROM app_settings WHERE key='numbering_own_year'")
+    numbering.migrate(c)
+    rv1 = numbering.next_no(c, "RV")
+    kept = c.execute("SELECT last FROM doc_sequences WHERE prefix=?",
+                     (_pre,)).fetchone()[0]
+    numbering.migrate(c)                    # مرةً واحدة لا تتكرّر
+    rv2 = numbering.next_no(c, "RV")
+check("سنةٌ بُدئت قبل هذا الإصدار: دفترٌ لم يصدر فيه شيء يبدأ من 1",
+      rv1 == "RV-00001" and rv2 == "RV-00002", (rv1, rv2))
+check("ودفترٌ صدرت فيه مستندات يكمل كما هو", kept == 150, kept)
 check("الفاتورة الإلكترونية للسابقة لا تُنسب لفاتورة الجديدة",
       edoc is None, dict(edoc) if edoc else None)
 with db(readonly=True) as c:
@@ -329,8 +357,14 @@ check("فاتورتها برقمها وصورتها، ولم تدخلها فوا
       (back_no, back_pic, n_inv))
 check("ومستندها الإلكتروني لها", old_edoc is not None
       and old_edoc["uuid"] == "u-old")
-check("وطباعتها بصورتها (الأحمر)",
-      dominant(thumb(pm.build_body("invoice", OLD_SALE))) == "r")
+check("و«عرض الصور» لها بصورتها (الأحمر)",
+      dominant(thumb(pics("tax_line_photos", OLD_SALE))) == "r")
+with db() as c:
+    numbering.migrate(c)
+    seq_main = c.execute("SELECT COUNT(*) FROM doc_sequences").fetchone()[0]
+    nxt = numbering.next_no(c, numbering.split_no(OLD_NO)[0])
+check("والقاعدة الرئيسية تكمل أرقامها (لا تُمسّ عدّاداتها)",
+      seq_main > 0 and nxt.endswith("-00002"), (seq_main, nxt))
 check("ومسوّدتها فيها", drafts.load("year-ind", "t") == {"x": "سابقة"},
       drafts.load("year-ind", "t"))
 

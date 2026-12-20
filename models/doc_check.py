@@ -190,17 +190,19 @@ def voucher_problems(conn, voucher_id):
         out.append(f"نقد السند {_f(v['cash_amount'])} ومجموع أسطره {_f(ca)}")
     receipt = v["kind"] == "receipt"
     sg = 1 if receipt else -1
-    from models.accounts import SCRAP_BOX, acc_id
-    box = acc_id(conn, SCRAP_BOX)
+    from models.accounts import acc_id
+    # 5.12.81: ذهب السند في حسابه المختار — صندوق الكسر افتراضاً
+    from models.vouchers import voucher_gold_account
+    box, on_scrap = voucher_gold_account(conn, v)
     if int(v["target_account_id"] or 0) != int(box):
         g, _c = _net(conn, e["id"], box)
         if abs(g - sg * eq) > TOL_W:
-            out.append(f"صندوق الكسر في القيد {_f(abs(g))} ومكافئ أسطر الذهب"
-                       f" {_f(eq)}")
-    # صندوق كل عيار: الوزن الفعلي
+            out.append(f"{'صندوق الكسر' if on_scrap else 'حساب الذهب'} في"
+                       f" القيد {_f(abs(g))} ومكافئ أسطر الذهب {_f(eq)}")
+    # صندوق كل عيار: الوزن الفعلي — وسندٌ على حسابٍ آخر لا يمسّ الصناديق
     want = {}
     for x in ls:
-        if x["k"] == "gold":
+        if x["k"] == "gold" and on_scrap:
             k = int(x["kt"])
             want[k] = round(want.get(k, 0.0) + float(x["w"]), 3)
     have = {int(r["karat"]): round(float(r["a"] or 0), 3) for r in
