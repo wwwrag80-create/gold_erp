@@ -1041,6 +1041,12 @@ def _tpl_tax_invoice(conn, inv, items, cust):
     title = (("إشعار دائن — مرتجع مبيعات ضريبي"
               + ("" if std else " (مبسط)"))
              if credit else _ti.SUBTYPE_LABEL[sub])
+    # 5.12.83: الفاتورة العادية (بلا ضريبة) — لا أعمدة ضريبة ولا أرقام
+    # ضريبية ولا رمز QR، وعنوانها «فاتورة مبيعات»
+    plain = not inv.get("vat_applied")
+    if plain:
+        std = False
+        title = "مرتجع مبيعات" if credit else "فاتورة مبيعات"
     e = _ent(conn, inv["customer_id"])
     buyer = (inv.get("buyer_name") or "").strip() or e.get("name") or "—"
     u = _kunit()
@@ -1091,15 +1097,20 @@ def _tpl_tax_invoice(conn, inv, items, cust):
             tdw(rate),
             *([tdw(_w(gv, 2))] if riyal else []),
             tdw(_w(gv + wg, 2)),
-            tdw(_w(_ti.doc_vat(gv + wg), 2)),
-            tdw(_w(round(gv + wg + _ti.doc_vat(gv + wg), 2), 2))) + "</tr>"
+            *([] if plain else [
+                tdw(_w(_ti.doc_vat(gv + wg), 2)),
+                tdw(_w(round(gv + wg + _ti.doc_vat(gv + wg), 2), 2))])
+        ) + "</tr>"
 
     def _th(label, pct):
         return f'<th width="{pct}%" style="width:{pct}%;">{label}</th>'
     # 5.8.1: «رقم الباركود/الصنف» ولا عمود موديل
     # 5.12.24: الضريبة بعد الأجور ثم «شامل الضريبة» — كما في الشاشة
     rate_h = en(f"{float(inv.get('vat_rate') or config.VAT_RATE) * 100:g}")
-    if riyal:
+    if plain:
+        wd = ((4, 18, 7, 10, 7, 12, 12, 14, 16) if riyal
+              else (4, 26, 9, 14, 9, 17, 21))
+    elif riyal:
         wd = (4, 13, 6, 9, 6, 9, 9, 10, 11, 10, 13)
     else:
         wd = (4, 18, 7, 10, 7, 11, 13, 13, 17)
@@ -1108,8 +1119,9 @@ def _tpl_tax_invoice(conn, inv, items, cust):
               + (["سعر الجرام"] if riyal else [])
               + ["سعر الطقم" if piece else "الأجر/جم"]
               + (["قيمة الذهب"] if riyal else [])
-              + ["قبل الضريبة" if riyal else "الأجور",
-                 f"الضريبة {rate_h}%", "شامل الضريبة"])
+              + ((["المبلغ" if riyal else "الأجور"]) if plain else
+                 ["قبل الضريبة" if riyal else "الأجور",
+                  f"الضريبة {rate_h}%", "شامل الضريبة"]))
     head = cells(*[_th(lb, w_) for lb, w_ in zip(labels, wd)])
     net = round(float(inv["total_wages"] or 0)
                 + float(inv.get("gold_value") or 0), 2)
@@ -1123,8 +1135,9 @@ def _tpl_tax_invoice(conn, inv, items, cust):
                 *([thw("")] if riyal else []), thw(""),
                 *([thw(_w(t_gv, 2))] if riyal else []),
                 thw(_w(t_gv + t_wg, 2)),
-                thw(_w(vat, 2) if not disc else ""),
-                thw(_w(grand, 2) if not disc else ""))
+                *([] if plain else [
+                    thw(_w(vat, 2) if not disc else ""),
+                    thw(_w(grand, 2) if not disc else "")]))
     time_str = (inv.get("created_at") or "")[11:16]
     # سعر الجرام صار لكل سطرٍ بعياره (5.5.2) — في عمود الجدول لا في الرأس.
     # 5.8.5: نوع التسعير لا يُطبع على الفاتورة (طلب المالك) — شأنٌ داخلي
@@ -1140,8 +1153,9 @@ def _tpl_tax_invoice(conn, inv, items, cust):
                             en(e.get("vat_number") or "—")))
     elif (inv.get("buyer_phone") or "").strip():
         party_pairs.append(("الجوال", en(inv["buyer_phone"])))
-    party_pairs.append(("الرقم الضريبي للبائع",
-                        en(_seller_vat(conn) or "—")))
+    if not plain:
+        party_pairs.append(("الرقم الضريبي للبائع",
+                            en(_seller_vat(conn) or "—")))
     if credit:
         ref = conn.execute("SELECT invoice_no, invoice_date FROM invoices"
                            " WHERE id=?", (inv.get("ref_invoice_id"),)
@@ -1175,8 +1189,13 @@ def _tpl_tax_invoice(conn, inv, items, cust):
              ("خصم نقدي" + (" مردود" if credit else ""), _w(disc, 2), False),
              ("الإجمالي الخاضع للضريبة", _w(net - disc, 2), False)]
             if disc else [("الإجمالي قبل الضريبة", _w(net, 2), False)])
-    rows += [(f"ضريبة القيمة المضافة {rate_pct}%", _w(vat, 2), False),
-             ("الإجمالي شامل الضريبة", _w(grand, 2), True)]
+    if plain:
+        rows = ([("الإجمالي قبل الخصم", _w(net, 2), False),
+                 ("خصم نقدي", _w(disc, 2), False)] if disc else [])
+        rows.append(("الإجمالي", _w(grand, 2), True))
+    else:
+        rows += [(f"ضريبة القيمة المضافة {rate_pct}%", _w(vat, 2), False),
+                 ("الإجمالي شامل الضريبة", _w(grand, 2), True)]
     if not riyal and cust:
         g, c = account_balance(conn, cust["account_id"])
         rows += [(f"الذهب بالوزن على الحساب ({u})", _gw(t_w), False),
@@ -1204,6 +1223,8 @@ def _tpl_set_purchase(conn, doc_id):
     riyal = pricing in _ti.RIYAL
     piece = pricing == "piece"
     ret = d["kind"] == "purchase_return"
+    # 5.12.83: فاتورة المشتريات العادية — بلا ضريبة ولا أرقام ضريبية
+    plain = bool(d.get("plain"))
     u = _kunit()
     rows = ""
     t_w = 0.0
@@ -1222,9 +1243,10 @@ def _tpl_set_purchase(conn, doc_id):
             tdw(rate),
             *([tdw(_w(li["gold_value"], 2))] if riyal else []),
             tdw(_w(li["net"], 2)),
-            tdw(_w(_ti.doc_vat(li["net"]), 2)),
-            tdw(_w(round(float(li["net"] or 0)
-                         + _ti.doc_vat(li["net"]), 2), 2))) + "</tr>"
+            *([] if plain else [
+                tdw(_w(_ti.doc_vat(li["net"]), 2)),
+                tdw(_w(round(float(li["net"] or 0)
+                             + _ti.doc_vat(li["net"]), 2), 2))])) + "</tr>"
     # 5.8.1: «رقم الباركود/الصنف» ولا عمود موديل
     # 5.12.24: الضريبة بعد الأجور ثم «شامل الضريبة»
     rate_h = en(f"{float(d['vat_rate'] or config.VAT_RATE) * 100:g}")
@@ -1234,25 +1256,29 @@ def _tpl_set_purchase(conn, doc_id):
                  *([thw("سعر الجرام")] if riyal else []),
                  thw("سعر الطقم" if piece else "الأجر/جم"),
                  *([thw("قيمة الذهب")] if riyal else []),
-                 thw("قبل الضريبة" if riyal else "الأجور"),
-                 thw(f"الضريبة {rate_h}%"), thw("شامل الضريبة"))
+                 *([thw("المبلغ" if riyal else "الأجور")] if plain else
+                   [thw("قبل الضريبة" if riyal else "الأجور"),
+                    thw(f"الضريبة {rate_h}%"), thw("شامل الضريبة")]))
     tot = cells(thw(""), thw("الإجمالي"), thw(en(n_pcs or "—")),
                 thw(_gw(t_w) + f"<br/><small>{u}</small>"), thw(""),
                 *([thw("")] if riyal else []), thw(""),
                 *([thw(_w(d["gold_value"], 2))] if riyal else []),
                 thw(_w(d["net"], 2)),
-                thw(_w(d["vat"], 2) if not float(d.get("discount") or 0)
-                    else ""),
-                thw(_w(d["total"], 2) if not float(d.get("discount") or 0)
-                    else ""))
+                *([] if plain else [
+                    thw(_w(d["vat"], 2) if not float(d.get("discount") or 0)
+                        else ""),
+                    thw(_w(d["total"], 2) if not float(d.get("discount") or 0)
+                        else "")]))
     e = _ent(conn, d["supplier_id"])
     # 5.12.24: جدولان خفيفان — المستند والأطراف
     doc_pairs = [("رقم المستند", en(d["doc_no"] or f"#{doc_id}")),
                  ("التاريخ", en(d["doc_date"])),
                  ("فاتورة المورد", en(d["supplier_inv_no"] or "—"))]
-    party_pairs = [("المورد", e.get("name") or "—"),
-                   ("الرقم الضريبي للمورد", en(e.get("vat_number") or "—")),
-                   ("الرقم الضريبي للمنشأة", en(_seller_vat(conn) or "—"))]
+    party_pairs = [("المورد", e.get("name") or "—")]
+    if not plain:
+        party_pairs += [
+            ("الرقم الضريبي للمورد", en(e.get("vat_number") or "—")),
+            ("الرقم الضريبي للمنشأة", en(_seller_vat(conn) or "—"))]
     # 5.8.5: نوع التسعير لا يُطبع على الفاتورة (طلب المالك)
     # 5.8.1: طريقة الدفع (آجل · الصندوق · البنك) — لا «من/إلى حساب»
     from models.accounts import pay_label
@@ -1271,11 +1297,17 @@ def _tpl_set_purchase(conn, doc_id):
               ("الإجمالي الخاضع للضريبة", _w(d["net"] - disc, 2), False)]
              if disc else
              [("الإجمالي قبل الضريبة", _w(d["net"], 2), False)])
-    trows += [(("ضريبة مدخلات تُعكس" if ret else "ضريبة المدخلات")
-              + f" {rate_pct}%", _w(d["vat"], 2), False),
-              ("يُنقص من رصيد المورد" if ret else "المستحق للمورد",
+    if plain:
+        trows = ([("الإجمالي قبل الخصم", _w(d["net"], 2), False),
+                  ("خصم نقدي من المورد", _w(disc, 2), False)]
+                 if disc else [])
+    else:
+        trows += [(("ضريبة مدخلات تُعكس" if ret else "ضريبة المدخلات")
+                  + f" {rate_pct}%", _w(d["vat"], 2), False)]
+    trows += [("يُنقص من رصيد المورد" if ret else "المستحق للمورد",
                _w(d["total"], 2), True)]
-    title = "مرتجع مشتريات ضريبي" if ret else "فاتورة مشتريات ضريبية"
+    title = ("فاتورة مشتريات" if plain else
+             "مرتجع مشتريات ضريبي" if ret else "فاتورة مشتريات ضريبية")
     return (_header(title, d["doc_no"] or f"#{doc_id}", d["doc_date"],
                     show_meta=False) + _meta_tables(doc_pairs, party_pairs)
             + f"{TBL}<tr>{head}</tr>{rows}<tr>{tot}</tr></table>"

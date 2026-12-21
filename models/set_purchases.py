@@ -23,6 +23,11 @@
 ويبقى المرتجع دليله في كشف المورد وفي حركة الطقم.
 
 **لا تعديل ولا حذف** لمستندٍ هنا بعد ترحيله: المرتجع طريق التصحيح.
+
+**الفاتورة العادية** (5.12.83): «ضريبية / عادية» في رأس الفاتورة — العادية
+بلا ضريبة مدخلات (`plain=1`)، وقيدها في «مشتريات الأطقم» العادية
+(5560)، ولا تدخل الإقرار ولا سجلّه، و**تُحذف وتُعدَّل** (`delete_plain`)
+ما دامت أطقمها في الخزنة بوزنها كله — لا مرتجع لها.
 """
 import datetime as _dt
 
@@ -38,6 +43,10 @@ from services.audit import log_action
 PREFIX = {"purchase": "PS", "purchase_return": "PSR"}
 KIND_LABEL = {"purchase": "فاتورة مشتريات ضريبية",
               "purchase_return": "مرتجع مشتريات ضريبي"}
+PLAIN_LABEL = "فاتورة مشتريات عادية"
+PLAIN_MSG = ("فاتورة المشتريات العادية (بلا ضريبة) لا مرتجع لها — عدّلها أو"
+             " احذفها من تبويب «الفواتير العادية» في شاشة المشتريات"
+             " الضريبية")
 COST = "5530"          # تكلفة مصنعية الأطقم المشتراة (حتى 5.8.0)
 VAT_IN = "1900"        # ضريبة القيمة المضافة — المدخلات
 # 5.8.1: حسابان يُتابَع كشفهما — المشتريات الضريبية ومردوداتها (الوزن
@@ -95,7 +104,10 @@ def ensure_schema(conn):
                             ("set_purchases", "pay_mode",
                              "TEXT NOT NULL DEFAULT 'credit'"),
                             ("set_purchases", "pay_account_id", "INTEGER"),
-                            ("set_purchases", "pay_voucher_id", "INTEGER")):
+                            ("set_purchases", "pay_voucher_id", "INTEGER"),
+                            # 5.12.83: الفاتورة العادية (بلا ضريبة)
+                            ("set_purchases", "plain",
+                             "INTEGER NOT NULL DEFAULT 0")):
         have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         if have and col not in have:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
@@ -173,7 +185,7 @@ def _prepare_line(conn, i, x, tx, seen, free=False):
 
 
 def _post(conn, kind, sup, doc_no, doc_date, tx, set_by_acc, bulk_w, wages,
-          gv, vat, total, username, note, discount=0.0):
+          gv, vat, total, username, note, discount=0.0, plain=False):
     """قيد الشراء أو مرتجعه — بطريقة التسعير. `set_by_acc` = {حساب: وزن}
     للأطقم (5.5.2: تدخل الحساب المختار وتخرج منه)، و`bulk_w` وزن التجميعي
     (حساب الإيطالي)."""
@@ -209,8 +221,16 @@ def _post(conn, kind, sup, doc_no, doc_date, tx, set_by_acc, bulk_w, wages,
     # فاتورة. والوزن يعود للمخزون بالمقابل 5549 فلا يُحسب فاقداً ولا ربحاً
     # سطرٌ واحد بالوزن والمصنعية معاً، وبيانه بيانُ سطر المورد نفسه —
     # فيظهر في كشف الحساب صفاً واحداً لكل فاتورة مقابل اسم المورد
-    pl = {"account_id": acc_id(conn, PURCHASES if buy else PURCHASE_RETURNS),
-          "line_desc": f"{KIND_LABEL[kind]} {doc_no}"}
+    label = PLAIN_LABEL if plain else KIND_LABEL[kind]
+    if plain:
+        # 5.12.83: العادية في «مشتريات الأطقم» العادية — لا في الضريبية
+        from models.invoices import PURCHASES_ACC
+        pl = {"account_id": acc_id(conn, PURCHASES_ACC),
+              "line_desc": f"{label} {doc_no}"}
+    else:
+        pl = {"account_id": acc_id(conn, PURCHASES if buy
+                                   else PURCHASE_RETURNS),
+              "line_desc": f"{label} {doc_no}"}
     if total_w > 0:
         pl[g_in] = total_w
         lines.append({"account_id": acc_id(conn, WEIGHT_OFFSET),
@@ -232,12 +252,12 @@ def _post(conn, kind, sup, doc_no, doc_date, tx, set_by_acc, bulk_w, wages,
                       "line_desc": ("خصم نقدي من المورد" if buy
                                     else "ردّ الخصم بنسبة المرتجع")})
     lines.append({"account_id": sup["account_id"], **party,
-                  "line_desc": f"{KIND_LABEL[kind]} {doc_no}"})
+                  "line_desc": f"{label} {doc_no}"})
     keys = ("gold_debit", "gold_credit", "cash_debit", "cash_credit")
     lines = [ln for ln in lines
              if any(abs(float(ln.get(k) or 0)) > 1e-9 for k in keys)]
     return post_entry(conn, doc_date,
-                      f"{KIND_LABEL[kind]} {doc_no} — {sup['name']}", lines,
+                      f"{label} {doc_no} — {sup['name']}", lines,
                       source_table="set_purchases", username=username,
                       note=note, doc_no=doc_no)
 
@@ -274,8 +294,12 @@ def check_dest(conn, account_id=None):
 def create_purchase(conn, supplier_id, doc_date, supplier_inv_no, lines,
                     username, pricing="wage", gold_price=0.0, price_karat=0,
                     notes="", dest_account_id=None, mode="vault",
-                    discount=0.0, pay_mode="credit", pay_account_id=None):
+                    discount=0.0, pay_mode="credit", pay_account_id=None,
+                    vat=True):
     """فاتورة مشتريات ضريبية بالأطقم — تُدخل الأطقم الخزنة.
+
+    5.12.83 — `vat=False`: فاتورةٌ **عادية** بلا ضريبة مدخلات (رقم فاتورة
+    المورد اختياري)، لا تدخل الإقرار، وتُحذف وتُعدَّل (`delete_plain`).
 
     5.8.0 — `mode`: ``vault`` (كما كان: لكل طقمٍ بطاقته في الخزنة برقمٍ
     فريد) · ``free`` (إدخال يدوي: الرقم وصفٌ للسطر ولو تكرّر، والوزن يدخل
@@ -305,14 +329,15 @@ def create_purchase(conn, supplier_id, doc_date, supplier_inv_no, lines,
     # الضريبي أو حسابٌ مثله (لا الذهب المشغول ولا الإيطالي)
     dest = (_tf.check_stock(conn, dest_account_id) if free
             else check_dest(conn, dest_account_id))
+    plain = not vat
     inv_no = str(supplier_inv_no or "").strip()
-    if not inv_no:
+    if not inv_no and not plain:
         raise ValueError("اكتب رقم فاتورة المورد — بها تُخصم ضريبة المدخلات"
                          " ويُراجَع الإقرار")
     dup = conn.execute(
         "SELECT doc_no FROM set_purchases WHERE supplier_id=? AND"
         " supplier_inv_no=? AND kind='purchase' AND is_deleted=0",
-        (supplier_id, inv_no)).fetchone()
+        (supplier_id, inv_no)).fetchone() if inv_no else None
     if dup:
         raise ValueError(f"فاتورة المورد {inv_no} مسجّلة من قبل ({dup[0]})"
                          " — لا تُقيَّد الفاتورة مرتين")
@@ -327,7 +352,7 @@ def create_purchase(conn, supplier_id, doc_date, supplier_inv_no, lines,
     gv = round(sum(p["gv"] for p in prep), 2)
     net = round(wages + gv, 2)
     disc = _tf.check_discount(net, discount)
-    vat = _tx.doc_vat(round(net - disc, 2))
+    vat = 0.0 if plain else _tx.doc_vat(round(net - disc, 2))
     total = round(net - disc + vat, 2)
     if total <= 0:
         raise ValueError("إجمالي الفاتورة صفر")
@@ -339,18 +364,20 @@ def create_purchase(conn, supplier_id, doc_date, supplier_inv_no, lines,
         "gold_value,net,vat,total,notes,created_by,dest_account_id)"
         " VALUES('purchase',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (supplier_id, doc_date, inv_no, tx["pricing"], tx["gold_price"],
-         tx["price_karat"], float(config.VAT_RATE), round(set_w + bulk_w, 3),
+         tx["price_karat"], 0.0 if plain else float(config.VAT_RATE),
+         round(set_w + bulk_w, 3),
          wages, gv, net, vat, total, (notes or "").strip(), username, dest))
     pid = cur.lastrowid
     conn.execute("UPDATE set_purchases SET free_lines=?, discount=?,"
-                 " pay_mode=?, pay_account_id=? WHERE id=?",
-                 (int(free), disc, pay_mode, pay_acc, pid))
+                 " pay_mode=?, pay_account_id=?, plain=? WHERE id=?",
+                 (int(free), disc, pay_mode, pay_acc, int(plain), pid))
     doc_no = _numbering.next_no(conn, PREFIX["purchase"])
+    note = ((f"فاتورة المورد {inv_no}" if inv_no else "")
+            + (" — " if inv_no and (notes or "").strip() else "")
+            + (notes or "").strip())
     entry_id = _post(conn, "purchase", sup, doc_no, doc_date, tx,
                      {dest: set_w}, bulk_w, wages, gv, vat, total, username,
-                     f"فاتورة المورد {inv_no}"
-                     + (f" — {notes.strip()}" if (notes or "").strip()
-                        else ""), discount=disc)
+                     note, discount=disc, plain=plain)
     conn.execute("UPDATE set_purchases SET doc_no=?, entry_id=? WHERE id=?",
                  (doc_no, entry_id, pid))
     conn.execute("UPDATE journal_entries SET source_id=? WHERE id=?",
@@ -389,8 +416,9 @@ def create_purchase(conn, supplier_id, doc_date, supplier_inv_no, lines,
              p["gv"], p["net"], p["gold_price"]))
     _ = italian_account
     log_action(conn, username, "create", "set_purchases", pid,
-               f"{doc_no} total={total}")
+               f"{doc_no} total={total}" + (" plain" if plain else ""))
     return {"id": pid, "doc_no": doc_no, "entry_id": entry_id,
+            "plain": plain,
             "supplier_name": sup["name"], "net": net, "vat": vat,
             "total": total, "wages": wages, "gold_value": gv,
             "discount": disc, "free": free, "dest_account_id": dest,
@@ -464,6 +492,8 @@ def create_return(conn, purchase_id, doc_date, returns, reason, username):
                      " AND kind='purchase'", (int(purchase_id),)).fetchone()
     if not o:
         raise ValueError("اختر فاتورة المشتريات الأصلية")
+    if dict(o).get("plain"):
+        raise ValueError(PLAIN_MSG)
     if not str(reason or "").strip():
         raise ValueError("اكتب سبب المرتجع")
     if str(doc_date) < str(o["doc_date"]):
@@ -577,6 +607,73 @@ def create_return(conn, purchase_id, doc_date, returns, reason, username):
             "weight": round(set_w + bulk_w, 3), "n": len(prep)}
 
 
+# ══════════════════════ 5.12.83: حذف الفاتورة العادية ══════════════════════
+def is_plain(conn, doc_id):
+    ensure_schema(conn)
+    r = conn.execute("SELECT plain FROM set_purchases WHERE id=?",
+                     (int(doc_id),)).fetchone()
+    return bool(r and r["plain"])
+
+
+def undo_plain(conn, o, username):
+    """يُخرج من الخزنة ما أدخلته فاتورة المشتريات العادية — يُنادى من حذف
+    قيدها (`services.audit.reverse_entry`) داخل معاملته، فلا يبقى شيءٌ
+    منها أو يُحذف كلها. يُرفض إن خرج من أطقمها شيء (بيعٌ أو حركة)."""
+    from models.inventory import adjust_bulk_wo
+    from models import wo_moves
+    od = dict(o)
+    if not od.get("plain") or od.get("kind") != "purchase":
+        raise ValueError("مستند المشتريات الضريبية لا يُحذف — لتصحيح الشراء"
+                         " أصدر «مرتجع مشتريات» من شاشة المشتريات الضريبية")
+    if od.get("is_deleted"):
+        raise ValueError("المستند محذوف مسبقاً")
+    singles, bulks, bad = [], [], []
+    if not od.get("free_lines"):
+        for ln in conn.execute(
+                "SELECT l.wo_no, l.registered_weight reg, w.id wid,"
+                " w.status, w.is_deleted wdel, COALESCE(w.is_bulk,0) bulk,"
+                " w.registered_weight wreg,"
+                " COALESCE(w.remaining_weight, w.registered_weight) rem"
+                " FROM set_purchase_lines l JOIN work_orders w"
+                " ON w.id=l.work_order_id WHERE l.doc_id=? ORDER BY l.line_no",
+                (od["id"],)):
+            reg = float(ln["reg"] or 0)
+            if ln["bulk"]:
+                if float(ln["wreg"] or 0) + 0.0005 < reg:
+                    bad.append(f"{ln['wo_no']} (رصيده أقل من وزن السطر)")
+                bulks.append((ln["wid"], reg))
+            elif ln["wdel"] or ln["status"] != "in_stock" or \
+                    abs(float(ln["rem"] or 0) - float(ln["wreg"] or 0)) \
+                    > 0.0005:
+                bad.append(ln["wo_no"])
+            else:
+                singles.append(ln["wid"])
+    if bad:
+        raise ValueError("لا تُحذف الفاتورة ولا تُعدَّل — من أطقمها ما لم يعد"
+                         " في الخزنة بوزنه كله (بيع منه أو خرج): "
+                         + "، ".join(bad) + "\nاحذف ما بعدها أولاً.")
+    wo_moves.assert_deletable(conn, singles)
+    for wid in singles:
+        conn.execute("UPDATE work_orders SET is_deleted=1, out_doc=?"
+                     " WHERE id=?", (f"حذف {od.get('doc_no') or ''}", wid))
+        log_action(conn, username, "soft_delete", "work_orders", wid,
+                   f"حذف فاتورة المشتريات العادية {od.get('doc_no')}")
+    for wid, reg in bulks:
+        adjust_bulk_wo(conn, -reg, username, wo_id=wid)
+    conn.execute("UPDATE set_purchases SET is_deleted=1 WHERE id=?",
+                 (od["id"],))
+    log_action(conn, username, "soft_delete", "set_purchases", od["id"],
+               f"حذف {PLAIN_LABEL} {od.get('doc_no')}")
+
+
+def lines_for_edit(conn, doc_id):
+    """أسطر الفاتورة كما كُتبت — لإعادتها إلى الشاشة عند التعديل."""
+    ensure_schema(conn)
+    return [dict(r) for r in conn.execute(
+        "SELECT * FROM set_purchase_lines WHERE doc_id=? ORDER BY line_no",
+        (int(doc_id),))]
+
+
 # ══════════════════════════ القراءة ══════════════════════════
 def get(conn, doc_id):
     ensure_schema(conn)
@@ -593,7 +690,9 @@ def get(conn, doc_id):
     return d
 
 
-def search(conn, q="", date_from=None, date_to=None, kind=None, limit=500):
+def search(conn, q="", date_from=None, date_to=None, kind=None, limit=500,
+           plain=None):
+    """`plain`: True = العادية وحدها · False = الضريبية وحدها · None = الكل."""
     ensure_schema(conn)
     sql = ("SELECT p.*, e.name supplier_name, o.doc_no ref_no,"
            " (SELECT COUNT(*) FROM set_purchase_lines l WHERE l.doc_id=p.id)"
@@ -601,6 +700,9 @@ def search(conn, q="", date_from=None, date_to=None, kind=None, limit=500):
            " ON e.id=p.supplier_id LEFT JOIN set_purchases o ON o.id=p.ref_id"
            " WHERE p.is_deleted=0")
     args = []
+    if plain is not None:
+        sql += " AND COALESCE(p.plain,0)=?"
+        args.append(1 if plain else 0)
     if kind:
         sql += " AND p.kind=?"
         args.append(kind)
@@ -622,7 +724,7 @@ def search(conn, q="", date_from=None, date_to=None, kind=None, limit=500):
 
 def open_purchases(conn):
     """فواتير الشراء التي فيها ما يصلح للإرجاع الآن."""
-    return [r for r in search(conn, kind="purchase", limit=2000)
+    return [r for r in search(conn, kind="purchase", limit=2000, plain=False)
             if any(x["left"] > 0.0005 for x in returnable(conn, r["id"]))]
 
 
@@ -634,7 +736,8 @@ def totals(conn, date_from, date_to):
         " * (net - COALESCE(discount,0))),0) base,"
         " COALESCE(SUM(CASE WHEN kind='purchase' THEN vat"
         " ELSE -vat END),0) vat, COUNT(*) n FROM set_purchases"
-        " WHERE is_deleted=0 AND doc_date BETWEEN ? AND ?",
+        " WHERE is_deleted=0 AND COALESCE(plain,0)=0"
+        " AND doc_date BETWEEN ? AND ?",
         (date_from, date_to)).fetchone()
     return {"base": round(r["base"], 2), "vat": round(r["vat"], 2),
             "n": r["n"]}
@@ -643,7 +746,7 @@ def totals(conn, date_from, date_to):
 def register_rows(conn, date_from, date_to):
     """سجل المشتريات الضريبية بالأطقم — صفٌّ لكل مستند (للسجل الضريبي)."""
     return [r for r in search(conn, date_from=date_from, date_to=date_to,
-                              limit=100000)]
+                              limit=100000, plain=False)]
 
 
 def _today():
@@ -672,7 +775,7 @@ def tax_register(conn, date_from, date_to, q="", kind=None):
     out = []
     if kind in (None, "", "purchase", "purchase_return"):
         for r in search(conn, q, date_from, date_to, kind or None,
-                        limit=100000):
+                        limit=100000, plain=False):
             ret = r["kind"] == "purchase_return"
             disc = float(r.get("discount") or 0)
             base = round(float(r["net"] or 0) - disc, 2)

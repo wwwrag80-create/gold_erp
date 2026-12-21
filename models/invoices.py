@@ -819,13 +819,16 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
     item_gv = [0.0] * len(lines_info)
     gold_value = 0.0
     disc = 0.0
+    # 5.12.83: الفاتورة «العادية» من شاشة المبيعات الضريبية — بطريقة
+    # تسعيرها نفسها بلا ضريبة، وإيرادها في المبيعات العادية
+    plain = bool(tx and tx.get("plain"))
     if tx:
         if internal:
             raise ValueError("الفاتورة الضريبية لا تكون لجهةٍ داخلية")
         if any(li.get("wage_only") for li in lines_info):
             raise ValueError("سطر «أجر فقط» لا يصح في الفاتورة الضريبية"
                              " بالأطقم")
-        apply_vat = True
+        apply_vat = not plain
         amts = [_tx.line_amounts(li, tx, li["wo"]["work_order_no"])
                 for li in lines_info]
         item_wages = [a[0] for a in amts]
@@ -838,7 +841,8 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
         disc = _tf.check_discount(round(wages + gold_value, 2),
                                   tx.get("discount"))
         # الضريبة على صافي المستند كلّه (ذهبٌ + أجور − الخصم) مرةً واحدة
-        vat = _tx.doc_vat(round(wages + gold_value - disc, 2))
+        vat = 0.0 if plain else _tx.doc_vat(round(wages + gold_value - disc,
+                                                  2))
         grand = round(wages + gold_value - disc + vat, 2)
     elif internal:
         item_wages = [_line_wages(li, internal) for li in lines_info]
@@ -860,8 +864,8 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
     desc, lines = _entry_lines(conn, kind, internal, ent, acc_weights,
                                wages, vat, grand, apply_vat,
                                gold_value=gold_value, riyal=riyal,
-                               tax_rev=bool(tx) and not internal,
-                               trade=trade)
+                               tax_rev=bool(tx) and not internal
+                               and not plain, trade=trade)
     # 5.12.66: خصم الفاتورة (نقداً أو وزناً)
     _dc, _dg = norm_discount(discount)
     if _dc or _dg:
@@ -875,7 +879,12 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
                       ("cash_debit" if kind == "sale" else "cash_credit"):
                       disc, "line_desc": "خصم نقدي على الفاتورة"
                       if kind == "sale" else "ردّ الخصم بنسبة المرتجع"})
-    if tx:
+    if plain:
+        desc = (("فاتورة مبيعات عادية" if kind == "sale"
+                 else "مرتجع مبيعات عادي")
+                + f" ({_tx.PRICING_LABEL[tx['pricing']].split(' — ')[0]})"
+                + f" — {ent['name']}")
+    elif tx:
         desc = (("فاتورة ضريبية" if kind == "sale"
                  else "إشعار دائن — مرتجع مبيعات ضريبي")
                 + f" ({_tx.PRICING_LABEL[tx['pricing']].split(' — ')[0]})"

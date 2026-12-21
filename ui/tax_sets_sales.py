@@ -40,6 +40,7 @@ KIND_LABEL = {"sale": "فاتورة", "sale_return": "مرتجع (إشعار د�
 SUB_SHORT = {"standard": "ضريبية", "simplified": "مبسطة"}
 WALKIN = 0                     # بند «عميل نقدي» في قائمة المشتري
 MODE_PREF = "tax_sales_line_mode"   # 5.8.0: آخر مصدرٍ اختاره المستخدم
+VAT_PREF = "tax_sales_vat_kind"     # 5.12.83: «ضريبية / عادية» — يبقى محفوظاً
 
 
 def _wo_pieces(wo):
@@ -55,8 +56,10 @@ def _buyer_label(row):
     return name or row.get("customer_name") or "—"
 
 
+@tk.vat_scoped
 class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
-    """فاتورةٌ ضريبية (أو مبسطة) بالأطقم من الخزنة."""
+    """فاتورةٌ ضريبية (أو مبسطة) بالأطقم من الخزنة — أو «عادية» بلا ضريبة
+    (5.12.83: تُحذف وتُعدَّل من تبويب «الفواتير العادية»)."""
 
     # 5.8.1: «رقم الباركود/الصنف» بدل رقم التشغيل، ولا عمود موديل
     # 5.12.79: «الصورة» بعد «م» — كما في شاشة المبيعات والمرتجع
@@ -78,6 +81,8 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
         self._wage18 = 0.0
         self._k_shown = int(kv.active())
         self._parties = []
+        self._plain_state = False
+        self._editing = None         # 5.12.83: فاتورةٌ عادية قيد التعديل
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(4, 0, 4, 4)
         lay.setSpacing(6)
@@ -85,6 +90,7 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
         self.btn_post.setObjectName("primary")
         self.btn_post.setMinimumHeight(40)
         self.btn_post.clicked.connect(self.post)
+        lay.addWidget(self._build_edit_bar())
         lay.addWidget(self._build_header())
         lay.addWidget(self._build_entry())
         lay.addWidget(self._build_items(), 1)
@@ -99,9 +105,173 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
         from ui.widgets.common import load_pref
         self.src_mode.set_mode(str(load_pref(MODE_PREF, "free") or "free"))
         self.src_mode.changed.connect(self._mode_changed)
+        self._plain_state = self.vat_kind.is_plain()
+        self.pricing.set_plain(self._plain_state)
+        self.vat_kind.changed.connect(self._vat_kind_changed)
+        self._apply_plain()
         self._type_changed()
         self._pricing_changed()
         self._mode_changed(initial=True)
+
+    # ══════════ نوع الفاتورة: ضريبية · عادية (5.12.83) ══════════
+    def _plain(self):
+        return bool(getattr(self, "_plain_state", False))
+
+    def _doc_label(self):
+        return ("فاتورة مبيعات عادية" if self._plain()
+                else tx.SUBTYPE_LABEL[self._subtype()])
+
+    def _vat_kind_changed(self):
+        plain = self.vat_kind.is_plain()
+        if plain == self._plain_state:
+            return
+        if plain and self._incl():
+            # «شامل الضريبة» يُفصل أولاً بنسبة الضريبية — ثم تصير عادية
+            self.pricing.set_values(self.pricing.pricing(),
+                                    self.pricing.price.value(),
+                                    self.pricing.karat.currentData())
+        self._plain_state = plain
+        self.pricing.set_plain(plain)
+        self._apply_plain()
+        self._type_changed()
+        self._pricing_changed()
+
+    def _apply_plain(self):
+        plain = self._plain()
+        self.types_field.setVisible(not plain)
+        self.l_vat.setVisible(not plain)
+        self.e_vat.setVisible(not plain)
+        self.tbl.setColumnHidden(self.C_VAT, plain)
+        self.tbl.setColumnHidden(self.C_INCL, plain)
+        self.totals.set_plain(plain)
+        self.e_net.setToolTip(
+            "اكتب مبلغ السطر — يُحسب منه الأجر تلقائياً" if plain else
+            "اكتب مبلغ السطر شاملاً الضريبة — يُحسب منه الأجر تلقائياً"
+            " (قبل الضريبة = المبلغ ÷ 1.15)")
+
+    def _build_edit_bar(self):
+        self.edit_bar = QtWidgets.QFrame()
+        self.edit_bar.setObjectName("card")
+        self.edit_lbl = QtWidgets.QLabel("")
+        self.edit_lbl.setWordWrap(True)
+        b = kit.PushButton("إلغاء التعديل")
+        b.setObjectName("ghost")
+        b.clicked.connect(self.cancel_edit)
+        h = QtWidgets.QHBoxLayout(self.edit_bar)
+        h.setContentsMargins(8, 4, 8, 4)
+        h.addWidget(self.edit_lbl, 1)
+        h.addWidget(b)
+        self.edit_bar.setVisible(False)
+        return self.edit_bar
+
+    def _set_editing(self, ed):
+        was = self._editing
+        self._editing = ed
+        self.edit_bar.setVisible(bool(ed))
+        if was and not ed:
+            self.vat_kind.restore()     # يعود الاختيار المحفوظ
+        self.vat_kind.setEnabled(not ed)
+        self.src_mode.setEnabled(not ed)
+        if ed:
+            self.edit_lbl.setText(
+                f"✏ تعديل الفاتورة العادية {ed['no']} — عدّل الأسطر والبيانات"
+                " ثم «حفظ التعديل»: تُستبدل الفاتورة برقمها نفسه.")
+        self._type_changed_button()
+
+    def cancel_edit(self):
+        self._set_editing(None)
+        self.clear()
+
+    def load_plain(self, invoice_id):
+        """(5.12.83) يعيد فاتورةً عادية إلى الشاشة لتعديلها."""
+        from models import line_photos
+        from models import tax_free as _tf
+        with db(readonly=True) as conn:
+            if not tx.is_plain(conn, invoice_id):
+                raise ValueError("التعديل هنا للفواتير العادية (بلا ضريبة)"
+                                 " وحدها — الضريبية لا تُعدَّل")
+            r = dict(conn.execute("SELECT * FROM invoices WHERE id=?",
+                                  (int(invoice_id),)).fetchone())
+            if r["is_deleted"] or r["kind"] != "sale":
+                raise ValueError("الفاتورة محذوفة أو ليست فاتورة مبيعات")
+            free = bool(r.get("free_lines"))
+            items = []
+            if free:
+                for ln in _tf.lines_of(conn, r["id"]):
+                    p = line_photos.tax_line_photo(conn, r["id"],
+                                                   ln["line_no"])
+                    items.append({
+                        "wo_id": None, "wo_no": ln["wo_no"],
+                        "model": ln["model_no"] or "", "bulk": False,
+                        "free": True, "pieces": int(ln["pieces"] or 1),
+                        "w18": float(ln["weight"]), "avail18": 0.0,
+                        "karat": int(ln["karat"] or kv.active()),
+                        "wage18": float(ln["wage_per_gram"] or 0),
+                        "gold_price": float(ln["gold_price"] or 0),
+                        "piece_price": float(ln["piece_price"] or 0),
+                        "wo": {"id": None, "work_order_no": ln["wo_no"],
+                               "bulk": False},
+                        **({"photo": str(p)} if p else {})})
+            else:
+                for it in conn.execute(
+                        "SELECT it.*, w.work_order_no, w.model_no,"
+                        " COALESCE(w.is_bulk,0) bulk FROM invoice_items it"
+                        " JOIN work_orders w ON w.id=it.work_order_id"
+                        " WHERE it.invoice_id=? ORDER BY it.id", (r["id"],)):
+                    wo = dict(conn.execute(
+                        "SELECT * FROM work_orders WHERE id=?",
+                        (it["work_order_id"],)).fetchone())
+                    wo["bulk"] = bool(it["bulk"])
+                    p = line_photos.path_for(conn, r["id"],
+                                             it["work_order_id"])
+                    w18 = float(it["registered_weight"])
+                    items.append({
+                        "wo_id": it["work_order_id"],
+                        "wo_no": it["work_order_no"],
+                        "model": it["model_no"] or "",
+                        "bulk": bool(it["bulk"]), "free": False,
+                        "pieces": int(it["pieces"] or 1), "w18": w18,
+                        "avail18": w18,
+                        "karat": int(it["karat"] or kv.active()),
+                        "wage18": float(it["wage_per_gram"] or 0),
+                        "gold_price": float(it["gold_price"] or 0),
+                        "piece_price": float(it["piece_price"] or 0),
+                        "wo": wo, **({"photo": str(p)} if p else {})})
+        self.vat_kind.set_plain(True)
+        self.src_mode.blockSignals(True)       # لا يتغيّر المصدر المحفوظ
+        self.src_mode.set_mode("free" if free else "vault")
+        self.src_mode.blockSignals(False)
+        self._mode_changed(initial=True)
+        self.pricing.set_values(r["pricing"], r.get("gold_price") or 0,
+                                r.get("price_karat") or 0)
+        self.date.setDate(QtCore.QDate.fromString(r["invoice_date"],
+                                                  "yyyy-MM-dd"))
+        with db(readonly=True) as conn:
+            walk = tx.is_walkin(conn, r["customer_id"])
+        i = self.customer.findData(WALKIN if walk else r["customer_id"])
+        if i >= 0:
+            self.customer.setCurrentIndex(i)
+        self._on_customer()
+        if walk:
+            self.w_name.setText(r.get("buyer_name") or "")
+            self.w_phone.setText(r.get("buyer_phone") or "")
+        j = self.pay.cb.findData(r.get("pay_account_id")
+                                 if r.get("pay_account_id") else tk.CREDIT)
+        if j >= 0:
+            self.pay.cb.setCurrentIndex(j)
+        if free and r.get("source_account_id"):
+            k = self.acc.findData(int(r["source_account_id"]))
+            if k >= 0:
+                self.acc.setCurrentIndex(k)
+        self.notes.setText(r.get("description") or "")
+        self.disc.blockSignals(True)
+        self.disc.setValue(float(r.get("discount") or 0))
+        self.disc.blockSignals(False)
+        self.items = items
+        self._clear_entry()
+        self._set_editing({"id": r["id"], "no": r["invoice_no"],
+                           "entry_id": r["entry_id"], "free": free})
+        self._render()
 
     # ══════════ المصدر: يدوي حر · من أطقم الخزنة (5.8.0) ══════════
     def _free(self):
@@ -187,14 +357,19 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
         self.disc = tk.discount_spin()
         self.disc.valueChanged.connect(lambda *_: self._render())
         types = tk.hbox(self.b_std, self.b_simple, stretch=[0, 1])
+        # 5.12.83: «ضريبية / عادية» — يبقى محفوظاً حتى يُغيَّر
+        self.vat_kind = tk.VatKindBox(VAT_PREF,
+                                      (self.user or {}).get("username", ""))
+        self.types_field = tk.field("فئة الفاتورة", types)
         self.cust_field = tk.field(
             "الحساب", tk.hbox(self.customer, self.walkin_box,
                                       self.b_new, stretch=[3, 3, 0]))
         self.acc_field = tk.field("حساب المخزون", self.acc)
         self.acc_field.layout().addWidget(self.acc_bal)
-        r1 = tk.hbox(tk.field("نوع الفاتورة", types), self.cust_field,
+        r1 = tk.hbox(tk.field("نوع الفاتورة", self.vat_kind),
+                     self.types_field, self.cust_field,
                      tk.field("التاريخ", self.date),
-                     tk.field("الدفع", self.pay), stretch=[2, 5, 1, 3])
+                     tk.field("الدفع", self.pay), stretch=[2, 2, 5, 1, 3])
         r2 = tk.hbox(tk.field("طريقة التسعير", self.pricing),
                      tk.field("الأصناف", self.src_mode), self.acc_field,
                      tk.field("خصم نقدي (ريال)", self.disc),
@@ -302,7 +477,7 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
 
     # ══════════ النوع والمشتري ══════════
     def _std(self):
-        return self.b_std.isChecked()
+        return self.b_std.isChecked() and not self._plain()
 
     def _subtype(self):
         return "standard" if self._std() else "simplified"
@@ -316,8 +491,7 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
                                         else "العميل")
         self.b_new.setToolTip("منشأةٌ جديدة برقمها الضريبي" if std
                               else "عميلٌ فرد جديد في الدليل")
-        self.btn_post.setText("✔ ترحيل الفاتورة الضريبية" if std
-                              else "✔ ترحيل الفاتورة المبسطة")
+        self._type_changed_button()
         self._fill_parties()
         # تغيير النوع يبدأ المشتري من جديد — لا يبقى مشتري النوع الآخر
         if std:
@@ -328,6 +502,15 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
         else:
             self.customer.setCurrentIndex(0)
         self._on_customer()
+
+    def _type_changed_button(self):
+        if getattr(self, "_editing", None):
+            self.btn_post.setText(f"✔ حفظ التعديل ({self._editing['no']})")
+        elif self._plain():
+            self.btn_post.setText("✔ ترحيل الفاتورة العادية")
+        else:
+            self.btn_post.setText("✔ ترحيل الفاتورة الضريبية" if self._std()
+                                  else "✔ ترحيل الفاتورة المبسطة")
 
     def _fill_parties(self):
         from services.fatoora import profile as pf
@@ -380,6 +563,9 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
                 base if not self._std() else
                 base + " — ذات الرقم الضريبي («+ جديد» لمنشأةٍ برقمها)")
             return
+        if self._plain():
+            self.cust_field.caption.setText(base)   # العادية: لا رقم ضريبي
+            return
         try:
             from services.fatoora import ledger
             with db(readonly=True) as conn:
@@ -412,7 +598,7 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
         incl = self._incl()
         if incl != self._was_incl:
             # الأجر المقترح والأسطر المضافة تُنقل بين الصافي والشامل
-            f = 1 + config.VAT_RATE
+            f = 1 + tx.vat_rate()
             self._wage18 = round(self._wage18 * f if incl
                                  else self._wage18 / f, 6)
             for it in self.items:
@@ -432,7 +618,7 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
         self.e_rate.setToolTip(
             ("يُكتب كما اتُّفق عليه شاملاً الضريبة — ويُفصل تلقائياً"
              if incl else ""))
-        self.l_net.setText("شامل الضريبة")
+        self.l_net.setText("المبلغ" if self._plain() else "شامل الضريبة")
         self.e_net.setReadOnly(False)
         # الخصم النقدي لا يلزم مع المبلغ المتفق عليه شاملاً
         if incl and self.disc.value():
@@ -448,7 +634,8 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
         self.l_gp.setText("سعر الجرام" + (" (للفصل)" if piece else ""))
         hdr = list(self.COLS)
         hdr[self.C_RATE] = "سعر الطقم" if piece else "الأجر/جم"
-        hdr[self.C_NET] = "قبل الضريبة" if riyal else "الأجور"
+        hdr[self.C_NET] = (("المبلغ" if self._plain() else "قبل الضريبة")
+                           if riyal else "الأجور")
         self.tbl.setHorizontalHeaderLabels(hdr)
         self.tbl.setColumnHidden(self.C_GP, not riyal)
         self.tbl.setColumnHidden(self.C_GV, not riyal)
@@ -529,7 +716,7 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
         self._wo["bulk"] = bulk
         self._avail18 = float(avail)
         self._wage18 = float(wo["wage_per_gram"] or 0) * (
-            1 + config.VAT_RATE if self._incl() else 1)
+            1 + tx.vat_rate() if self._incl() else 1)
         self._incl_total = None
         self.e_model.setText(wo["model_no"] or ("ايطالي" if bulk else "—"))
         self.e_pieces.setValue(_wo_pieces(wo))
@@ -796,6 +983,8 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
         self.hint.setText("⚠ " + " · ".join(msgs) if msgs else (
             tk.incl_hint(self.items, piece) if self._incl() and self.items
             else
+            "فاتورة عادية بلا ضريبة — لا ترفع للهيئة، وتُحذف وتُعدَّل من"
+            " تبويب «الفواتير العادية»" if self._plain() else
             "الذهب يُقيَّد على المشتري وزناً، والضريبة على الأجور وحدها"
             if not riyal else
             "الفاتورة كلها بالريال: الصافي = الوزن × (سعر الجرام + الأجر)"
@@ -847,13 +1036,18 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
             disc = self.disc.value()
             where = (f"الوزن يخرج من «{self.acc.currentText()}» (ولو صار "
                      "رصيده سالباً)." if free else "الأطقم تخرج من الخزنة.")
+            plain = self._plain()
+            ed = self._editing
             if not confirm_post(
-                    self, f"{tx.SUBTYPE_LABEL[self._subtype()]} — «{buyer}»\n"
+                    self, (f"حفظ تعديل الفاتورة {ed['no']} — " if ed else "")
+                    + f"{self._doc_label()} — «{buyer}»\n"
                     f"{self.pricing.label()} · الدفع: {pay_txt}\n"
                     f"{len(self.items)} طقم · الصافي {T.text(T.c_net)}"
                     + (f" (بعد خصم {tk.m(disc)})" if disc else "")
-                    + f" + الضريبة {T.text(T.c_vat)} = {T.text(T.c_total)}"
-                    f" ريال\n{where}"
+                    + (f" = {T.text(T.c_total)} ريال بلا ضريبة" if plain else
+                       f" + الضريبة {T.text(T.c_vat)} = {T.text(T.c_total)}"
+                       " ريال")
+                    + f"\n{where}"
                     + ("\nالفاتورة على حساب المشتري — وسجّل القبض من «سندات"
                        " قبض/صرف»." if pay != "credit" else ""), self.date):
                 return
@@ -869,6 +1063,14 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
                      "gold_price": it.get("gold_price") or 0}
                     for it in self.items]
             with db() as conn:
+                if ed:
+                    # التعديل: تُحذف الأصل (فيتحرّر رقمها وتعود أطقمها)
+                    # وتصدر المعدّلة برقمها — في المعاملة نفسها
+                    from models import doc_delete
+                    if not tx.is_plain(conn, ed["id"]):
+                        raise ValueError("الفاتورة لم تعد عادية — لا تُعدَّل")
+                    doc_delete.delete(conn, ed["entry_id"],
+                                      self.user["username"], "تعديل")
                 if free:
                     from models import tax_free
                     res = tax_free.create_sale(
@@ -886,7 +1088,8 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
                         buyer_phone=(self.w_phone.text().strip() if walk
                                      else ""),
                         pay_mode=pay, account_id=self.acc.currentData(),
-                        discount=disc, pay_account_id=pay_acc)
+                        discount=disc, pay_account_id=pay_acc,
+                        vat=not plain)
                 else:
                     res = tx.create_invoice(
                         conn, None if walk else cid, cart, dstr(self.date),
@@ -897,13 +1100,15 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
                         buyer_phone=(self.w_phone.text().strip() if walk
                                      else ""),
                         pay_mode=pay, discount=disc,
-                        pay_account_id=pay_acc)
+                        pay_account_id=pay_acc, vat=not plain)
             pics = [(n, it) for n, it in enumerate(self.items, 1)
                     if it.get("photo")]
+            label = self._doc_label()
+            self._set_editing(None)
             self.clear()
             self._save_photos(res, free, pics)
-            msg = (f"تم ترحيل {tx.SUBTYPE_LABEL[self._subtype()]} "
-                   f"{res['invoice_no']} — «{buyer}» — الإجمالي "
+            msg = ((f"تم تعديل الفاتورة {ed['no']} ← " if ed else "تم ترحيل ")
+                   + f"{label} {res['invoice_no']} — «{buyer}» — الإجمالي "
                    f"{tk.m(res['grand_total'])} ريال")
             if res.get("split"):
                 msg += (f"\nوالإيطالي بفاتورةٍ مستقلة {res['split']['invoice_no']}"

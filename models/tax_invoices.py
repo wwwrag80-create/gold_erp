@@ -34,7 +34,15 @@
                    نقدي» يُكتب اسمه وجواله على الفاتورة وحدها.
 والدفع: آجلٌ على الحساب، أو نقداً، أو شبكة — والنقد والشبكة يُسدَّدان
 بسند قبضٍ تلقائي في القيد نفسه، والإشعار الدائن يُردّ بالطريقة نفسها.
+
+**الفاتورة العادية** (5.12.83) — «ضريبية / عادية» في رأس الفاتورة: العادية
+بلا ضريبة ولا ترفع للهيئة (`vat_applied=0`) وإيرادها في المبيعات العادية
+(4110 · 4120)، وتُحذف وتُعدَّل كفواتير شاشة المبيعات والمرتجعات. علامتها:
+طريقة تسعيرٍ (من هذه الشاشة) و`vat_applied=0` — انظر `is_plain`.
 """
+import threading
+from contextlib import contextmanager
+
 import config
 from services import numfmt as _nf
 
@@ -55,6 +63,32 @@ PAY_LABEL = dict(PAY_MODES)
 PAY_BOX = {"cash": "1400", "bank": "1500"}
 WALKIN_NAME = "عميل نقدي — مبيعات مبسطة"
 WALKIN_KEY = "walkin_customer_id"
+# 5.12.83: نوع الفاتورة في شاشتي المبيعات والمشتريات الضريبية
+VAT_KINDS = (("tax", "ضريبية"), ("plain", "عادية (بلا ضريبة)"))
+PLAIN_SALE = "فاتورة مبيعات عادية"
+PLAIN_MSG = ("هذه فاتورةٌ عادية (بلا ضريبة) من شاشة المبيعات الضريبية — "
+             "{action}ها من تبويب «الفواتير العادية» في تلك الشاشة: "
+             "«✏ تعديل» أو «🗑 حذف».")
+
+# ══ نسبة الضريبة: الفاتورة العادية تحسب بصفر في نطاق `vat_off` ══
+_VAT = threading.local()
+
+
+def vat_rate():
+    """نسبة الضريبة السارية — صفرٌ داخل `vat_off()` (الفاتورة العادية)."""
+    return 0.0 if getattr(_VAT, "off", False) else float(config.VAT_RATE)
+
+
+@contextmanager
+def vat_off(off=True):
+    """كل حسابٍ للضريبة في هذا النطاق (`doc_vat` · «شامل الضريبة») بنسبة
+    صفر — للفاتورة العادية. يتداخل بأمان ويعود كما كان."""
+    prev = getattr(_VAT, "off", False)
+    _VAT.off = bool(off)
+    try:
+        yield
+    finally:
+        _VAT.off = prev
 
 
 # ══════════════════════════ المخطط ══════════════════════════
@@ -102,8 +136,27 @@ def is_tax(conn, invoice_id):
     return bool(r and (r["pricing"] or ""))
 
 
+def is_plain(conn, invoice_id):
+    """(5.12.83) فاتورةٌ عادية من شاشة المبيعات الضريبية: لها طريقة تسعير
+    ولا ضريبة عليها — تُحذف وتُعدَّل من تلك الشاشة."""
+    try:
+        r = conn.execute("SELECT pricing, vat_applied FROM invoices"
+                         " WHERE id=?", (int(invoice_id),)).fetchone()
+    except Exception:
+        return False
+    return bool(r and (r["pricing"] or "") and not r["vat_applied"])
+
+
 def guard(conn, invoice_id, action="تعديل"):
-    """الفاتورة الضريبية لا تُعدَّل ولا تُنقل ولا تُعكس بعد إصدارها."""
+    """الفاتورة الضريبية لا تُعدَّل ولا تُنقل ولا تُعكس بعد إصدارها.
+
+    5.12.83: والعادية من الشاشة نفسها تُحذف (من أي مكان) وتُعدَّل من
+    شاشتها — وما سوى ذلك (نقلٌ · عكسٌ · تعديل بنود من شاشةٍ أخرى) يُردّ
+    إليها: أسطرها بطريقة تسعيرها لا تفهمها الشاشات الأخرى."""
+    if is_plain(conn, invoice_id):
+        if action == "حذف":
+            return
+        raise ValueError(PLAIN_MSG.format(action=action))
     if is_tax(conn, invoice_id):
         raise ValueError(
             f"لا يصح {action} فاتورةٍ ضريبية بعد إصدارها — هذا ما تشترطه "
@@ -137,6 +190,7 @@ def norm(tax):
         raise ValueError("طريقة الدفع غير معروفة")
     return {"pricing": p, "gold_price": gp if p in RIYAL else 0.0,
             "price_karat": k if p in RIYAL else 0,
+            "plain": bool(tax.get("plain")),
             "ref_invoice_id": tax.get("ref_invoice_id"),
             "reason": str(tax.get("reason") or "").strip(),
             "subtype": st, "pay_mode": pm,
@@ -195,7 +249,7 @@ def line_amounts(li, tx, wo_no=""):
 def doc_vat(net):
     """ضريبة المستند على صافيه كلّه مقرّبةً مرةً واحدة — قاعدة الهيئة."""
     from decimal import Decimal, ROUND_HALF_UP
-    v = Decimal(str(net)) * Decimal(str(config.VAT_RATE))
+    v = Decimal(str(net)) * Decimal(str(vat_rate()))
     return float(v.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
@@ -219,7 +273,7 @@ def incl_doc_net(total):
     t = round(float(total or 0), 2)
     if t <= 0:
         return 0.0
-    n0 = round(t / (1 + float(config.VAT_RATE)), 2)
+    n0 = round(t / (1 + vat_rate()), 2)
     best = None
     for d in (0, -1, 1, -2, 2):
         n = round(n0 + d / 100.0, 2)
@@ -238,7 +292,7 @@ def incl_nets(totals):
     xs = [round(max(0.0, float(x or 0)), 2) for x in totals]
     if not xs:
         return []
-    r = 1 + float(config.VAT_RATE)
+    r = 1 + vat_rate()
     nets = [round(x / r, 2) for x in xs]
     diff = round(incl_doc_net(sum(xs)) - sum(nets), 2)
     if diff:
@@ -311,8 +365,12 @@ def record_pay(conn, docs, account_id):
 def create_invoice(conn, customer_id, cart, doc_date, username, pricing,
                    gold_price=0.0, price_karat=0, description="",
                    subtype="standard", buyer_name="", buyer_phone="",
-                   pay_mode="credit", discount=0.0, pay_account_id=None):
+                   pay_mode="credit", discount=0.0, pay_account_id=None,
+                   vat=True):
     """فاتورة ضريبية بالأطقم: تخرج من الخزنة كفاتورة البيع تماماً.
+
+    5.12.83 — `vat=False`: فاتورةٌ **عادية** بالأطقم نفسها وطريقة تسعيرها:
+    بلا ضريبة ولا رفعٍ للهيئة ولا نوعٍ (ضريبية/مبسطة)، وتُحذف وتُعدَّل.
 
     `cart` = [{work_order_id, weight (18 — فارغ = الباقي كله),
                wage_override (18), piece_price, pieces, karat, note}]
@@ -331,14 +389,18 @@ def create_invoice(conn, customer_id, cart, doc_date, username, pricing,
         raise ValueError("طريقة الدفع غير معروفة")
     # 5.8.1: الصندوق أو البنك المختار يحدّد الطريقة (نقداً / بنكي)
     pay_mode, pay_acc = resolve_pay(conn, pay_mode, pay_account_id)
+    plain = not vat
+    if plain:
+        subtype = ""                 # العادية: لا ضريبية ولا مبسطة
     if not customer_id:
-        if subtype != "simplified":
+        if subtype != "simplified" and not plain:
             raise ValueError("اختر المحل أو الشركة (المشتري)")
         customer_id = walkin_customer(conn)
     ent = get_entity(conn, customer_id)
     if not ent or ent["entity_type"] == "internal":
         raise ValueError("اختر العميل أو الشركة من دليل جهات التعامل")
-    check_buyer(conn, customer_id, subtype)
+    if not plain:
+        check_buyer(conn, customer_id, subtype)
     if is_walkin(conn, customer_id):
         if pay_mode == "credit":
             raise ValueError("«العميل النقدي» يدفع في الحال — اختر «نقداً» أو"
@@ -349,14 +411,14 @@ def create_invoice(conn, customer_id, cart, doc_date, username, pricing,
                              " ذهباً على حسابٍ لا صاحب له)")
     tax = {"pricing": pricing, "gold_price": gold_price,
            "price_karat": price_karat, "subtype": subtype,
-           "pay_mode": pay_mode, "discount": discount,
+           "pay_mode": pay_mode, "discount": discount, "plain": plain,
            "buyer_name": buyer_name if is_walkin(conn, customer_id) else "",
            "buyer_phone": buyer_phone if is_walkin(conn, customer_id) else ""}
     if float(discount or 0) > 0 and inv.split_cart(conn, cart):
         raise ValueError("الخصم مع فاتورةٍ تجمع أطقماً وإيطالياً (0010 · "
                          "00010) لا يُقسَم — أصدرهما فاتورتين")
     res = inv.create_sale(conn, customer_id, cart, doc_date, username,
-                          apply_vat=True, description=description,
+                          apply_vat=not plain, description=description,
                           tax=tax)
     docs = [res] + ([res["split"]] if res.get("split") else [])
     record_pay(conn, docs, pay_acc)
@@ -417,6 +479,9 @@ def create_credit_note(conn, original_id, doc_date, returns, reason,
     if not o or not (o["pricing"] or ""):
         raise ValueError("اختر فاتورةً ضريبية صادرة من شاشة المبيعات"
                          " الضريبية")
+    if not o["vat_applied"]:
+        raise ValueError("الفاتورة العادية (بلا ضريبة) لا إشعار دائن لها —"
+                         " عدّلها أو احذفها من تبويب «الفواتير العادية»")
     if not str(reason or "").strip():
         raise ValueError("اكتب سبب الإشعار الدائن — يُطبع عليه ويُرسل"
                          " للهيئة")
@@ -494,8 +559,9 @@ def _vault_credit_note(conn, o, doc_date, returns, reason, username):
 
 
 def search(conn, q="", date_from=None, date_to=None, kind=None, limit=500,
-           subtype=None):
-    """سجل الفواتير والإشعارات الضريبية بالأطقم."""
+           subtype=None, plain=None):
+    """سجل الفواتير والإشعارات الضريبية بالأطقم. `plain`: True = العادية
+    وحدها · False = الضريبية وحدها · None = الكل."""
     ensure_schema(conn)
     from models import tax_free as _tf
     _tf.ensure_schema(conn)
@@ -507,6 +573,9 @@ def search(conn, q="", date_from=None, date_to=None, kind=None, limit=500,
            " LEFT JOIN invoices o ON o.id=i.ref_invoice_id"
            " WHERE i.is_deleted=0 AND COALESCE(i.pricing,'')<>''")
     args = []
+    if plain is not None:
+        sql += " AND i.vat_applied=?"
+        args.append(0 if plain else 1)
     if kind:
         sql += " AND i.kind=?"
         args.append(kind)
@@ -536,7 +605,7 @@ def search(conn, q="", date_from=None, date_to=None, kind=None, limit=500,
 def open_invoices(conn):
     """الفواتير الضريبية التي بقي منها ما يُرتجع — لقائمة الإشعار."""
     out = []
-    for r in search(conn, kind="sale", limit=2000):
+    for r in search(conn, kind="sale", limit=2000, plain=False):
         if any(x["left"] > 0.0005 for x in returnable(conn, r["id"])):
             out.append(r)
     return out
@@ -552,6 +621,7 @@ def totals(conn, date_from, date_to):
         " (total_wages + gold_value - COALESCE(discount,0))),0) base,"
         " COALESCE(SUM(CASE WHEN kind='sale' THEN 1 ELSE -1 END *"
         " vat_amount),0) vat, COUNT(*) n FROM invoices WHERE is_deleted=0"
+        " AND vat_applied=1"
         " AND COALESCE(pricing,'')<>'' AND invoice_date BETWEEN ? AND ?",
         (date_from, date_to)).fetchone()
     return {"base": round(r["base"], 2), "vat": round(r["vat"], 2),

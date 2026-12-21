@@ -51,7 +51,7 @@ QUERIES = {
                CASE WHEN COALESCE(i.trade,'sale')='purchase' THEN
                     CASE i.kind WHEN 'sale_return' THEN 'فاتورة مشتريات'
                          ELSE 'مرتجع مشتريات' END
-                    WHEN COALESCE(i.pricing,'')<>'' THEN
+                    WHEN COALESCE(i.pricing,'')<>'' AND i.vat_applied=1 THEN
                     CASE i.kind WHEN 'sale' THEN 'فاتورة ضريبية'
                          ELSE 'مرتجع مبيعات (إشعار دائن)' END
                     WHEN i.kind='sale' THEN 'فاتورة مبيعات'
@@ -63,8 +63,9 @@ QUERIES = {
                CASE p.kind WHEN 'purchase_return' THEN -p.total
                            ELSE p.total END cash,
                p.total_weight gold, p.is_deleted,
-               CASE p.kind WHEN 'purchase_return' THEN 'مرتجع مشتريات'
-                           ELSE 'فاتورة مشتريات ضريبية' END label
+               CASE WHEN p.kind='purchase_return' THEN 'مرتجع مشتريات'
+                    WHEN COALESCE(p.plain,0)=1 THEN 'فاتورة مشتريات عادية'
+                    ELSE 'فاتورة مشتريات ضريبية' END label
         FROM set_purchases p LEFT JOIN entities e ON e.id=p.supplier_id""",
     "vouchers": """
         SELECT v.id, v.voucher_no doc_no, v.voucher_date d,

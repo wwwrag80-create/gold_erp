@@ -108,8 +108,9 @@ pw.resize(1366, 860)
 pw.show()
 app.processEvents()
 tabs = [pw.tabs.tabText(i) for i in range(pw.tabs.count())]
-ok("الأقسام: ذهب · مرتجع · «المشتريات النقدية» · السجل",
-   len(tabs) == 4 and "المشتريات النقدية" in tabs[2]
+ok("الأقسام: ذهب · مرتجع · «المشتريات النقدية» · السجل · العادية (5.12.83)",
+   len(tabs) == 5 and "المشتريات النقدية" in tabs[2]
+   and "الفواتير العادية" in tabs[4]
    and not any("العامة" in t for t in tabs), tabs)
 inv = pw.inv_tab
 inv.reload()

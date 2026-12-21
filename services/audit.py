@@ -140,10 +140,17 @@ def reverse_entry(conn, entry_id: int, username: str) -> str:
             _mark(conn, "tax_debit_notes", sid, username)
         elif src == "set_purchases":
             # 5.5: فاتورة الشراء أدخلت أطقماً الخزنة (وقد تُباع)، ومرتجعها
-            # أخرجها — فلا حذف: «مرتجع مشتريات» طريق تصحيح الشراء
-            raise ValueError("مستند المشتريات الضريبية لا يُحذف — لتصحيح"
-                             " الشراء أصدر «مرتجع مشتريات» من شاشة"
-                             " المشتريات الضريبية")
+            # أخرجها — فلا حذف: «مرتجع مشتريات» طريق تصحيح الشراء.
+            # 5.12.83: إلا الفاتورة العادية (بلا ضريبة) — تُحذف ما دامت
+            # أطقمها في الخزنة بوزنها كله (`set_purchases.undo_plain`)
+            sp = conn.execute("SELECT * FROM set_purchases WHERE id=?",
+                              (sid,)).fetchone() if sid else None
+            if not sp or not dict(sp).get("plain"):
+                raise ValueError("مستند المشتريات الضريبية لا يُحذف — لتصحيح"
+                                 " الشراء أصدر «مرتجع مشتريات» من شاشة"
+                                 " المشتريات الضريبية")
+            from models import set_purchases as _spm
+            _spm.undo_plain(conn, sp, username)
         elif src == "tax_sales":
             # الفاتورة الضريبية لا تُحذف بعد إصدار مستندها الإلكتروني،
             # ولا فاتورةٌ عليها إشعارٌ دائنٌ قائم قبل حذف إشعارها

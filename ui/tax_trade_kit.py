@@ -196,6 +196,29 @@ class PricingBox(QtWidgets.QWidget):
                      "price_karat": v["price_karat"] or 18,
                      "ref_invoice_id": None, "reason": ""}, str(e))
 
+    def set_plain(self, plain):
+        """(5.12.83) الفاتورة العادية بلا ضريبة — فلا «شامل الضريبة» في
+        القائمة؛ والضريبية تعيدها. يُبقي الطريقة الأصل المختارة."""
+        plain = bool(plain)
+        keys = {k for k, _l, _b in tx.INCL_PRICING}
+        have = any(self.mode.itemData(i) in keys
+                   for i in range(self.mode.count()))
+        if plain == (not have):
+            return
+        cur = self.pricing()
+        self.mode.blockSignals(True)
+        if plain:
+            for i in reversed(range(self.mode.count())):
+                if self.mode.itemData(i) in keys:
+                    self.mode.removeItem(i)
+        else:
+            for key, label, _b in tx.INCL_PRICING:
+                self.mode.addItem(label, key)
+        i = self.mode.findData(cur)
+        self.mode.setCurrentIndex(i if i >= 0 else 0)
+        self.mode.blockSignals(False)
+        self._mode_changed()
+
     def set_values(self, pricing, gold_price=0.0, karat=0, inclusive=False):
         if inclusive:
             pricing = next((k for k, _l, b in tx.INCL_PRICING
@@ -335,6 +358,14 @@ class TotalsRow(QtWidgets.QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         self.setLayout(lay)
 
+    def set_plain(self, plain):
+        """(5.12.83) الفاتورة العادية: لا لوحة ضريبة، والإجمالي بلا «شامل»."""
+        plain = bool(plain)
+        self.c_vat.setVisible(not plain)
+        _set_card_title(self.c_net, "الصافي" if plain else "الصافي الخاضع")
+        _set_card_title(self.c_total, "الإجمالي" if plain
+                        else "الإجمالي شامل الضريبة")
+
     def show_totals(self, n, pieces, weight18, gv, wages, riyal,
                     discount=0.0):
         net = round(gv + wages, 2)
@@ -349,6 +380,7 @@ class TotalsRow(QtWidgets.QWidget):
         self.c_gv.set_value(m(gv) if riyal else "—")
         self.c_gv.setVisible(riyal)
         self.c_net.set_value(m(base), (f"{m(net)} − خصم {m(disc)}" if disc
+                                       else "بلا ضريبة" if not tx.vat_rate()
                                        else "قبل الضريبة"))
         self.c_vat.set_value(m(vat))
         self.c_total.set_value(m(base + vat))
@@ -1053,3 +1085,95 @@ class LinePhotos:
                 x.setText("➕")
                 x.setToolTip(PIC_TIP)
             t.setItem(r, self.C_PIC, x)
+
+
+# ══ 5.12.83: نوع الفاتورة «ضريبية / عادية» — يبقى محفوظاً حتى يُغيَّر ══
+def _set_card_title(card, text):
+    lbl = getattr(card, "title_lbl", None) or getattr(card, "title", None)
+    if isinstance(lbl, QtWidgets.QLabel):
+        lbl.setText(text)
+
+
+class VatKindBox(QtWidgets.QWidget):
+    """«ضريبية» (كما كانت: 15% وترفع للهيئة ولا تُحذف ولا تُعدَّل) أو
+    «عادية» (بلا ضريبة ولا رفع — تُحذف وتُعدَّل كفواتير المبيعات
+    والمرتجعات). الاختيار يُحفظ باسم `pref_key` ويعود عند كل فتح."""
+    changed = QtCore.pyqtSignal()
+
+    def __init__(self, pref_key, username="", parent=None):
+        super().__init__(parent)
+        from ui.widgets.common import load_pref
+        self.pref_key = pref_key
+        self.username = username or ""
+        self.b_tax = kit.RadioButton("ضريبية")
+        self.b_tax.setToolTip("ضريبة القيمة المضافة 15% — ترفع للهيئة،"
+                              " ولا تُحذف ولا تُعدَّل بعد إصدارها")
+        self.b_plain = kit.RadioButton("عادية")
+        self.b_plain.setToolTip("بلا ضريبة ولا رفعٍ للهيئة — تُحذف وتُعدَّل"
+                                " من تبويب «الفواتير العادية»")
+        g = QtWidgets.QButtonGroup(self)
+        g.addButton(self.b_tax)
+        g.addButton(self.b_plain)
+        plain = str(load_pref(pref_key, "tax") or "tax") == "plain"
+        (self.b_plain if plain else self.b_tax).setChecked(True)
+        lay = QtWidgets.QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.b_tax)
+        lay.addSpacing(10)
+        lay.addWidget(self.b_plain)
+        lay.addStretch(1)
+        self.b_plain.toggled.connect(self._toggled)
+
+    def _toggled(self, *_):
+        from ui.widgets.common import save_pref
+        save_pref(self.pref_key, "plain" if self.is_plain() else "tax",
+                  self.username)
+        self.changed.emit()
+
+    def is_plain(self):
+        return self.b_plain.isChecked()
+
+    def restore(self):
+        """يعيد الاختيار المحفوظ (بعد انتهاء تعديل فاتورةٍ عادية)."""
+        from ui.widgets.common import load_pref
+        self.set_plain(str(load_pref(self.pref_key, "tax") or "tax")
+                       == "plain")
+
+    def set_plain(self, plain, save=False):
+        """يختار النوع — بلا حفظٍ (للتعديل) ما لم يُطلب."""
+        self.b_plain.blockSignals(True)
+        (self.b_plain if plain else self.b_tax).setChecked(True)
+        self.b_plain.blockSignals(False)
+        if save:
+            self._toggled()
+        else:
+            self.changed.emit()
+
+
+def vat_scoped(cls):
+    """كل دالةٍ في الشاشة تعمل بنسبة ضريبة نوع فاتورتها: صفرٌ للعادية
+    (`tx.vat_off`) — فحساب السطر و«شامل الضريبة» والبطاقات كلها يتبعه
+    بلا تمرير النسبة في كل نداء. الشاشة تعرّف `_plain()`.
+
+    الإشارات تُمرّر أحياناً وسائط أكثر مما تأخذه الدالة (كـ`clicked`) —
+    فيُقصّ الزائد كما تفعل Qt مع الدالة نفسها."""
+    import functools
+    import inspect
+    for name, fn in list(vars(cls).items()):
+        if name.startswith("__") or name == "_plain" or \
+                not inspect.isfunction(fn):
+            continue
+        code = fn.__code__
+        varargs = bool(code.co_flags & inspect.CO_VARARGS)
+        maxpos = code.co_argcount - 1
+
+        def make(fn=fn, varargs=varargs, maxpos=maxpos):
+            @functools.wraps(fn)
+            def w(self, *a, **k):
+                if not varargs and len(a) > maxpos:
+                    a = a[:maxpos]
+                with tx.vat_off(self._plain()):
+                    return fn(self, *a, **k)
+            return w
+        setattr(cls, name, make())
+    return cls

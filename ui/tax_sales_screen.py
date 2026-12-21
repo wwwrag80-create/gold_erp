@@ -1103,12 +1103,18 @@ class TaxSalesScreen(QtWidgets.QWidget):
         # 5.6.0: كل تبويبٍ يُبنى عند أول فتحٍ له — كانت كلها (وفواتير المندوب
         # بتبويباتها الأربعة) تُبنى مع الشاشة فيتأخر فتحها
         self._lazy = LazyTabs(self.tabs)
-        self._lazy.add("🧾  فاتورة ضريبية", lambda: SetsInvoiceTab(
+        self._lazy.add("🧾  فاتورة مبيعات", lambda: SetsInvoiceTab(
             user, new_customer=self._new_customer), wrap=_scroll)
         self._lazy.add("↩  مرتجع مبيعات (إشعار دائن)",
                        lambda: SetsCreditTab(user), wrap=_scroll)
         self._lazy.add("☰  السجل", lambda: SetsRegisterTab(user))
+        # 5.12.83: الفواتير العادية (بلا ضريبة) — تُعدَّل وتُحذف
+        from ui.tax_plain_docs import PlainDocsTab
+        self._plain_i = self.tabs.count()
+        self._lazy.add("📄  الفواتير العادية", lambda: PlainDocsTab(
+            user, "sale", on_edit=self.edit_plain))
         self._has_rep = _show_rep_section()
+        self._rep_i = self.tabs.count()
         if self._has_rep:
             self._lazy.add("فواتير المندوب", lambda: RepTaxPanel(user))
         self.tabs.currentChanged.connect(lambda _i: self.refresh())
@@ -1131,8 +1137,26 @@ class TaxSalesScreen(QtWidgets.QWidget):
         return self._lazy.get(2)
 
     @property
+    def plain_tab(self):
+        return self._lazy.get(self._plain_i)
+
+    @property
     def rep(self):
-        return self._lazy.get(3) if self._has_rep else None
+        return self._lazy.get(self._rep_i) if self._has_rep else None
+
+    def edit_plain(self, invoice_id):
+        """(5.12.83) الفاتورة العادية تعود إلى تبويب الفاتورة لتعديلها."""
+        self.tabs.setCurrentIndex(0)
+        w = self.inv_tab
+        w.reload()
+        w.load_plain(invoice_id)
+
+    def load_plain(self, invoice_id):
+        """من «فتح المستند للتعديل» في الكشوف والقيود."""
+        try:
+            self.edit_plain(invoice_id)
+        except Exception as e:                       # noqa: BLE001
+            err(self, e)
 
     def _new_customer(self, parent, require_vat=False):
         dlg = NewCustomerDialog(parent, self.user["username"],
@@ -1144,8 +1168,8 @@ class TaxSalesScreen(QtWidgets.QWidget):
     def refresh(self):
         w = self._lazy.current()
         try:
-            if self._has_rep and self._lazy.built(3) and \
-                    w is self._lazy.get(3):
+            if self._has_rep and self._lazy.built(self._rep_i) and \
+                    w is self._lazy.get(self._rep_i):
                 w.refresh()
             elif w is not None and hasattr(w, "reload"):
                 w.reload()

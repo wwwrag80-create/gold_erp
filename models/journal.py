@@ -233,11 +233,16 @@ def _doc_info(conn, src, sid, cache):
                          if r["kind"] == "sale_return" else
                          "مبيعات ضريبية مبسطة" if simple
                          else "مبيعات ضريبية")
+                # 5.12.83: العادية من الشاشة نفسها (بلا ضريبة)
+                if "vat_applied" in r.keys() and not r["vat_applied"]:
+                    label = ("مرتجع مبيعات" if r["kind"] == "sale_return"
+                             else "مبيعات عادية")
     elif src == "set_purchases":
-        r = conn.execute("SELECT kind FROM set_purchases WHERE id=?",
+        r = conn.execute("SELECT * FROM set_purchases WHERE id=?",
                          (sid,)).fetchone()
         if r:
             label = ("مرتجع مشتريات ضريبي" if r["kind"] == "purchase_return"
+                     else "مشتريات عادية" if dict(r).get("plain")
                      else "مشتريات ضريبية")
     elif src == "tax_sales":
         r = conn.execute("SELECT kind FROM tax_sales WHERE id=?",

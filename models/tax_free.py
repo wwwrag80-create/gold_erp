@@ -237,10 +237,11 @@ def create_sale(conn, customer_id, lines, doc_date, username, pricing,
                 gold_price=0.0, price_karat=0, description="",
                 subtype="standard", buyer_name="", buyer_phone="",
                 pay_mode="credit", account_id=None, discount=0.0,
-                pay_account_id=None):
+                pay_account_id=None, vat=True):
     """فاتورة مبيعات ضريبية بالإدخال اليدوي: `lines` = [{wo_no, model_no,
     pieces, weight (18), karat, wage (18) | piece_price, gold_price}].
-    `pay_account_id` (5.8.1) الصندوق أو البنك الذي يُقبض فيه."""
+    `pay_account_id` (5.8.1) الصندوق أو البنك الذي يُقبض فيه.
+    `vat=False` (5.12.83): فاتورةٌ عادية — بلا ضريبة ولا رفعٍ للهيئة."""
     from models import tax_invoices as _tx
     from models.accounts import resolve_pay
     from models.entities import get_entity
@@ -249,14 +250,18 @@ def create_sale(conn, customer_id, lines, doc_date, username, pricing,
     if pay_mode not in _tx.PAY_LABEL:
         raise ValueError("طريقة الدفع غير معروفة")
     pay_mode, pay_acc = resolve_pay(conn, pay_mode, pay_account_id)
+    plain = not vat
+    if plain:
+        subtype = ""                 # العادية: لا ضريبية ولا مبسطة
     if not customer_id:
-        if subtype != "simplified":
+        if subtype != "simplified" and not plain:
             raise ValueError("اختر المحل أو الشركة (المشتري)")
         customer_id = _tx.walkin_customer(conn)
     ent = get_entity(conn, customer_id)
     if not ent or ent["entity_type"] == "internal":
         raise ValueError("اختر العميل أو الشركة من دليل جهات التعامل")
-    _tx.check_buyer(conn, customer_id, subtype)
+    if not plain:
+        _tx.check_buyer(conn, customer_id, subtype)
     walk = _tx.is_walkin(conn, customer_id)
     if walk:
         if pay_mode == "credit":
@@ -267,7 +272,7 @@ def create_sale(conn, customer_id, lines, doc_date, username, pricing,
                              " الجرام + الأجر» أو «سعر الطقم»")
     tx = _tx.norm({"pricing": pricing, "gold_price": gold_price,
                    "price_karat": price_karat, "subtype": subtype,
-                   "pay_mode": pay_mode,
+                   "pay_mode": pay_mode, "plain": plain,
                    "buyer_name": buyer_name if walk else "",
                    "buyer_phone": buyer_phone if walk else ""})
     prep = [prepare_line(i, x, tx) for i, x in enumerate(lines or [], 1)]
@@ -297,33 +302,40 @@ def _save(conn, kind, ent, prep, doc_date, username, tx, acc, discount,
     gv = round(sum(p["gv"] for p in prep), 2)
     net = round(wages + gv, 2)
     disc = check_discount(net, discount)
-    vat = _tx.doc_vat(round(net - disc, 2))
+    # 5.12.83: العادية بلا ضريبة، وإيرادها في المبيعات العادية
+    plain = bool(tx.get("plain"))
+    vat = 0.0 if plain else _tx.doc_vat(round(net - disc, 2))
     grand = round(net - disc + vat, 2)
     total_w = round(sum(p["weight"] for p in prep), 3)
     riyal = tx["pricing"] in _tx.RIYAL
     _d, lines = inv._entry_lines(conn, kind, False, ent, [(acc, total_w)],
-                                 wages, vat, grand, True, gold_value=gv,
-                                 riyal=riyal, tax_rev=True)
+                                 wages, vat, grand, not plain, gold_value=gv,
+                                 riyal=riyal, tax_rev=not plain)
     if disc:
         lines.append({"account_id": acc_id(conn, DISC_ALLOWED),
                       ("cash_debit" if kind == "sale" else "cash_credit"):
                       disc, "line_desc": "خصم نقدي على الفاتورة"
                       if kind == "sale" else "ردّ الخصم بنسبة المرتجع"})
     sub = tx.get("subtype") or ""
-    desc = (("فاتورة ضريبية" + (" مبسطة" if sub == "simplified" else "")
-             if kind == "sale" else "إشعار دائن — مرتجع مبيعات ضريبي")
-            + f" ({_tx.PRICING_LABEL[tx['pricing']].split(' — ')[0]})"
-            + f" — {ent['name']}")
+    if plain:
+        desc = ("فاتورة مبيعات عادية" if kind == "sale"
+                else "مرتجع مبيعات عادي")
+    else:
+        desc = ("فاتورة ضريبية" + (" مبسطة" if sub == "simplified" else "")
+                if kind == "sale" else "إشعار دائن — مرتجع مبيعات ضريبي")
+    desc += (f" ({_tx.PRICING_LABEL[tx['pricing']].split(' — ')[0]})"
+             f" — {ent['name']}")
     ts = f"{doc_date}T{datetime.now():%H:%M:%S}"
-    qr_b64 = zatca.build_tlv_base64(config.COMPANY_NAME,
-                                    config.COMPANY_VAT_NUMBER, ts, grand, vat)
+    qr_b64 = "" if plain else zatca.build_tlv_base64(
+        config.COMPANY_NAME, config.COMPANY_VAT_NUMBER, ts, grand, vat)
     cur = conn.execute(
         "INSERT INTO invoices(kind,customer_id,invoice_date,wage_per_gram,"
         "total_weight,total_wages,vat_amount,grand_total,qr_base64,"
         "vat_applied,qr_enabled,description,source_account_id,scrap_karat,"
-        "created_by) VALUES(?,?,?,?,?,?,?,?,?,1,0,?,?,0,?)",
+        "created_by) VALUES(?,?,?,?,?,?,?,?,?,?,0,?,?,0,?)",
         (kind, ent["id"], doc_date, prep[0]["wage"], total_w, wages, vat,
-         grand, qr_b64, (description or "").strip(), acc, username))
+         grand, qr_b64, 0 if plain else 1, (description or "").strip(), acc,
+         username))
     inv_id = cur.lastrowid
     conn.execute(
         "UPDATE invoices SET pricing=?, gold_price=?, price_karat=?,"
@@ -356,14 +368,14 @@ def _save(conn, kind, ent, prep, doc_date, username, tx, acc, discount,
     if _edoc:
         qr_b64 = _edoc["qr"]
     log_action(conn, username, "create", "invoices", inv_id,
-               f"{inv_no} free vat=1 disc={disc}")
+               f"{inv_no} free vat={0 if plain else 1} disc={disc}")
     accr = conn.execute("SELECT code, name FROM accounts WHERE id=?",
                         (acc,)).fetchone()
     return {"id": inv_id, "invoice_no": inv_no, "total_weight": total_w,
             "total_wages": wages, "gold_value": gv, "net": net,
             "discount": disc, "vat": vat, "grand_total": grand,
             "pricing": tx["pricing"], "qr_base64": qr_b64,
-            "entry_id": entry_id, "vat_applied": True, "free": True,
+            "entry_id": entry_id, "vat_applied": not plain, "free": True,
             "source_account_id": acc,
             "source_name": f"{accr['code']} — {accr['name']}" if accr else "",
             "customer_name": ent["name"], "n": len(prep)}

@@ -343,6 +343,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 "work_orders": (self.production_screen, "load_document"),
                 # 5.8.2: المشتريات العامة قسمٌ في «المشتريات الضريبية»
                 "purchases": (self.tax_purchases_screen, "load_document"),
+                # 5.12.83: فاتورة المشتريات العادية تُعدَّل في شاشتها
+                "set_purchases": (self.tax_purchases_screen, "load_plain"),
                 "manual": (self.journal_screen, "load_document"),
             }
         else:  # مبيعات فقط
@@ -2848,11 +2850,18 @@ class MainWindow(QtWidgets.QMainWindow):
                 from models import tax_invoices as _ti
                 from models import invoices as _inv
                 with _db(readonly=True) as conn:
-                    _ti.guard(conn, source_id, "تعديل")
+                    _plain = _ti.is_plain(conn, source_id)
+                    if not _plain:
+                        _ti.guard(conn, source_id, "تعديل")
                     _r = conn.execute("SELECT * FROM invoices WHERE id=?",
                                       (source_id,)).fetchone()
+                # 5.12.83: الفاتورة العادية من شاشة المبيعات الضريبية تُعدَّل
+                # هناك — أسطرها بطريقة تسعيرها
+                if _plain and getattr(self, "tax_sales_screen",
+                                      None) is not None:
+                    target = (self.tax_sales_screen, "load_plain")
                 # 5.12.74: فاتورة المشتريات ومرتجعها تُفتح في شاشتها
-                if _r is not None and _inv.trade_of(_r) == "purchase" and \
+                elif _r is not None and _inv.trade_of(_r) == "purchase" and \
                         getattr(self, "purchase_inv_screen", None) is not None:
                     target = (self.purchase_inv_screen, "load_invoice")
             except ValueError as e:

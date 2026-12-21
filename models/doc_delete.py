@@ -29,7 +29,9 @@ from services.audit import log_action, reverse_entry
 
 KINDS = {"sale": "فاتورة المبيعات", "sale_return": "فاتورة المرتجع",
          "receipt": "سند القبض", "payment": "سند الصرف",
-         "manual": "القيد اليومي", "fixing": "التسكير"}
+         "manual": "القيد اليومي", "fixing": "التسكير",
+         # 5.12.83: فاتورة المشتريات العادية من شاشة المشتريات الضريبية
+         "set_purchase": "فاتورة المشتريات العادية"}
 INVOICE_KINDS = ("sale", "sale_return")
 # 5.12.74: فاتورة المشتريات ومرتجعها (`invoices.trade='purchase'`) — اسمها
 PURCHASE_LABELS = {"sale_return": "فاتورة المشتريات",
@@ -71,6 +73,13 @@ def _doc(conn, entry_id):
             d.update(kind=r["kind"], no=r["voucher_no"] or d["no"],
                      table="vouchers", col="voucher_no", rec_id=r["id"],
                      party_id=r["customer_id"])
+    elif src == "set_purchases" and sid:
+        r = conn.execute("SELECT * FROM set_purchases WHERE id=?",
+                         (sid,)).fetchone()
+        if r and dict(r).get("plain") and r["kind"] == "purchase":
+            d.update(kind="set_purchase", no=r["doc_no"] or d["no"],
+                     table="set_purchases", col="doc_no", rec_id=r["id"],
+                     party_id=r["supplier_id"], purchase=True)
     elif src == "fixing_ops" and sid:
         r = conn.execute("SELECT id, op_no, customer_id FROM fixing_ops"
                          " WHERE id=?", (sid,)).fetchone()
@@ -84,6 +93,8 @@ def _doc(conn, entry_id):
 
 
 def label_of(d):
+    if d.get("kind") == "set_purchase":
+        return KINDS["set_purchase"]
     if d.get("purchase"):
         return PURCHASE_LABELS.get(d["kind"], "")
     return KINDS.get(d["kind"], "")
