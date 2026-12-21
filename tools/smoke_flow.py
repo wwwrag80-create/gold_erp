@@ -5566,8 +5566,9 @@ def main():
         _w57 = conn.execute("SELECT id FROM work_orders WHERE"
                             " work_order_no='EINV-1'").fetchone()["id"]
     with db() as conn:
+        # 5.12.85: المستند الإلكتروني بتاريخ يومه وحده
         _s57 = _inv9.create_sale(conn, _c57, [{"work_order_id": _w57}],
-                                 "2026-09-28", "admin", apply_vat=True)
+                                 _lg57.today(), "admin", apply_vat=True)
     with db(readonly=True) as conn:
         _d57 = _lg57.doc_for(conn, "invoices", _s57["id"])
     check("مع التفعيل: كل فاتورة ضريبية تُصدر مستندها المختوم في معاملتها",
@@ -10213,9 +10214,10 @@ def main():
         _pf123.save(conn, {"enabled": True})
     try:
         try:
+            from services.fatoora import ledger as _lg124
             with db() as conn:
                 _inv9.create_sale(conn, _c124, [{"work_order_id": _w124}],
-                                  "2026-10-30", "admin", apply_vat=True)
+                                  _lg124.today(), "admin", apply_vat=True)
             _vx = ""
         except ValueError as _e124:
             _vx = str(_e124)

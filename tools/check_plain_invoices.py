@@ -305,6 +305,18 @@ sa = tss.SetsInvoiceTab(USER)
 sa.reload()
 check("الافتراضي «ضريبية» (كما كان)", not sa._plain()
       and sa.vat_kind.b_tax.isChecked())
+from PyQt5 import QtCore  # noqa: E402
+_TODAY = QtCore.QDate.currentDate()
+check("5.12.85: الضريبية بتاريخ اليوم والخانة مقفلة",
+      not sa.date.isEnabled() and sa.date.date() == _TODAY)
+sa.vat_kind.b_plain.setChecked(True)
+app.processEvents()
+check("والعادية تاريخها حرّ", sa.date.isEnabled())
+sa.date.setDate(_TODAY.addDays(-3))
+sa.vat_kind.b_tax.setChecked(True)
+app.processEvents()
+check("العودة إلى «ضريبية» تعيد اليوم وتقفل",
+      not sa.date.isEnabled() and sa.date.date() == _TODAY)
 sa.vat_kind.b_plain.setChecked(True)
 app.processEvents()
 check("اختيار «عادية»: لا خانة ضريبة ولا عمودها ولا فئة ضريبية",
@@ -474,6 +486,39 @@ with db() as c:
         (nd,)).fetchone()[0] == 1 and not ERRS, ERRS)
     ok, info = ledger_ok(c)
     check("الدفتر متزن بعد عمليات الشاشتين", ok, info)
+
+# ══ 5.12.85: تاريخ المستند الضريبي = اليوم في كل طريق ══
+import datetime as _dt  # noqa: E402
+from services.fatoora import ledger as _lg  # noqa: E402
+from services import tax_web as _tw  # noqa: E402
+_y = (_dt.date.today() - _dt.timedelta(days=1)).isoformat()
+try:
+    with db(readonly=True) as c:
+        _lg.issue(c, "invoices", 0, {"issue_date": _y})
+    check("مستندٌ إلكتروني بتاريخ أمس يُرفض عند الإصدار", False)
+except ValueError as e:
+    check("مستندٌ إلكتروني بتاريخ أمس يُرفض عند الإصدار",
+          "تاريخ اليوم" in str(e), str(e))
+for _name, _fn in (("أمس", lambda: _tw._tax_date({"date": _y})),):
+    try:
+        _fn()
+        check("الرابط: فاتورةٌ ضريبية بتاريخ أمس تُرفض", False)
+    except ValueError as e:
+        check("الرابط: فاتورةٌ ضريبية بتاريخ أمس تُرفض",
+              "تاريخ اليوم" in str(e), str(e))
+check("الرابط: وبتاريخ اليوم تُقبل",
+      _tw._tax_date({"date": _dt.date.today().isoformat()})
+      == _dt.date.today().isoformat())
+_cn = tss.SetsCreditTab(USER)
+if _cn is not None:
+    check("الإشعار الدائن: بتاريخ اليوم مقفلاً",
+          not _cn.date.isEnabled() and _cn.date.date() == _TODAY)
+import ui.tax_sales_screen as _tsc  # noqa: E402
+_de = uc.date_edit()
+_de.setDate(_TODAY.addDays(-5))
+check("فاتورة المندوب وإشعاراها: الخانة تُضبط اليوم وتُقفل",
+      _tsc._lock_today(_de) is _de and not _de.isEnabled()
+      and _de.date() == _TODAY)
 
 print(f"\n{len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

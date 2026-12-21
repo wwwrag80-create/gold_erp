@@ -144,6 +144,8 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
         self.tbl.setColumnHidden(self.C_VAT, plain)
         self.tbl.setColumnHidden(self.C_INCL, plain)
         self.totals.set_plain(plain)
+        # 5.12.85: الضريبية بتاريخ اليوم مقفلاً — والعادية تاريخها حرّ
+        tk.lock_today(self.date, not plain)
         self.e_net.setToolTip(
             "اكتب مبلغ السطر — يُحسب منه الأجر تلقائياً" if plain else
             "اكتب مبلغ السطر شاملاً الضريبة — يُحسب منه الأجر تلقائياً"
@@ -1038,6 +1040,8 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
                      "رصيده سالباً)." if free else "الأطقم تخرج من الخزنة.")
             plain = self._plain()
             ed = self._editing
+            if not plain:                  # 5.12.85: الشاشة فُتحت أمس؟ اليوم
+                tk.lock_today(self.date, True)
             if not confirm_post(
                     self, (f"حفظ تعديل الفاتورة {ed['no']} — " if ed else "")
                     + f"{self._doc_label()} — «{buyer}»\n"
@@ -1185,6 +1189,7 @@ class SetsCreditTab(QtWidgets.QWidget):
         self.inv = search_combo("اكتب رقم الفاتورة أو اسم المشتري…")
         self.inv.currentIndexChanged.connect(self._load)
         self.date = date_edit()
+        tk.lock_today(self.date, True)     # 5.12.85: الإشعار بتاريخ اليوم
         self.reason = kit.ComboBox()
         self.reason.setEditable(True)
         self.reason.addItems(CREDIT_REASONS)
@@ -1408,6 +1413,7 @@ class SetsCreditTab(QtWidgets.QWidget):
                 raise ValueError("حدّد طقماً واحداً على الأقل للإرجاع")
             T = self.totals
             pm = self._orig.get("pay_mode") or "credit"
+            tk.lock_today(self.date, True)
             if not confirm_post(
                     self, f"مرتجع مبيعات (إشعار دائن) على "
                           f"{self._orig['invoice_no']} — "

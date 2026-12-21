@@ -1150,6 +1150,22 @@ class VatKindBox(QtWidgets.QWidget):
             self.changed.emit()
 
 
+TODAY_TIP = ("تاريخ الفاتورة الضريبية والإشعار هو تاريخ اليوم ولا يُغيَّر — "
+             "الهيئة تمنع تغيير تاريخ الفاتورة في نظام الفوترة")
+
+
+def lock_today(date_w, locked=True):
+    """5.12.85: خانة تاريخ المستند الضريبي = اليوم، مقفلة. والفاتورة العادية
+    (`locked=False`) يُكتب تاريخها كما كان."""
+    if date_w is None:
+        return
+    if locked:
+        from services.fatoora import ledger as _lg
+        date_w.setDate(QtCore.QDate.fromString(_lg.today(), "yyyy-MM-dd"))
+    date_w.setEnabled(not locked)
+    date_w.setToolTip(TODAY_TIP if locked else "")
+
+
 def vat_scoped(cls):
     """كل دالةٍ في الشاشة تعمل بنسبة ضريبة نوع فاتورتها: صفرٌ للعادية
     (`tx.vat_off`) — فحساب السطر و«شامل الضريبة» والبطاقات كلها يتبعه

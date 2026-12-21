@@ -100,18 +100,63 @@ def _memory():
     return QtCore.QSettings("Jadeite", "Gate3D")
 
 
-def remembered_failure():
-    """تعذّر المشهد على هذا الجهاز في هذا الإصدار؟ (كرتٌ لا يرسم أو بطيء)
+def scene_key():
+    """بصمة ملفّات المشهد نفسها — لا رقم إصدار البرنامج.
 
-    يُتذكّر فلا يُجرَّب في كل فتح ثم يُستبدل أمام صاحبه. وإصدارٌ جديد
-    يُجرّبه مرةً أخرى (لعلّ تعريف الكرت تحدّث أو المشهد خفّ).
-    """
+    5.12.85: كان التعذّر يُنسى مع كل تحديث (والتحديثات متتابعة)، فيُجرَّب
+    المشهد من جديد ويحبس شاشة الدخول ~10 ثوانٍ على الجهاز الذي تعذّر عليه.
+    الآن لا يُعاد تجريبه إلا إن تغيّر المشهد ذاته."""
+    import hashlib
+    d = page_dir()
+    if d is None:
+        return ""
+    h = hashlib.sha1()
+    try:
+        for f in FILES:
+            p = d / f
+            h.update(f.encode())
+            h.update(str(p.stat().st_size).encode())
+            if f != "data.js":               # المجسّمات: حجمها يكفي
+                h.update(p.read_bytes())
+    except Exception:
+        return ""
+    return h.hexdigest()[:16]
+
+
+def _failed_last_boot():
+    """هل تعذّر المشهد في التشغيل السابق؟ (من سجلّ الإقلاع الماضي) —
+    فلا يُحبس الجهاز الذي سبق تعذّره مرةً أخرى بعد التحديث."""
+    try:
+        from services import crash_guard
+        prev = crash_guard.previous_trace()
+    except Exception:
+        return ""
+    for line in reversed((prev or "").splitlines()):
+        if "مشهد 3D: تعذّر:" in line:
+            return line.split("مشهد 3D: تعذّر:", 1)[1].strip()[:200] \
+                or "تعذّر في التشغيل السابق"
+    return ""
+
+
+def remembered_failure():
+    """تعذّر المشهد على هذا الجهاز؟ (كرتٌ لا يرسم أو بطيء أو لم يجهز)
+
+    يُتذكّر فلا يُجرَّب في كل فتح ثم يُستبدل أمام صاحبه. ولا يُعاد
+    تجريبه إلا إن تغيّرت ملفّات المشهد نفسها (`scene_key`)."""
     try:
         m = _memory()
+        key = scene_key()
+        if key and str(m.value("failed_scene", "") or "") == key:
+            return str(m.value("failed_reason", "") or "تعذّر سابقاً")
+        # ذاكرة ما قبل 5.12.85 (بالإصدار) — تُحترم في إصدارها
         if str(m.value("failed_version", "") or "") == _version() != "":
             return str(m.value("failed_reason", "") or "تعذّر سابقاً")
     except Exception:
         pass
+    last = _failed_last_boot()
+    if last:
+        remember_failure(last)
+        return last
     return ""
 
 
@@ -119,6 +164,7 @@ def remember_failure(why):
     try:
         m = _memory()
         m.setValue("failed_version", _version())
+        m.setValue("failed_scene", scene_key())
         m.setValue("failed_reason", str(why)[:200])
         m.sync()
     except Exception:
@@ -153,8 +199,9 @@ def why_not():
 # 5.11: جهازٌ ذاكرته المتاحة قليلة عند البدء — محرّك المشهد (Chromium) يحتاج
 # مئات الميجابايت ويبدأ على خيط الواجهة، فتسودّ الشاشة ويُعلن ويندوز «لا
 # يستجيب» ثوانيَ. المقطع المصوَّر الخفيف يكفي هنا.
-LOW_MEM_MB = 1500
+LOW_MEM_MB = 2500          # 5.12.85: كان 1500 — جهازٌ متاحه 1.8 ج.ب حُبس 10 ث
 SLOW_READY_S = 7.0
+SLOW_START_S = 4.0         # إنشاء المحرّك نفسه (على خيط الواجهة) أبطأ من هذا
 
 
 def _low_memory():
@@ -369,7 +416,9 @@ class Gate3DStage(QtWidgets.QWidget):
     def _on_crash(self, status, code):
         self._fail(f"توقّفت عملية العرض ({int(status)}/{code})")
 
-    def _fail(self, why, remember=False):
+    def _fail(self, why, remember=True):
+        # 5.12.85: **كل** تعذّرٍ يُتذكّر (كان «لم يُبنَ المشهد في وقته» وتعطّل
+        # الصفحة يُنسيان فيُحبس الدخول ~10 ث في كل تشغيل على الجهاز نفسه)
         if self._dead:
             return
         if remember and not forced():
@@ -488,10 +537,20 @@ def make_stage(parent):
     """المسرح المناسب لهذا الجهاز: ثلاثي الأبعاد إن أمكن، وإلا المقطع."""
     why = why_not()
     if not why:
+        import time
+        t0 = time.monotonic()
         try:
-            return Gate3DStage(parent)
+            st = Gate3DStage(parent)
+            took = time.monotonic() - t0
+            # إنشاء المحرّك يجري على خيط الواجهة — إن أبطأ هنا حُبست شاشة
+            # الدخول: يكمل هذه المرة، ومن التالية المقطعُ الخفيف
+            if took > SLOW_START_S and not forced():
+                _trace(f"إنشاء المحرّك بطيء ({took:.1f} ث)")
+                remember_failure(f"إنشاء المحرّك بطيء ({took:.0f} ث)")
+            return st
         except Exception as e:          # لا يمنع الدخولَ مسرحٌ أبداً
             why = f"تعذّر إنشاؤه ({e})"
+            remember_failure(why)
     _trace("المقطع المصوَّر بدلاً منه: " + why)
     from ui.widgets.cinema_stage import CinemaStage
     return CinemaStage(parent)

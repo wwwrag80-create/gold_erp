@@ -484,12 +484,17 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_publish = btn_pub
         # 5.12.35: يظهر للمدير العام دائماً (ولو لم يُحفظ مفتاح الخدمة بعد —
         # يطلبه البرنامج نفسه مرةً واحدة)، ولأي نسخةٍ فيها المفتاح
+        # 5.12.85: الإخفاء وحده هنا — `setVisible(True)` على زرٍّ بلا أبٍ بعد
+        # يُظهره **نافذةً مستقلة** لحظةً قبل أن يوضع في الشريط (الوميض الذي
+        # يُرى بعد الدخول). يظهر تلقائياً حين يُضاف إلى الشريط
         try:
             from services import update_publish as _upub
-            btn_pub.setVisible(bool((user or {}).get("is_super"))
-                               or _upub.available())
+            _show_pub = bool((user or {}).get("is_super")) \
+                or _upub.available()
         except Exception:
-            btn_pub.setVisible(False)
+            _show_pub = False
+        if not _show_pub:
+            btn_pub.hide()
         # «💾 نسخة»: الضغط ينسخ الآن، وسهمه يفتح النسخ والاسترجاع.
         # البيانات على الجهاز وحده (لا سحابة 4.29)، فالاسترجاع لكل
         # مستخدمٍ على جهازه لا للمدير وحده.

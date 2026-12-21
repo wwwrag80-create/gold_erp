@@ -14,7 +14,8 @@ import datetime as _dt
 # أرصدةٌ افتتاحية وإقفالٌ وتسويات نهاية الفترة: تاريخها يومُ القطع أو آخر
 # الفترة بطبيعتها — تُعرض بخيارٍ صريح لا افتراضاً
 SYSTEM_SOURCES = ("opening_entry", "entities", "year_close", "year_open",
-                  "accrual", "accrual_rev", "depreciation", "prepaid_amort")
+                  "accrual", "accrual_rev", "depreciation", "prepaid_amort",
+                  "opening_settle")
 
 _SQL = """
 SELECT * FROM (

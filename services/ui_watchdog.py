@@ -51,11 +51,13 @@ def _fmt_stack(frame):
     except Exception:
         return "—", ""
     # نتجاهل أطر Qt ومكتبة بايثون: المفيد أطر النظام نفسه
+    # 5.12.85: وأطر القاعدة (database) — كانت تُسقط فيبدو انتظارُ القاعدة
+    # كأنه على سطر `with db()` في الشاشة بلا بيانٍ لما انتظره
     ours = [f for f in stack
             if "gold_erp" in (f.filename or "")
-            or os.sep + "ui" + os.sep in (f.filename or "")
-            or os.sep + "models" + os.sep in (f.filename or "")
-            or os.sep + "services" + os.sep in (f.filename or "")]
+            or any(os.sep + d + os.sep in (f.filename or "")
+                   for d in ("ui", "models", "services", "database",
+                             "core"))]
     tail = (ours or stack)[-6:]
     head = tail[-1] if tail else None
     where = (f"{os.path.basename(head.filename)}:{head.lineno} "

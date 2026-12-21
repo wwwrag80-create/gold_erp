@@ -75,6 +75,101 @@ def create_opening_entry(conn, rows, entry_date, username, notes=""):
             "total_cash": tc, "total_gold": tg, "lines": len(lines)}
 
 
+# ══ 5.12.85: تسوية «الأرصدة الافتتاحية للتسوية» 3900 ══
+# كل رصيدٍ افتتاحي يُدخَل (قيد الافتتاح · بطاقة الجهة · جرد المخزون) يقابله
+# هذا الحساب، فرصيده في النهاية = صافي ما بدأ به المصنع (أصوله − التزاماته)
+# = رأس ماله الافتتاحي. بعد اكتمال الإدخال يُنقل إلى رأس المال بقيدٍ واحد
+# يراه المستخدم قبل ترحيله — والقوائم لا يتغيّر مجموعها: ينتقل البند داخل
+# حقوق الملكية من «الأرصدة الافتتاحية» إلى «رأس المال».
+SETTLE_TARGETS = (("3110", "رأس مال الشركاء"),
+                  ("3200", "الأرباح المحتجزة"))
+SETTLE_SOURCE = "opening_settle"
+
+
+def opening_suspense(conn):
+    """رصيد 3900 وفروعه: {rows: [(id, code, name, cash, gold)], cash, gold,
+    last_date} — الرصيد مدين−دائن (السالب دائن)."""
+    from models.accounts import subtree_ids
+    root = conn.execute("SELECT id FROM accounts WHERE code=?",
+                        (SUSPENSE,)).fetchone()
+    if not root:
+        return {"rows": [], "cash": 0.0, "gold": 0.0, "last_date": None}
+    ids = subtree_ids(conn, root["id"]) or [root["id"]]
+    qs = ",".join("?" * len(ids))
+    rows = [(r["id"], r["code"], r["name"], round(r["c"] or 0, 2),
+             round(r["g"] or 0, 3)) for r in conn.execute(
+        "SELECT a.id, a.code, a.name,"
+        " SUM(l.cash_debit-l.cash_credit) c,"
+        " SUM(l.gold_debit-l.gold_credit) g"
+        " FROM accounts a JOIN journal_lines l ON l.account_id=a.id"
+        " JOIN journal_entries e ON e.id=l.entry_id AND e.is_deleted=0"
+        f" WHERE a.id IN ({qs}) GROUP BY a.id ORDER BY a.code", ids)]
+    rows = [r for r in rows if abs(r[3]) > CASH_TOL or abs(r[4]) > GOLD_TOL]
+    last = conn.execute(
+        "SELECT MAX(e.entry_date) FROM journal_lines l JOIN journal_entries e"
+        f" ON e.id=l.entry_id AND e.is_deleted=0 WHERE l.account_id IN ({qs})",
+        ids).fetchone()[0]
+    return {"rows": rows, "cash": round(sum(r[3] for r in rows), 2),
+            "gold": round(sum(r[4] for r in rows), 3), "last_date": last}
+
+
+def settle_opening(conn, target_code, username, entry_date=None):
+    """ينقل رصيد 3900 (وفروعه) كله إلى `target_code` بقيدٍ واحد.
+
+    التاريخ: آخر حركةٍ على 3900 (فيقع بعد كل رصيدٍ افتتاحي وداخل السنة)،
+    وإن رفضه قفل الفترة فتاريخ اليوم."""
+    from datetime import date
+    if target_code not in dict(SETTLE_TARGETS):
+        raise ValueError("اختر الحساب الذي يُنقل إليه الرصيد")
+    s = opening_suspense(conn)
+    if not s["rows"]:
+        raise ValueError("حساب الأرصدة الافتتاحية مصفَّر — لا شيء يُسوّى")
+    lines = []
+    for _aid, _code, _name, c, g in s["rows"]:
+        ln = {"account_id": _aid,
+              "line_desc": "تصفير الأرصدة الافتتاحية للتسوية"}
+        if c < 0:
+            ln["cash_debit"] = -c
+        elif c > 0:
+            ln["cash_credit"] = c
+        if g < 0:
+            ln["gold_debit"] = -g
+        elif g > 0:
+            ln["gold_credit"] = g
+        lines.append(ln)
+    tc, tg = s["cash"], s["gold"]
+    tgt = {"account_id": acc_id(conn, target_code),
+           "line_desc": "صافي الأرصدة الافتتاحية — رأس المال الافتتاحي"}
+    if tc < -CASH_TOL:
+        tgt["cash_credit"] = -tc
+    elif tc > CASH_TOL:
+        tgt["cash_debit"] = tc
+    if tg < -GOLD_TOL:
+        tgt["gold_credit"] = -tg
+    elif tg > GOLD_TOL:
+        tgt["gold_debit"] = tg
+    if len(tgt) > 2:
+        lines.append(tgt)
+    name = dict(SETTLE_TARGETS)[target_code]
+    desc = f"تسوية الأرصدة الافتتاحية — نقلها إلى {name}"
+    dates = [entry_date] if entry_date else \
+        [d for d in (s["last_date"], date.today().isoformat()) if d]
+    err = None
+    for d in dates:
+        try:
+            eid = post_entry(conn, d, desc, lines,
+                             source_table=SETTLE_SOURCE, username=username)
+            break
+        except ValueError as e:
+            err = e
+    else:
+        raise err or ValueError("تعذّر ترحيل قيد التسوية")
+    log_action(conn, username, "create", SETTLE_SOURCE, eid,
+               f"3900→{target_code} cash={tc} gold={tg}")
+    return {"entry_id": eid, "date": d, "cash": tc, "gold": tg,
+            "target": target_code, "target_name": name}
+
+
 def year_end_preview(conn, year):
     """معاينة الإقفال: صافي النتيجة وأرصدة الإيراد والمصروف قبل التصفير."""
     d1, d2 = f"{year}-01-01", f"{year}-12-31"

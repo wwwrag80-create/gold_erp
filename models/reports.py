@@ -665,7 +665,9 @@ def balance_sheet(conn, date_to=None, date_from=None):
     ta_c = round(sum(x[1] for x in assets), 2)
     ta_g = round(sum(x[2] for x in assets), 3)
 
-    accr_g, accr_c = bal(["2200", "2900"])
+    # 5.12.85: ورواتب العمال المستحقة 2250 — كانت خارج الميزانية فتختلّ
+    # بمقدار رواتب العمال غير المدفوعة (قائمة المركز المالي تحسبها)
+    accr_g, accr_c = bal(["2200", "2250", "2900"])
     vat_out_g, vat_out_c = bal(["2100", "2150"])
     # 4.36: مصروفات مستحقة · مخصص الزكاة · مخصص نهاية الخدمة
     acd_g, acd_c = bal(["2280", "2290"])

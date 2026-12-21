@@ -88,6 +88,17 @@ _CF_BLOCK_SQL = ("(response LIKE '%1010%' AND"
                  " lower(response) LIKE '%cloudflare%')")
 
 
+DATE_MSG = ("تاريخ الفاتورة الضريبية والإشعار هو تاريخ اليوم ({today}) — "
+            "لا يُصدر مستندٌ إلكتروني بتاريخ {date}: الهيئة تمنع تغيير "
+            "تاريخ الفاتورة في نظام الفوترة")
+
+
+def today():
+    """تاريخ اليوم للمستند الضريبي (YYYY-MM-DD) — مصدرٌ واحد تقرؤه خانة
+    التاريخ المقفلة في الشاشات وفحص الإصدار معاً."""
+    return datetime.now().strftime("%Y-%m-%d")
+
+
 def _cf_blocked(payload):
     s = json.dumps(payload or {}, ensure_ascii=False).lower()
     return "1010" in s and "cloudflare" in s
@@ -371,6 +382,13 @@ def on_invoice_saved(conn, invoice_id, username=None):
 
 def issue(conn, source_table, source_id, doc, username=None):
     """يُصدر المستند: عدّادٌ تالٍ · بصمة السابق · ختمٌ · حفظٌ نهائي."""
+    # 5.12.85: المستند الإلكتروني يُصدر بتاريخ يومه وحده — قواعد المرحلة
+    # الثانية تمنع «تغيير الوقت» في نظام الفوترة، والمبسطة تُبلَّغ خلال 24
+    # ساعة من إصدارها. يسري على كل طريق (الشاشة · الرابط · المناديب · الإشعارات)
+    _today = today()
+    if str(doc.get("issue_date") or "") != _today:
+        raise ValueError(DATE_MSG.format(date=doc.get("issue_date") or "—",
+                                         today=_today))
     p = pf.load(conn)
     env = p.get("env") or "simulation"
     keys = pf.load_keys(env)
@@ -418,7 +436,13 @@ def archive_all(conn):
 
 # ══════════════════════════ الإرسال ══════════════════════════
 def _apply_result(conn, doc_id, status, payload, error=""):
-    fields = {"status": status, "response": json.dumps(payload or {},
+    # 5.12.85: الفاتورة المختومة تُحفظ كاملةً في cleared_xml — نُسقطها من
+    # نسخة الرد حتى لا يُقصّ الرد عند 20000 حرف فيفسد (فاتورةٌ طويلة البنود
+    # كان ردّها يُقطع وسط النص فتتعذّر قراءة التنبيهات منه).
+    _resp = dict(payload or {})
+    if _resp.get("clearedInvoice"):
+        _resp["clearedInvoice"] = "(محفوظة في cleared_xml)"
+    fields = {"status": status, "response": json.dumps(_resp,
                                                         ensure_ascii=False)[:20000],
               "last_error": error[:2000],
               "submitted_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}

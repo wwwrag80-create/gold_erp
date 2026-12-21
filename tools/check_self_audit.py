@@ -325,5 +325,93 @@ check("وتبقى خفيةً لفتح فاتورة مشترياتٍ سابقة �
 check("وفي الشريط السفلي شارة المراجع الآلي",
       hasattr(mw_, "self_audit") and hasattr(mw_, "_sb_audit"))
 
+# ══ 7) 5.12.85: تنبيها 3900 و6100 ══
+print("── 7) الأرصدة الافتتاحية 3900 · ومركز التسكير 6100")
+from models import closing, coa_audit, fixing, reports  # noqa: E402
+from ui import self_audit_ui as sau  # noqa: E402
+with db(readonly=True) as c:
+    PRE = closing.opening_suspense(c)          # ما أدخلته الأقسام السابقة
+with db() as c:
+    closing.create_opening_entry(c, [
+        {"code": "1400", "cash": 430000.55},
+        {"code": "1230", "gold": 39255.125}], D, "t")
+    FX = entities.add_entity(c, "عميل التسكير", "customer", username="t")
+    fixing.create_fixing(c, FX, 10, 300, D, "t", kind="gold")
+
+
+def _items(c):
+    return {x[1]: x for x in coa_audit.audit(c)}
+
+
+with db(readonly=True) as c:
+    it0 = _items(c)
+    bs0 = reports.balance_sheet(c)
+    s0 = closing.opening_suspense(c)
+w39 = it0.get("حساب وسيط برصيد: 3900 الأرصدة الافتتاحية للتسوية")
+check("3900 برصيدٍ: تنبيهٌ يشرح أنه رأس المال الافتتاحي ويدلّ على زرّ التسوية",
+      w39 and w39[0] == coa_audit.WARN and "رأس المال" in w39[2]
+      and "⚖ تسوية الأرصدة الافتتاحية" in w39[2], w39)
+p61 = [x for k, x in it0.items() if "6100" in k]
+check("مركز التسكير 6100 برصيده: ملاحظةٌ تشرحه لا تنبيهٌ يطلب تصفيره",
+      len(p61) == 1 and p61[0][0] == coa_audit.INFO
+      and "لا يُصفَّر" in p61[0][2]
+      and not any("6100" in k for k, x in it0.items()
+                  if x[0] == coa_audit.WARN), p61)
+check("رصيد 3900 يُقرأ كما في الدفاتر",
+      abs(s0["cash"] - PRE["cash"] + 430000.55) < 0.01
+      and abs(s0["gold"] - PRE["gold"] + 39255.125) < 0.0005,
+      (s0["cash"], s0["gold"], PRE["cash"], PRE["gold"]))
+dlg_ = sau.SelfAuditDialog(mw_, mw_.self_audit)
+dlg_.check_now()
+check("زرّ «⚖ تسوية الأرصدة الافتتاحية» يظهر للمحاسب مع التنبيه",
+      not dlg_.btn_settle.isHidden())
+od = sau.OpeningSettleDialog(dlg_, s0, __import__("services.numfmt",
+                                                  fromlist=["x"]))
+check("ونافذته تعرض المبلغين وتقترح رأس مال الشركاء",
+      od.target() == "3110" and od.combo.count() == 2)
+with db() as c:
+    r = closing.settle_opening(c, od.target(), "t")
+with db(readonly=True) as c:
+    s1 = closing.opening_suspense(c)
+    it1 = _items(c)
+    bs1 = reports.balance_sheet(c)
+    cap = account_balance(c, acc_id(c, "3110"))
+    unbal = c.execute(
+        "SELECT ROUND(SUM(cash_debit-cash_credit),2),"
+        " ROUND(SUM(gold_debit-gold_credit),3) FROM journal_lines"
+        " WHERE entry_id=?", (r["entry_id"],)).fetchone()
+check("بعد التسوية: 3900 صفر · ورأس المال يحمل الرصيد نفسه · والقيد متوازن",
+      not s1["rows"] and r["cash"] == s0["cash"] and r["gold"] == s0["gold"]
+      and tuple(unbal) == (0.0, 0.0), (s1, r, tuple(unbal), cap))
+check("والتنبيه زال",
+      not any("3900" in k for k in it1), list(it1))
+check("ومجموع الميزانية لم يتغيّر — متوازنةٌ قبل وبعد (ورواتب العمال المستحقة"
+      " 2250 داخلها) — وبند «الأرصدة الافتتاحية» صار صفراً",
+      bs1["total_equity"] == bs0["total_equity"]
+      and bs0["balanced_cash"] and bs0["balanced_gold"]
+      and bs1["balanced_cash"] and bs1["balanced_gold"]
+      and dict((x[0], x[1:]) for x in bs1["equity"])["الأرصدة الافتتاحية"]
+      == (0.0, 0.0),
+      (bs0["total_equity"], bs1["total_equity"], bs0["diff_cash"],
+       bs1["diff_cash"]))
+from models import date_drift  # noqa: E402
+check("وقيد التسوية من القيود النظامية (لا يُعدّ «مستنداً بتاريخٍ مغاير»)",
+      "opening_settle" in date_drift.SYSTEM_SOURCES)
+try:
+    with db() as c:
+        closing.settle_opening(c, "3110", "t")
+    again = ""
+except ValueError as e:
+    again = str(e)
+check("ولا تسويةَ ثانية لحسابٍ مصفَّر", "مصفَّر" in again, again)
+dlg_.check_now()
+check("والزرّ يختفي بعد التسوية", dlg_.btn_settle.isHidden())
+mw_.user = {"username": "s", "role": "sales"}
+with db() as c:
+    closing.create_opening_entry(c, [{"code": "1400", "cash": 5}], D, "t")
+dlg_.check_now()
+check("وموظف المبيعات لا يرى زرّ التسوية", dlg_.btn_settle.isHidden())
+dlg_.close()
+
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

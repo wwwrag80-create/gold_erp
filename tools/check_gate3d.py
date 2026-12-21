@@ -118,6 +118,42 @@ def main():
           not g3.too_slow([2.0] * 80 + [900.0] * 10))
     check("حارس السلاسة: بلا عيّنات لا حكم", not g3.too_slow([]))
 
+    # 5.12.85: التعذّر يُتذكّر لملفّات المشهد لا لرقم الإصدار — فالتحديثات
+    # المتتابعة لا تعيد حبس شاشة الدخول ~10 ث على جهازٍ تعذّر عليه
+    import tempfile
+    from PyQt5 import QtCore
+    from services import crash_guard
+    ini = Path(tempfile.mkdtemp()) / "g3.ini"
+    keep_mem, keep_ver = g3._memory, g3._version
+    keep_prev = crash_guard._STATE.get("prev")
+    g3._memory = lambda: QtCore.QSettings(str(ini), QtCore.QSettings.IniFormat)
+    try:
+        crash_guard._STATE["prev"] = ""
+        check("بصمة ملفّات المشهد ثابتة", g3.scene_key()
+              and g3.scene_key() == g3.scene_key(), g3.scene_key())
+        check("بلا تعذّرٍ سابق: لا ذاكرة", g3.remembered_failure() == "")
+        g3.remember_failure("لم يُبنَ المشهد في وقته")
+        g3._version = lambda: "99.99.99"
+        check("التعذّر يبقى بعد تحديث البرنامج (ما دام المشهد نفسه)",
+              g3.remembered_failure() == "لم يُبنَ المشهد في وقته",
+              g3.remembered_failure())
+        ini.unlink()
+        crash_guard._STATE["prev"] = (
+            "[2026-12-21 10:00:00.000] مشهد 3D: تحميل الصفحة\n"
+            "[2026-12-21 10:00:05.000] مشهد 3D: تعذّر: لم يُبنَ المشهد في وقته\n")
+        check("تعذّرٌ في سجلّ الإقلاع السابق ← لا يُجرَّب ثانيةً",
+              "لم يُبنَ" in g3.remembered_failure(), g3.remembered_failure())
+        crash_guard._STATE["prev"] = ""
+        check("ويُحفظ في الذاكرة فلا يحتاج السجلّ بعدها",
+              "لم يُبنَ" in g3.remembered_failure())
+        import inspect
+        check("كل تعذّرٍ يُتذكّر افتراضاً (المهلة وتعطّل الصفحة معاً)",
+              inspect.signature(g3.Gate3DStage._fail).parameters[
+                  "remember"].default is True)
+    finally:
+        g3._memory, g3._version = keep_mem, keep_ver
+        crash_guard._STATE["prev"] = keep_prev or ""
+
     from ui.gate_window import GateWindow
     import config
     keep = getattr(config, "LOGO_GOLD_PATH", None)

@@ -53,6 +53,14 @@ def trace(stage):
     try:
         p = log_dir() / "startup.log"
         mode = "a" if _STATE["trace_started"] else "w"
+        if mode == "w" and "prev" not in _STATE:
+            # 5.12.85: سجلّ الإقلاع السابق يُحفظ في الذاكرة قبل أن يُستبدل —
+            # منه يعرف مشهد الدخول أنه تعذّر في التشغيل الماضي
+            try:
+                _STATE["prev"] = p.read_text(encoding="utf-8",
+                                             errors="replace")[-20000:]
+            except Exception:
+                _STATE["prev"] = ""
         _STATE["trace_started"] = True
         with open(p, mode, encoding="utf-8") as f:
             if mode == "w":
@@ -63,6 +71,11 @@ def trace(stage):
             f.write(f"[{_stamp()}] {stage}\n")
     except Exception:
         pass
+
+
+def previous_trace():
+    """سجلّ الإقلاع **السابق** كما كان قبل هذا التشغيل ("" إن لم يوجد)."""
+    return _STATE.get("prev", "")
 
 
 def traced(label, fn):

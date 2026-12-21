@@ -44,6 +44,14 @@ DEBIT_REASONS = ("فرق أجر لم يُحتسب", "خطأ بالنقص في ا
                  "خدمة إضافية على الأطقم")
 
 
+def _lock_today(w):
+    """5.12.85: تاريخ المستند الضريبي (فاتورة المندوب · الإشعاران) = اليوم
+    مقفلاً — ويعيد الخانة نفسها (تُقرأ بعد ضبطها لحظة الترحيل)."""
+    from ui import tax_trade_kit as _tk
+    _tk.lock_today(w, True)
+    return w
+
+
 def _m(v):
     return _nf.f2(float(v or 0))
 
@@ -302,6 +310,7 @@ class RepTaxPanel(QtWidgets.QWidget):
         self.btn_pick.setObjectName("ghost")
         self.btn_pick.clicked.connect(self.pick_items)
         self.inv_date = date_edit()
+        _lock_today(self.inv_date)          # 5.12.85: بتاريخ اليوم مقفلاً
         self.notes = kit.LineEdit()
         self.notes.setPlaceholderText("البيان (اختياري) — يظهر على الفاتورة")
         self.disc = mspin()
@@ -657,7 +666,7 @@ class RepTaxPanel(QtWidgets.QWidget):
                 return
             with db() as conn:
                 res = tax_sales.create_rep_invoice(
-                    conn, cid, rid, dstr(self.inv_date),
+                    conn, cid, rid, dstr(_lock_today(self.inv_date)),
                     [{"sale_item_id": x["item_id"],
                       "wage_per_gram": x["rate18"],
                       "pieces": x.get("pieces") or 1,
@@ -683,6 +692,7 @@ class RepTaxPanel(QtWidgets.QWidget):
         self.cn_inv = search_combo("اكتب رقم الفاتورة أو اسم الشركة…")
         self.cn_inv.currentIndexChanged.connect(self._load_cn_lines)
         self.cn_date = date_edit()
+        _lock_today(self.cn_date)
         self.cn_reason = kit.ComboBox()
         self.cn_reason.setEditable(True)
         self.cn_reason.addItems(CREDIT_REASONS)
@@ -838,7 +848,7 @@ class RepTaxPanel(QtWidgets.QWidget):
                 return
             with db() as conn:
                 res = tax_sales.create_credit_note(
-                    conn, sid, dstr(self.cn_date), rets, reason,
+                    conn, sid, dstr(_lock_today(self.cn_date)), rets, reason,
                     self.user["username"], self.cn_notes.text())
             self.cn_reason.setCurrentIndex(-1)
             self.cn_reason.clearEditText()
@@ -856,6 +866,7 @@ class RepTaxPanel(QtWidgets.QWidget):
         self.dn_inv = search_combo("اكتب رقم الفاتورة أو اسم الشركة…")
         self.dn_inv.currentIndexChanged.connect(self._dn_recalc)
         self.dn_date = date_edit()
+        _lock_today(self.dn_date)
         self.dn_amount = mspin()
         self.dn_amount.valueChanged.connect(self._dn_recalc)
         self.dn_desc = kit.LineEdit()
@@ -931,7 +942,8 @@ class RepTaxPanel(QtWidgets.QWidget):
                 return
             with db() as conn:
                 res = tax_sales.create_debit_note(
-                    conn, sid, dstr(self.dn_date), self.dn_amount.value(),
+                    conn, sid, dstr(_lock_today(self.dn_date)),
+                    self.dn_amount.value(),
                     reason, self.user["username"], self.dn_desc.text())
             self.dn_amount.setValue(0)
             self.dn_desc.clear()

@@ -38,6 +38,17 @@ WALKIN = "walkin"
 
 
 # ══════════════════════════ بيانات النماذج ══════════════════════════
+def _tax_date(data):
+    """5.12.85: فاتورة المبيعات الضريبية وإشعارها بتاريخ اليوم وحده — الهيئة
+    تمنع تغيير تاريخ الفاتورة (والمشتريات مستند المورد فتبقى بتاريخها)."""
+    d = M._post_date(data.get("date") or M._today().isoformat())
+    today = M._today().isoformat()
+    if d != today:
+        raise ValueError(f"تاريخ الفاتورة الضريبية والإشعار هو تاريخ اليوم"
+                         f" ({today}) — لا يُرحَّل بتاريخ {d}")
+    return d
+
+
 def _pay_opts(conn, credit_text):
     """«آجل» ثم الصناديق والبنوك — آخرها إضافةً أولاً (كخانة الدفع)."""
     from models.accounts import pay_accounts, pay_kind
@@ -392,8 +403,11 @@ def _sale_form(conn):
         'maxlength="120" placeholder="يُطبع على الفاتورة"></label>'
         '<label id="wpw" class="hide">الجوال<input id="wphone" maxlength="30"'
         ' inputmode="tel"></label>'
+        # 5.12.85: الفاتورة الضريبية بتاريخ اليوم — لا يُغيَّر
         f'<label>التاريخ<input id="date" type="date" value="{d["today"]}" '
-        f'max="{d["today"]}"></label><label>الدفع{_sel("pay", d["pay"])}'
+        f'min="{d["today"]}" max="{d["today"]}" readonly title="تاريخ '
+        'الفاتورة الضريبية هو تاريخ اليوم — الهيئة تمنع تغييره"></label>'
+        f'<label>الدفع{_sel("pay", d["pay"])}'
         f'</label><label class="w2">طريقة التسعير{pricing}</label>'
         '<label>الأصناف<span class="seg"><label><input type="radio" '
         'name="src" value="free" checked> إدخال يدوي حر</label><label><input'
@@ -454,7 +468,10 @@ def _pur_form(conn):
     return h1 + h2 + h3 + _post_row("✔ ترحيل فاتورة المشتريات الضريبية"), d
 
 
-def _ret_form(d, opts, what, reasons):
+def _ret_form(d, opts, what, reasons, today_only=False):
+    # 5.12.85: الإشعار الدائن الضريبي بتاريخ اليوم وحده (مرتجع الشراء حرّ)
+    lock = (f'min="{d["today"]}" readonly title="تاريخ الإشعار هو تاريخ '
+            'اليوم — الهيئة تمنع تغييره" ') if today_only else ""
     sel = ('<select id="orig"><option value="">— اختر الفاتورة —</option>'
            + "".join(f'<option value="{o["id"]}">{_e(o["label"])}</option>'
                      for o in opts) + '</select>')
@@ -462,7 +479,7 @@ def _ret_form(d, opts, what, reasons):
     h1 = (f'<section class="panel"><h3>① {_e(what)}</h3><div class="fg">'
           f'<label class="w2">الفاتورة الأصلية{sel}</label>'
           f'<label>التاريخ<input id="date" type="date" value="{d["today"]}" '
-          f'max="{d["today"]}"></label><label class="w2">السبب (إلزامي)<input'
+          f'{lock}max="{d["today"]}"></label><label class="w2">السبب (إلزامي)<input'
           f' id="reason" list="rsn" maxlength="200"><datalist id="rsn">{rs}'
           '</datalist></label></div><div class="note" id="pinfo"></div>'
           + ('' if opts else '<div class="msg info">لا فواتير فيها ما يُرتجع'
@@ -485,7 +502,7 @@ def _sret_form(conn):
             for r in tx.open_invoices(conn)]
     return (_ret_form(d, opts, "الفاتورة الأصلية", (
         "إرجاع بضاعة من العميل", "خطأ في الفاتورة", "عيبٌ في الصنف",
-        "تعديل السعر")) + _post_row("✔ ترحيل مرتجع المبيعات (إشعار دائن)"),
+        "تعديل السعر"), today_only=True) + _post_row("✔ ترحيل مرتجع المبيعات (إشعار دائن)"),
         d)
 
 
@@ -783,7 +800,7 @@ def _post_sale(conn, data):
             raise ValueError("اختر الحساب من دليل جهات التعامل")
     pay, pay_acc = _pay(conn, data.get("pay"))
     disc = 0.0 if incl else round(M._f(data.get("disc"), "الخصم", 0, 1e9), 2)
-    date = M._post_date(data.get("date"))
+    date = _tax_date(data)
     notes = M._txt(data.get("notes"), 300)
     bname = M._txt(data.get("wname"), 120) if walk else ""
     bphone = M._txt(data.get("wphone"), 30) if walk else ""
@@ -855,7 +872,7 @@ def _post_sale_ret(conn, data):
         rets.append({"item_id": x["item_id"], "weight": w18})
     if not rets:
         raise ValueError("حدّد صنفاً واحداً على الأقل للإرجاع")
-    res = tx.create_credit_note(conn, iid, M._post_date(data.get("date")),
+    res = tx.create_credit_note(conn, iid, _tax_date(data),
                                 rets, reason, M.WEB_USER)
     return {"ok": True, "no": res["invoice_no"], "id": res["id"],
             "links": [(f"📄 الإشعار {res['invoice_no']}",

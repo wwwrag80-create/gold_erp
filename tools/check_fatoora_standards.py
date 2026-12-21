@@ -547,5 +547,34 @@ _att = [r[0] for r in _c.execute(
 check("المحجوب بـ1010 بعد نفاد محاولاته يعود للطابور مرةً — وغيره كما هو",
       _att == [0, 50, 7], _att)
 
+# 5.12.85: ردّ الاعتماد يحمل الفاتورة المختومة كاملة — فاتورةٌ بستين بنداً
+# تتجاوز 20000 حرف، فكان الرد المحفوظ يُقصّ وسط النص فلا يُقرأ. الآن تُحفظ
+# المختومة في cleared_xml وحدها والرد يبقى سليماً، ورمز QR المختوم يُستخرج.
+import base64 as _b64  # noqa: E402
+_c.row_factory = _sq.Row
+_c.execute("CREATE TABLE IF NOT EXISTS invoices(id INTEGER PRIMARY KEY,"
+           " qr_base64 TEXT)")
+_c.execute("INSERT INTO invoices(id, qr_base64) VALUES(2, 'old')")
+_big = ("<Invoice><cac:AdditionalDocumentReference><cbc:ID>QR</cbc:ID>"
+        "<cac:Attachment><cbc:EmbeddedDocumentBinaryObject mimeCode=\"t\">"
+        "QRSTAMP</cbc:EmbeddedDocumentBinaryObject></cac:Attachment>"
+        "</cac:AdditionalDocumentReference>" + "<x>بند</x>" * 6000
+        + "</Invoice>")
+_lg._apply_result(_c, 2, "cleared", {
+    "clearanceStatus": "CLEARED",
+    "clearedInvoice": _b64.b64encode(_big.encode()).decode(),
+    "validationResults": {"warningMessages": [], "errorMessages": []}})
+_r = dict(_c.execute("SELECT response, cleared_xml, cleared_qr FROM"
+                     " fatoora_documents WHERE id=2").fetchone())
+try:
+    _ok = json.loads(_r["response"])["clearanceStatus"] == "CLEARED"
+except ValueError:
+    _ok = False
+check("ردّ فاتورةٍ معتمدة طويلة يُحفظ سليماً — والمختومة كاملة ورمزها",
+      _ok and _r["cleared_xml"] == _big and _r["cleared_qr"] == "QRSTAMP"
+      and _c.execute("SELECT qr_base64 FROM invoices WHERE id=2"
+                     ).fetchone()[0] == "QRSTAMP",
+      (len(_r["response"]), _r["cleared_qr"]))
+
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)
