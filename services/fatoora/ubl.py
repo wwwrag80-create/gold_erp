@@ -381,7 +381,10 @@ def tlv(tag, value):
 
 
 def build_qr(doc, t, inv_hash, signature_b64, cert):
-    ts = f"{doc['issue_date']}T{doc['issue_time']}Z"
+    # 5.12.84: الحقل 3 = تاريخ الإصدار ووقته **كما في المستند حرفياً**
+    # (KSA-25). كانت تُلحق به «Z» (توقيت غرينتش) والوقت في المستند محلي
+    # بلا منطقة، فتنبّه الهيئة على كل مبسطة: invoiceTimeStamp_QRCODE_INVALID
+    ts = f"{doc['issue_date']}T{doc['issue_time']}"
     data = (tlv(1, doc["seller"]["name"]) + tlv(2, doc["seller"]["vat"])
             + tlv(3, ts) + tlv(4, f"{t['gross']:.2f}")
             + tlv(5, f"{t['vat']:.2f}") + tlv(6, inv_hash)

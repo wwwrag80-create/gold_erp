@@ -42,8 +42,14 @@ def call(env, path, body=None, *, otp=None, token=None, secret=None,
     import os
     base = os.environ.get("GOLD_ERP_FATOORA_URL") or pf.BASE_URLS[env]
     url = base.rstrip("/") + path
+    # 5.12.84: بوابة الهيئة خلف Cloudflare تحجب توقيع العميل الافتراضي
+    # «Python-urllib» (خطأ 1010 · رمز 403) قبل أن يُقرأ الطلب — فيُعرَّف
+    # الطلب باسم النظام كما في طلب الشهادة (1-GoldERP)
+    import config as _cfg
     headers = {"Accept": "application/json", "Accept-Language": "ar",
-               "Accept-Version": "V2", "Content-Type": "application/json"}
+               "Accept-Version": "V2", "Content-Type": "application/json",
+               "User-Agent": "GoldERP-EGS/"
+                             + str(getattr(_cfg, "APP_VERSION", "1"))}
     if otp:
         headers["OTP"] = str(otp).strip()
     if token:

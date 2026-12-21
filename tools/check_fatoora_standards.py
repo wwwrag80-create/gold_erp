@@ -305,9 +305,10 @@ for n, (sub, kind, doc, s) in enumerate(docs):
                               "RegistrationName")
           and qr[2].decode() == t("cac:AccountingSupplierParty//cbc:"
                                   "CompanyID"))
-    check(f"{tag} QR 3: زمن الإصدار = التاريخ والوقت في المستند",
-          qr[3].decode().rstrip("Z") == f"{t('cbc:IssueDate')}T"
-                                         f"{t('cbc:IssueTime')}")
+    # 5.12.84: مطابقةٌ حرفية — كان يُقبل «Z» زائدٌ فتنبّه الهيئة (KSA-25)
+    check(f"{tag} QR 3: زمن الإصدار = التاريخ والوقت في المستند حرفياً",
+          qr[3].decode() == f"{t('cbc:IssueDate')}T"
+                            f"{t('cbc:IssueTime')}", qr[3].decode())
     check(f"{tag} QR 4–5: الإجمالي شامل الضريبة والضريبة = المستند",
           qr[4].decode() == t("cac:LegalMonetaryTotal/cbc:"
                               "TaxInclusiveAmount")
@@ -485,6 +486,66 @@ check("الردود: 200 مُعتمدة · 202 بتنبيه · 400 مرفوضة 
           {"code": "BR-KSA-37", "message": "x"}]}})[0] == "rejected"
       and _lg.interpret(409, {})[0] == "reported"
       and _lg.interpret(401, {})[0] == "error")
+
+# 5.12.84: بوابة الهيئة (Cloudflare) تحجب «Python-urllib» بخطأ 1010 — فكل
+# طلبٍ يحمل اسم النظام (ثبت ذلك على بوابة المطوّرين الحقيقية)
+import urllib.request as _ur  # noqa: E402
+_seen = {}
+
+
+class _Resp:
+    status, headers = 200, {}
+
+    def read(self):
+        return b"{}"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _fake_open(req, timeout=None):
+    _seen.update({k.lower(): v for k, v in req.header_items()})
+    return _Resp()
+
+
+_orig_open = _ur.urlopen
+_ur.urlopen = _fake_open
+try:
+    _api.call("sandbox", "/compliance", {"csr": "x"}, otp="123345")
+finally:
+    _ur.urlopen = _orig_open
+_ua = _seen.get("user-agent", "")
+check("كل طلبٍ للهيئة يحمل اسم النظام لا «Python-urllib» (يُحجب بخطأ 1010)",
+      _ua.startswith("GoldERP-EGS/") and "python" not in _ua.lower(), _ua)
+
+_cf = {"type": "https://developers.cloudflare.com/support/troubleshooting/"
+               "http-status-codes/cloudflare-1xxx-errors/error-1010/",
+       "title": "Error 1010: Access denied", "status": 403,
+       "error_code": 1010}
+_st, _msg = _lg.interpret(403, _cf)
+check("حجب Cloudflare 1010 يُسمّى باسمه لا «جدّد الشهادة»",
+      _st == "error" and "جدار الحماية" in _msg and "جدّد" not in _msg, _msg)
+
+import json  # noqa: E402
+import sqlite3 as _sq  # noqa: E402
+_c = _sq.connect(":memory:")
+_lg.ensure_tables(_c)
+_ins = ("INSERT INTO fatoora_documents(source_table,source_id,doc_no,kind,"
+        "subtype,uuid,icv,pih,invoice_hash,qr,xml,status,attempts,response)"
+        " VALUES('invoices',?,?,'invoice','simplified',?,?,'p','h','q','x',"
+        "'error',?,?)")
+_c.execute(_ins, (1, "A1", "u1", 1, 50, json.dumps(_cf)))
+_c.execute(_ins, (2, "A2", "u2", 2, 50, json.dumps(
+    {"validationResults": {"errorMessages": [{"code": "BR-KSA-37"}]}})))
+_c.execute(_ins, (3, "A3", "u3", 3, 7, json.dumps(_cf)))
+_lg.ensure_tables(_c)
+_att = [r[0] for r in _c.execute(
+    "SELECT attempts FROM fatoora_documents ORDER BY icv")]
+check("المحجوب بـ1010 بعد نفاد محاولاته يعود للطابور مرةً — وغيره كما هو",
+      _att == [0, 50, 7], _att)
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

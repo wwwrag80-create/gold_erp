@@ -74,6 +74,23 @@ def ensure_tables(conn):
     for ddl in DDL:
         conn.execute(ddl)
     pf.ensure_tables(conn)
+    # 5.12.84: مستنداتٌ استنفدت محاولاتها لأن جدار حماية البوابة
+    # (Cloudflare 1010) حجب توقيع العميل القديم — لم تقرأها الهيئة أصلاً.
+    # بعد إصلاح التوقيع تُعاد إلى الطابور مرةً واحدة فتُرسل تلقائياً
+    # (العدّاد وحده يتغيّر — محتوى المستند محميٌّ من التعديل)
+    conn.execute(
+        "UPDATE fatoora_documents SET attempts=0 WHERE status='error'"
+        " AND attempts>=50 AND " + _CF_BLOCK_SQL)
+
+
+# ردّ جدار الحماية لا ردّ الهيئة: «Error 1010: Access denied» من Cloudflare
+_CF_BLOCK_SQL = ("(response LIKE '%1010%' AND"
+                 " lower(response) LIKE '%cloudflare%')")
+
+
+def _cf_blocked(payload):
+    s = json.dumps(payload or {}, ensure_ascii=False).lower()
+    return "1010" in s and "cloudflare" in s
 
 
 def _has_table(conn):
@@ -467,6 +484,10 @@ def interpret(st, payload):
         return "rejected", "؛ ".join(errs) or "رفضت الهيئة المستند"
     if st == 409:                       # أُرسل من قبل — مقبولٌ لديها
         return "reported", "مُرسلٌ سابقاً"
+    if st == 403 and _cf_blocked(payload):
+        return "error", ("حجب جدار الحماية لدى بوابة الهيئة الاتصال قبل "
+                         "قراءة المستند (Cloudflare 1010) — يُعاد الإرسال "
+                         "تلقائياً؛ وإن تكرّر فحدّث البرنامج")
     if st in (401, 403):
         return "error", ("رفضت الهيئة بيانات الاعتماد — جدّد الشهادة من "
                          "«الربط مع الهيئة»")
