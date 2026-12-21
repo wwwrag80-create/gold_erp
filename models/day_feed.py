@@ -170,16 +170,46 @@ def _voucher(conn, sid):
         "gold_equiv": round(sum(k["equiv"] for k in karats.values()), 3),
         "cash": round(sum(ln["amount"] for ln in lines
                           if ln["kind"] == "cash"), 2),
+        # 5.12.82: فرق الصافي والخصم المسموح من رأس السند — سندٌ بهما وحدهما
+        # كان يظهر في حركة المصنع «—» بلا تفصيل
+        "net_diff": round(float(_col(v, "net_diff")), 2),
+        "disc_cash": round(float(_col(v, "disc_cash")), 2),
+        "disc_gold": round(float(_col(v, "disc_gold")), 3),
         "note": (v["notes"] or "").strip(),
     }
 
 
+def _col(row, name):
+    return (row[name] if name in row.keys() else 0) or 0
+
+
 def _supply(conn, eid):
-    rows = conn.execute(
-        "SELECT work_order_no wo, COALESCE(TRIM(model_no),'') model,"
-        " registered_weight rw, gold_weight g, small_stones s,"
-        " big_stones b, COALESCE(is_bulk,0) bulk FROM work_orders"
-        " WHERE entry_id=? AND is_deleted=0 ORDER BY id", (eid,)).fetchall()
+    """أطقم دفعة التوريد بوزنها المقيد **في هذه الدفعة** — من سطورها
+    المحفوظة (`wo_batch_lines`) كقالب الدفعة نفسه (5.12.82).
+
+    كانت تُقرأ من `work_orders` بـ`entry_id`، والرقم التجميعي (ايطالي/
+    نواعم) سجلٌّ واحد مربوطٌ بأول دفعة ووزنه **رصيده التراكمي** من كل
+    الدفعات — فتظهر الدفعة الأولى بوزنٍ أعلى من المقيد في فاتورتها، ولا
+    يظهر نصيبه في الدفعات التالية. ودفعةٌ قديمة بلا سطور تبقى على السجل."""
+    from models.inventory import is_bulk_no
+    rows = []
+    try:
+        rows = conn.execute(
+            "SELECT l.wo_no wo, COALESCE(NULLIF(TRIM(w.model_no),''),"
+            " TRIM(l.model_no),'') model, l.registered_weight rw,"
+            " COALESCE(w.is_bulk,0) bulk FROM wo_batch_lines l"
+            " LEFT JOIN work_orders w ON w.id=l.work_order_id"
+            " WHERE l.entry_id=? ORDER BY l.seq, l.id", (eid,)).fetchall()
+        rows = [dict(r, bulk=r["bulk"] or is_bulk_no(r["wo"] or ""))
+                for r in rows]
+    except Exception:
+        rows = []
+    if not rows:
+        rows = conn.execute(
+            "SELECT work_order_no wo, COALESCE(TRIM(model_no),'') model,"
+            " registered_weight rw, COALESCE(is_bulk,0) bulk FROM work_orders"
+            " WHERE entry_id=? AND is_deleted=0 ORDER BY id",
+            (eid,)).fetchall()
     items = [{"wo": _shown(r["wo"]), "model": r["model"],
               "weight": round(float(r["rw"] or 0), 3)} for r in rows
              if not r["bulk"]]

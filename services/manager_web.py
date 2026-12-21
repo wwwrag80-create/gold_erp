@@ -3480,8 +3480,23 @@ def _amount_txt(d):
         ks = " · ".join(f'عيار {k["karat"]}: {_m(k["weight"])}'
                         for k in det.get("karats") or [])
         cash = f'{_m(det["cash"])} ريال' if det.get("cash") else ""
-        return " · ".join(x for x in (ks, cash) if x) or "—"
+        return " · ".join(x for x in (ks, cash) + _voucher_extras(det)
+                          if x) or "—"
     return f'{_m(d["cash"])} ريال' if d.get("cash") else "—"
+
+
+def _voucher_extras(det):
+    """5.12.82: فرق الصافي والخصم المسموح في سطر السند — كما في قالبه."""
+    out = []
+    nd = float(det.get("net_diff") or 0)
+    if abs(nd) > 0.004:
+        out.append(f'فرق الصافي {_m(abs(nd))} ريال'
+                   f' ({"زيادة" if nd > 0 else "تخفيض"})')
+    if float(det.get("disc_cash") or 0) > 0.004:
+        out.append(f'خصم مسموح {_m(det["disc_cash"])} ريال')
+    if float(det.get("disc_gold") or 0) > 0.0004:
+        out.append(f'خصم مسموح وزناً {_w(det["disc_gold"])} {_unit()}')
+    return tuple(out)
 
 
 def _amount_val(d):

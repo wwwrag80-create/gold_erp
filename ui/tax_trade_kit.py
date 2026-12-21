@@ -371,7 +371,7 @@ class ModeBox(QtWidgets.QWidget):
         self.b_free = kit.RadioButton("إدخال يدوي حر")
         self.b_free.setToolTip(
             "أي رقم باركود/صنف — ولو تكرّر أو لم يكن عندك — تكتب وزنه وعياره بيدك،"
-            "\nويتحرك الوزن في «مخزون الذهب الضريبي» (ويقبل السالب)")
+            "\nويتحرك الوزن في «مخزون الذهب» (ويقبل السالب)")
         self.b_vault = kit.RadioButton(vault_text)
         self.b_vault.setToolTip("الطقم الحقيقي في خزنتك برقمه — كما كان")
         g = QtWidgets.QButtonGroup(self)
@@ -397,7 +397,7 @@ class ModeBox(QtWidgets.QWidget):
 
 
 def fill_stock_accounts(cb, conn, keep=None):
-    """حسابات الإدخال الحر: مخزون الذهب الضريبي أولاً، ثم ما يصلح مثله."""
+    """حسابات الإدخال الحر: مخزون الذهب أولاً، ثم ما يصلح مثله."""
     from models import tax_free
     cur = keep if keep is not None else cb.currentData()
     cb.blockSignals(True)

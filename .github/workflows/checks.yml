@@ -157,6 +157,9 @@ jobs:
       - name: 4.87) حساب الذهب في سندات القبض والصرف — الأمانات وحسابٌ جديد وصناديق الكسر لا تتأثر (5.12.81)
         run: python tools/check_voucher_gold_account.py
 
+      - name: 4.88) المراجع الآلي · تحويل الجهات إلى موظفين · وزن دفعة التوريد وتفصيل السند في رابط المدير · راتب شخصٍ واحد (5.12.82)
+        run: python tools/check_self_audit.py
+
       - name: 4.7) حذف المستند وعكس قيده وتحرير رقمه · الدمج (5.7)
         run: |
           python tools/check_doc_delete.py

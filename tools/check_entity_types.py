@@ -150,11 +150,17 @@ with db() as c:
     e = entities.get_entity(c, cid)
 check("ويعود إلى «جهة أخرى»", res2["changed"] and e["entity_type"] == "other")
 with db() as c:
-    check("ولا يُنقل إليه موظف (بنية مختلفة)", raises(
-        lambda: entities.change_entity_type(
-            c, entities.add_entity(c, "موظف س", "employee", username="t",
-                                   basic_salary=3000), shop, "t"),
-        "لا يُنقل"))
+    # 5.12.82: الموظف يُنقل إلى نوعٍ تجاري (بلا مستحقاتٍ قائمة) — حسابه تحته
+    sid = entities.add_entity(c, "موظف س", "employee", username="t",
+                              basic_salary=3000)
+    res3 = entities.change_entity_type(c, sid, shop, "t")
+    e3 = entities.get_entity(c, sid)
+    a3 = c.execute("SELECT parent_id FROM accounts WHERE id=?",
+                   (e3["account_id"],)).fetchone()
+    check("وموظفٌ بلا مستحقاتٍ قائمة يُنقل إليه — وحسابه تحت حسابه الرقابي",
+          res3["changed"] and e3["entity_type"] == shop
+          and a3["parent_id"] == ctrl["id"] and not e3["employee_id"],
+          dict(e3))
 
 print("── نقل الحساب في الشجرة يتبعه النوع")
 with db() as c:

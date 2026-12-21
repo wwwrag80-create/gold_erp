@@ -242,9 +242,9 @@ class MainWindow(QtWidgets.QMainWindow):
                                             "الحركة اليومية")),
                     ("الوارد من التصنيع", self.production_screen),
                     ("مبيعات/مرتجعات", self.sales_screen),
-                    # 5.12.74: صورة «مبيعات/مرتجعات» — المورد دائن بالشراء
-                    # ومدين بالمرتجع، وضريبتها مدخلات
-                    ("المشتريات/مرتجع المشتريات", self.purchase_inv_screen),
+                    # 5.12.82: «المشتريات/مرتجع المشتريات» أُزيلت من القائمة
+                    # بطلب المستخدم — وتبقى شاشةً خفية (`_add_sub_screens`)
+                    # تُفتح منها فاتورة مشترياتٍ سابقة من كشفها فقط
                     # 5.2.4: أطقم فواتير بيعٍ مختارة — معه أم رجعت، وإلى
                     # أين ذهبت (الخزنة أو مندوبٌ آخر)، وطباعتها بالصور
                     ("المبيعات", Lazy(lambda: SalesSetsScreen(user),
@@ -1189,6 +1189,10 @@ class MainWindow(QtWidgets.QMainWindow):
         defs = (("الوارد من التصنيع", "ملخص قسم التصنيع",
                  Lazy(lambda: MfgDeptSummaryScreen(user),
                       "ملخص قسم التصنيع")),)
+        if getattr(self, "purchase_inv_screen", None) is not None:
+            # 5.12.82: خارج القائمة — لتعديل فاتورة مشترياتٍ سابقة وحده
+            defs += (("مبيعات/مرتجعات", "المشتريات/مرتجع المشتريات",
+                      self.purchase_inv_screen),)
         for parent_name, name, w in defs:
             idx = len(self.screens)
             head = QtWidgets.QTreeWidgetItem([parent_name])
@@ -3719,6 +3723,14 @@ class MainWindow(QtWidgets.QMainWindow):
             self._sb_usb.setCursor(QtCore.Qt.PointingHandCursor)
             self._sb_usb.clicked.connect(self.open_usb_mirror)
             sb.addWidget(self._sb_usb)
+            # 5.12.82: المراجع الآلي — يراجع الحسابات بنفسه بعد كل تغيير
+            try:
+                from ui.self_audit_ui import SelfAuditBadge, SelfAuditWatcher
+                self.self_audit = SelfAuditWatcher(self)
+                self._sb_audit = SelfAuditBadge(self.self_audit)
+                sb.addWidget(self._sb_audit)
+            except Exception:
+                pass
             try:
                 from services import usb_mirror as _um
                 _um.start_worker()

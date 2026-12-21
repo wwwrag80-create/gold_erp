@@ -318,6 +318,12 @@ def prepare_steps():
                 resync_all_types(conn, "system")
             except Exception:
                 pass
+            # 5.12.82: «مخزون الذهب الضريبي» ← «مخزون الذهب» من أول تشغيل
+            try:
+                from models import tax_free
+                tax_free.ensure_schema(conn)
+            except Exception:
+                pass
             # حالة كل طقم من سلسلة حركته المنظّمة (4.75): ما أفسدته عملياتٌ
             # سابقة (نقل فاتورة · حذف بيعٍ قديم) يُصحَّح ويُسجَّل في السجل
             try:

@@ -794,7 +794,7 @@ class EntityEditDialog(QtWidgets.QDialog):
                 "أنواعٌ يُنقل إليها: " + " · ".join(
                     entities.TYPE_LABELS[x]
                     for x in entities.allowed_types(t0) if x != t0)
-                + ". والتجاري لا يُنقل إلى موظفٍ أو شريك — بنيته مختلفة."
+                + ". والشريك وحده لا يُنقل — بنيته مختلفة."
                 if len(entities.allowed_types(t0)) > 1 else
                 "هذا النوع لا يُنقل إلى غيره — بنيته المحاسبية مختلفة.")
         else:
@@ -808,6 +808,21 @@ class EntityEditDialog(QtWidgets.QDialog):
                 grp = (f"إجمالي {row['plural']} ("
                        + ("أصول متداولة" if row["side"] == "asset"
                           else "خصوم متداولة") + ")")
+            staff = {"employee": "موظفاً", "worker": "عاملاً"}
+            if t1 in staff and t0 not in staff:
+                # 5.12.82: جهةٌ تجارية تصير موظفاً أو عاملاً
+                self.note.setText(
+                    f"⚠ تصير {staff[t1]}: ينتقل حسابها بقيوده ورصيده تحت «سلف"
+                    " الموظفين»، ويُنشأ لها حساب مستحقات وبطاقة في شاشة"
+                    " «رواتب العمال والإدارة» (يُكتب راتبها هناك). لا يُمسّ"
+                    " قيدٌ سابق، وتظهر في أستاذها المساعد الجديد من الآن.")
+                return
+            if t0 in staff and t1 not in staff:
+                self.note.setText(
+                    f"⚠ نقل النوع إعادةُ تصنيف: ينتقل حسابها بقيوده ورصيده"
+                    f" تحت «{grp}»، وتخرج من شاشة الرواتب. ومستحقاتٌ لم تُصرف"
+                    " تمنع النقل حتى تُصرف أو تُحوَّل.")
+                return
             self.note.setText(
                 f"⚠ نقل النوع إعادةُ تصنيف: ينتقل حساب الجهة بقيوده ورصيده"
                 f" تحت «{grp}». لا يُمسّ قيدٌ سابق، ويظهر الرصيد في قسمه"

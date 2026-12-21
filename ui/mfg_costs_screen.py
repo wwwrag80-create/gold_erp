@@ -1196,40 +1196,75 @@ class MfgCostsScreen(QtWidgets.QWidget):
         d.setCalendarPopup(True)
         d.setDisplayFormat("yyyy-MM-dd")
         d.setDate(self.s_date.date())
+        # 5.12.82: مربّعٌ عند كل اسم — يُنزَل راتب شخصٍ واحد أو بعضهم أو
+        # الكل (كلهم محدَّدون افتراضاً)، والباقون يبقون معلّقين لوقتهم
         t = make_table()
         t.setColumnCount(2)
         t.setHorizontalHeaderLabels(["الاسم", "الصافي (ريال)"])
         t.setRowCount(len(pending))
         for i, r in enumerate(pending):
-            t.setItem(i, 0, QtWidgets.QTableWidgetItem(str(r["name"])))
+            nm = QtWidgets.QTableWidgetItem(str(r["name"]))
+            nm.setFlags(QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsUserCheckable)
+            nm.setCheckState(QtCore.Qt.Checked)
+            nm.setData(QtCore.Qt.UserRole, int(r["employee_id"]))
+            t.setItem(i, 0, nm)
             it = QtWidgets.QTableWidgetItem(f"{_nf.f2(float(r['net_salary']))}")
             it.setTextAlignment(QtCore.Qt.AlignCenter)
             t.setItem(i, 1, it)
-        tot = sum(float(r["net_salary"]) for r in pending)
-        note = QtWidgets.QLabel(
-            f"عدد العمال والموظفين: {len(pending)} · الإجمالي {_nf.f2(tot)}"
-            " ريال\nلكل شخص قيدٌ مستقل باسمه: مدين مصروف الرواتب · دائن"
-            " حسابه.\nويبقى راتب كل مرحّل قابلاً للتعديل بزرّ «✎ تعديل»"
-            " عند اسمه.")
+        note = QtWidgets.QLabel()
         note.setWordWrap(True)
+
+        def picked():
+            return [i for i in range(t.rowCount())
+                    if t.item(i, 0).checkState() == QtCore.Qt.Checked]
+
+        def upd(*_):
+            rows = picked()
+            tot = sum(float(pending[i]["net_salary"]) for i in rows)
+            note.setText(
+                f"المحدَّد: {len(rows)} من {len(pending)} · الإجمالي "
+                f"{_nf.f2(tot)} ريال\nحدّد من تريد إنزال راتبه الآن — شخصاً"
+                " واحداً أو الكل؛ وغير المحدَّد يبقى معلّقاً تُنزله متى شئت."
+                "\nلكل شخص قيدٌ مستقل باسمه: مدين مصروف الرواتب · دائن"
+                " حسابه، ويبقى قابلاً للتعديل بزرّ «✎ تعديل» عند اسمه.")
+            ok.setEnabled(bool(rows))
+            ok.setText(f"📥 إنزال رواتب المحدَّدين ({len(rows)})"
+                       if 0 < len(rows) < len(pending) else "📥 إنزال الرواتب")
+
+        def set_all(state):
+            for i in range(t.rowCount()):
+                t.item(i, 0).setCheckState(state)
+
+        b_all = kit.PushButton("✔ تحديد الكل")
+        b_all.setObjectName("ghost")
+        b_all.clicked.connect(lambda: set_all(QtCore.Qt.Checked))
+        b_none = kit.PushButton("✖ إلغاء التحديد")
+        b_none.setObjectName("ghost")
+        b_none.clicked.connect(lambda: set_all(QtCore.Qt.Unchecked))
         box = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
-        box.button(QtWidgets.QDialogButtonBox.Ok).setText("📥 إنزال الرواتب")
+        ok = box.button(QtWidgets.QDialogButtonBox.Ok)
         box.button(QtWidgets.QDialogButtonBox.Cancel).setText("إلغاء")
         box.accepted.connect(dlg.accept)
         box.rejected.connect(dlg.reject)
+        t.itemChanged.connect(upd)
         row = QtWidgets.QHBoxLayout()
         row.addWidget(QtWidgets.QLabel("تاريخ القيد:"))
         row.addWidget(d)
         row.addStretch(1)
+        row.addWidget(b_all)
+        row.addWidget(b_none)
         lay = QtWidgets.QVBoxLayout(dlg)
         lay.addLayout(row)
         lay.addWidget(t, 1)
         lay.addWidget(note)
         lay.addWidget(box)
-        self._post_dlg = (dlg, d)          # للاختبار
+        upd()
+        self._post_dlg = (dlg, d, t)       # للاختبار
         if dlg.exec_() != QtWidgets.QDialog.Accepted:
             return None
+        self._post_only = [int(t.item(i, 0).data(QtCore.Qt.UserRole))
+                           for i in picked()]
         return dstr(d)
 
     def redate_posted(self):
@@ -1302,6 +1337,7 @@ class MfgCostsScreen(QtWidgets.QWidget):
             if not pending:
                 raise ValueError(
                     "لا توجد رواتب معلّقة — ربما رُحّلت مسبقاً")
+            self._post_only = None          # الكل ما لم تُحدِّد النافذة
             date = self._ask_post(pending)
             if not date:
                 return
@@ -1313,11 +1349,15 @@ class MfgCostsScreen(QtWidgets.QWidget):
                                         edited=self._edited)
                 res = mfg_costs.post_salaries(
                     conn, self.period(), self.user["username"],
-                    entry_date=date, rows=self.salary_rows)
+                    entry_date=date, rows=self.salary_rows,
+                    only=getattr(self, "_post_only", None))
             self._dirty["s"] = False
             self._edited = set()
+            left = len(pending) - res["count"]
             info(self, f"تم الترحيل.\nعدد القيود: {res['count']}"
                        f" — قيدٌ لكل شخص\n"
+                       + (f"وبقي {left} معلّقاً — تُنزل رواتبهم متى شئت.\n"
+                          if left > 0 else "") +
                        f"الإجمالي: {_nf.f2(res['total'])} ريال\n\n"
                        f"يظهر عند كل اسمٍ «✔ مرحّل»، وفي كشف حسابه راتبه "
                        f"دائناً مقابل مصروف الرواتب.")

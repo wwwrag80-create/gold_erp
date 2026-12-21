@@ -841,11 +841,15 @@ def _post_one(conn, period, employee_id, net, date, username, note=""):
     return {"id": rid, "entry_id": entry_id, "net": net}
 
 
-def post_salaries(conn, period, username, entry_date=None, rows=None):
+def post_salaries(conn, period, username, entry_date=None, rows=None,
+                  only=None):
     """يرحّل رواتب الشهر **بقيدٍ مستقل لكل عامل** (انظر `_post_one`).
 
     البيان على الطرفين: «راتب عمال شهر YYYY-MM - اسم العامل» فيظهر
     في كشف المصروف سطرٌ باسم كل عامل، وفي كشف العامل مقابلُه المصروف.
+
+    `only` (5.12.82): معرّفات من يُنزَل راتبه الآن — عاملٌ واحد أو موظفٌ
+    أو بعضهم — والباقون يبقون معلّقين يُنزَلون متى شئت. وبلا تمريره الكل.
     """
     import datetime as _dt
     ensure_schema(conn)
@@ -854,6 +858,11 @@ def post_salaries(conn, period, username, entry_date=None, rows=None):
     pending = [r for r in rows
                if float(r.get("net_salary") or 0) != 0
                and not r.get("is_posted")]
+    if only is not None:
+        pick = {int(i) for i in only}
+        if not pick:
+            raise ValueError("اختر من يُنزَل راتبه")
+        pending = [r for r in pending if int(r["employee_id"]) in pick]
     if not pending:
         raise ValueError(
             f"لا توجد رواتب معلّقة لشهر {period} — ربما رُحّلت مسبقاً")

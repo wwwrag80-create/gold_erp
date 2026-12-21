@@ -99,7 +99,7 @@ def ensure_schema(conn):
         have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         if have and col not in have:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
-    # 5.8.0: عمودا الإدخال الحر والخصم (وحساب مخزون الذهب الضريبي)
+    # 5.8.0: عمودا الإدخال الحر والخصم (وحساب مخزون الذهب)
     from models import tax_free as _tf
     _tf.ensure_schema(conn)
     if cols and "out_doc" not in cols:
@@ -279,7 +279,7 @@ def create_purchase(conn, supplier_id, doc_date, supplier_inv_no, lines,
 
     5.8.0 — `mode`: ``vault`` (كما كان: لكل طقمٍ بطاقته في الخزنة برقمٍ
     فريد) · ``free`` (إدخال يدوي: الرقم وصفٌ للسطر ولو تكرّر، والوزن يدخل
-    «مخزون الذهب الضريبي» أو الحساب المختار — بلا بطاقات). و`discount`
+    «مخزون الذهب» أو الحساب المختار — بلا بطاقات). و`discount`
     خصمٌ نقدي على الفاتورة يُطرح من الوعاء قبل الضريبة.
 
     5.8.1 — `pay_mode`/`pay_account_id`: طريقة الدفع (آجل · صندوق · بنك)

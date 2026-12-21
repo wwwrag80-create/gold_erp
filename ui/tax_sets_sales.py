@@ -179,8 +179,8 @@ class SetsInvoiceTab(tk.LinePhotos, QtWidgets.QWidget):
         # 5.8.0: مصدر الأصناف — يدوي حر (افتراضي) أو من أطقم الخزنة
         self.src_mode = tk.ModeBox("من أطقم الخزنة")
         self.acc = kit.ComboBox()
-        self.acc.setToolTip("الحساب الذي يخرج منه وزن الإدخال اليدوي — مخزون "
-                            "الذهب الضريبي افتراضاً (يقبل السالب)")
+        self.acc.setToolTip("الحساب الذي يخرج منه وزن الإدخال اليدوي — "
+                            "مخزون الذهب افتراضاً (يقبل السالب)")
         self.acc.currentIndexChanged.connect(lambda *_: self._show_balance())
         self.acc_bal = QtWidgets.QLabel("")
         self.acc_bal.setObjectName("cardSub")

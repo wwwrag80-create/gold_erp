@@ -177,12 +177,15 @@ def _tree_ledger(conn, root_id, label):
         ids)}
     details, tot_cash, tot_gold = [], 0.0, 0.0
     for a in conn.execute(
-            f"SELECT id, code, name, is_postable FROM accounts WHERE id IN"
-            f" ({q}) AND id<>? ORDER BY code", ids + [root_id]):
+            f"SELECT id, code, name, is_postable, COALESCE(is_active,1) act"
+            f" FROM accounts WHERE id IN ({q}) AND id<>? ORDER BY code",
+            ids + [root_id]):
         e = ents.get(a["id"])
         if not a["is_postable"] and e is None:
             continue                     # مجموعةٌ فرعية: فروعها في الجدول
         g, c = account_balance(conn, a["id"])
+        if not a["act"] and e is None and abs(g) < 0.0005 and abs(c) < 0.005:
+            continue                     # 5.12.82: حسابٌ مجمَّدٌ فارغ
         name = e["name"] if e is not None else a["name"]
         details.append({"id": e["id"] if e is not None else None,
                         "name": name,
@@ -356,7 +359,8 @@ def _dual_ledger(conn, cat):
                  "label": label}, [])
     q = ",".join("?" * len(ids))
     accs = [dict(r) for r in conn.execute(
-        f"SELECT id, code, name, parent_id, is_postable FROM accounts"
+        f"SELECT id, code, name, parent_id, is_postable,"
+        f" COALESCE(is_active,1) is_active FROM accounts"
         f" WHERE id IN ({q}) ORDER BY code", ids)]
     parents = {a["parent_id"] for a in accs}
     links = {}
@@ -373,6 +377,8 @@ def _dual_ledger(conn, cat):
         if not a["is_postable"]:
             continue                 # مجموعةٌ: حساباتها هي الأسطر
         g, c = account_balance(conn, a["id"])
+        if not a["is_active"] and abs(g) < 0.0005 and abs(c) < 0.005:
+            continue                 # 5.12.82: مجمَّدٌ فارغ (مستحقات من نُقل)
         if a["id"] in parents or a["id"] in roots:
             # حسابٌ رقابي يقبل الترحيل: يظهر إن رُحِّل عليه هو نفسه
             if abs(g) < 0.0005 and abs(c) < 0.005:
@@ -982,11 +988,113 @@ def trade_types():
 
 
 def allowed_types(entity_type):
-    if entity_type in trade_types():
-        return trade_types()
-    if entity_type in STAFF_TYPES:
-        return STAFF_TYPES
+    """5.12.82: الجهة التجارية (عميل · مورد · أخرى · نوعٌ أنشأته) تُنقل إلى
+    موظفٍ أو عامل والعكس — بإعادة بناء حساباتها (`_to_staff` · `_to_trade`).
+    والشريك وحده بنيته مختلفة (حسابان في حقوق الملكية)."""
+    if entity_type in trade_types() or entity_type in STAFF_TYPES:
+        return tuple(trade_types()) + STAFF_TYPES
     return (entity_type,)
+
+
+def _under(conn, account_id, code):
+    """هل الحساب تحت الحساب ذي الكود `code` (في أي عمقٍ منه)؟"""
+    root = conn.execute("SELECT id FROM accounts WHERE code=?",
+                        (code,)).fetchone()
+    if root is None or not account_id:
+        return False
+    cur, guard = conn.execute("SELECT id, parent_id FROM accounts WHERE id=?",
+                              (account_id,)).fetchone(), 0
+    while cur is not None and cur["parent_id"] and guard < 40:
+        if cur["parent_id"] == root["id"]:
+            return True
+        cur = conn.execute("SELECT id, parent_id FROM accounts WHERE id=?",
+                           (cur["parent_id"],)).fetchone()
+        guard += 1
+    return False
+
+
+def _accrued_label(kind, name):
+    return ("مستحقات الموظف: " if kind == "employee"
+            else "مستحقات العامل: ") + name
+
+
+def _to_staff(conn, e, new_type, username):
+    """جهةٌ تجارية تصير موظفاً أو عاملاً (5.12.82) — بنية `add_entity` نفسها:
+    حسابها الشخصي (بقيوده ورصيده) تحت «سلف الموظفين» 1950، وحساب مستحقاتٍ
+    تحت 2200 (الموظف) أو 2250 (العامل)، وبطاقة مسيرٍ في `employees`
+    فيظهر في شاشة الرواتب. يعيد أكواد ما نُقل إليه."""
+    from models import coa
+    moved = []
+    adv = PARENT_CODE["employee"]
+    if not _under(conn, e["account_id"], adv):
+        coa.move_account(conn, e["account_id"], acc_id(conn, adv), username,
+                         entity_ok=True)
+        moved.append(adv)
+    _rename_acc(conn, e["account_id"], PREFIX[new_type] + e["name"])
+    dest = (EMPLOYEE_ACCRUED_PARENT if new_type == "employee"
+            else WORKER_ACCRUED_PARENT)
+    cap = e["capital_account_id"]
+    if cap and conn.execute("SELECT 1 FROM accounts WHERE id=?",
+                            (cap,)).fetchone():
+        conn.execute("UPDATE accounts SET is_active=1 WHERE id=?", (cap,))
+        if not _under(conn, cap, dest):
+            coa.move_account(conn, cap, acc_id(conn, dest), username,
+                             entity_ok=True)
+        _rename_acc(conn, cap, _accrued_label(new_type, e["name"]))
+    else:
+        cap = _create_sub_account(conn, dest,
+                                  _accrued_label(new_type, e["name"]),
+                                  "liability", "cash")
+    moved.append(dest)
+    emp = e["employee_id"]
+    if emp and conn.execute("SELECT 1 FROM employees WHERE id=?",
+                            (emp,)).fetchone():
+        conn.execute("UPDATE employees SET staff_kind=?, is_active=1,"
+                     " is_deleted=0, name=? WHERE id=?",
+                     (new_type, e["name"], emp))
+    else:
+        emp = conn.execute(
+            "INSERT INTO employees(name,basic_salary,staff_kind,created_by)"
+            " VALUES(?,?,?,?)",
+            (e["name"], float(e["basic_salary"] or 0), new_type,
+             username)).lastrowid
+    conn.execute("UPDATE entities SET capital_account_id=?, employee_id=?"
+                 " WHERE id=?", (cap, emp, e["id"]))
+    return moved
+
+
+def _to_trade(conn, e, new_type, username):
+    """موظفٌ أو عامل يصير جهةً تجارية (5.12.82): حسابه الشخصي بقيوده ورصيده
+    تحت مجموعة النوع الجديد، وبطاقة مسيره تُوقَف فلا يظهر في الرواتب.
+    ومستحقاتٌ لم تُصرف تمنع النقل — تُصرف أو تُحوَّل أولاً."""
+    from models import coa
+    cap = e["capital_account_id"]
+    if cap:
+        g, c = account_balance(conn, cap)
+        if abs(c) >= 0.005 or abs(g) >= 0.0005:
+            raise ValueError(
+                f"لـ«{e['name']}» مستحقاتٌ لم تُصرف ({_nf_f2(abs(c))} ريال"
+                + (f" · {_nf_f2(abs(g))} جم" if abs(g) >= 0.0005 else "")
+                + ") — اصرفها أو حوّلها بقيد يومية أولاً، ثم انقل نوعه")
+    par = acc_id(conn, PARENT_CODE[new_type])
+    if not _under(conn, e["account_id"], PARENT_CODE[new_type]):
+        coa.move_account(conn, e["account_id"], par, username,
+                         entity_ok=True)
+    _rename_acc(conn, e["account_id"], PREFIX[new_type] + e["name"])
+    if cap:
+        # حساب المستحقات صار فارغاً بلا صاحب: يُجمَّد ولا يُحذف (قيوده باقية)
+        conn.execute("UPDATE accounts SET is_active=0 WHERE id=?", (cap,))
+    if e["employee_id"]:
+        conn.execute("UPDATE employees SET is_active=0 WHERE id=?",
+                     (e["employee_id"],))
+    conn.execute("UPDATE entities SET capital_account_id=NULL,"
+                 " employee_id=NULL WHERE id=?", (e["id"],))
+    return [PARENT_CODE[new_type]]
+
+
+def _nf_f2(v):
+    from services import numfmt
+    return numfmt.f2(float(v or 0))
 
 
 def _rename_acc(conn, account_id, new_name):
@@ -1080,7 +1188,13 @@ def change_entity_type(conn, entity_id, new_type, username):
         raise ValueError(f"يوجد {TYPE_LABELS[new_type]} بالاسم نفسه:"
                          f" «{dup['name']}»")
     moved = []
-    if new_type in trade_types():
+    if new_type in STAFF_TYPES and old in trade_types():
+        with _no_sync():
+            moved = _to_staff(conn, e, new_type, username)
+    elif new_type in trade_types() and old in STAFF_TYPES:
+        with _no_sync():
+            moved = _to_trade(conn, e, new_type, username)
+    elif new_type in trade_types():
         par = acc_id(conn, PARENT_CODE[new_type])
         coa.move_account(conn, e["account_id"], par, username,
                          entity_ok=True)
@@ -1162,6 +1276,36 @@ def type_of_account(conn, account_id):
     return None
 
 
+def staff_type_of_account(conn, account_id):
+    """5.12.82: «employee» أو «worker» إن كان الحساب تحت سلف الموظفين/العمال
+    — أو None. تحت 1970 عاملٌ؛ وتحت 1950 (مكان الاثنين في `add_entity`)
+    عاملٌ إن كان صاحبه عاملاً، وإلا موظف."""
+    if _under(conn, account_id, "1970"):
+        return "worker"
+    if _under(conn, account_id, PARENT_CODE["employee"]):
+        r = conn.execute("SELECT entity_type FROM entities WHERE account_id=?"
+                         " AND is_deleted=0", (account_id,)).fetchone()
+        return ("worker" if r is not None and r["entity_type"] == "worker"
+                else "employee")
+    return None
+
+
+import contextlib as _ctx   # noqa: E402
+
+
+@_ctx.contextmanager
+def _savepoint(conn):
+    """تراجعٌ جزئي داخل المعاملة القائمة — ما فشل يُمحى وحده."""
+    conn.execute("SAVEPOINT ent_sync")
+    try:
+        yield
+    except BaseException:
+        conn.execute("ROLLBACK TO ent_sync")
+        conn.execute("RELEASE ent_sync")
+        raise
+    conn.execute("RELEASE ent_sync")
+
+
 def resync_all_types(conn, username="system"):
     """5.11.15: تصحيحٌ لمرةٍ واحدة لما نُقل قبل هذا الإصدار — نوع كل جهةٍ
     تجارية يتبع مكان حسابها في الشجرة. يعيد [(اسم، قديم، جديد)]."""
@@ -1171,10 +1315,27 @@ def resync_all_types(conn, username="system"):
     return sync_types_from_tree(conn, ids, username)
 
 
+_SYNC = __import__("threading").local()
+
+
+@_ctx.contextmanager
+def _no_sync():
+    """نقلٌ تُجريه الجهات نفسها (تحويل النوع): لا تُعاد مزامنته من الشجرة
+    في منتصفه — وإلا بُنيت حسابات الموظف مرتين (5.12.82)."""
+    prev = getattr(_SYNC, "off", False)
+    _SYNC.off = True
+    try:
+        yield
+    finally:
+        _SYNC.off = prev
+
+
 def sync_types_from_tree(conn, account_ids, username):
     """بعد نقل حسابات في الشجرة: الجهة التجارية يتبع نوعُها مجموعةَ
     حسابها الجديدة، ويُصحَّح بادئ اسم الحساب («عميل: » ← «مورد: »).
     يعيد [(اسم الجهة، النوع القديم، الجديد)]."""
+    if getattr(_SYNC, "off", False):
+        return []
     ids = [int(a) for a in account_ids or []]
     if not ids:
         return []
@@ -1184,6 +1345,38 @@ def sync_types_from_tree(conn, account_ids, username):
             f"SELECT * FROM entities WHERE is_deleted=0 AND account_id IN ({q})",
             ids).fetchall():
         old = e["entity_type"]
+        # 5.12.82: نُقل حساب جهةٍ تجارية تحت «سلف الموظفين/العمال» في الدليل
+        # ← تصير موظفاً (أو عاملاً) ببنيته كاملة؛ وموظفٌ نُقل حسابه تحت
+        # مجموعة نوعٍ تجاري ← يصير ذلك النوع (ما لم تمنعه مستحقاتٌ قائمة)
+        staff = staff_type_of_account(conn, e["account_id"])
+        if old in trade_types() and staff:
+            try:
+                with _savepoint(conn), _no_sync():
+                    _to_staff(conn, e, staff, username)
+            except Exception:
+                continue
+            conn.execute("UPDATE entities SET entity_type=? WHERE id=?",
+                         (staff, e["id"]))
+            log_action(conn, username, "update", "entities", e["id"],
+                       f"نوع الجهة يتبع حسابها في الشجرة: {TYPE_LABELS[old]}"
+                       f" ← {TYPE_LABELS[staff]}")
+            out.append((e["name"], TYPE_LABELS[old], TYPE_LABELS[staff]))
+            continue
+        if old in STAFF_TYPES:
+            new = type_of_account(conn, e["account_id"])
+            if new and not staff:
+                try:
+                    with _savepoint(conn), _no_sync():
+                        _to_trade(conn, e, new, username)
+                except Exception:
+                    continue          # مستحقاتٌ قائمة: يبقى، والمراجع ينبّه
+                conn.execute("UPDATE entities SET entity_type=? WHERE id=?",
+                             (new, e["id"]))
+                log_action(conn, username, "update", "entities", e["id"],
+                           f"نوع الجهة يتبع حسابها في الشجرة:"
+                           f" {TYPE_LABELS[old]} ← {TYPE_LABELS[new]}")
+                out.append((e["name"], TYPE_LABELS[old], TYPE_LABELS[new]))
+            continue
         if old not in trade_types():
             continue
         new = type_of_account(conn, e["account_id"])
