@@ -43,8 +43,13 @@ if len(sys.argv) > 1 and sys.argv[1] == "--pc":
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from services import tenant_db
 
+    BOOTED = []
+
     def boot():
-        """إقلاع البرنامج: الخطّاف ثم خطوات التجهيز الحقيقية."""
+        """إقلاع البرنامج: الخطّاف ثم خطوات التجهيز الحقيقية — مرةً واحدة
+        في كل عملية، كالواقع (قواعد التشغيل السابق مغلقةٌ بخروجه)."""
+        assert not BOOTED, "إقلاعان في عمليةٍ واحدة — استعمل RESTART"
+        BOOTED.append(1)
         msgs = []
         ok = ur.at_boot(msgs.append)
         res = ur.take_result()
@@ -110,7 +115,8 @@ if len(sys.argv) > 1 and sys.argv[1] == "--pc":
     env = {"um": um, "ur": ur, "tenant_db": tenant_db, "boot": boot,
            "work": work, "pick": pick, "restore": restore, "os": os,
            "pathlib": pathlib, "json": json, "time": time, "shutil": shutil,
-           "sqlite3": sqlite3, "BASE": pathlib.Path(
+           "sqlite3": sqlite3, "was": json.loads(
+               os.environ.get("PC_WAS") or "null"), "BASE": pathlib.Path(
                os.environ["JADEITE_DATA_DIR"]), "out": None}
     exec(compile(sys.stdin.read(), "<pc>", "exec"), env)
     try:
@@ -181,7 +187,15 @@ class PC:
         return json.loads(out.rsplit("\n@@", 1)[1])
 
     def run(self, code):
-        return self.end(self.start(code))
+        """`#RESTART`: خروجٌ ثم تشغيلٌ جديد، و`was` ما أخرجه السابق."""
+        out = None
+        try:
+            for part in code.split("#RESTART\n"):
+                os.environ["PC_WAS"] = json.dumps(out)
+                out = self.end(self.start(part))
+        finally:
+            os.environ.pop("PC_WAS", None)
+        return out
 
 
 def dump(base):
@@ -405,10 +419,12 @@ r = B.run(f"""
 b = boot()
 e = um._guarded(um.targets()[0])
 x = restore({str(USB)!r})
+out = {{"e": e, "x": x}}
+#RESTART
 b = boot()
 work("F1", "B3", 2)
 s = um.sync_once()
-out = {{"e": e, "x": x, "st": um.status()["state"]}}
+out = dict(was, st=um.status()["state"])
 """)
 check("ذهابٌ ثانٍ: الثاني يستعيد عمل الأول ويُكمل", r and r["e"].get("error")
       and r["x"]["cmp"]["only_here"] == 0 and r["st"] == "ok"
@@ -440,11 +456,13 @@ loc = ur._local_source()
 s = loc["snaps"][0]
 has = [q["title"] for q in loc["snaps"]]
 p = ur.prepare(loc, s)
+out = {"b": b, "has": has, "adopt": p["adopt"]}
+#RESTART
 b2 = boot()
 g = um._guarded(um.targets()[0])
 s = ur.sources(local=False)[0]
-out = {"b": b, "has": has, "adopt": p["adopt"], "b2": b2, "g": g,
-       "t": um.targets(), "only": ur.compare(s, s["snaps"][0])["only_here"]}
+out = dict(was, b2=b2, g=g, t=um.targets(),
+           only=ur.compare(s, s["snaps"][0])["only_here"])
 """)
 check("استعادة ثم تراجعٌ عنها من القائمة نفسها: يعود ما كان على الجهاز",
       r and r["b2"]["result"]["ok"] and docs(B.base) >= {"ONLY-B-0", "ONLY-B-3"}
@@ -704,6 +722,7 @@ E = PC("PC-5", usb=[USB3])
 r = E.run(f"""
 boot()
 x = restore({str(USB3)!r}, adopt=False)
+#RESTART
 b = boot()
 none = um.targets()
 off = ur.offer()
@@ -724,9 +743,11 @@ a = ur.resolve({str(USB)!r}); b = ur.resolve({str(M)!r})
 c = ur.resolve({str(M / 'Data' / 'data')!r}); d = ur.resolve({str(copy)!r})
 e = ur.resolve({str(copy / 'Data')!r}); f = ur.resolve({str(T)!r})
 g = ur.resolve(sorted(pl.Path({str(M / 'History')!r}).glob('20*'))[0])
-x = ur.prepare(d, d["snaps"][0]); q = boot()
+x = ur.prepare(d, d["snaps"][0])
 out = {{"k": [z and z["kind"] for z in (a, b, c, d, e, f, g)], "pick": g.get("pick"),
-       "ok": q["result"]["ok"], "adopt": x["adopt"]}}
+       "adopt": x["adopt"]}}
+#RESTART
+out = dict(was, ok=boot()["result"]["ok"])
 """)
 check("اختيار المجلد بأي صورة: القرص، TreeSoft_Mirror، data، مجلدٌ منسوخ، يوم",
       r and r["k"] == ["mirror", "mirror", "mirror", "folder", "folder", None,
@@ -747,7 +768,9 @@ boot(); work("F1", "OLD", 3)
 um.configure({str(U3)!r}); um.sync_once(); out = 1""")
     G = PC("PC-MID", usb=[U3])
     G.run("""
-boot(); restore(); boot(); work("F1", "MID", 3); um.sync_once(); out = 1""")
+boot(); restore()
+#RESTART
+boot(); work("F1", "MID", 3); um.sync_once(); out = 1""")
     r = F.run(f"""
 import importlib.util
 sp = importlib.util.spec_from_file_location("old_um", {str(old)!r})
