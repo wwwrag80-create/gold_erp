@@ -327,6 +327,32 @@ with db() as c:
 with db(readonly=True) as c:
     check("وتعديل وزن رقمٍ في دفعته يُعدّل حسابه هو", bal(c, "1295")[0] == 7,
           (bal(c, "1295"), bal(c, "1200")))
+from models import stocktake as _st  # noqa: E402
+with db(readonly=True) as c:
+    b0 = (bal(c, "1295")[0], bal(c, "1200")[0])
+    live = [r[0] for r in c.execute(
+        "SELECT work_order_no FROM work_orders WHERE is_deleted=0 AND"
+        " status='in_stock' AND work_order_no<>'77002'")]
+with db() as c:
+    _st.create_itemized_reconcile(c, live, w.date.date().toString(
+        "yyyy-MM-dd"), "t")
+with db(readonly=True) as c:
+    b1 = (bal(c, "1295")[0], bal(c, "1200")[0])
+    check("وعجز الجرد يخرج من حساب الطقم المفقود لا من الذهب المشغول",
+          b1 == (b0[0] - 7, b0[1]), (b0, b1))
+from services import year_db as _yd  # noqa: E402
+_real = _yd.prev_in_stock
+_yd.prev_in_stock = lambda: [
+    {"work_order_no": f"7800{k}", "model_no": "MP", "gold_weight": 5,
+     "small_stones": 0, "big_stones": 0, "discount_rate": 0.5,
+     "wage_per_gram": 7, "home_code": hc}
+    for k, hc in enumerate(("1295", "", "9999", "1310"), 1)]
+w.import_prev_stock()
+_yd.prev_in_stock = _real
+check("واستيراد خزنة السنة السابقة يُعيد كل طقمٍ إلى حسابه نفسه",
+      [x["code"] for x in w.wos] == ["1295", "1200", "1200", "1200"],
+      [x["code"] for x in w.wos])
+w.wos.clear()
 import ui.opening_balances_screen as B  # noqa: E402
 b = B.OpeningBalancesScreen({"username": "t"})
 b.refresh()

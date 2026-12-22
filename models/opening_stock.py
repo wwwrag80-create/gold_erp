@@ -50,6 +50,20 @@ def wo_info(conn, wo_no):
     return {"state": "new", "row": None, "year": None}
 
 
+def home_for(conn, code):
+    """(الرمز، الاسم) للحساب الذي يدخله طقمٌ مستورد من السنة السابقة: حسابه
+    نفسه إن كان في دليل هذه السنة ويقبل أرقام التشغيل، وإلا الذهب المشغول."""
+    from models import stock_home
+    a = conn.execute(
+        "SELECT code, name, balance_type FROM accounts WHERE code=? AND"
+        " is_postable=1 AND is_active=1", (str(code or ""),)).fetchone()
+    if a and not stock_home.wo_refusal(a["code"], a["balance_type"]):
+        return a["code"], a["name"]
+    a = conn.execute("SELECT code, name FROM accounts WHERE code=?",
+                     (STOCK_CODE,)).fetchone()
+    return a["code"], a["name"]
+
+
 def karat_eq18(weights):
     """{عيار: وزن} ← مكافئ 18 (كما يُخزَّن الذهب)."""
     return round(sum(gold_math.to_base_karat(float(w or 0), int(k))

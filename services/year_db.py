@@ -562,7 +562,8 @@ def prev_years_history(wo_no):
 
 def prev_in_stock():
     """أطقم السنة السابقة الباقية في الخزنة (لا تجميعي ولا خدمة) — لاستيرادها
-    أرصدةً افتتاحية بنقرة، ببياناتها كلها. [صفّ work_orders كقاموس]."""
+    أرصدةً افتتاحية بنقرة، ببياناتها كلها. [صفّ work_orders كقاموس]، ومعه
+    `home_code` رمز الحساب الذي يقيم فيه الطقم (5.12.86)."""
     p = prev_db_path()
     if p is None:
         return []
@@ -571,10 +572,15 @@ def prev_in_stock():
     except Exception:
         return []
     try:
-        return [dict(r) for r in c.execute(
+        rows = [dict(r) for r in c.execute(
             "SELECT * FROM work_orders WHERE is_deleted=0 AND status='in_stock'"
             " AND COALESCE(is_bulk,0)=0 AND COALESCE(is_service,0)=0"
             " ORDER BY work_order_no")]
+        codes = {r["id"]: r["code"] for r in c.execute(
+            "SELECT id, code FROM accounts")}
+        for r in rows:
+            r["home_code"] = codes.get(r.get("stock_account_id")) or ""
+        return rows
     except Exception:
         return []
     finally:

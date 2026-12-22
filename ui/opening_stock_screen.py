@@ -457,6 +457,8 @@ class OpeningStockScreen(QtWidgets.QWidget):
                         rate = float(r.get("discount_rate"))
                     except (TypeError, ValueError):
                         rate = config.STONE_DISCOUNT_RATE
+                    # كل طقمٍ يعود إلى حسابه نفسه في السنة السابقة (5.12.86)
+                    h_code, h_name = ops.home_for(c, r.get("home_code"))
                     self.wos.append({
                         "wo_no": no, "model_no": str(r.get("model_no") or ""),
                         "gold": kv.g(float(r.get("gold_weight") or 0)),
@@ -464,7 +466,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
                         "big_stones": kv.g(float(r.get("big_stones") or 0)),
                         "discount_rate": rate,
                         "wage_per_gram": kv.rate(float(r.get("wage_per_gram") or 0)),
-                        "bulk": False})
+                        "bulk": False, "code": h_code, "name": h_name})
                     have.add(no)
                     added += 1
             self.render()

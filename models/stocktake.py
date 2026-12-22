@@ -60,6 +60,17 @@ def create_bulk_stocktake(conn, account_code, actual_weight, stocktake_date,
             "actual": actual_weight, "diff": diff, "entry_id": entry_id}
 
 
+def _home_credits(homes, total):
+    """أسطر دائنة لكل حسابٍ بما فُقد من أطقمه — ومجموعها الإجمالي تماماً."""
+    out, left = [], round(float(total), 3)
+    items = [(a, w) for a, w in homes.items() if w > 0.0005]
+    for i, (a, w) in enumerate(items):
+        v = left if i == len(items) - 1 else round(w, 3)
+        left = round(left - v, 3)
+        out.append({"account_id": a, "gold_credit": v})
+    return out
+
+
 def create_itemized_reconcile(conn, scanned_numbers, stocktake_date, username,
                               notes=""):
     """جرد تفصيلي بالباركود للذهب المشغول: يقارن الأرقام الممسوحة فعلياً
@@ -68,7 +79,7 @@ def create_itemized_reconcile(conn, scanned_numbers, stocktake_date, username,
     scanned = {s.strip() for s in scanned_numbers if s and s.strip()}
     system_rows = conn.execute(
         # الوزن الباقي في الخزنة (4.82) — طقمٌ بِيع جزءٌ منه يُجرد بباقيه
-        "SELECT id, work_order_no,"
+        "SELECT id, work_order_no, is_bulk, stock_account_id,"
         " COALESCE(remaining_weight, registered_weight) registered_weight"
         " FROM work_orders"
         " WHERE is_deleted=0 AND status='in_stock'").fetchall()
@@ -85,12 +96,19 @@ def create_itemized_reconcile(conn, scanned_numbers, stocktake_date, username,
     st_no = _numbering.next_no(conn, "ST")
     entry_id = None
     if missing_weight > 0:
+        # 5.12.86: كل طقمٍ مفقود يخرج من حسابه هو — لا من المشغول دائماً
+        from models import stock_home
+        homes = {}
+        for no in missing:
+            a = stock_home.home_account(conn, system[no])
+            homes[a] = homes.get(a, 0.0) + float(
+                system[no]["registered_weight"] or 0)
         entry_id = post_entry(
             conn, stocktake_date,
             f"عجز جرد الذهب المشغول — {len(missing)} طقم مفقود",
             [{"account_id": acc_id(conn, "5130"), "gold_debit": missing_weight,
-              "line_desc": "عجز جرد بالباركود"},
-             {"account_id": acc_id(conn, "1200"), "gold_credit": missing_weight}],
+              "line_desc": "عجز جرد بالباركود"}]
+            + _home_credits(homes, missing_weight),
             source_table="stocktakes", username=username, doc_no=st_no)
 
     cur = conn.execute(

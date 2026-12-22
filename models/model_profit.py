@@ -252,7 +252,8 @@ def totals(rows):
         "big_stones": sum(r["big_stones"] for r in rows),
         "in_stock": sum(r.get("in_stock", 0) for r in rows),
         # 5.12.86: العدد · المباع منه · الباقي (`by_stock`)
-        "sold_models": sum(1 for r in rows if r.get("out") or r["sold"]),
+        "sold_models": sum(1 for r in rows
+                           if r.get("out") or r.get("by_weight")),
         "count": sum(r.get("count", 0) for r in rows),
         "out": sum(r.get("out", 0) for r in rows),
         "left": sum(r.get("left", 0) for r in rows),

@@ -167,6 +167,11 @@ class ModelProfitScreen(QtWidgets.QWidget):
         fill(self.table, _cols(), data)
         self._bold_last(self.table, len(data))
         fill_table_pics(self.table, 0, [r["model"] for r in self.rows] + [""])
+        # عنوانا «الباقي» و«وزن المباع» يُقرآن كاملين لا مقصوصين
+        fm = self.table.horizontalHeader().fontMetrics()
+        for c in (4, 5):
+            need = fm.horizontalAdvance(_cols()[c]) + 40
+            self.table.setColumnWidth(c, max(self.table.columnWidth(c), need))
         fill(self.table_unsold, _cols_unsold(),
              [(u["model"], u["count"], f"{_nf.f2(kv.g(u['weight']))}",
                f"{_nf.f2(u['wage_per_gram'])}", f"{_nf.f2(u['potential'])}")
