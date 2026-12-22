@@ -26,6 +26,12 @@ def _close_splash():
 def main():
     from services import crash_guard
     crash_guard.trace("بدء التشغيل")
+    # 5.12.86: كل اتصالٍ مشفّر يتحقق بجذور ويندوز وقائمة موزيلا معاً
+    try:
+        from services import tls
+        tls.install()
+    except Exception:
+        pass
     try:
         from PyQt5 import QtCore, QtWidgets
     except ImportError:

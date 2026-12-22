@@ -238,7 +238,9 @@ class FatooraDialog(QtWidgets.QDialog):
                 ("district", "الحي", ""), ("city", "المدينة", ""),
                 ("postal", "الرمز البريدي", "5 أرقام"),
                 ("branch", "اسم الفرع", ""),
-                ("industry", "النشاط", "مثال: Gold Jewelry Manufacturing")):
+                ("industry", "النشاط", "مثال: Gold Jewelry Manufacturing"),
+                ("group_tin", "الرقم المميّز للعضو",
+                 "10 أرقام — للمجموعات الضريبية فقط، وإلا فاتركه فارغاً")):
             e = kit.LineEdit()
             e.setPlaceholderText(ph)
             self.f[key] = e
@@ -342,6 +344,10 @@ class FatooraDialog(QtWidgets.QDialog):
 
         h4, self.s4 = step("④ الشهادة الإنتاجية — بها تُرسل الفواتير الحقيقية")
         self.b4 = kit.PushButton("طلب الشهادة الإنتاجية")
+        self.b4.setToolTip(
+            "بعد صدورها يصير الزر «تجديد الشهادة»: من بوابة فاتورة اختر\n"
+            "«تجديد شهادة قائمة» وخذ رمز OTP. الشهادة السارية تبقى عاملةً\n"
+            "حتى تصدر الجديدة — فلا تتوقف فاتورة.")
         self.b4.clicked.connect(self.do_production)
         h4.addWidget(self.b4)
 
@@ -413,7 +419,12 @@ class FatooraDialog(QtWidgets.QDialog):
         self.s4.setText(("✔ صدرت " + prod.get("at", "")
                          + (f" · تنتهي {prod['expires'][:10]}"
                             if prod.get("expires") else ""))
-                        if st["production"] else "لم تصدر")
+                        if st["production"] else
+                        "تسجيلٌ جديد لم يكتمل — والفواتير تُرسل بالشهادة "
+                        "السابقة حتى تصدر الجديدة" if st["renewing"]
+                        else "لم تصدر")
+        self.b4.setText("🔄 تجديد الشهادة" if st["production"]
+                        else "طلب الشهادة الإنتاجية")
         trial = k.get("trial") or {}
         if env == "production":
             self.st.setText("في البيئة الرسمية لا تجربة — كل ما يُرسل "
@@ -434,8 +445,9 @@ class FatooraDialog(QtWidgets.QDialog):
         self.b5.setText("إيقاف" if on else "تفعيل")
         self.b2.setEnabled(st["key"])
         self.b3.setEnabled(st["compliance"])
-        self.b4.setEnabled(st["checks_passed"] == 6 and st["compliance"])
-        self.b5.setEnabled(st["production"])
+        self.b4.setEnabled(st["production"] or (
+            st["checks_passed"] == 6 and st["compliance"]))
+        self.b5.setEnabled(st["active"])
 
     def _env(self):
         with db(readonly=True) as conn:
@@ -446,8 +458,9 @@ class FatooraDialog(QtWidgets.QDialog):
         if onboard.stage(env)["key"]:
             if QtWidgets.QMessageBox.question(
                     self, "مفتاح جديد",
-                    "يوجد مفتاحٌ مسجّل لهذه البيئة. توليد مفتاحٍ جديد يُلغي "
-                    "شهاداتها ويتطلب التسجيل من جديد برمز OTP. متابعة؟") != \
+                    "يوجد مفتاحٌ مسجّل لهذه البيئة. توليد مفتاحٍ جديد يبدأ "
+                    "تسجيلاً جديداً برمز OTP — والشهادة الإنتاجية السارية (إن "
+                    "وُجدت) تبقى تعمل حتى تصدر الجديدة. متابعة؟") != \
                     QtWidgets.QMessageBox.Yes:
                 return
         try:
@@ -488,10 +501,31 @@ class FatooraDialog(QtWidgets.QDialog):
 
     def do_production(self):
         env = self._env()
+        if onboard.stage(env)["production"]:
+            self.do_renew(env)
+            return
         self._bg(lambda: onboard.request_production(env),
                  lambda _r: (info(self, "✔ صدرت الشهادة الإنتاجية.\nفعّل "
                                         "الإرسال من الخطوة ⑤."),
-                             self.refresh_all()), self.b4)
+                             self.refresh_all(), self._send_all()), self.b4)
+
+    def do_renew(self, env):
+        otp, ok = QtWidgets.QInputDialog.getText(
+            self, "تجديد الشهادة", "من بوابة فاتورة: «تجديد شهادة قائمة» "
+            "← رمز OTP (6 أرقام):")
+        if not ok or not otp.strip():
+            return
+        with db(readonly=True) as conn:
+            prof = pf.load(conn)
+        self._bg(lambda: onboard.renew(env, otp, prof),
+                 lambda _r: (info(self, "✔ جُدّدت الشهادة الإنتاجية — "
+                                        "والإرسال مستمر بالجديدة."),
+                             self.refresh_all(), self._send_all()), self.b4)
+
+    def _send_all(self):
+        """بعد شهادةٍ جديدة: ما تعذّر إرساله بالسابقة يُرسل فوراً."""
+        self._bg(lambda: ledger.process_queue(force=True),
+                 lambda _n: self.refresh_status())
 
     def do_trial(self):
         env = self._env()
@@ -646,13 +680,19 @@ class FatooraDialog(QtWidgets.QDialog):
         row = QtWidgets.QHBoxLayout()
         b_send = kit.PushButton("📤 إرسال المعلّق الآن")
         b_send.clicked.connect(lambda: self.send_now(b_send))
+        b_fix = kit.PushButton("♻ إعادة إصدار المرفوضة")
+        b_fix.setToolTip(
+            "لفاتورةٍ رفضتها الهيئة: صحّح السبب أولاً (عنوان العميل أو رقمه\n"
+            "الضريبي أو بيانات المنشأة)، ثم اخترها هنا — تُصدر من جديد\n"
+            "بالرقم والتاريخ نفسيهما وتُرسل. لا تحتاج إشعاراً دائناً.")
+        b_fix.clicked.connect(self.reissue)
         b_xml = kit.PushButton("💾 حفظ ملف XML")
         b_xml.setObjectName("ghost")
         b_xml.clicked.connect(self.save_xml)
         b_resp = kit.PushButton("🧾 ردّ الهيئة")
         b_resp.setObjectName("ghost")
         b_resp.clicked.connect(self.show_response)
-        for b in (b_send, b_xml, b_resp):
+        for b in (b_send, b_fix, b_xml, b_resp):
             row.addWidget(b)
         row.addStretch(1)
         v.addLayout(row)
@@ -663,8 +703,12 @@ class FatooraDialog(QtWidgets.QDialog):
             ledger.ensure_tables(conn)
             rows = [dict(r) for r in conn.execute(
                 "SELECT id, icv, doc_no, kind, subtype, issue_date, net, vat,"
-                " gross, env, status, last_error FROM fatoora_documents"
-                " WHERE archived=0 ORDER BY icv DESC LIMIT 1000")]
+                " gross, env, status, last_error, replaced_by,"
+                " (SELECT r.icv FROM fatoora_documents r WHERE"
+                "  r.id=fatoora_documents.replaced_by) new_icv"
+                " FROM fatoora_documents WHERE archived=0 OR replaced_by IN"
+                " (SELECT id FROM fatoora_documents)"
+                " ORDER BY icv DESC LIMIT 1000")]
         t = self.ltable
         t.setRowCount(len(rows))
         for r, d in enumerate(rows):
@@ -674,7 +718,9 @@ class FatooraDialog(QtWidgets.QDialog):
                     d["issue_date"], f"{_nf.f2(d['net'])}", f"{_nf.f2(d['vat'])}",
                     f"{_nf.f2(d['gross'])}", dict(pf.ENVS).get(d["env"],
                                                            d["env"])[:14],
-                    ledger.STATUS_LABELS.get(d["status"], d["status"]),
+                    ledger.STATUS_LABELS.get(d["status"], d["status"])
+                    + (f" — حلّ محلّها {d['new_icv']}" if d["new_icv"]
+                       else ""),
                     d["last_error"] or "")
             for c, val in enumerate(vals):
                 it = QtWidgets.QTableWidgetItem(val)
@@ -692,9 +738,46 @@ class FatooraDialog(QtWidgets.QDialog):
         return it.data(QtCore.Qt.UserRole) if it else None
 
     def send_now(self, btn):
-        self._bg(ledger.process_queue,
-                 lambda n: (info(self, f"أُرسل {n} مستند."),
-                            self.refresh_log(), self.refresh_status()), btn)
+        def _done(res):
+            n, by = res
+            if not n:
+                info(self, "لا شيء معلّق — كل المستندات أُرسلت.")
+            else:
+                wait = by.get("pending", 0) + by.get("error", 0)
+                bad = by.get("rejected", 0)
+                (err if wait or bad else info)(
+                    self, f"حوول إرسال {n} مستند."
+                    + (f"\nبقي بانتظار الإرسال: {wait} — يُعاد تلقائياً، "
+                       "والسبب في عمود «رسالة الهيئة»." if wait else "")
+                    + (f"\nمرفوض: {bad} — صحّح السبب ثم «♻ إعادة إصدار "
+                       "المرفوضة»." if bad else "")
+                    + ("" if wait or bad else "\nقبلتها الهيئة كلها ✔"))
+            self.refresh_log()
+            self.refresh_status()
+
+        def _run():
+            n = ledger.process_queue(force=True)
+            with db(readonly=True) as conn:
+                return n, ledger.summary(conn)["by_status"]
+        self._bg(_run, _done, btn)
+
+    def reissue(self):
+        did = self._sel_id()
+        if not did:
+            info(self, "اختر الفاتورة المرفوضة من الجدول أولاً.")
+            return
+        try:
+            with db() as conn:
+                res = ledger.reissue(conn, did, self._uname())
+        except Exception as e:
+            err(self, e)
+            return
+        info(self, f"أُصدر مستندٌ مصحّح (العدّاد {res['icv']}) ويُرسل الآن "
+                   "للهيئة. تابع نتيجته في عمود «الحالة».")
+        self.refresh_log()
+        self.refresh_status()
+        QtCore.QTimer.singleShot(8000, lambda: self.isVisible()
+                                 and self.refresh_log())
 
     def save_xml(self):
         did = self._sel_id()
@@ -702,11 +785,11 @@ class FatooraDialog(QtWidgets.QDialog):
             info(self, "اختر مستنداً من الجدول أولاً.")
             return
         with db(readonly=True) as conn:
-            d = conn.execute("SELECT doc_no, xml, cleared_xml FROM"
-                             " fatoora_documents WHERE id=?",
+            d = conn.execute("SELECT * FROM fatoora_documents WHERE id=?",
                              (did,)).fetchone()
+            vat = pf.load(conn).get("vat")
         path, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self, "حفظ ملف الفاتورة الإلكترونية", f"{d['doc_no']}.xml",
+            self, "حفظ ملف الفاتورة الإلكترونية", ledger.xml_name(d, vat),
             "XML (*.xml)")
         if path:
             with open(path, "w", encoding="utf-8") as fh:

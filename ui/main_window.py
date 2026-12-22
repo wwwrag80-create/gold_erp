@@ -3721,6 +3721,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self._sb_zatca.clicked.connect(self.open_fatoora)
             sb.addWidget(self._sb_zatca)
             QtCore.QTimer.singleShot(400, self._tick_fatoora)
+            # 5.12.86: يتبع الواقع — رفضٌ أو شهادةٌ تنتهي يظهران وحدهما
+            self._zatca_timer = QtCore.QTimer(self)
+            self._zatca_timer.timeout.connect(self._tick_fatoora)
+            self._zatca_timer.start(60_000)
             # 5.12.1: حال رابط المدير كما يفحصه الحارس كل دقيقتين — والنقر
             # يفتح نافذة الرابط
             self._sb_link = kit.PushButton("")

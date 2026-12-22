@@ -297,6 +297,26 @@ with db() as c:
         "SELECT status FROM fatoora_documents WHERE archived=0 ORDER BY icv")]
 check("والنتيجتان في قاعدة السنة الجديدة", st_n and all(
     s == "reported" for s in st_n), st_n)
+# 5.12.86: فاتورةُ آخر يومٍ في السنة لم تُرسل قبل فتح السنة الجديدة
+year_db.activate(Y)
+with db() as c:
+    pf.save(c, dict(pf.load(c), enabled=True))
+year_db.activate(NEW)
+seen.clear()
+ledger.submit_one = lambda row, env: (seen.append(row["doc_no"])
+                                      or ("reported", {}, ""))
+try:
+    done = ledger.process_queue()
+finally:
+    ledger.submit_one = _orig_submit
+year_db.activate(Y)
+with db() as c:
+    st_y = [r[0] for r in c.execute(
+        "SELECT status FROM fatoora_documents WHERE archived=0 ORDER BY icv")]
+year_db.activate(NEW)
+check("معلّقُ السنة السابقة يُرسل والسنة الجديدة مفتوحة — ويُكتب في قاعدته",
+      done == len(st_y) >= 1 and all(s == "reported" for s in st_y),
+      (done, st_y, seen))
 
 tenant_db.clear_active_tenant()
 check("بلا مصنعٍ داخل: لا إرسال", ledger.process_queue() == 0)

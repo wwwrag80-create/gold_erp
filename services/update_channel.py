@@ -23,7 +23,6 @@
 import hashlib
 import json
 import os
-import ssl
 import tempfile
 import threading
 import urllib.error
@@ -127,7 +126,8 @@ def _allowed(url):
 
 
 def _ctx():
-    return ssl.create_default_context()
+    from services import tls
+    return tls.context()
 
 
 # ══════════════════════════════════════════════════════════════════

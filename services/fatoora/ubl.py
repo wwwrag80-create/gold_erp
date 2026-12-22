@@ -153,8 +153,15 @@ def fmt(v):
 
 
 # ══════════════════════════ المولِّد ══════════════════════════
+# محارف التحكم (تأتي مع النص الملصوق) لا يقبلها XML إطلاقاً — فتُسقط الهيئة
+# الفاتورة كلها بسببها
+_CTRL = {i: None for i in range(32) if i not in (9, 10, 13)}
+_CTRL.update({0x7F: None, 0xFFFE: None, 0xFFFF: None})
+_CTRL.update({i: None for i in range(0xD800, 0xE000)})
+
+
 def _esc_text(s):
-    return (str(s).replace("&", "&amp;").replace("<", "&lt;")
+    return (str(s).translate(_CTRL).replace("&", "&amp;").replace("<", "&lt;")
             .replace(">", "&gt;").replace("\r", "&#xD;"))
 
 
@@ -288,8 +295,8 @@ def build_body(doc):
     pm_kids = [E("cbc:PaymentMeansCode", doc.get("payment_means") or "30")]
     if doc["kind"] in ("credit", "debit"):
         # سبب الإشعار (KSA-10) — إلزاميٌّ لكل إشعارٍ دائنٍ أو مدين
-        pm_kids.append(E("cbc:InstructionNote", doc.get("reason")
-                         or "تعديل الفاتورة"))
+        pm_kids.append(E("cbc:InstructionNote", (doc.get("reason")
+                         or "تعديل الفاتورة")[:1000]))
     payment = E("cac:PaymentMeans", kids=pm_kids)
     tax_full = E("cac:TaxTotal", kids=[
         E("cbc:TaxAmount", f"{t['vat']:.2f}", {"currencyID": "SAR"}),
@@ -321,7 +328,7 @@ def build_body(doc):
                 E("cbc:TaxAmount", f"{lvat:.2f}", {"currencyID": "SAR"}),
                 E("cbc:RoundingAmount", f"{amt + lvat:.2f}",
                   {"currencyID": "SAR"})]),
-            E("cac:Item", kids=[E("cbc:Name", li["name"]),
+            E("cac:Item", kids=[E("cbc:Name", li["name"][:1000]),
                                 _tax_category("cac:ClassifiedTaxCategory",
                                               rate)]),
             E("cac:Price", kids=[E("cbc:PriceAmount", f"{amt:.2f}",

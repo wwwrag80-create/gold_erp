@@ -74,6 +74,12 @@ def ensure_tables(conn):
     for ddl in DDL:
         conn.execute(ddl)
     pf.ensure_tables(conn)
+    # 5.12.86: مستندٌ رفضته الهيئة ثم أُصدر بدله مستندٌ مصحّح — يبقى في
+    # السلسلة والسجل ويشير إلى بديله
+    if "replaced_by" not in {r[1] for r in conn.execute(
+            "PRAGMA table_info(fatoora_documents)")}:
+        conn.execute("ALTER TABLE fatoora_documents ADD COLUMN"
+                     " replaced_by INTEGER")
     # 5.12.84: مستنداتٌ استنفدت محاولاتها لأن جدار حماية البوابة
     # (Cloudflare 1010) حجب توقيع العميل القديم — لم تقرأها الهيئة أصلاً.
     # بعد إصلاح التوقيع تُعاد إلى الطابور مرةً واحدة فتُرسل تلقائياً
@@ -165,6 +171,12 @@ def guard_change(conn, source_table, source_id, action="تعديل"):
     d = doc_for(conn, source_table, source_id)
     if d is None:
         return
+    if d["status"] == "rejected":
+        raise ValueError(
+            f"لا يمكن {action} {d['doc_no']}: رفضت الهيئة مستندها الإلكتروني."
+            "\nالمرفوض لا يُعدّ صادراً — صحّح سبب الرفض (بيانات العميل أو "
+            "المنشأة غالباً) ثم أعد إصداره من «الربط مع الهيئة» ← «سجل "
+            "الفواتير الإلكترونية» ← «♻ إعادة إصدار المرفوضة».")
     raise ValueError(
         f"لا يمكن {action} {d['doc_no']}: صدرت له فاتورة إلكترونية "
         f"(ICV {d['icv']} — {STATUS_LABELS.get(d['status'], d['status'])}).\n"
@@ -380,18 +392,68 @@ def on_invoice_saved(conn, invoice_id, username=None):
                  username)
 
 
-def issue(conn, source_table, source_id, doc, username=None):
-    """يُصدر المستند: عدّادٌ تالٍ · بصمة السابق · ختمٌ · حفظٌ نهائي."""
+# ساعة الجهاز تُكتب في كل فاتورة — وانحرافها الكبير يجعل التاريخ خاطئاً
+# فترفضه الهيئة (BR-KSA-04) أو يُحسب التبليغ متأخراً
+MAX_CLOCK_SKEW = 1800
+CLOCK_MSG = ("ساعة هذا الجهاز تختلف عن ساعة الهيئة بنحو {mins} دقيقة، ووقت "
+             "الفاتورة الإلكترونية وتاريخها يُؤخذان منها.\n\nلم تُحفظ الفاتورة. "
+             "افتح إعدادات ويندوز ← الوقت واللغة ← التاريخ والوقت، وفعّل «تعيين "
+             "الوقت تلقائياً» والمنطقة الزمنية «الرياض»، ثم احفظ من جديد.")
+
+
+def reissue(conn, doc_id, username=None):
+    """♻ مستندٌ مصحّح بدل مستندٍ **رفضته** الهيئة — للفاتورة نفسها.
+
+    الفاتورة المرفوضة لم تصدر لدى الهيئة، فلا إشعار دائن لها: تُصحَّح
+    بياناتها وتُرسل من جديد بالرقم والتاريخ نفسيهما، ومعرّفٍ وعدّادٍ وبصمةٍ
+    جديدة. والمستند المرفوض باقٍ في السجل والسلسلة (لا يُحذف مستند)."""
+    ensure_tables(conn)
+    d = conn.execute("SELECT * FROM fatoora_documents WHERE id=?",
+                     (doc_id,)).fetchone()
+    if d is None:
+        raise ValueError("المستند غير موجود")
+    if d["status"] != "rejected" or d["archived"]:
+        raise ValueError("إعادة الإصدار للمستند الذي رفضته الهيئة وحده — وما "
+                         "قبلته يُصحَّح بإشعارٍ دائن")
+    if not enabled(conn):
+        raise ValueError(DEVICE_MSG if factory_on(conn) else
+                         "الربط غير مفعّل — فعّله من «التسجيل والربط» أولاً")
+    if d["env"] != (pf.load(conn).get("env") or "simulation"):
+        raise ValueError("صدر هذا المستند في بيئة ربطٍ أخرى — لا يُعاد "
+                         "إصداره هنا")
+    table, sid = d["source_table"], d["source_id"]
+    if table == "tax_sales":
+        from models.tax_sales import build_doc as _build
+    else:
+        _build = build_doc
+    doc = _build(conn, sid)
+    conn.execute("UPDATE fatoora_documents SET archived=1 WHERE id=?",
+                 (doc_id,))
+    res = issue(conn, table, sid, doc, username, fixes=d)
+    conn.execute("UPDATE fatoora_documents SET replaced_by=? WHERE id=?",
+                 (doc_for(conn, table, sid)["id"], doc_id))
+    return res
+
+
+def issue(conn, source_table, source_id, doc, username=None, fixes=None):
+    """يُصدر المستند: عدّادٌ تالٍ · بصمة السابق · ختمٌ · حفظٌ نهائي.
+
+    `fixes`: المستند المرفوض الذي يحلّ هذا محلّه — فيبقى بتاريخ فاتورته."""
     # 5.12.85: المستند الإلكتروني يُصدر بتاريخ يومه وحده — قواعد المرحلة
     # الثانية تمنع «تغيير الوقت» في نظام الفوترة، والمبسطة تُبلَّغ خلال 24
     # ساعة من إصدارها. يسري على كل طريق (الشاشة · الرابط · المناديب · الإشعارات)
     _today = today()
+    if fixes is not None:
+        _today = str(fixes["issue_date"] or _today)
+    _skew = api.clock_skew()
+    if _skew is not None and abs(_skew) > MAX_CLOCK_SKEW:
+        raise ValueError(CLOCK_MSG.format(mins=round(abs(_skew) / 60)))
     if str(doc.get("issue_date") or "") != _today:
         raise ValueError(DATE_MSG.format(date=doc.get("issue_date") or "—",
                                          today=_today))
     p = pf.load(conn)
     env = p.get("env") or "simulation"
-    keys = pf.load_keys(env)
+    keys = pf.signing_keys(env)
     token, _secret, src = pf.active_credentials(env)
     if not (keys.get("private_key") and token):
         raise ValueError("لا توجد شهادة ربط لهذا الجهاز — افتح «الربط مع "
@@ -427,6 +489,16 @@ def issue(conn, source_table, source_id, doc, username=None):
             "subtype": doc["subtype"]}
 
 
+def xml_name(d, vat):
+    """اسم ملف XML كما تشترطه الهيئة: الرقم الضريبي _ التاريخ ثم حرف T ثم الوقت _ رقم
+    الفاتورة (وما ليس حرفاً أو رقماً يصير «-»)."""
+    import re
+    no = re.sub(r"[^0-9A-Za-z]", "-", str(d["doc_no"] or ""))
+    day = str(d["issue_date"] or "").replace("-", "")
+    tm = str(d["issue_time"] or "").replace(":", "")
+    return f"{vat or ''}_{day}T{tm}_{no}.xml"
+
+
 def archive_all(conn):
     """عند مسح بيانات النظام: المستندات تبقى (لا تُحذف نظاماً) وتُعلَّم
     مؤرشفة فلا تُنسب لفواتير جديدة تحمل الأرقام نفسها."""
@@ -435,7 +507,9 @@ def archive_all(conn):
 
 
 # ══════════════════════════ الإرسال ══════════════════════════
-def _apply_result(conn, doc_id, status, payload, error=""):
+def _apply_result(conn, doc_id, status, payload, error="", tried=True):
+    """يحفظ ردّ الهيئة. `tried=False`: لم يصل الطلب إليها (الإنترنت مقطوع)
+    فلا تُحسب محاولة."""
     # 5.12.85: الفاتورة المختومة تُحفظ كاملةً في cleared_xml — نُسقطها من
     # نسخة الرد حتى لا يُقصّ الرد عند 20000 حرف فيفسد (فاتورةٌ طويلة البنود
     # كان ردّها يُقطع وسط النص فتتعذّر قراءة التنبيهات منه).
@@ -444,8 +518,9 @@ def _apply_result(conn, doc_id, status, payload, error=""):
         _resp["clearedInvoice"] = "(محفوظة في cleared_xml)"
     fields = {"status": status, "response": json.dumps(_resp,
                                                         ensure_ascii=False)[:20000],
-              "last_error": error[:2000],
-              "submitted_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+              "last_error": error[:2000]}
+    if tried:
+        fields["submitted_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     cleared = (payload or {}).get("clearedInvoice")
     if cleared:
         import base64
@@ -462,8 +537,8 @@ def _apply_result(conn, doc_id, status, payload, error=""):
             pass
     sets = ", ".join(f"{k}=?" for k in fields)
     conn.execute(f"UPDATE fatoora_documents SET {sets},"
-                 " attempts=attempts+1 WHERE id=?",
-                 list(fields.values()) + [doc_id])
+                 " attempts=attempts+? WHERE id=?",
+                 list(fields.values()) + [int(bool(tried)), doc_id])
     if fields.get("cleared_qr"):
         d = conn.execute("SELECT source_table, source_id FROM"
                          " fatoora_documents WHERE id=?", (doc_id,)).fetchone()
@@ -489,11 +564,12 @@ def submit_one(doc_row, env):
                                      doc_row["uuid"], doc_row["xml"], False)
     except api.ApiError as e:
         return "error", {}, str(e)
-    status, error = interpret(st, payload)
+    status, error = interpret(st, payload,
+                              doc_row["subtype"] == "standard")
     return status, payload, error
 
 
-def interpret(st, payload):
+def interpret(st, payload, standard=False):
     """ردّ البوابة ← (الحالة، نص الخطأ) — للإرسال الحقيقي والتجارب معاً."""
     errs, warns = api.messages(payload)
     if st in (200, 202):
@@ -506,8 +582,14 @@ def interpret(st, payload):
         return "rejected", "؛ ".join(errs) or rs
     if st == 400:
         return "rejected", "؛ ".join(errs) or "رفضت الهيئة المستند"
-    if st == 409:                       # أُرسل من قبل — مقبولٌ لديها
-        return "reported", "مُرسلٌ سابقاً"
+    if st in (208, 409):                # أُرسل من قبل — مقبولٌ لديها
+        # (وصلها المستند وضاع ردُّها في الشبكة فأُعيد إرساله)
+        return ("cleared" if standard else "reported"), "مُرسلٌ سابقاً"
+    if st == 413:
+        return "rejected", "حجم المستند أكبر من المسموح لدى الهيئة"
+    if st == 429 or st >= 500:
+        return "error", (f"خادم الهيئة مشغولٌ أو متوقف الآن (رمز {st}) — "
+                         "يُعاد الإرسال تلقائياً")
     if st == 403 and _cf_blocked(payload):
         return "error", ("حجب جدار الحماية لدى بوابة الهيئة الاتصال قبل "
                          "قراءة المستند (Cloudflare 1010) — يُعاد الإرسال "
@@ -518,7 +600,45 @@ def interpret(st, payload):
     return "error", f"ردّ غير متوقع من البوابة ({st})"
 
 
-def process_queue(limit=25):
+def _retry_wait(attempts):
+    """مهلةٌ قبل إعادة ما رُدّ بخطأ: دقيقة ثم تتضاعف حتى ساعة — ولا يُترك
+    مستندٌ بلا إرسال أبداً (5.12.86: كان يتوقف بعد 50 محاولة، فانقطاع
+    الإنترنت ساعةً واحدة كان يُبقي الفاتورة بلا إبلاغ دون أن يدري أحد)."""
+    n = max(0, int(attempts or 0))
+    return 0 if not n else min(3600, 60 * 2 ** min(n - 1, 6))
+
+
+def _due(row, now):
+    if row["status"] != "error" or not row["submitted_at"]:
+        return True
+    try:
+        at = datetime.strptime(row["submitted_at"], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return True
+    gone = (now - at).total_seconds()
+    return gone < 0 or gone >= _retry_wait(row["attempts"])
+
+
+def _pending_years(year):
+    """سنواتُ المصنع الأخرى التي بقي فيها مستندٌ لم يُرسل — فاتورةُ آخر يومٍ
+    في السنة لا تضيع بفتح السنة الجديدة قبل إرسالها (5.12.86)."""
+    from services import year_db
+    out = []
+    try:
+        for y in [None] + sorted(year_db.fresh_years()):
+            if y == year:
+                continue
+            path = year_db.year_db_path(y) if y else year_db.main_db_path()
+            if os.path.isfile(str(path)) and _read_other(
+                    path, "SELECT 1 FROM fatoora_documents WHERE archived=0"
+                    " AND status IN ('pending','error') LIMIT 1"):
+                out.append(y)
+    except Exception:
+        return out
+    return out
+
+
+def process_queue(limit=25, force=False):
     """يرسل المستندات المعلّقة بالترتيب — الشبكة خارج أي معاملة.
 
     5.12.71: الدفعة كلها لمصنعٍ واحد وسنةٍ واحدة — يُثبَّت للخيط المصنعُ
@@ -533,13 +653,20 @@ def process_queue(limit=25):
     tenant_db.pin_thread_tenant(tid)
     tenant_db.pin_thread_year(year)
     try:
-        return _process_queue(limit)
+        done = _process_queue(limit, force)
+        for y in _pending_years(year):
+            if done and not api.LAST.get("reachable", True):
+                break
+            tenant_db.pin_thread_year(y)
+            done += _process_queue(limit, force)
+        return done
     finally:
         tenant_db.unpin_thread_tenant()
         tenant_db.unpin_thread_year()
 
 
-def _process_queue(limit):
+def _process_queue(limit, force=False):
+    """`force`: زر «إرسال المعلّق الآن» — بلا انتظار مهلة الإعادة."""
     from database.database import db
     with db(readonly=True) as conn:
         if not _has_table(conn) or not enabled(conn):
@@ -547,15 +674,18 @@ def _process_queue(limit):
         env = pf.load(conn).get("env") or "simulation"
         rows = [dict(r) for r in conn.execute(
             "SELECT * FROM fatoora_documents WHERE archived=0 AND env=?"
-            " AND status IN ('pending','error') AND attempts < 50"
-            " ORDER BY icv LIMIT ?", (env, limit))]
+            " AND status IN ('pending','error') ORDER BY icv", (env,))]
+    now = datetime.now()
+    rows = [r for r in rows if force or _due(r, now)][:limit]
     done = 0
     for r in rows:
         status, payload, err = submit_one(r, env)
+        offline = status == "error" and not api.LAST.get("reachable", True)
         with db() as conn:
-            _apply_result(conn, r["id"], status, payload, err)
+            _apply_result(conn, r["id"], status, payload, err,
+                          tried=not offline)
         done += 1
-        if status == "error" and not api.LAST.get("reachable", True):
+        if offline:
             break                        # الشبكة منقطعة — نعيد لاحقاً
     return done
 
@@ -600,8 +730,10 @@ def start_worker(interval=60):
 def summary(conn):
     if not _has_table(conn):
         return {"total": 0, "by_status": {}, "last_icv": 0}
+    # البيئة الحالية وحدها: مرفوضُ التجربة في المحاكاة لا يُحسب على الرسمية
+    env = pf.load(conn).get("env") or "simulation"
     by = {r["status"]: r["n"] for r in conn.execute(
         "SELECT status, COUNT(*) n FROM fatoora_documents WHERE archived=0"
-        " GROUP BY status")}
+        " AND COALESCE(env,?)=? GROUP BY status", (env, env))}
     icv, _h = _chain_head(conn)
     return {"total": sum(by.values()), "by_status": by, "last_icv": icv}

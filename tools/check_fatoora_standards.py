@@ -489,7 +489,7 @@ check("الردود: 200 مُعتمدة · 202 بتنبيه · 400 مرفوضة 
 
 # 5.12.84: بوابة الهيئة (Cloudflare) تحجب «Python-urllib» بخطأ 1010 — فكل
 # طلبٍ يحمل اسم النظام (ثبت ذلك على بوابة المطوّرين الحقيقية)
-import urllib.request as _ur  # noqa: E402
+from services import tls as _ur  # noqa: E402
 _seen = {}
 
 
@@ -506,7 +506,7 @@ class _Resp:
         return False
 
 
-def _fake_open(req, timeout=None):
+def _fake_open(req, timeout=None, redirect=True):
     _seen.update({k.lower(): v for k, v in req.header_items()})
     return _Resp()
 

@@ -1,0 +1,25 @@
+name: الربط مع الهيئة (ويندوز)
+on:
+  push:
+    paths:
+      - "services/tls.py"
+      - "services/ca_roots.py"
+      - "services/fatoora/**"
+      - "tools/win_zatca_tls.py"
+      - ".github/workflows/zatca-windows.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  link:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: الدورة الكاملة على جهازٍ بلا جذر شهادة الهيئة
+        run: python tools/win_zatca_tls.py
+        env:
+          PYTHONUTF8: "1"

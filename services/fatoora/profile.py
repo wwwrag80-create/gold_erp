@@ -38,7 +38,8 @@ ID_SCHEMES = (("CRN", "السجل التجاري"), ("MOM", "ترخيص وزار
 
 FIELDS = ("name", "vat", "crn", "crn_scheme", "street", "building", "plot",
           "district", "city", "postal", "additional_no", "branch", "industry",
-          "env", "payment_means", "enabled", "egs_uuid", "activated_at")
+          "env", "payment_means", "enabled", "egs_uuid", "activated_at",
+          "group_tin")
 
 
 def defaults():
@@ -50,7 +51,7 @@ def defaults():
         "district": "", "city": "", "postal": "", "additional_no": "",
         "branch": "الفرع الرئيسي", "industry": "Gold Jewelry Manufacturing",
         "env": "simulation", "payment_means": "30", "enabled": False,
-        "egs_uuid": "", "activated_at": "",
+        "egs_uuid": "", "activated_at": "", "group_tin": "",
     }
 
 
@@ -82,6 +83,13 @@ def valid_vat(v):
     """الرقم الضريبي: 15 رقماً يبدأ بـ3 وينتهي بـ3 (BR-KSA-39/40)."""
     v = str(v or "").strip()
     return bool(re.fullmatch(r"3\d{13}3", v))
+
+
+def is_vat_group(v):
+    """مجموعةٌ ضريبية: الخانة 11 من رقمها = 1. وتشترط الهيئة حينها أن يحمل
+    طلب الشهادة الرقم المميّز (10 أرقام) للعضو صاحب الجهاز بدل اسم الفرع."""
+    v = str(v or "").strip()
+    return valid_vat(v) and v[10] == "1"
 
 
 def valid_building(v):
@@ -118,6 +126,9 @@ def seller_problems(p):
         out.append("المدينة")
     if not valid_postal(p.get("postal")):
         out.append("الرمز البريدي (5 أرقام)")
+    if is_vat_group(p.get("vat")) and not re.fullmatch(
+            r"\d{10}", str(p.get("group_tin") or "").strip()):
+        out.append("الرقم المميّز لعضو المجموعة الضريبية (10 أرقام)")
     return out
 
 
@@ -222,9 +233,20 @@ def save_keys(env, data):
     return data
 
 
+def signing_keys(env):
+    """التسجيل الذي تُختم به الفواتير وتُرسل: الجديد متى صدرت شهادته
+    الإنتاجية، وإلا **السابق الساري** ما دام التجديد لم يكتمل (5.12.86)."""
+    k = load_keys(env)
+    prev = k.get("previous") or {}
+    if not (k.get("production") or {}).get("token") and \
+            (prev.get("production") or {}).get("token"):
+        return prev
+    return k
+
+
 def active_credentials(env):
     """(الشهادة base64 · السرّ · المصدر) — الإنتاجية أولاً ثم الامتثال."""
-    k = load_keys(env)
+    k = signing_keys(env)
     prod = k.get("production") or {}
     if prod.get("token"):
         return prod["token"], prod.get("secret", ""), "production"

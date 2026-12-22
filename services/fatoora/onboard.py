@@ -36,14 +36,42 @@ def stage(env):
     k = pf.load_keys(env)
     checks = k.get("checks") or {}
     passed = sum(1 for v in checks.values() if v.get("ok"))
+    prod = bool((k.get("production") or {}).get("token"))
+    prev = bool(((k.get("previous") or {}).get("production") or {}
+                 ).get("token"))
     return {
+        # شهادةٌ إنتاجية سارية تُرسل بها الفواتير — الجديدة أو السابقة
+        # التي تبقى عاملةً حتى يكتمل التجديد (5.12.86)
+        "active": prod or prev, "renewing": prev and not prod,
         "key": bool(k.get("private_key") and k.get("csr")),
         "compliance": bool((k.get("compliance") or {}).get("token")),
         "checks_passed": passed, "checks_total": len(SAMPLES),
         "checks": checks,
-        "production": bool((k.get("production") or {}).get("token")),
+        "production": prod,
         "keys": k,
     }
+
+
+_REG = ("private_key", "csr", "unit", "vat", "production", "created_at")
+
+
+def _keep_active(old):
+    """التسجيل الساري يُحفظ جانباً حتى تصدر الشهادة الجديدة — فلا تتوقف
+    الفواتير بين «توليد مفتاحٍ جديد» و«الشهادة الإنتاجية» (5.12.86)."""
+    if (old.get("production") or {}).get("token"):
+        return {f: old[f] for f in _REG if f in old}
+    return old.get("previous") or {}
+
+
+def _otp(otp):
+    """رمز OTP كما تنتظره الهيئة: 6 أرقام لاتينية بلا فراغات (قد يُنسخ
+    بأرقامٍ عربية «٤٥٦» أو بفراغٍ في وسطه)."""
+    s = "".join(str(int(c)) for c in str(otp or "") if c.isdecimal())
+    junk = [c for c in str(otp or "") if not c.isdecimal()
+            and not c.isspace() and c.isprintable()]
+    if junk or len(s) != 6:
+        raise ValueError("رمز OTP ستة أرقام — انسخه من بوابة فاتورة كاملاً")
+    return s
 
 
 def generate(conn, env, username=None):
@@ -58,7 +86,8 @@ def generate(conn, env, username=None):
     # الضريبي يُحفظ مع الشهادة: لا تختم مصنعاً بشهادة غيره
     unit = str(uuid.uuid4())
     csr = _make_csr(p, key, env, unit)
-    pf.save_keys(env, {"env": env, "private_key": key.to_pem(), "csr": csr,
+    prev = _keep_active(pf.load_keys(env))
+    pf.save_keys(env, {**({"previous": prev} if prev else {}), "env": env, "private_key": key.to_pem(), "csr": csr,
                        "unit": unit, "vat": p["vat"],
                        "created_at": _now(), "created_by": username})
     return csr
@@ -69,7 +98,11 @@ def _make_csr(p, key, env, unit):
            f"{p['postal']}"
     return ec.build_csr(
         key, common_name=f"GoldERP-{unit[:8]}-{p['vat']}",
-        org=p["name"], org_unit=p.get("branch") or "الفرع الرئيسي",
+        # المجموعة الضريبية: الهيئة ترفض الطلب إن لم يكن هنا رقم العضو
+        org=p["name"], org_unit=(
+            str(p.get("group_tin") or "").strip()
+            if pf.is_vat_group(p["vat"]) else p.get("branch"))
+        or "الفرع الرئيسي",
         vat_number=p["vat"],
         egs_serial=f"1-GoldERP|2-{getattr(config, 'APP_VERSION', '1')}"
                    f"|3-{unit}",
@@ -82,12 +115,13 @@ def request_compliance(env, otp):
     k = pf.load_keys(env)
     if not k.get("csr"):
         raise ValueError("ولّد مفتاح الجهاز وطلب الشهادة أولاً (الخطوة ①)")
-    if not str(otp or "").strip().isdigit():
-        raise ValueError("رمز OTP أرقامٌ فقط — يُنسخ من بوابة فاتورة")
-    r = api.compliance_csid(env, k["csr"], otp)
+    r = api.compliance_csid(env, k["csr"], _otp(otp))
     k["compliance"] = {"token": r["binarySecurityToken"],
                        "secret": r.get("secret", ""),
                        "request_id": r.get("requestID"), "at": _now()}
+    prev = _keep_active(k)
+    if prev:
+        k["previous"] = prev
     k.pop("checks", None)
     k.pop("production", None)
     pf.save_keys(env, k)
@@ -171,18 +205,67 @@ def request_production(env):
         raise ValueError("يجب أن تنجح فحوص الامتثال الستة أولاً (الخطوة ③)")
     r = api.production_csid(env, comp["token"], comp.get("secret", ""),
                             comp.get("request_id"))
-    cert_txt = api.token_certificate(r["binarySecurityToken"])
-    expires = ""
-    try:
-        expires = ec.Certificate.from_b64(cert_txt).not_after
-    except Exception:
-        pass
-    k["production"] = {"token": r["binarySecurityToken"],
-                       "secret": r.get("secret", ""),
-                       "request_id": r.get("requestID"), "at": _now(),
-                       "expires": expires}
+    k["production"] = _production_entry(r)
+    k.pop("previous", None)              # الجديدة صدرت — السابقة انتهى دورها
     pf.save_keys(env, k)
     return k["production"]
+
+
+def _production_entry(r):
+    expires = ""
+    try:
+        expires = ec.Certificate.from_b64(
+            api.token_certificate(r["binarySecurityToken"])).not_after
+    except Exception:
+        pass
+    return {"token": r["binarySecurityToken"], "secret": r.get("secret", ""),
+            "request_id": r.get("requestID"), "at": _now(),
+            "expires": expires}
+
+
+def renew(env, otp, prof):
+    """🔄 تجديد الشهادة الإنتاجية قبل انتهائها — بمفتاحٍ جديد ورمز OTP من
+    «تجديد شهادة قائمة» في بوابة فاتورة (PATCH /production/csids).
+
+    الشهادة السارية لا تُمسّ إلا بعد صدور الجديدة: فشلُ التجديد لا يوقف
+    فاتورة. وإن طلبت الهيئة إعادة فحوص الامتثال (رمز 428) تُجرى تلقائياً."""
+    otp = _otp(otp)
+    old = pf.load_keys(env)
+    prod = old.get("production") or {}
+    if not prod.get("token"):
+        raise ValueError("لا توجد شهادة إنتاجية لتجديدها — أكمل الخطوات ①–④")
+    probs = pf.seller_problems(prof)
+    if probs:
+        raise ValueError("أكمل بيانات المنشأة أولاً:\n• " + "\n• ".join(probs))
+    if old.get("vat") and str(old["vat"]) != str(prof.get("vat") or ""):
+        raise ValueError("تغيّر الرقم الضريبي للمنشأة — هذا تسجيلٌ جديد لا "
+                         "تجديد: ابدأ من الخطوة ①")
+    key, unit = ec.PrivateKey.generate(), old.get("unit") or str(uuid.uuid4())
+    csr = _make_csr(prof, key, env, unit)
+    st, r = api.renew_csid(env, prod["token"], prod.get("secret", ""), csr,
+                           otp)
+    new = {"env": env, "private_key": key.to_pem(), "csr": csr, "unit": unit,
+           "vat": prof["vat"], "created_at": _now(),
+           "compliance": old.get("compliance") or {},
+           "checks": old.get("checks") or {}}
+    if st == 428 and r.get("binarySecurityToken"):
+        new["compliance"] = {"token": r["binarySecurityToken"],
+                             "secret": r.get("secret", ""),
+                             "request_id": r.get("requestID"), "at": _now()}
+        new["checks"] = _compliance_round(
+            env, key, r["binarySecurityToken"], r.get("secret", ""), prof)
+        bad = [n for n, v in new["checks"].items() if not v["ok"]]
+        if bad:
+            raise ValueError("طلبت الهيئة إعادة فحوص الامتثال ولم تنجح كلها: "
+                             + "، ".join(bad) + " — شهادتك الحالية باقية")
+        r = api.production_csid(env, r["binarySecurityToken"],
+                                r.get("secret", ""), r.get("requestID"))
+    elif st != 200 or not r.get("binarySecurityToken"):
+        raise api.ApiError("لم تُجدَّد الشهادة (شهادتك الحالية باقية كما هي): "
+                           + api.refusal(st, r), st, r)
+    new["production"] = _production_entry(r)
+    pf.save_keys(env, new)
+    return new["production"]
 
 
 # ══════════════════════ 🧪 تجربة الإرسال بلا فواتير حقيقية (5.0.6) ══════════
@@ -422,7 +505,7 @@ def set_enabled(conn, on, username=None):
     """⑤ تفعيل الإصدار — لا يُفعَّل بلا شهادة إنتاجية."""
     p = pf.load(conn)
     env = p.get("env") or "simulation"
-    if on and not stage(env)["production"]:
+    if on and not stage(env)["active"]:
         raise ValueError("لا يُفعَّل الربط قبل الحصول على الشهادة الإنتاجية "
                          "(الخطوة ④)")
     data = {"enabled": bool(on)}

@@ -9,9 +9,10 @@
 تكون الشهادة الإنتاجية للبيئة الرسمية بيد الجهاز، والإرسال مفعّلاً،
 والهيئة قد قبلت مستنداتٍ منه فعلاً.
 """
+import time
 from datetime import datetime, timedelta
 
-from services.fatoora import api, ec, ledger, onboard, ubl
+from services.fatoora import api, ledger, onboard, ubl
 from services.fatoora import profile as pf
 
 OK, WARN, FAIL, INFO = "ok", "warn", "fail", "info"
@@ -29,12 +30,12 @@ def verdict(conn, st=None, summ=None):
     summ = summ or ledger.summary(conn)
     acc = sum(summ["by_status"].get(s, 0) for s in ledger.ACCEPTED)
     bad = summ["by_status"].get("rejected", 0)
-    if p.get("enabled") and not st["production"]:
+    if p.get("enabled") and not st["active"]:
         return ("fail", "الربط مفعّل للمصنع — وهذا الجهاز بلا شهادة",
                 "الفواتير الضريبية متوقفة على هذا الجهاز حتى يُسجَّل (جهازٌ "
                 "جديد، أو إعادة تثبيت، أو استرجاع نسخة). سجّله من «التسجيل "
                 "والربط» برمز OTP جديد (الخطوات ①–④) فيعود الإرسال تلقائياً.")
-    if not st["production"]:
+    if not st["active"]:
         quick = onboard.last_quick_test()
         tail = (" — والاختبار السريع نجح: الجهاز يتصل بالهيئة والنظام "
                 "يُصدر مستنداتٍ يقبلها خادمها." if quick.get("ok") else "")
@@ -62,12 +63,32 @@ def verdict(conn, st=None, summ=None):
                 "فعّل الإصدار والإرسال من تبويب «التسجيل والربط».")
     if bad:
         return ("fail", "مربوط — وتوجد فواتير مرفوضة من الهيئة",
-                f"{bad} مستند مرفوض — افتح «سجل الفواتير الإلكترونية».")
+                f"{bad} مستند مرفوض — افتح «سجل الفواتير الإلكترونية»: صحّح "
+                "سبب الرفض ثم «♻ إعادة إصدار المرفوضة».")
+    left = cert_days_left(st["keys"])
+    if left is not None and left <= 30:
+        return ("fail" if left < 0 else "warn",
+                "انتهت شهادة الربط — جدّدها" if left < 0 else
+                f"شهادة الربط تنتهي بعد {left} يوماً — جدّدها",
+                "«التسجيل والربط» ← الخطوة ④ ← «🔄 تجديد الشهادة» برمز OTP من "
+                "بوابة فاتورة. الفواتير تُحفظ وتُرسل بعد التجديد.")
     if acc:
         return ("ok", "مربوطٌ فعلياً بالهيئة ✔",
                 f"قبلت الهيئة {acc} مستنداً من هذا الجهاز في البيئة الرسمية.")
     return ("ok", "مربوطٌ بالبيئة الرسمية — لم تُرسل فاتورةٌ بعد",
             "أول فاتورة ضريبية تُصدر ستُرسل للهيئة تلقائياً.")
+
+
+def cert_days_left(keys):
+    """أيامٌ بقيت على انتهاء الشهادة التي تُرسل بها الفواتير — None إن لم
+    تُعرف."""
+    prod = keys.get("production") or (keys.get("previous") or {}).get(
+        "production") or {}
+    try:
+        end = datetime.strptime(str(prod["expires"])[:10], "%Y-%m-%d")
+        return (end.date() - datetime.now().date()).days
+    except Exception:
+        return None
 
 
 def run(conn, deep=True):
@@ -113,7 +134,13 @@ def run(conn, deep=True):
         _item(items, sec, "شهادة الجهاز تخصّ هذا المصنع (رقمه الضريبي)",
               FAIL, f"سُجّلت للرقم {kv} والمنشأة الآن {p.get('vat')} — أعد "
               "التسجيل من الخطوة ①")
-    if p.get("enabled") and not st["production"]:
+    if pf.is_vat_group(p.get("vat")):
+        ok = not any("المجموعة" in x for x in pf.seller_problems(p))
+        _item(items, sec, "المجموعة الضريبية: الرقم المميّز للعضو في طلب "
+              "الشهادة", OK if ok else FAIL, p.get("group_tin") if ok else
+              "أدخله في «بيانات المنشأة» (10 أرقام) — الهيئة ترفض طلب شهادة "
+              "المجموعة بدونه")
+    if p.get("enabled") and not st["active"]:
         _item(items, sec, "هذا الجهاز يحمل شهادة الربط", FAIL,
               "الربط مفعّل للمصنع وهذا الجهاز بلا شهادة — الفواتير الضريبية "
               "متوقفة حتى يُسجَّل برمز OTP جديد")
@@ -144,6 +171,10 @@ def run(conn, deep=True):
             except Exception:
                 pass
         _item(items, sec, "الشهادة الإنتاجية (Production CSID)", stat, det)
+    elif st["renewing"]:
+        _item(items, sec, "الشهادة الإنتاجية (Production CSID)", WARN,
+              "تسجيلٌ جديد لم يكتمل — والفواتير تُرسل بالشهادة السابقة حتى "
+              "تصدر الجديدة (الخطوات ②–④)")
     else:
         _item(items, sec, "الشهادة الإنتاجية (Production CSID)", FAIL,
               "لم تصدر — الخطوة ④ بعد نجاح الفحوص")
@@ -237,7 +268,7 @@ def run(conn, deep=True):
         "SELECT COUNT(*) FROM fatoora_documents WHERE archived=0 AND"
         " subtype='simplified' AND status IN ('pending','error') AND"
         " created_at < datetime('now','localtime','-24 hours')"
-        ).fetchone()[0]
+        " AND COALESCE(env,?)=?", (env, env)).fetchone()[0]
     _item(items, sec, "مقبولة لدى الهيئة (أُبلغت / اعتُمدت)", INFO,
           f"{sum(by.get(s, 0) for s in ledger.ACCEPTED)} مستند")
     _item(items, sec, "بانتظار الإرسال", WARN if pend else OK,
@@ -306,7 +337,7 @@ def run(conn, deep=True):
     # ════ ٦) البيئة التقنية ════
     sec = "البيئة التقنية"
     quick = onboard.last_quick_test()
-    skew = api.LAST.get("server_skew")
+    skew = api.clock_skew()
     if skew is None:                 # آخر اختبارٍ سريع يكفي بعد إعادة التشغيل
         skew = quick.get("clock_skew")
     if skew is None:
@@ -316,6 +347,12 @@ def run(conn, deep=True):
         _item(items, sec, "ساعة الجهاز مضبوطة على ساعة الهيئة",
               OK if abs(skew) <= 120 else WARN,
               f"الفرق {abs(skew):.0f} ثانية")
+    zone = -(time.altzone if time.localtime().tm_isdst > 0
+             else time.timezone) / 3600
+    _item(items, sec, "المنطقة الزمنية للجهاز توقيت السعودية (الرياض)",
+          OK if zone == 3 else WARN, "+3 — الرياض" if zone == 3 else
+          f"توقيت الجهاز {zone:+g} — اختر «الرياض» من إعدادات الوقت في "
+          "ويندوز، فوقت الفاتورة يُؤخذ من الجهاز")
     reach = api.LAST.get("reachable")
     if reach is None:
         reach = quick.get("reachable")

@@ -12,7 +12,7 @@ sandbox, with a test company identity (no real business data):
 Live (needs gw-fatoora.zatca.gov.sa) — deliberately NOT named check_* so the
 offline suite never runs it. Temp DB + temp keys dir; the sandbox OTP is the
 public developer-portal one (onboard.DEV_OTP). Never touches real data.
-5.12.85: 25 ✔ 0 ✘ (invoices, credit/debit notes, standard + simplified).
+5.12.86: 28 ✔ 0 ✘ (invoices, credit/debit notes, standard + simplified).
 """
 import datetime as dt
 import json
@@ -199,7 +199,8 @@ ledger._process_queue(25)
 with db(readonly=True) as c:
     d4 = docs(c)[-1]
 check("بلا إنترنت: الفاتورة محفوظة ومستندها ينتظر (لا تضيع)",
-      d4["status"] == "error" and d4["attempts"] >= 1, d4["status"])
+      d4["status"] == "error" and d4["attempts"] == 0
+      and "الاتصال" in d4["last_error"], (d4["status"], d4["attempts"]))
 os.environ.pop("GOLD_ERP_FATOORA_URL")
 ledger._process_queue(25)
 with db(readonly=True) as c:
@@ -214,6 +215,36 @@ with db(readonly=True) as c:
 st, payload, err = ledger.submit_one(row, ENV)
 check("إعادة إرسال مستندٍ مقبول لا تُفسده (تُعدّ مقبولة)",
       st in ledger.ACCEPTED, (st, err))
+
+print("— تجديد الشهادة ثم الإرسال بها (5.12.86)")
+with db(readonly=True) as c:
+    prof = pf.load(c)
+old_tok = pf.active_credentials(ENV)[0]
+ob.renew(ENV, ob.DEV_OTP, prof)
+check("جدّدت الهيئة الشهادة (PATCH /production/csids)",
+      pf.active_credentials(ENV)[0] != old_tok
+      and pf.active_credentials(ENV)[2] == "production")
+with db() as c:
+    tf.create_sale(c, com, [
+        {"wo_no": "RN1", "weight": 5, "karat": 18, "wage": 20}], TODAY, "t",
+        "wage", subtype="standard")
+ledger._process_queue(25)
+with db(readonly=True) as c:
+    dr = docs(c)[-1]
+check("وفاتورةٌ بعد التجديد تعتمدها الهيئة", dr["status"] in (
+    "cleared", "warning"), (dr["status"], dr["last_error"]))
+
+print("— مستندٌ مرفوض يُصحَّح ويُعاد إصداره (5.12.86)")
+with db() as c:
+    c.execute("UPDATE fatoora_documents SET status='rejected' WHERE id=?",
+              (dr["id"],))
+    ledger.reissue(c, dr["id"], "t")
+ledger._process_queue(25)
+with db(readonly=True) as c:
+    dn = docs(c)[-1]
+check("قبلت الهيئة المستند البديل بالرقم نفسه", dn["status"] in (
+    "cleared", "warning") and dn["doc_no"] == dr["doc_no"]
+      and dn["icv"] == dr["icv"] + 1, (dn["status"], dn["last_error"]))
 
 print("— تاريخٌ سابق")
 y = (dt.date.today() - dt.timedelta(days=1)).isoformat()
