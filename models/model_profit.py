@@ -103,15 +103,76 @@ def by_model(conn, date_from=None, date_to=None):
     return out
 
 
+def by_stock(conn, date_from=None, date_to=None):
+    """جدول الموديلات كما يُقرأ في المصنع (5.12.86): **العدد · المباع منه ·
+    الباقي بالمخزن** — وفي كل صفٍّ: العدد − المباع = الباقي، دائماً.
+
+    يُعدّ بالقطعة لا بعدد الفواتير: طقمٌ بِيع ثم رجع ثم بِيع قطعةٌ واحدة
+    مباعة، وطقمٌ رجع وبقي في الخزنة باقٍ لا مباع.
+      • المباع  = قطعٌ بِيعت في الفترة وليست في المخزن اليوم.
+      • الباقي  = ما في المخزن الآن فعلاً.
+      • العدد   = المباع + الباقي (ما كان متاحاً للبيع).
+    ويدخله الموديل الذي لم يُبَع منه شيء: عددُه كلُّه باقٍ. والرقمان
+    التجميعيان (ايطاليات) رصيدٌ بالوزن لا قطع — `by_weight`."""
+    from models import models_catalog as mc
+    from models import reversal as _rv
+    rows = by_model(conn, date_from, date_to)
+    have = {mc.canon_model(r["model"]): r for r in rows}
+    stock = {}
+    for r in _stock_rows(conn):
+        k = mc.canon_model(r["m"])
+        nm, n, best = stock.get(k, (r["m"], 0, 0))
+        c = int(r["n"] or 0)
+        stock[k] = (r["m"] if c > best else nm, n + c, max(best, c))
+    for k, (name, n, _b) in stock.items():
+        if k in have:
+            continue
+        have[k] = {"model": name, "sold": 0, "returned": 0, "net_count": 0,
+                   "net_weight": 0.0, "wages": 0.0, "avg_wage": 0.0,
+                   "small_stones": 0.0, "big_stones": 0.0, "in_stock": n,
+                   "ret_in_stock": 0, "ret_resold": 0, "share": 0.0}
+        rows.append(have[k])
+    p = []
+    clause = _clause(date_from, date_to, p)
+    out, bulk = {}, set()
+    for r in conn.execute(
+            "SELECT COALESCE(NULLIF(TRIM(w.model_no),''),'— بلا موديل —') m,"
+            " COALESCE(w.is_bulk,0) b,"
+            " COUNT(DISTINCT CASE WHEN w.status<>'in_stock' THEN w.id END) n"
+            " FROM invoice_items it JOIN invoices i ON i.id=it.invoice_id"
+            " JOIN work_orders w ON w.id=it.work_order_id"
+            " WHERE i.is_deleted=0 AND i.kind='sale'"
+            " AND COALESCE(w.is_service,0)=0" + _rv.live(conn) + clause +
+            " GROUP BY m, b", p):
+        k = mc.canon_model(r["m"])
+        if r["b"]:
+            bulk.add(k)
+        else:
+            out[k] = out.get(k, 0) + int(r["n"] or 0)
+    for k, r in have.items():
+        r["out"] = out.get(k, 0)
+        r["left"] = int(r["in_stock"] or 0)
+        r["count"] = r["out"] + r["left"]
+        r["by_weight"] = k in bulk and not r["count"]
+    # الأكثر مبيعاً أولاً، ثم ما لم يُبَع منه مرتّباً بما بقي منه
+    rows.sort(key=lambda r: (-r["out"], -float(r["net_weight"]), -r["left"],
+                             str(r["model"])))
+    return rows
+
+
+def _stock_rows(conn):
+    return conn.execute(
+        "SELECT COALESCE(NULLIF(TRIM(model_no),''),'— بلا موديل —') m,"
+        " COUNT(*) n FROM work_orders WHERE is_deleted=0"
+        " AND status='in_stock' AND COALESCE(is_service,0)=0"
+        " AND COALESCE(is_bulk,0)=0 GROUP BY m").fetchall()
+
+
 def _in_stock_now(conn):
     """{مفتاح الموديل: عدد أطقمه في الخزنة الآن} — كل الأطقم لا الفترة."""
     from models import models_catalog as mc
     out = {}
-    for r in conn.execute(
-            "SELECT COALESCE(NULLIF(TRIM(model_no),''),'— بلا موديل —') m,"
-            " COUNT(*) n FROM work_orders WHERE is_deleted=0"
-            " AND status='in_stock' AND COALESCE(is_service,0)=0"
-            " AND COALESCE(is_bulk,0)=0 GROUP BY m"):
+    for r in _stock_rows(conn):
         k = mc.canon_model(r["m"])
         out[k] = out.get(k, 0) + int(r["n"] or 0)
     return out
@@ -190,6 +251,11 @@ def totals(rows):
         "small_stones": sum(r["small_stones"] for r in rows),
         "big_stones": sum(r["big_stones"] for r in rows),
         "in_stock": sum(r.get("in_stock", 0) for r in rows),
+        # 5.12.86: العدد · المباع منه · الباقي (`by_stock`)
+        "sold_models": sum(1 for r in rows if r.get("out") or r["sold"]),
+        "count": sum(r.get("count", 0) for r in rows),
+        "out": sum(r.get("out", 0) for r in rows),
+        "left": sum(r.get("left", 0) for r in rows),
     }
 
 

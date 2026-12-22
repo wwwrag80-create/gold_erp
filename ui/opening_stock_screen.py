@@ -5,7 +5,8 @@
 ② **الطريقة**:
    * ⚖ وزن وأجور — الذهب والأجور مباشرة، وحالها: مدين (عليه لنا) أو دائن (له علينا).
    * 🏷 أرقام التشغيل — يُكتب الرقم فتظهر بياناته المحفوظة تلقائياً (من السنة
-     السابقة)، والطقم يدخل الذهب المشغول؛ و0010 · 00010 تتكرّر وتدخل النواعم.
+     السابقة)، والطقم يدخل حساب الجهة المختارة — الذهب المشغول أو أي حسابٍ
+     يقبل الذهب (5.12.86)؛ و0010 · 00010 تتكرّر وتدخل النواعم.
    * ◈ عيارات — أوزانٌ بعياراتها (24 · 22 · 21 · 18) تُحوَّل إلى المكافئ.
 ③ ثم الدفعة كلها أمامك، وتُرحَّل مرةً واحدة (`models.opening_stock.post`).
 """
@@ -15,7 +16,7 @@ from ui import kit
 
 import config
 from database.database import db
-from models import inventory, opening_stock as ops
+from models import inventory, opening_stock as ops, stock_home
 from models.accounts import list_postable
 from services import gold_math, karat_view as kv
 from services import numfmt as _nf
@@ -207,7 +208,8 @@ class OpeningStockScreen(QtWidgets.QWidget):
                        " وموديله وأوزانه وأجره — فتراجعها ثم «ترحيل»")
         imp.clicked.connect(self.import_prev_stock)
         v.addWidget(imp)
-        v.addWidget(_sub("أرقام التشغيل تدخل «الذهب المشغول» متاحةً للبيع، "
+        v.addWidget(_sub("أرقام التشغيل تدخل الحساب المختار في ① متاحةً "
+                         "للبيع: منه تخرج عند البيع وإليه تعود بالمرتجع. "
                          "و0010 · 00010 تدخل «النواعم» ويتكرّران كما تشاء."))
         enter_chain(self, [self.o_no, self.o_model, self.o_gold, self.o_small,
                            self.o_big, self.o_wage], self.add_wo)
@@ -262,6 +264,12 @@ class OpeningStockScreen(QtWidgets.QWidget):
         if bt == "gold":
             self.w_wage.setValue(0)
         self.method_btns[M_KARAT].setEnabled(bt != "cash")
+        if self.pages.currentIndex() == M_WO:
+            why = stock_home.wo_refusal(a["code"], bt)
+            self.party_hint.setText(
+                f"⚠ لا تدخله أرقام التشغيل: {why}" if why else
+                f"أرقام التشغيل تدخل «{a['name']}» — و0010 · 00010 تدخل "
+                "«النواعم».")
         if bt == "cash" and self.pages.currentIndex() == M_KARAT:
             self.set_method(M_WEIGHT)
 
@@ -279,23 +287,13 @@ class OpeningStockScreen(QtWidgets.QWidget):
                   M_KARAT: "③  الإدخال — الأوزان بعياراتها"}
         self.b3.setTitle(titles[mid])
         if mid == M_WO:
-            # الجهة هنا المخزن نفسه: الذهب المشغول (والتجميعي النواعم)
-            cur = self.party.currentData()
-            if cur != ops.STOCK_CODE:
-                self._party_before = cur
+            # 5.12.86: أرقام التشغيل لأي حسابٍ يقبل الذهب — وبلا اختيارٍ
+            # (أو حسابٍ لا يقبلها) فالذهب المشغول
+            a = self.party_row()
+            if not a or stock_home.wo_refusal(a["code"], a["balance_type"]):
                 self._select_party(ops.STOCK_CODE)
-            self._apply_party()
-            self.party.setEnabled(False)
-            self.party_hint.setText("أرقام التشغيل تدخل «الذهب المشغول» "
-                                    "و0010 · 00010 تدخل «النواعم».")
             QtCore.QTimer.singleShot(0, self.o_no.setFocus)
-        else:
-            self.party.setEnabled(True)
-            prev = getattr(self, "_party_before", None)
-            if prev:
-                self._party_before = None
-                self._select_party(prev)
-            self._apply_party()
+        self._apply_party()
 
     def _select_party(self, code):
         for i in range(self.party.count()):
@@ -409,6 +407,11 @@ class OpeningStockScreen(QtWidgets.QWidget):
             if not no:
                 raise ValueError("أدخل رقم التشغيل")
             bulk = inventory.is_bulk_no(no)
+            a = self._need_party()
+            why = "" if bulk else stock_home.wo_refusal(
+                a["code"], a["balance_type"])
+            if why:
+                raise ValueError(f"لا تدخل أرقام التشغيل «{a['name']}»: {why}")
             if not bulk:
                 if any(w["wo_no"] == no for w in self.wos):
                     raise ValueError(f"رقم التشغيل {no} مضافٌ في الدفعة")
@@ -421,7 +424,8 @@ class OpeningStockScreen(QtWidgets.QWidget):
                 "wo_no": no, "model_no": self.o_model.text().strip(),
                 "gold": self.o_gold.value(), "small_stones": self.o_small.value(),
                 "big_stones": self.o_big.value(), "discount_rate": self.rate,
-                "wage_per_gram": self.o_wage.value(), "bulk": bulk})
+                "wage_per_gram": self.o_wage.value(), "bulk": bulk,
+                "code": a["code"], "name": a["name"]})
             self.o_no.clear()
             self._clear_wo_fields()
             self._last_no = None
@@ -489,7 +493,8 @@ class OpeningStockScreen(QtWidgets.QWidget):
                          _nf.f2(c) if c > 0 else "", _nf.f2(-c) if c < 0 else ""))
         for w in self.wos:
             reg = self._wo_reg(w)
-            where = "النواعم" if w["bulk"] else "الذهب المشغول"
+            where = ("النواعم" if w["bulk"] else
+                     w.get("name") or "الذهب المشغول")
             rows.append((where, "رقم تشغيل",
                          f"{w['wo_no']}" + (f" · {w['model_no']}" if w["model_no"]
                                              else ""),
@@ -530,6 +535,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
         party = [{"code": x["code"], "gold": x["gold"], "cash": x["cash"],
                   "desc": x["desc"]} for x in self.lines]
         wos = [{"wo_no": w["wo_no"], "model_no": w["model_no"] or None,
+                "code": w.get("code") or ops.STOCK_CODE,
                 "gold": kv.store(w["gold"]),
                 "small_stones": kv.store(w["small_stones"]),
                 "big_stones": kv.store(w["big_stones"]),
@@ -550,6 +556,9 @@ class OpeningStockScreen(QtWidgets.QWidget):
             msg.append(f"• أرقام التشغيل: {res['wo_count']} بوزنٍ مقيد "
                        f"{_nf.f2(kv.g(res['wo_registered']), sep=False)} "
                        f"{kv.unit()} — متاحةٌ للبيع الآن")
+            if len(res["wo_entries"]) > 1:
+                msg += [f"   – {nm}: {n} رقم (القيد {eid})"
+                        for nm, eid, n in res["wo_entries"]]
         info(self, "\n".join(msg))
         self.lines, self.wos = [], []
         self.refresh()

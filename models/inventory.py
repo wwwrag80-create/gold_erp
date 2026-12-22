@@ -176,14 +176,29 @@ def create_work_order(conn, wo_no, gold, small_stones, big_stones,
 
 
 def dest_accounts(conn):
-    """المخازن التي يجوز أن تدخلها بضاعة التوريد."""
+    """المخازن التي يجوز أن تدخلها بضاعة التوريد — ومعها كل حسابٍ فيه
+    أرقام تشغيل فعلاً (5.12.86: الأرصدة الافتتاحية تُدخلها أي حساب)."""
     from models import accounts as _a
-    return _a.gold_accounts(conn)
+    rows = list(_a.gold_accounts(conn))
+    ids = {int(r["id"]) for r in rows}
+    return rows + [r for r in _wo_homes(conn) if int(r["id"]) not in ids]
+
+
+def _wo_homes(conn):
+    """الحسابات التي تقيم فيها أطقمٌ الآن."""
+    return conn.execute(
+        "SELECT id, code, name, balance_type FROM accounts WHERE"
+        " is_postable=1 AND is_active=1 AND id IN (SELECT DISTINCT"
+        " stock_account_id FROM work_orders WHERE is_deleted=0 AND"
+        " stock_account_id IS NOT NULL) ORDER BY code").fetchall()
 
 
 def resolve_dest(conn, account_id=None):
     """يتحقق من حساب الوجهة — وبلا اختيارٍ فالذهب المشغول كما كان."""
     from models import accounts as _a
+    if account_id and int(account_id) in {
+            int(r["id"]) for r in _wo_homes(conn)}:
+        return int(account_id)
     return _a.resolve_gold_account(conn, account_id, _a.FINISHED_GOLD,
                                    verb="تدخل إليه")
 
@@ -964,13 +979,20 @@ def stock_snapshot(conn):
     }
 
 
-def opening_stock_batch(conn, rows, entry_date, username):
+def opening_stock_batch(conn, rows, entry_date, username,
+                        dest_account_id=None):
     """رصيد افتتاحي مخزني: يُدخل أرقام تشغيل قديمة مباشرة إلى الذهب
     المشغول (متاحة للبيع فوراً) دون المرور بدورة تصنيع كاملة — القيد:
     مدين الذهب المشغول (1200) / دائن الأرصدة الافتتاحية للتسوية (3900)
-    بإجمالي الوزن المقيد، بقيد واحد مجمّع مطابقاً لنفس منطق دفعة الإنتاج."""
+    بإجمالي الوزن المقيد، بقيد واحد مجمّع مطابقاً لنفس منطق دفعة الإنتاج.
+
+    `dest_account_id` (5.12.86): أي حسابٍ يقبل الذهب بدل الذهب المشغول —
+    فيه تقيم الأطقم، ومنه تخرج عند البيع وإليه تعود (`stock_home`)."""
     if not rows:
         raise ValueError("أضف رقم تشغيل واحداً على الأقل")
+    from models import stock_home as _sh
+    dest_id = (_sh.check_wo_account(conn, dest_account_id)
+               if dest_account_id else acc_id(conn, "1200"))
     prepared = []
     for r in rows:
         wo_no = (r.get("wo_no") or "").strip()
@@ -1019,7 +1041,7 @@ def opening_stock_batch(conn, rows, entry_date, username):
     ita_id, bulk_reg = _italian_share(conn, prepared)
     lines = []
     if round(total_reg - bulk_reg, 3) > 0:
-        lines.append({"account_id": acc_id(conn, "1200"),
+        lines.append({"account_id": dest_id,
                       "gold_debit": round(total_reg - bulk_reg, 3),
                       "line_desc": f"رصيد افتتاحي مخزني ({n} رقم تشغيل)"})
     if bulk_reg > 0:
@@ -1062,7 +1084,7 @@ def opening_stock_batch(conn, rows, entry_date, username):
              p["notes"], entry_id, username))
         wo_id = cur.lastrowid
         conn.execute("UPDATE work_orders SET stock_account_id=? WHERE id=?",
-                     (lines[0]["account_id"], wo_id))
+                     (dest_id, wo_id))
         log_action(conn, username, "create", "work_orders", wo_id,
                    f"opening reg={p['reg']}")
         created.append({"id": wo_id, "work_order_no": p["wo_no"],

@@ -180,6 +180,40 @@ def home_account(conn, wo, fallback_id=None):
     return acc_id(conn, FINISHED_GOLD)
 
 
+# حساباتٌ لها نظامها الخاص: طقمٌ مفرد فيها يُفسد مطابقتها
+_NO_WO = {
+    "1100": "خزينة التصنيع لتشغيل الورش — الأطقم تخرج منها بالتوريد",
+    "1210": "الايطالي للرقمين 0010 و00010 وحدهما",
+    "1250": "حساب تسويات الأوزان لا تقيم فيه أطقم",
+    "1310": "صندوق الكسر يُمسك بالعيار — استعمل طريقة «عيارات»",
+    "3900": "هذا هو الطرف الموازن للأرصدة الافتتاحية نفسه",
+}
+
+
+def wo_refusal(code, balance_type="both"):
+    """لماذا لا تدخل أرقام التشغيل هذا الحساب؟ — "" إن كانت تدخله.
+
+    5.12.86: أي حسابٍ في الدليل يقبل الذهب يصلح بيتاً للأطقم، ومنها ما
+    يُنشئه صاحب النظام لبضاعةٍ خاصة أو أمانةٍ لدى جهة."""
+    if str(code) in _NO_WO:
+        return _NO_WO[str(code)]
+    if (balance_type or "both") == "cash":
+        return "حسابٌ نقدي لا يقبل وزناً — اختر حساباً يقبل الذهب"
+    return ""
+
+
+def check_wo_account(conn, account_id):
+    """الحساب الذي تدخله أرقام التشغيل متحقَّقاً منه."""
+    a = conn.execute("SELECT * FROM accounts WHERE id=?",
+                     (int(account_id),)).fetchone()
+    if not a or not a["is_active"] or not a["is_postable"]:
+        raise ValueError("الحساب غير موجود أو لا يقبل الحركة")
+    why = wo_refusal(a["code"], a["balance_type"])
+    if why:
+        raise ValueError(f"لا تدخل أرقام التشغيل «{a['name']}»: {why}")
+    return int(a["id"])
+
+
 def bind(conn, wo_id, account_id):
     conn.execute("UPDATE work_orders SET stock_account_id=? WHERE id=?"
                  " AND is_bulk=0 AND COALESCE(is_service,0)=0",

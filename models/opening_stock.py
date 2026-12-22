@@ -10,8 +10,9 @@
   مدينةً أو دائنة — في القيد الافتتاحي (`closing.create_opening_entry`)
   وطرفه الموازن «الأرصدة الافتتاحية للتسوية».
 * **أرقام التشغيل**: تدخل المخزون أطقماً متاحةً للبيع
-  (`inventory.opening_stock_batch`): الطقم في الذهب المشغول، والرقمان
-  التجميعيان في النواعم.
+  (`inventory.opening_stock_batch`): الطقم في حساب الجهة المختارة — الذهب
+  المشغول أو **أي حسابٍ يقبل الذهب** (5.12.86) — والرقمان التجميعيان في
+  النواعم. ولكل حسابٍ قيدُه، فتُعدَّل دفعته وحدها.
 * والكل في معاملةٍ واحدة: يُرحَّل كله أو لا شيء.
 """
 from models import closing, inventory
@@ -59,18 +60,39 @@ def post(conn, party_lines, wo_rows, entry_date, username, notes=""):
     """يرحّل الدفعة كلها في المعاملة المفتوحة.
 
     `party_lines`: [{"code", "gold" (مكافئ 18 · موجبٌ مدين), "cash", "desc"}]
-    `wo_rows`: أسطر `inventory.opening_stock_batch` (أوزانها مكافئ 18)."""
-    out = {"entry_id": None, "wo_entry_id": None, "wo_count": 0,
-           "wo_registered": 0.0}
+    `wo_rows`: أسطر `inventory.opening_stock_batch` (أوزانها مكافئ 18)،
+    ولكلٍّ `code` حسابُه (بلا حسابٍ: الذهب المشغول)."""
+    out = {"entry_id": None, "wo_entry_id": None, "wo_entries": [],
+           "wo_count": 0, "wo_registered": 0.0}
     if not party_lines and not wo_rows:
         raise ValueError("أضف رصيداً واحداً على الأقل قبل الترحيل")
     if party_lines:
         res = closing.create_opening_entry(conn, party_lines, entry_date,
                                            username, notes)
         out["entry_id"] = res["entry_id"]
-    if wo_rows:
-        res = inventory.opening_stock_batch(conn, wo_rows, entry_date, username)
-        out["wo_entry_id"] = res["entry_id"]
-        out["wo_count"] = len(res["items"])
-        out["wo_registered"] = round(float(res["total_registered"] or 0), 3)
+    groups = {}
+    for r in wo_rows or []:
+        code = str(r.get("code") or STOCK_CODE)
+        if inventory.is_bulk_no(str(r.get("wo_no") or "").strip()):
+            code = STOCK_CODE            # التجميعي حسابه النواعم دائماً
+        groups.setdefault(code, []).append(r)
+    seen = set()
+    for r in wo_rows or []:
+        no = str(r.get("wo_no") or "").strip()
+        if no in seen and not inventory.is_bulk_no(no):
+            raise ValueError(f"رقم التشغيل {no} مكرر داخل نفس الدفعة")
+        seen.add(no)
+    for code, rows in groups.items():
+        a = conn.execute("SELECT id, name FROM accounts WHERE code=?",
+                         (code,)).fetchone()
+        if not a:
+            raise ValueError(f"الحساب {code} غير موجود")
+        res = inventory.opening_stock_batch(conn, rows, entry_date, username,
+                                            dest_account_id=a["id"])
+        out["wo_entry_id"] = out["wo_entry_id"] or res["entry_id"]
+        out["wo_entries"].append((a["name"], res["entry_id"],
+                                  len(res["items"])))
+        out["wo_count"] += len(res["items"])
+        out["wo_registered"] = round(out["wo_registered"] + float(
+            res["total_registered"] or 0), 3)
     return out

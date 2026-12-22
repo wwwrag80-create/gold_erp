@@ -26,43 +26,27 @@ from ui.widgets.model_pic import TopModel, fill_table_pics
 from services import numfmt as _nf
 
 
-def by_net(rows):
-    """5.12.9: الأكثر مبيعاً بالصافي أولاً — العدد الصافي (مباع − مرتجع)
-    ثم وزنه الصافي — فأوّل صفٍّ هو أكثر ما يخرج فعلاً ويبقى عند المشتري."""
-    return sorted(rows, key=lambda r: (-int(r["net_count"]),
-                                       -float(r["net_weight"]),
-                                       str(r["model"])))
-
-
 def _cols():
     """أعمدة الجدول — بلا تفصيل الأجور بطلب صاحب النظام.
 
     حُذفت ثلاثة أعمدة (صافي الأجور · متوسط أجرة الجرام · حصته من
     الأجور): الجدول صار يقرأ **الحركة** — كم خرج وكم رجع وكم بقي
     وزناً وحجراً. وإجماليات الأجور للمصنع كله باقيةٌ في اللوحات
-    أعلاه. 5.12.9: الترتيب بالأكثر مبيعاً صافياً، وصورة الموديل بجانبه.
+    أعلاه. 5.12.9: صورة الموديل بجانبه.
+    5.12.86 بطلب صاحب النظام: **الموديل · العدد · المباع منه · الباقي
+    بالمخزن** — بدل مباع/مرتجع/صافي/المرتجع الآن. وفي كل صفٍّ العدد −
+    المباع = الباقي (`model_profit.by_stock`).
     """
     u = kv.unit()
-    # 5.12.10: «الصافي» ما بقي عند المشترين — وبجانبه ما في الخزنة الآن
-    # وأين صار المرتجع، فلا يُظنّ الصافي مخزوناً
-    return ["الصورة", "الموديل", "مباع", "مرتجع", "الصافي (عند المشترين)",
-            "بالمخزن الآن", "المرتجع الآن", f"الوزن الصافي ({u})", "فصوص",
-            "أحجار"]
+    return ["الصورة", "الموديل", "العدد", "المباع", "الباقي (بالمخزن)",
+            f"وزن المباع ({u})", "فصوص", "أحجار"]
 
 
-def _ret_now(r):
-    """أين صار كل مرتجعٍ في الفترة — بعدد عمليات المرتجع نفسه (5.12.11)،
-    فمجموع الجزأين = عمود «مرتجع»."""
-    if not r.get("returned"):
-        return ""
-    if not (r.get("ret_in_stock") or r.get("ret_resold")):
-        return "رصيدٌ وزني"          # الرقم التجميعي (ايطالي) لا قطع
-    parts = []
-    if r.get("ret_in_stock"):
-        parts.append(f"{r['ret_in_stock']:,} بالخزنة")
-    if r.get("ret_resold"):
-        parts.append(f"{r['ret_resold']:,} بِيع ثانيةً")
-    return " · ".join(parts) or "—"
+def _counts(r):
+    """(العدد، المباع، الباقي) — والرقم التجميعي رصيدٌ بالوزن لا قطع."""
+    if r.get("by_weight"):
+        return ("بالوزن", "—", "—")
+    return (r["count"], r["out"], r["left"])
 
 
 def _cols_unsold():
@@ -96,23 +80,24 @@ class ModelProfitScreen(QtWidgets.QWidget):
         top.addStretch(1)
 
         self.c_models = Card("موديلات بِيع منها", "خلال الفترة")
+        self.c_count = Card("العدد", "المباع منه · الباقي بالمخزن")
         self.c_wages = Card("صافي الأجور", "بعد طرح المرتجع")
         self.c_avg = Card("متوسط أجرة الجرام", "للمصنع كله")
         # 5.12.9: الأعلى مبيعاً بالصافي — بصورته بجانب اسمه
-        self.c_top = TopModel("الأكثر مبيعاً — بالصافي الفعلي")
+        self.c_top = TopModel("الأكثر مبيعاً")
         tiles = QtWidgets.QHBoxLayout()
-        for c in (self.c_models, self.c_wages, self.c_avg):
+        for c in (self.c_models, self.c_count, self.c_wages, self.c_avg):
             tiles.addWidget(c)
         tiles.addWidget(self.c_top, 2)
 
         self.table = make_table()
-        _enhance(self.table, key="model_profit_v3")
+        _enhance(self.table, key="model_profit_v4")
         self.table_unsold = make_table()
         _enhance(self.table_unsold, key="model_unsold")
         self.state = big_label("اختر الفترة ثم «إعداد التقرير».")
 
         tabs = tab_widget()
-        tabs.addTab(self.table, "ما كسب (من الفواتير)")
+        tabs.addTab(self.table, "الموديلات: العدد · المباع · الباقي")
         tabs.addTab(self.table_unsold, "ما لم يُبَع بعد (من المخزن)")
 
         lay = QtWidgets.QVBoxLayout(self)
@@ -131,11 +116,9 @@ class ModelProfitScreen(QtWidgets.QWidget):
         lay.addWidget(self.state)
         lay.addWidget(tabs, 1)
         note = QtWidgets.QLabel(
-            "«الصافي» = المباع − المرتجع: ما بقي عند المشترين، لا ما في "
-            "المخزن. والمرتجع يعود إلى الخزنة، فإن بِيع ثانيةً خرج منها "
-            "وعُدّ في «مباع» مرةً أخرى — فما في الخزنة فعلاً اليوم هو عمود "
-            "«بالمخزن الآن»، و«المرتجع الآن» يقول أين صار كل مرتجعٍ في الفترة"
-            " (بعدد المرتجع نفسه: قطعةٌ رجعت مرتين تُعدّ مرتين).\n"
+            "«العدد» كل أطقم الموديل، و«المباع» ما خرج منها في الفترة ولم "
+            "يرجع، و«الباقي» ما في المخزن فعلاً الآن — فالعدد − المباع = "
+            "الباقي في كل صف. وما رجع من البيع يُعدّ باقياً لا مباعاً.\n"
             "«ما لم يُبَع بعد» أجرةٌ متوقَّعة لا محقَّقة: هي ما كان المصنع "
             "سيكسبه لو بِيع ما في المخزن بأجرته المسجّلة — تُقرأ لقياس "
             "الركود، ولا تدخل في أي قائمة دخل.")
@@ -158,7 +141,7 @@ class ModelProfitScreen(QtWidgets.QWidget):
 
         def _read():
             with db(readonly=True) as conn:
-                return (mp.by_model(conn, d1, d2), mp.unsold(conn))
+                return (mp.by_stock(conn, d1, d2), mp.unsold(conn))
 
         ok, out, ex = run_bg(_read, parent=self,
                              text="جارٍ حساب ربحية الموديلات…",
@@ -171,51 +154,41 @@ class ModelProfitScreen(QtWidgets.QWidget):
                 "تأخّر الحساب أكثر من دقيقتين — ضيّق الفترة وأعد المحاولة.")
             return
         self.rows, unsold = out
-        self.rows = by_net(self.rows)
         t = mp.totals(self.rows)
-        data = [("", r["model"], r["sold"], r["returned"], r["net_count"],
-                 r.get("in_stock", 0), _ret_now(r),
+        data = [("", r["model"], *_counts(r),
                  f"{_nf.f2(kv.g(r['net_weight']))}",
                  f"{_nf.f2(kv.g(r['small_stones']))}",
                  f"{_nf.f2(kv.g(r['big_stones']))}") for r in self.rows]
         if data:
-            data.append(("", "الإجمالي", "", "", t["net_count"],
-                         t.get("in_stock", 0), "",
+            data.append(("", "الإجمالي", t["count"], t["out"], t["left"],
                          f"{_nf.f2(kv.g(t['net_weight']))}",
                          f"{_nf.f2(kv.g(t['small_stones']))}",
                          f"{_nf.f2(kv.g(t['big_stones']))}"))
         fill(self.table, _cols(), data)
         self._bold_last(self.table, len(data))
         fill_table_pics(self.table, 0, [r["model"] for r in self.rows] + [""])
-        # «المرتجع الآن» يُقرأ كاملاً لا مقصوصاً («2 بالخزنة · 45 بِيع ثانيةً»)
-        try:
-            fm = self.table.fontMetrics()
-            need = max([fm.horizontalAdvance(str(d[6])) for d in data] + [0])
-            self.table.setColumnWidth(6, max(self.table.columnWidth(6),
-                                             need + 24))
-        except Exception:
-            pass
-
         fill(self.table_unsold, _cols_unsold(),
              [(u["model"], u["count"], f"{_nf.f2(kv.g(u['weight']))}",
                f"{_nf.f2(u['wage_per_gram'])}", f"{_nf.f2(u['potential'])}")
               for u in unsold])
 
-        self.c_models.set_value(f"{t['models']:,}",
-                                f"{t['net_count']:,} طقماً صافياً")
+        self.c_models.set_value(f"{t['sold_models']:,}",
+                                f"من {t['models']:,} موديلاً")
+        self.c_count.set_value(f"{t['count']:,}",
+                               f"مباع {t['out']:,} · باقي {t['left']:,}")
         self.c_wages.set_value(f"{_nf.f2(t['wages'])}", "ريال")
         self.c_avg.set_value(f"{_nf.f2(t['avg_wage'])}",
                              f"ريال لكل {kv.unit()}")
-        best = self.rows[0] if self.rows else None
+        best = next((r for r in self.rows if r["out"]), None)
         self.c_top.set_model(
             best["model"] if best else "",
-            (f"صافي {best['net_count']:,} طقماً (مباع {best['sold']:,} · "
-             f"مرتجع {best['returned']:,}) · {_nf.f2(kv.g(best['net_weight']))}"
+            (f"مباع {best['out']:,} من {best['count']:,} · الباقي "
+             f"{best['left']:,} · {_nf.f2(kv.g(best['net_weight']))}"
              f" {kv.unit()} · أجوره {_nf.f2(best['wages'])} ريال")
             if best else "")
         idle = sum(u["potential"] for u in unsold)
         self.state.setText(
-            f"{t['models']:,} موديلاً بِيع منه خلال الفترة · صافي أجوره "
+            f"{t['sold_models']:,} موديلاً بِيع منه خلال الفترة · صافي أجوره "
             f"{_nf.f2(t['wages'])} ريال"
             + (f"   |   وفي المخزن أجرةٌ لم تُحصَّل بعد: {_nf.f2(idle)} ريال"
                if idle else ""))
@@ -243,8 +216,7 @@ class ModelProfitScreen(QtWidgets.QWidget):
         out = ["\t".join(_cols()[1:])]
         for r in self.rows:
             out.append("\t".join(str(x) for x in (
-                r["model"], r["sold"], r["returned"], r["net_count"],
-                r.get("in_stock", 0), _ret_now(r),
+                r["model"], *_counts(r),
                 round(kv.g(r["net_weight"]), 3),
                 round(kv.g(r["small_stones"]), 2),
                 round(kv.g(r["big_stones"]), 2))))

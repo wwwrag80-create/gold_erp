@@ -89,6 +89,9 @@ with db() as c:
                          apply_vat=False)
     invoices.create_sale_return(c, B, [{"work_order_id": tc}], d(2), "t",
                                 apply_vat=False)
+    inventory.create_work_orders_batch(c, [
+        {"wo_no": f"7099{k}", "model_no": "TZ", "gold": 10, "small_stones": 0,
+         "big_stones": 0, "wage_per_gram": 5} for k in (1, 2)], D0, "t")
 for m, col in (("TA", "#c08020"), ("TB", "#2080c0")):
     im = QtGui.QImage(60, 60, QtGui.QImage.Format_RGB32)
     im.fill(QtGui.QColor(col))
@@ -105,8 +108,8 @@ s.load()
 for _ in range(10):
     app.processEvents()
 order = [s.table.item(i, 1).text() for i in range(s.table.rowCount())]
-check("الأكثر مبيعاً بالصافي أولاً: TB (٤) ثم TA (٦−٣=٣) ثم TC (١)",
-      order[:3] == ["TB", "TA", "TC"] and order[-1] == "الإجمالي", order)
+check("الأكثر مبيعاً أولاً: TB (٤) ثم TA (٣) ثم ما لم يُبَع بحسب باقيه",
+      order == ["TB", "TA", "TZ", "TC", "الإجمالي"], order)
 check("والموديل لا يتكرّر: «tb» و« TB » صفٌّ واحد مع TB",
       order.count("TB") == 1 and "tb" not in order, order)
 hdr = [s.table.horizontalHeaderItem(i).text()
@@ -118,34 +121,31 @@ def cell(model, title):
     return s.table.item(row[model], hdr.index(title)).text()
 
 
-check("الصافي «عند المشترين» وبجانبه «بالمخزن الآن»",
-      "الصافي (عند المشترين)" in hdr and "بالمخزن الآن" in hdr, hdr)
-check("TA: بِيع ٦ (طقمٌ بِيع مرتين) ورجع ٣ ← عند المشترين ٣ وبالمخزن ٢",
-      cell("TA", "مباع") == "6" and cell("TA", "مرتجع") == "3"
-      and cell("TA", "الصافي (عند المشترين)") == "3"
-      and cell("TA", "بالمخزن الآن") == "2",
-      [cell("TA", h) for h in hdr[2:7]])
-check("و«المرتجع الآن»: ٢ بالخزنة · ١ بِيع ثانيةً",
-      cell("TA", "المرتجع الآن") == "2 بالخزنة · 1 بِيع ثانيةً",
-      cell("TA", "المرتجع الآن"))
-check("TC رجع مرتين (رجع · بِيع · رجع): «المرتجع الآن» ١ بالخزنة · ١ بِيع"
-      " ثانيةً — مجموعه ٢ = عمود «مرتجع»",
-      cell("TC", "مرتجع") == "2"
-      and cell("TC", "المرتجع الآن") == "1 بالخزنة · 1 بِيع ثانيةً"
-      and cell("TC", "بالمخزن الآن") == "1",
-      [cell("TC", h) for h in hdr[2:7]])
-import re as _re  # noqa: E402
-_bad = []
-for mname, i in row.items():
-    if mname == "الإجمالي":
-        continue
-    r_ = int(cell(mname, "مرتجع") or 0)
-    nums = [int(x) for x in _re.findall(r"\d+", cell(mname, "المرتجع الآن"))]
-    if r_ and sum(nums) != r_:
-        _bad.append((mname, r_, nums))
-check("وفي كل الموديلات: «المرتجع الآن» يطابق «مرتجع» عدداً", not _bad, _bad)
-check("وTB: ما لم يُبَع منه (« TB ») بالمخزن الآن ١",
-      cell("TB", "بالمخزن الآن") == "1", cell("TB", "بالمخزن الآن"))
+check("الأعمدة كما طُلبت: الموديل · العدد · المباع · الباقي بالمخزن (5.12.86)",
+      hdr[1:5] == ["الموديل", "العدد", "المباع", "الباقي (بالمخزن)"]
+      and "مرتجع" not in hdr, hdr)
+
+
+def nums(model):
+    return tuple(int(cell(model, h)) for h in hdr[2:5])
+
+
+check("TA: العدد ٥ · المباع ٣ · الباقي ٢ (طقمٌ بِيع مرتين يُعدّ قطعةً)",
+      nums("TA") == (5, 3, 2), nums("TA"))
+check("TC: طقمٌ رجع (رجع · بِيع · رجع) باقٍ بالمخزن لا مباع",
+      nums("TC") == (1, 0, 1), nums("TC"))
+check("وTB: ما لم يُبَع منه (« TB ») هو الباقي ١", nums("TB") == (5, 4, 1),
+      nums("TB"))
+_bad = [(m, nums(m)) for m in row if nums(m)[0] - nums(m)[1] != nums(m)[2]]
+check("وفي كل صفٍّ (والإجمالي): العدد − المباع = الباقي", not _bad, _bad)
+with db(readonly=True) as c:
+    n_vault = c.execute("SELECT COUNT(*) FROM work_orders WHERE is_deleted=0"
+                        " AND status='in_stock' AND is_bulk=0"
+                        " AND COALESCE(is_service,0)=0").fetchone()[0]
+check("ومجموع الباقي = عدد أطقم المخزن الفعلي", nums("الإجمالي")[2] == n_vault,
+      (nums("الإجمالي"), n_vault))
+check("وموديلٌ لم يُبَع منه شيء يظهر: العدد كله باقٍ",
+      "TZ" in row and nums("TZ") == (2, 0, 2), row)
 uns = [s.table_unsold.item(i, 0).text()
        for i in range(s.table_unsold.rowCount())]
 check("و«ما لم يُبَع بعد» بلا تكرار", len(uns) == len(set(uns)), uns)
@@ -155,7 +155,7 @@ check("عمود الصورة أولاً، وفيه صورة الموديل",
       and s.table.item(2, 0).text() == "—", s.table.item(2, 0).text())
 check("وبطاقة «الأكثر مبيعاً» باسمه وصورته",
       s.c_top.name.text().strip("\u200f") == "TB" and s.c_top.pic.pixmap() is not None
-      and not s.c_top.pic.pixmap().isNull() and "صافي 4" in s.c_top.sub.text(),
+      and not s.c_top.pic.pixmap().isNull() and "مباع 4 من 5" in s.c_top.sub.text(),
       (s.c_top.name.text(), s.c_top.sub.text()))
 check("وصفّ الإجمالي بلا صورة", s.table.item(s.table.rowCount() - 1, 0)
       .icon().isNull())

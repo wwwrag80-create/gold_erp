@@ -12,7 +12,7 @@ from ui import kit
 from database.database import db
 from services import karat_view as kv
 import config
-from models import closing, inventory
+from models import closing, inventory, stock_home
 from models.accounts import list_postable
 from ui.widgets.common import (ask, big_label, date_edit, dstr, err, fill,
                                info, make_table, mspin, reload_combo,
@@ -32,6 +32,7 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
         super().__init__()
         self.user = user
         self.rows = []
+        self._acc = {}
 
         self.account = search_combo("اكتب اسم أو كود الحساب…")
         self.account.currentIndexChanged.connect(self.on_account_changed)
@@ -87,18 +88,17 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
         btn_wo_del = kit.PushButton("حذف المحدد")
         btn_wo_del.setObjectName("ghost")
         btn_wo_del.clicked.connect(self.del_wo_row)
-        btn_wo_save = kit.PushButton("💾 ترحيل أطقم الذهب المشغول")
+        btn_wo_save = kit.PushButton("💾 ترحيل أرقام التشغيل")
         btn_wo_save.setObjectName("homeBtn")
         btn_wo_save.clicked.connect(self.save_wo)
 
         self.wo_table = make_table()
         self.wo_total = big_label()
-        self.wo_box = QtWidgets.QGroupBox(
-            "أرصدة أول المدة — الذهب المشغول (أطقم متاحة للبيع فوراً)")
+        self.wo_box = QtWidgets.QGroupBox("")
         wl = QtWidgets.QVBoxLayout(self.wo_box)
         note2 = QtWidgets.QLabel(
             "أدخل أرقام التشغيل القديمة وأوزانها المقيدة. مجموع الأوزان هو "
-            "الرصيد الافتتاحي لحساب الذهب المشغول، وتُرحَّل الأطقم تلقائياً "
+            "الرصيد الافتتاحي للحساب المختار أعلاه، وتُرحَّل الأطقم تلقائياً "
             "لتصبح متاحة للبيع الفعلي في المخزون.")
         note2.setObjectName("cardSub")
         note2.setWordWrap(True)
@@ -133,9 +133,14 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
         lay.addLayout(foot)
 
     def on_account_changed(self):
-        """شبكة الأطقم تظهر حصراً عند اختيار حساب الذهب المشغول."""
-        code = self.account.currentData()
-        self.wo_box.setVisible(str(code) == "1200")
+        """شبكة أرقام التشغيل لأي حسابٍ يقبلها (5.12.86) — لا المشغول وحده."""
+        a = self._acc.get(self.account.currentData())
+        ok = bool(a) and not stock_home.wo_refusal(a["code"],
+                                                   a["balance_type"])
+        self.wo_box.setVisible(ok)
+        if ok:
+            self.wo_box.setTitle(f"أرقام التشغيل — {a['name']} "
+                                 "(أطقم متاحة للبيع فوراً)")
 
     def add_wo_row(self):
         try:
@@ -177,8 +182,11 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
             if not self.wo_rows:
                 raise ValueError("أضف طقماً واحداً على الأقل")
             tot = round(sum(r["reg"] for r in self.wo_rows), 2)
+            a = self._acc.get(self.account.currentData())
+            if not a:
+                raise ValueError("اختر الحساب")
             if not ask(self, f"ترحيل {len(self.wo_rows)} طقماً بإجمالي "
-                             f"{_nf.f2(tot)} {kv.unit()} إلى الذهب المشغول "
+                             f"{_nf.f2(tot)} {kv.unit()} إلى «{a['name']}» "
                              f"بتاريخ "
                              f"{dstr(self.date)}؟"):
                 return
@@ -190,10 +198,11 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
                     for r in self.wo_rows]
             with db() as conn:
                 res = inventory.opening_stock_batch(
-                    conn, rows, dstr(self.date), self.user["username"])
+                    conn, rows, dstr(self.date), self.user["username"],
+                    dest_account_id=a["id"])
             info(self, f"تم ترحيل {len(res['items'])} طقماً بإجمالي "
                        f"{_nf.f2(tot)} {kv.unit()}.\n"
-                       f"الأطقم متاحة الآن للبيع في مخزون الذهب المشغول.")
+                       f"الأطقم متاحة الآن للبيع من «{a['name']}».")
             self.wo_rows = []
             self.render_wo()
         except Exception as e:
@@ -259,7 +268,8 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
 
     def refresh(self):
         with db() as conn:
-            accs = list_postable(conn)
+            accs = [dict(a) for a in list_postable(conn)]
+        self._acc = {a["code"]: a for a in accs}
         reload_combo(self.account, accs,
                      lambda a: f"{a['code']} — {a['name']}",
                      id_key="code")

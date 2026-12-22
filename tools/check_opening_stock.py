@@ -146,7 +146,10 @@ check("والعيارات دائنة بالمكافئ", abs(w.lines[2]["gold"] +
 
 print("── 4) أرقام التشغيل")
 w.set_method(S.M_WO)
-check("الجهة مغلقة في أرقام التشغيل (تدخل المخزون)", not w.party.isEnabled())
+check("الجهة مفتوحة في أرقام التشغيل: أي حسابٍ يقبل الذهب (5.12.86)",
+      w.party.isEnabled() and w.party.currentData() == "1200",
+      w.party.currentData())
+pick("1200")
 w.o_no.setText("55001")
 w.lookup_wo()
 check("كتابة الرقم تُظهر بياناته", w.o_model.text() == "MX7"
@@ -230,6 +233,110 @@ except Exception:
 with db(readonly=True) as c:
     je2 = c.execute("SELECT COUNT(*) FROM journal_entries").fetchone()[0]
 check("رقمٌ مكرّر يُلغي الدفعة كلها", failed and je2 == je1, (failed, je1, je2))
+
+print("── 7) أرقام التشغيل لأي حسابٍ أنشأه صاحب النظام (5.12.86)")
+from models import accounts as _ac  # noqa: E402
+from models import invoices as inv  # noqa: E402
+with db() as c:
+    grp = c.execute("SELECT id FROM accounts WHERE code='1020'").fetchone()[0]
+    c.execute("INSERT INTO accounts(code,name,type,parent_id,is_postable,"
+              "is_active,balance_type) VALUES('1295','ذهب المعرض','asset',?,1,1,"
+              "'both')", (grp,))
+    exp = c.execute("SELECT parent_id FROM accounts WHERE code='3900'"
+                    ).fetchone()[0]
+    c.execute("INSERT INTO accounts(code,name,type,parent_id,is_postable,"
+              "is_active,balance_type) VALUES('3995','بضاعة أمانة','equity',?,1,"
+              "1,'gold')", (exp,))
+    g1200 = bal(c, "1200")[0]
+ERRS.clear()
+w.refresh()
+w.set_method(S.M_WO)
+
+
+def add(no, gold, code, model="MZ"):
+    pick(code)
+    w.o_no.setText(no)
+    w.lookup_wo()
+    w.o_model.setText(model)
+    w.o_gold.setValue(gold)
+    w.add_wo()
+
+
+add("77001", 10, "1295")
+check("اختيار حسابٍ أنشأته لا يُرجعك إلى الذهب المشغول",
+      w.pages.currentIndex() == S.M_WO and w.party.currentData() == "1295"
+      and "ذهب المعرض" in w.party_hint.text(), w.party_hint.text())
+add("77002", 6, "1295")
+add("77003", 4, "3995")
+add("77004", 3, "1200")
+add("0010", 2, "1295")
+w.render()
+seen = [w.grid.item(r, 0).text() for r in range(w.grid.rowCount())]
+check("والدفعة تُظهر حساب كل رقم", seen == ["ذهب المعرض", "ذهب المعرض",
+      "بضاعة أمانة", seen[3], "النواعم"]
+      and seen[3].startswith("الذهب المشغول"), seen)
+check("بلا أخطاء", not ERRS, ERRS)
+for bad, word in (("3900", "الموازن"), ("1310", "الكسر"), ("1210", "الايطالي")):
+    add("77099", 1, bad)
+    check(f"والحساب {bad} يُرفض بسببه", len(w.wos) == 5 and ERRS
+          and word in ERRS[-1], (len(w.wos), ERRS[-1:]))
+ERRS.clear()
+w.o_no.clear()
+w.post()
+check("رُحّلت", not w.wos and not ERRS, ERRS)
+with db(readonly=True) as c:
+    check("كل حسابٍ فيه وزن أطقمه", bal(c, "1295")[0] == 16
+          and bal(c, "3995")[0] == 4
+          and abs(bal(c, "1200")[0] - g1200 - 3) < 1e-6,
+          (bal(c, "1295"), bal(c, "3995"), bal(c, "1200"), g1200))
+    homes = {r[0]: r[1] for r in c.execute(
+        "SELECT w.work_order_no, a.code FROM work_orders w JOIN accounts a ON"
+        " a.id=w.stock_account_id WHERE w.work_order_no LIKE '7700%'")}
+    check("وبيت كل طقمٍ حسابُه", homes == {"77001": "1295", "77002": "1295",
+          "77003": "3995", "77004": "1200"}, homes)
+    check("والحسابان في قائمة المخازن عند تعديل الدفعة",
+          {"1295", "3995"} <= {r["code"] for r in inventory.dest_accounts(c)})
+with db() as c:
+    ids = {r["work_order_no"]: r["id"] for r in c.execute(
+        "SELECT id, work_order_no FROM work_orders WHERE work_order_no IN"
+        " ('77001','77003')")}
+    s = inv.create_sale(c, CUST, [
+        {"work_order_id": ids["77001"], "wage_per_gram": 10},
+        {"work_order_id": ids["77003"], "wage_per_gram": 10}],
+        w.date.date().toString("yyyy-MM-dd"), "t", apply_vat=False)
+with db(readonly=True) as c:
+    check("والبيع يُخرج كل طقمٍ من حسابه هو", bal(c, "1295")[0] == 6
+          and bal(c, "3995")[0] == 0
+          and abs(bal(c, "1200")[0] - g1200 - 3) < 1e-6,
+          (bal(c, "1295"), bal(c, "3995"), bal(c, "1200")))
+    from models import stock_guard as sg
+    wk = sg.worked(c)
+    check("والذهب المشغول ما زال مطابقاً لخزنته", abs(wk["diff"]) < 1e-6, wk)
+    e = c.execute("SELECT w.entry_id FROM work_orders w WHERE"
+                  " work_order_no='77002'").fetchone()[0]
+    rows = [dict(r) for r in c.execute(
+        "SELECT * FROM wo_batch_lines WHERE entry_id=? ORDER BY seq", (e,))]
+with db() as c:
+    inventory.update_supply_batch(c, e, [
+        {"line_id": r["id"], "wo_no": r["wo_no"], "model_no": r["model_no"],
+         "gold": 7 if r["wo_no"] == "77002" else r["gold"],
+         "small_stones": 0, "big_stones": 0,
+         "discount_rate": r["discount_rate"],
+         "wage_per_gram": r["wage_per_gram"]} for r in rows],
+        w.date.date().toString("yyyy-MM-dd"), "t")
+with db(readonly=True) as c:
+    check("وتعديل وزن رقمٍ في دفعته يُعدّل حسابه هو", bal(c, "1295")[0] == 7,
+          (bal(c, "1295"), bal(c, "1200")))
+import ui.opening_balances_screen as B  # noqa: E402
+b = B.OpeningBalancesScreen({"username": "t"})
+b.refresh()
+for code, want in (("1295", True), ("1200", True), ("3900", False)):
+    i = next(i for i in range(b.account.count())
+             if b.account.itemData(i) == code)
+    b.account.setCurrentIndex(i)
+    check(f"شاشة «تهيئة أول المدة»: قسم أرقام التشغيل للحساب {code}: "
+          + ("يظهر" if want else "لا يظهر"),
+          b.wo_box.isVisibleTo(b) is want)
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)
