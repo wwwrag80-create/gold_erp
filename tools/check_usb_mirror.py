@@ -483,7 +483,46 @@ ROOTS.append(USB)
 deadline = time.time() + 20
 while time.time() < deadline and probe_count(UDB) != probe_count(DBP):
     time.sleep(0.3)
-check("أُعيدت: يُكمَل تلقائياً ما فات", probe_count(UDB) == probe_count(DBP))
+check("أُعيدت: يُكمَل تلقائياً ما فات", probe_count(UDB) == probe_count(DBP),
+      um.status())
+# 5.12.87: برنامج حمايةٍ يمسك ملفاً على الفلاشة (كما يفعل ويندوز)
+end = time.time() + 15
+while time.time() < end and um.status()["state"] != "ok":
+    time.sleep(0.2)
+_real_replace, BUSY = um.os.replace, [0, 0]
+
+
+def _busy_replace(a, b):
+    if BUSY[0] > 0 and str(b).startswith(str(USB)):
+        BUSY[0] -= 1
+        BUSY[1] += 1
+        raise PermissionError(13, "in use")
+    return _real_replace(a, b)
+
+
+um.os.replace = _busy_replace
+SEEN = set()
+BUSY[0] = 3
+write_rows(3, "busy-moment")
+end = time.time() + 12
+while time.time() < end and probe_count(UDB) != probe_count(DBP):
+    SEEN.add(um.status()["state"])
+    time.sleep(0.1)
+check("ملفٌّ مشغول لحظة: يُعاد في المرور نفسه بلا خطأٍ أحمر",
+      probe_count(UDB) == probe_count(DBP) and BUSY[1] == 3
+      and "error" not in SEEN, (BUSY, SEEN, um.status()))
+um.MISSING_EVERY = 1.0
+BUSY[:] = [um.BUSY_TRIES, 0]
+write_rows(3, "busy-longer")
+end = time.time() + 15
+while time.time() < end and probe_count(UDB) != probe_count(DBP):
+    SEEN.add(um.status()["state"])
+    time.sleep(0.1)
+check("ومشغولٌ أطول: يُقال، ثم يُعاد خلال ثوانٍ لا نصف دقيقة",
+      probe_count(UDB) == probe_count(DBP) and "error" in SEEN,
+      (BUSY, SEEN, um.status()))
+um.MISSING_EVERY = 5.0
+um.os.replace = _real_replace
 um.stop_worker()
 w.join(5)
 

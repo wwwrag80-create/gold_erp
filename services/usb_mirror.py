@@ -62,6 +62,7 @@ CONFIG = "usb_mirror.json"              # في مجلد البيانات
 CHECK_EVERY = 3.0                       # فحص «هل كُتب شيء؟» كل 3 ثوانٍ
 FULL_EVERY = 60.0                       # ومسحٌ كامل للملفات كل دقيقة
 MISSING_EVERY = 5.0                     # البحث عن فلاشةٍ غير موصولة
+BUSY_TRIES = 6                          # ملفٌّ مشغول لحظة: نحو ثانيتين
 ERROR_EVERY = 30.0                      # إعادة المحاولة بعد خطأ (مساحة، قفل…)
 KEEP_DAYS = 30
 MIN_FREE = 64 * 1024 * 1024             # يبقى على الفلاشة هذا القدر فارغاً
@@ -521,6 +522,18 @@ def _free_ok(target, need):
     return True
 
 
+def _replace(tmp, dst):
+    """تبديلٌ يصبر على برنامج حمايةٍ أو معاينةٍ يمسك الملف لحظة."""
+    for i in range(BUSY_TRIES):
+        try:
+            os.replace(tmp, dst)
+            return
+        except PermissionError:
+            if i == BUSY_TRIES - 1:
+                raise
+            time.sleep(0.15 * (i + 1))
+
+
 def _put(src, dst, keep_time=True, data=None):
     """يكتب ملفاً على الفلاشة: اسمٌ مؤقت ثم fsync ثم تبديلٌ دفعةً واحدة."""
     dst = Path(dst)
@@ -540,7 +553,7 @@ def _put(src, dst, keep_time=True, data=None):
                 shutil.copystat(src, tmp)
             except Exception:
                 pass
-        os.replace(tmp, dst)
+        _replace(tmp, dst)
     except BaseException:
         try:
             tmp.unlink()
@@ -969,6 +982,8 @@ def _guarded(t):
             # برنامج حماية أو معاينة ويندوز يمسك ملفاً على الفلاشة لحظة
             msg = ("ملفٌّ على الفلاشة مشغول الآن (برنامج حماية؟) — سيُعاد "
                    "تلقائياً")
+            _set(state="error", msg=msg, progress=None)
+            return {"error": msg, "busy": True}
         except OSError:
             # نُزعت الفلاشة أثناء الكتابة: النسخة السابقة عليها سليمة
             msg = "انقطع الاتصال بالفلاشة أثناء النسخ — سيُعاد تلقائياً"
@@ -1544,6 +1559,7 @@ class _Mem:
         self.last_full = -1e9
         self.last_missing = -1e9
         self.last_presence = 0.0
+        self.busy = False
 
 
 class _Worker(threading.Thread):
@@ -1603,7 +1619,7 @@ class _Worker(threading.Thread):
         m = self.mem.setdefault(t["id"], _Mem())
         st = state_of(t).get("state")
         now = time.monotonic()
-        wait = ERROR_EVERY if st == "error" else MISSING_EVERY
+        wait = ERROR_EVERY if st == "error" and not m.busy else MISSING_EVERY
         if st in ("missing", "diverged", "error") \
                 and now - m.last_missing < wait and not self.forced:
             return False
@@ -1626,6 +1642,7 @@ class _Worker(threading.Thread):
         now = time.monotonic()
         try:
             res = _guarded(t)
+            m.busy = bool(res.get("busy"))   # مشغولٌ لحظة: يُعاد خلال ثوانٍ
             if res.get("error"):
                 m.last_missing = now
             elif res.get("skipped") == "missing":

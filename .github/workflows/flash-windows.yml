@@ -1,0 +1,51 @@
+name: نسخ الفلاشة واستعادتها (ويندوز)
+
+# 5.12.87: النسخ إلى الفلاشة والاستعادة والعمل بين جهازين على ويندوز حقيقي —
+# بلا بناء البرنامج، فالنتيجة خلال دقائق. كل فحصٍ ثلاث مرات: خللٌ لا يظهر إلا
+# مرةً (ملفٌّ يمسكه برنامج الحماية مثلاً) يظهر هنا لا عند العميل.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+    paths:
+      - ".github/workflows/flash-windows.yml"
+      - "services/usb_mirror.py"
+      - "services/usb_restore.py"
+      - "services/single_instance.py"
+      - "ui/usb_mirror_dialog.py"
+      - "ui/usb_restore_dialog.py"
+      - "tools/check_usb_mirror.py"
+      - "tools/check_usb_restore.py"
+
+concurrency:
+  group: flash-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flash:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [check_usb_mirror, check_usb_restore]
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install PyQt5 PyQtWebEngine qrcode pillow python-barcode "PyQt-Fluent-Widgets==1.11.3"
+      - name: ${{ matrix.check }} — ثلاث مرات
+        shell: pwsh
+        run: |
+          $bad = 0
+          foreach ($i in 1..3) {
+            Write-Host "════ المرة $i ════"
+            python tools/${{ matrix.check }}.py
+            if ($LASTEXITCODE -ne 0) { $bad++ }
+          }
+          if ($bad) { Write-Host "فشل $bad من 3"; exit 1 }
