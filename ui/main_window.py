@@ -4265,7 +4265,7 @@ class MainWindow(QtWidgets.QMainWindow):
             # 5.12.37: آخر ما أُدخل يصل الفلاشة قبل الإغلاق
             if not self.__dict__.get("_fast_exit"):
                 from services import usb_mirror
-                usb_mirror.sync_now(timeout=20.0)
+                usb_mirror.sync_last()
         except Exception:
             pass
         try:

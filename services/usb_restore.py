@@ -55,8 +55,7 @@ class RestoreError(um.MirrorError):
 
 def _json(path):
     try:
-        d = json.loads(Path(path).read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
+        return um._read_json(path)
     except Exception:
         return {}
 

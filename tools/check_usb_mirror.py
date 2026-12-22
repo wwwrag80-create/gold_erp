@@ -553,6 +553,66 @@ um.os.replace = _real_replace
 um.stop_worker()
 w.join(5)
 
+print("── 14.5) الإغلاق تحت الضغط: خيطٌ ينسخ وواجهةٌ تقرأ الحال")
+STOP_UI, LOST = threading.Event(), []
+
+
+def _ui():
+    while not STOP_UI.is_set():
+        um.describe()
+        um.targets()
+
+
+ui_th = threading.Thread(target=_ui, daemon=True)
+um.BUSY_READS[0] = 0
+ui_th.start()
+for i in range(25):
+    w = um.start_worker()
+    um.kick()
+    write_rows(2, f"rush{i}")
+    um.update_target(um.targets()[0]["id"], last_ok=None)  # يُكتب الإعداد كل مرة
+    write_rows(2, f"rush{i}b")
+    time.sleep(0.02 * (i % 6))
+    um.stop_worker()                      # بلا انتظار الخيط — كإغلاق البرنامج
+    res = um.sync_last()
+    if probe_count(UDB) != probe_count(DBP):
+        LOST.append((i, res))
+    w.join(10)
+STOP_UI.set()
+ui_th.join(5)
+check(f"25 إغلاقاً: لا يضيع حفظ (ملفٌّ كان مشغولاً {um.BUSY_READS[0]} مرة)",
+      not LOST, LOST[:3])
+check("وقائمة الفلاشات كما هي", len(um.targets()) == 1
+      and um.load_config().get("known"), um.load_config())
+_rt, HIT = pathlib.Path.read_text, [0]
+
+
+def _held(self, *a, **k):
+    if HIT[0] > 0 and self.name in ("usb_mirror.json", um.STATE_NAME, um.MARKER):
+        HIT[0] -= 1
+        raise PermissionError(13, "in use")
+    return _rt(self, *a, **k)
+
+
+pathlib.Path.read_text = _held
+cfg0 = um.load_config()
+HIT[0] = 3
+check("ملف الإعداد مشغولٌ لحظة: تُقرأ القائمة لا «لا فلاشة»",
+      um.load_config() == cfg0)
+HIT[0] = 50
+um.update_target(cfg0["id"], note=1)
+HIT[0] = 0
+check("ومشغولٌ طويلاً: لا تُمسح القائمة", um.load_config().get("known")
+      == cfg0["known"] and um.targets()[0]["id"] == cfg0["id"], um.load_config())
+um.update_target(cfg0["id"], note=None)
+write_rows(1, "held")
+HIT[0] = 11                             # السجلّ على الفلاشة مشغولٌ فوق ثانية
+r145 = um.sync_last()
+HIT[0] = 0
+check("وسجلّ الفلاشة مشغولٌ عند الإغلاق: يُعاد فيصل آخر حفظ",
+      probe_count(UDB) == probe_count(DBP), r145)
+pathlib.Path.read_text = _rt
+
 print("── 15) المشغّل: البرنامج يفتح على بيانات الفلاشة")
 about = T / "about.json"
 env = dict(os.environ, JADEITE_DATA_DIR=str(M / "Data"))

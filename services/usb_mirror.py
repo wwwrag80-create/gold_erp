@@ -215,11 +215,45 @@ def _normal(c):
     return c
 
 
+BUSY_READS = [0]                        # كم مرةً كان ملفٌّ مشغولاً لحظة قراءته
+_CFG_SEEN = {}                          # آخر إعدادٍ قُرئ (المسار: محتواه)
+
+
+def _read_json(path, sure=False):
+    """محتوى ملفّ JSON — أو {} إن لم يوجد أو تلف.
+
+    5.12.87: ملفٌّ يُبدَّل أو يفحصه برنامج الحماية لحظةَ قراءته يرفضه ويندوز؛
+    كان ذلك يُقرأ «لا إعداد» فيُتخطّى النسخ بلا كلمة. الآن يُعاد، وإن طال
+    رُفع الخطأ. `sure`: الملف موجودٌ يقيناً — فغيابه لحظةً يُعاد أيضاً."""
+    for i in range(9):
+        try:
+            d = json.loads(Path(path).read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+        except FileNotFoundError:
+            if not sure or i >= 3:
+                return {}
+        except PermissionError:
+            if i == 8:
+                raise
+        except (OSError, ValueError):
+            return {}
+        BUSY_READS[0] += 1
+        time.sleep(0.03 * (i + 1))
+    return {}
+
+
 def load_config():
+    p = _cfg_path()
+    seen = _CFG_SEEN.get(str(p))
     try:
-        return _normal(json.loads(_cfg_path().read_text(encoding="utf-8")))
+        c = _normal(_read_json(p, sure=bool(seen)))
     except Exception:
-        return {}
+        return json.loads(seen) if seen else {}
+    if c:
+        _CFG_SEEN[str(p)] = json.dumps(c, ensure_ascii=False)
+    else:
+        _CFG_SEEN.pop(str(p), None)
+    return c
 
 
 def save_config(cfg):
@@ -229,7 +263,7 @@ def save_config(cfg):
         tmp = p.with_name(p.name + ".tmp")
         tmp.write_text(json.dumps(_normal(cfg), ensure_ascii=False, indent=1),
                        encoding="utf-8")
-        os.replace(tmp, p)
+        _replace(tmp, p)
 
 
 def targets():
@@ -370,7 +404,7 @@ def candidate_drives():
 
 def _read_marker(mroot):
     try:
-        return json.loads((Path(mroot) / MARKER).read_text(encoding="utf-8"))
+        return _read_json(Path(mroot) / MARKER)
     except Exception:
         return {}
 
@@ -696,18 +730,11 @@ FILES_STATE = ".mirror_files.json"     # سجلّ الملفات (كبير) — 
 
 
 def _load_state(target, files=True):
-    try:
-        st = json.loads((Path(target) / STATE_NAME).read_text(
-            encoding="utf-8"))
-    except Exception:
-        return {}
-    if not files:
-        return st
-    try:
-        st["files"] = json.loads((Path(target) / FILES_STATE).read_text(
-            encoding="utf-8"))
-    except Exception:
-        st["files"] = {}
+    """سجلّ ما كُتب على الفلاشة. مشغولٌ فوق ثانية: خطأٌ يُعاد بعده، لا «فارغ»
+    (فيُنسخ كل شيء من جديد)."""
+    st = _read_json(Path(target) / STATE_NAME)
+    if st and files:
+        st["files"] = _read_json(Path(target) / FILES_STATE)
     return st
 
 
@@ -1031,6 +1058,9 @@ def _summary(ts, res):
     out = {"targets": res, "done": done, "count": len(ts), "missing": missing}
     for k in ("dbs", "files", "program"):
         out[k] = sum((r or {}).get(k) or 0 for r in res.values())
+    if any(r.get("busy") or r.get("skipped") in ("locked", "busy")
+           for r in res.values() if r):
+        out["busy"] = True
     if bad:
         out["error"] = "\n".join(bad)
     elif missing and not done:
@@ -1527,6 +1557,24 @@ def _resume(target, t):
     return str(aside)
 
 
+def sync_last(budget=25.0):
+    """آخر نسخٍ عند إغلاق البرنامج: ملفٌّ مشغول لحظةً أو مرورٌ جارٍ لا يُبقي
+    آخر ما أُدخل خارج الفلاشة — يُعاد، بوقتٍ محدود."""
+    if not configured() or running_from_mirror():
+        return None
+    end, res = time.monotonic() + budget, None
+    for i in range(5):
+        left = end - time.monotonic()
+        if i and left < 1.0:
+            break
+        res = sync_now(timeout=max(1.0, min(20.0, left)))
+        if res and not res.get("busy") and res.get("skipped") not in (
+                "locked", "busy"):
+            break
+        time.sleep(0.5)
+    return res
+
+
 def sync_now(timeout=30.0):
     """نسخٌ فوري (عند الإغلاق أو بطلب) — على كل الفلاشات معاً، وينتظر
     مروراً جارياً إن وُجد."""
@@ -1535,11 +1583,12 @@ def sync_now(timeout=30.0):
     ts = [t for t in targets() if t.get("enabled", True)]
     if len(ts) == 1:
         return _now_one(ts[0], timeout)
+    if not ts:
+        return None
     res = {}
 
     def one(t):
-        res[t["id"]] = _now_one(t, timeout, guarded=True) or {
-            "skipped": "busy"}
+        res[t["id"]] = _now_one(t, timeout) or {"skipped": "busy"}
 
     ths = [threading.Thread(target=one, args=(t,), daemon=True,
                             name="usb_mirror_now") for t in ts]
@@ -1550,7 +1599,7 @@ def sync_now(timeout=30.0):
     return _summary(ts, res)
 
 
-def _now_one(t, timeout, guarded=False):
+def _now_one(t, timeout):
     lock = _lock_for(t["id"])
     if not lock.acquire(timeout=timeout):
         return None
@@ -1558,11 +1607,7 @@ def _now_one(t, timeout, guarded=False):
         # هويتها قد تتغيّر أثناء الانتظار (أخذناها باسمنا)
         t = next((x for x in targets() if x["id"] == t["id"]), None) or next(
             (x for x in targets() if x.get("root") == t.get("root")), t)
-        if guarded:
-            return _guarded(t)
-        return sync_target(t)
-    except MirrorError as e:
-        return {"error": str(e)}
+        return _guarded(t)
     finally:
         lock.release()
 
