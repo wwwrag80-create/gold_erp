@@ -10,6 +10,7 @@ from ui import kit
 
 
 import config
+from ui.widgets.status_strip import StatusStrip, set_forms
 from ui.widgets.lazy_screen import LazyScreen as Lazy
 from services import tenant
 from database.database import db
@@ -165,6 +166,36 @@ def _launch_after_exit(cmd, env, pid):
         except Exception:                        # noqa: BLE001
             continue
     return False
+
+
+def spawn_again(user=None):
+    """يجهّز فتح البرنامج من جديد بعد خروج هذه النسخة (exe أو من المصدر).
+
+    `user`: يفتح الجديد مباشرةً له بلا شاشة دخول (5.11.9) — وبلا مستخدمٍ
+    تظهر شاشة الدخول (بعد استعادة بياناتٍ من فلاشة، 5.12.87)."""
+    import os
+    import subprocess
+    import sys
+    env = dict(os.environ)
+    env.pop("JADEITE_CODE_DIR", None)
+    if getattr(sys, "frozen", False):
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        env.pop("_MEIPASS2", None)
+        cmd = [sys.executable]
+    else:
+        import main as _m
+        cmd = [sys.executable, os.path.abspath(_m.__file__)]
+    if user:
+        try:
+            from services import login_flow
+            login_flow.write_resume(user)
+        except Exception:
+            pass
+    if not _launch_after_exit(cmd, env, os.getpid()):
+        # بلا منتظِر (ليس ويندوز): الطريقة السابقة — الجديدة تنتظر
+        env["GOLD_ERP_RELAUNCH"] = "1"
+        subprocess.Popen(cmd, env=env, close_fds=True,
+                         cwd=os.path.dirname(cmd[-1]))
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -513,6 +544,8 @@ class MainWindow(QtWidgets.QMainWindow):
         m_bk.addSeparator()
         m_bk.addAction("🛡 نسخة الفلاشة التلقائية…").triggered.connect(
             self.open_usb_mirror)
+        m_bk.addAction("♻ استعادة من فلاشة أو قرص…").triggered.connect(
+            self.open_usb_restore)
         btn_backup.setMenu(m_bk)
         self._backup_menu = m_bk
         # ══ 5.12.33: فحص التحديثات كل ساعة (بموافقة المدير) ══
@@ -2226,7 +2259,7 @@ class MainWindow(QtWidgets.QMainWindow):
             pass
         QtCore.QTimer.singleShot(900, lambda: self._restart_app())
 
-    def _restart_app(self):
+    def _restart_app(self, resume=True):
         """يُغلق البرنامج ويفتحه من جديد (exe أو من المصدر).
 
         5.11.7: الجديد لا يبدأ إلا **بعد خروج القديم تماماً**: كان يبدأ فوراً
@@ -2234,30 +2267,10 @@ class MainWindow(QtWidgets.QMainWindow):
         التحديث وهي قيد الاستعمال فيفشل ويعمل بالقديم. والقديم يُغلق بإغلاقه
         العادي (المسوّدات · نسخة الخروج · خادم الرابط) ثم يُنهى إن تأخّر."""
         import os
-        import subprocess
-        import sys
         import threading
         try:
-            env = dict(os.environ)
-            env.pop("JADEITE_CODE_DIR", None)
-            if getattr(sys, "frozen", False):
-                env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-                env.pop("_MEIPASS2", None)
-                cmd = [sys.executable]
-            else:
-                import main as _m
-                cmd = [sys.executable, os.path.abspath(_m.__file__)]
             # 5.11.9: يفتح الجديد مباشرةً لصاحبه — بلا شاشة دخولٍ ثانية
-            try:
-                from services import login_flow
-                login_flow.write_resume(self.user)
-            except Exception:
-                pass
-            if not _launch_after_exit(cmd, env, os.getpid()):
-                # بلا منتظِر (ليس ويندوز): الطريقة السابقة — الجديدة تنتظر
-                env["GOLD_ERP_RELAUNCH"] = "1"
-                subprocess.Popen(cmd, env=env, close_fds=True,
-                                 cwd=os.path.dirname(cmd[-1]))
+            spawn_again(self.user if resume else None)
         except Exception as e:                      # noqa: BLE001
             err(self, f"أعد تشغيل البرنامج يدوياً لتفعيل التحديث.\n{e}")
             return
@@ -2549,7 +2562,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.crumb.setText(name)
         lbl = getattr(self, "_sb_fac", None)
         if lbl is not None:
-            lbl.setText(f"🏭 {name}")
+            set_forms(lbl, [f"🏭 {name}"] if name else None)
+            lbl.setToolTip(name)
         hu = getattr(self, "_hdr_user", None)
         if hu is not None:
             hu.setText(self._user_label())
@@ -2580,15 +2594,14 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception:
             st = {}
         if not st or st.get("ok") is None:
-            btn.hide()
+            set_forms(btn, None)
             return
         ok = bool(st.get("ok"))
-        fixed = st.get("fixed") or []
-        text = ("🔗 رابط المدير يعمل" + (" (أُصلح الآن)" if fixed else "")
-                if ok else "🔗 رابط المدير منقطع")
-        btn.setText(text)
-        btn.setStyleSheet("color:%s; font-weight:bold;"
-                          % ("#0F5A24" if ok else "#9A1414"))
+        set_forms(btn, ["🔗 رابط المدير يعمل", "🔗 الرابط ✓", "🔗 ✓"] if ok
+                  else ["🔗 رابط المدير منقطع", "🔗 الرابط منقطع", "🔗 ✕"])
+        css = "color:%s;" % ("#0F5A24" if ok else "#9A1414")
+        if btn.styleSheet() != css:
+            btn.setStyleSheet(css)
         import datetime as _dt
         at = _dt.datetime.fromtimestamp(st.get("at") or 0).strftime("%H:%M")
         try:
@@ -2627,9 +2640,12 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         color = {"ok": "#0F5A24", "warn": "#8A5A00",
                  "fail": "#9A1414"}.get(level, "#555")
-        lbl.setText(f"🧾 {title}")
-        lbl.setStyleSheet(f"color:{color}; font-weight:bold;")
-        lbl.setToolTip("الربط مع هيئة الزكاة والضريبة — انقر لفتحه")
+        mark = {"ok": "✓", "warn": "⚠", "fail": "✕"}.get(level, "…")
+        set_forms(lbl, [f"🧾 {title}", f"🧾 الهيئة {mark}", f"🧾 {mark}"])
+        css = f"color:{color};"
+        if lbl.styleSheet() != css:
+            lbl.setStyleSheet(css)
+        lbl.setToolTip(f"الربط مع هيئة الزكاة والضريبة: {title}\nانقر لفتحه")
 
     # ══════════ شرح الشاشة المطويّ ══════════
     def _current_notes(self):
@@ -3699,56 +3715,64 @@ class MainWindow(QtWidgets.QMainWindow):
                 fac = self._factory_name()
             except Exception:
                 fac = getattr(config, "COMPANY_NAME", "")
-            self._sb_user = QtWidgets.QLabel(f"👤 {u}")
-            self._sb_fac = QtWidgets.QLabel(f"🏭 {fac}")
-            self._sb_ver = QtWidgets.QLabel(
-                f"الإصدار {getattr(config, 'APP_VERSION', '')}")
-            self._sb_hint = QtWidgets.QLabel(
-                "Ctrl+K بحث · Ctrl+F بحث في الجدول · F5 تحديث · F1 الاختصارات")
-            self._sb_clock = QtWidgets.QLabel("")
-            for w in (self._sb_user, self._sb_fac, self._sb_ver,
-                      self._sb_hint, self._sb_clock):
-                w.setObjectName("statusItem")
-            self._sb_hint.setObjectName("statusHint")
-            sb.addWidget(self._sb_user)
-            sb.addWidget(self._sb_fac)
-            sb.addWidget(self._sb_ver)
-            # حالة الربط مع الهيئة — ظاهرةٌ في الرئيسية، والنقر يفتحها
-            self._sb_zatca = kit.PushButton("🧾 …")
-            self._sb_zatca.setObjectName("statusLink")
-            self._sb_zatca.setFlat(True)
-            self._sb_zatca.setCursor(QtCore.Qt.PointingHandCursor)
-            self._sb_zatca.clicked.connect(self.open_fatoora)
-            sb.addWidget(self._sb_zatca)
+            # 5.12.87: شريطٌ واحد يقيس عرضه — كل بندٍ كاملٌ أو مختصر، لا
+            # بنودٌ مضغوطة فوق بعضها ولا نصٌّ مقصوص (`ui.widgets.status_strip`)
+            strip = self._strip = StatusStrip()
+
+            def item(name, forms, link=None, tip="", end=False, kind=None):
+                if link is None:
+                    w = QtWidgets.QLabel("")
+                    w.setObjectName(kind or "statusItem")
+                    w.setAlignment(QtCore.Qt.AlignCenter)
+                else:
+                    w = kit.PushButton("")
+                    w.setObjectName("statusLink")
+                    w.setFlat(True)
+                    w.setCursor(QtCore.Qt.PointingHandCursor)
+                    w.clicked.connect(link)
+                w.setToolTip(tip)
+                strip.add(name, w, end=end)
+                set_forms(w, forms)
+                return w
+
+            ver = getattr(config, "APP_VERSION", "")
+            self._sb_user = item("user", [f"👤 {u}"], tip=f"المستخدم: {u}")
+            self._sb_fac = item("factory", [f"🏭 {fac}"] if fac else None,
+                                tip=fac)
+            # حال رابط المدير (الحارس يفحصه) — والنقر يفتح نافذته (5.12.1)
+            self._sb_link = item("link", None, link=self._open_link_dialog)
+            # نسخة الفلاشة: نسخٌ واستعادة — والنقر يفتحها (5.12.37)
+            self._sb_usb = item("usb", ["🛡 …"], link=self.open_usb_mirror)
+            # الربط مع الهيئة — والنقر يفتحه
+            self._sb_zatca = item("zatca", ["🧾 …"], link=self.open_fatoora)
             QtCore.QTimer.singleShot(400, self._tick_fatoora)
             # 5.12.86: يتبع الواقع — رفضٌ أو شهادةٌ تنتهي يظهران وحدهما
             self._zatca_timer = QtCore.QTimer(self)
             self._zatca_timer.timeout.connect(self._tick_fatoora)
             self._zatca_timer.start(60_000)
-            # 5.12.1: حال رابط المدير كما يفحصه الحارس كل دقيقتين — والنقر
-            # يفتح نافذة الرابط
-            self._sb_link = kit.PushButton("")
-            self._sb_link.setObjectName("statusLink")
-            self._sb_link.setFlat(True)
-            self._sb_link.setCursor(QtCore.Qt.PointingHandCursor)
-            self._sb_link.clicked.connect(self._open_link_dialog)
-            self._sb_link.hide()
-            sb.addWidget(self._sb_link)
-            # 5.12.37: نسخة الفلاشة — حالتها دائماً، والنقر يفتحها
-            self._sb_usb = kit.PushButton("")
-            self._sb_usb.setObjectName("statusLink")
-            self._sb_usb.setFlat(True)
-            self._sb_usb.setCursor(QtCore.Qt.PointingHandCursor)
-            self._sb_usb.clicked.connect(self.open_usb_mirror)
-            sb.addWidget(self._sb_usb)
             # 5.12.82: المراجع الآلي — يراجع الحسابات بنفسه بعد كل تغيير
             try:
                 from ui.self_audit_ui import SelfAuditBadge, SelfAuditWatcher
                 self.self_audit = SelfAuditWatcher(self)
                 self._sb_audit = SelfAuditBadge(self.self_audit)
-                sb.addWidget(self._sb_audit)
+                strip.add("audit", self._sb_audit)
             except Exception:
                 pass
+            self._sb_hint = item(
+                "hint", ["Ctrl+K بحث · F5 تحديث · F1 الاختصارات"], end=True,
+                kind="statusHint",
+                tip="Ctrl+K بحث · Ctrl+F بحث في الجدول · F5 تحديث · "
+                    "F1 الاختصارات")
+            self._sb_ver = item("version", [f"الإصدار {ver}", ver], end=True,
+                                tip=f"إصدار البرنامج {ver}")
+            self._sb_clock = item("clock", ["🕒"], end=True)
+            # عند الضيق: من الأقل أهمية إلى الأهم
+            strip.set_steps([
+                ("hint", "hide"), ("version", 1), ("audit", 1), ("zatca", 1),
+                ("clock", 1), ("link", 1), ("usb", 1), ("version", "hide"),
+                ("audit", 2), ("zatca", 2), ("link", 2), ("clock", 2),
+                ("usb", 2)])
+            sb.addWidget(strip, 1)
             try:
                 from services import usb_mirror as _um
                 _um.start_worker()
@@ -3769,8 +3793,6 @@ class MainWindow(QtWidgets.QMainWindow):
                 _ft.start_worker()
             except Exception:
                 pass
-            sb.addPermanentWidget(self._sb_hint)
-            sb.addPermanentWidget(self._sb_clock)
             self._tick_clock()
             self._clock = QtCore.QTimer(self)
             self._clock.timeout.connect(self._tick_clock)
@@ -3784,9 +3806,11 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             now = QtCore.QDateTime.currentDateTime()
             day = self._DAYS[now.date().dayOfWeek() - 1]
-            self._sb_clock.setText(
-                f"🕒 {day} {now.toString('dd-MM-yyyy')} · "
-                f"{now.toString('hh:mm')}")
+            hm = now.toString("hh:mm")
+            full = f"🕒 {day} {now.toString('dd-MM-yyyy')} · {hm}"
+            set_forms(self._sb_clock, [
+                full, f"🕒 {now.toString('dd-MM')} · {hm}", hm])
+            self._sb_clock.setToolTip(full[2:])
         except Exception:
             pass
 
@@ -4010,6 +4034,14 @@ class MainWindow(QtWidgets.QMainWindow):
         usb_mirror_dialog.open_dialog(self, factory=fac)
         self._tick_usb()
 
+    def open_usb_restore(self):
+        """«♻ استعادة من فلاشة» (5.12.87) — من داخل النظام."""
+        try:
+            from ui import usb_restore_dialog
+            usb_restore_dialog.open_dialog(self)
+        except Exception as e:
+            err(self, e)
+
     def _tick_usb(self):
         b = getattr(self, "_sb_usb", None)
         if b is None:
@@ -4018,14 +4050,15 @@ class MainWindow(QtWidgets.QMainWindow):
             from services import usb_mirror
             from ui.usb_mirror_dialog import COLORS
             text, kind = usb_mirror.describe()
+            forms = [text] + usb_mirror.short_forms(kind)
         except Exception:
             return
-        if b.text() != text:
-            b.setText(text)
-        tip = {"ok": "نسخة الفلاشة محدَّثة — تُفتح على أي جهاز",
+        set_forms(b, forms)
+        tip = {"ok": "نسخة الفلاشة محدَّثة — تُستعاد على أي جهاز",
                "off": "اضغط لاختيار فلاشة تُحفظ عليها نسخة حيّة من "
-                      "البرنامج والبيانات"}.get(kind, "اضغط للتفاصيل")
-        b.setToolTip(tip)
+                      "البرنامج والبيانات، أو للاستعادة من فلاشة"}.get(
+                          kind, "اضغط للتفاصيل")
+        b.setToolTip(f"{text}\n{tip}")
         css = f"color: {COLORS.get(kind, '#333')};"
         if b.styleSheet() != css:
             b.setStyleSheet(css)

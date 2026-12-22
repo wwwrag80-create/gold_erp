@@ -14,6 +14,7 @@ import time
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ui import kit
+from ui.widgets.status_strip import set_forms
 
 MIN_GAP = 25.0        # ثوانٍ بين مراجعتين متتاليتين على الأقل
 IDLE = 2.5            # سكونٌ بعد آخر تغيير قبل المراجعة
@@ -143,16 +144,19 @@ class SelfAuditBadge(kit.PushButton):
         fixed = len(res.get("fixed") or [])
         if res["errors"]:
             # الخطأ وحده يُحمِّر الشارة: يُفسد القوائم ويحتاج يد المحاسب
-            self.setText(f"⚠ المراجع الآلي: {res['errors']} خطأ")
-            self.setStyleSheet("color:#9A0018;font-weight:bold")
+            set_forms(self, [f"⚠ المراجع الآلي: {res['errors']} خطأ",
+                             f"⚠ الحسابات: {res['errors']} خطأ",
+                             f"🩺 ✕ {res['errors']}"])
+            self.setStyleSheet("color:#9A0018")
         else:
-            self.setText("🩺 الحسابات سليمة"
-                         + (f" · {res['warnings']} تنبيه"
-                            if res["warnings"] else "")
-                         + (f" · أُصلح {fixed} آلياً" if fixed else ""))
+            warns = f" · {res['warnings']} تنبيه" if res["warnings"] else ""
+            set_forms(self, ["🩺 الحسابات سليمة" + warns, "🩺 الحسابات ✓",
+                             "🩺 ✓"])
             self.setStyleSheet("color:#8A5A00" if res["warnings"]
                                else "color:#0F5A24")
-        self.setToolTip(f"آخر مراجعة {res['at']} — انقر للتفصيل")
+        self.setToolTip(f"آخر مراجعة {res['at']}"
+                        + (f" · أُصلح {fixed} آلياً" if fixed else "")
+                        + " — انقر للتفصيل")
 
     def open_dialog(self):
         SelfAuditDialog(self.window(), self.watcher).exec_()

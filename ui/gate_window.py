@@ -147,6 +147,15 @@ QPushButton#gateQuit {
     padding: 8px 14px; font-size: 13px; font-weight: normal;
 }
 QPushButton#gateQuit:hover { color: #E8D9A8; }
+QPushButton#gateRestore {
+    background: transparent; color: #D9C07A; border: none;
+    padding: 8px 14px; font-size: 13px; font-weight: bold;
+}
+QPushButton#gateRestore:hover { color: #FFF0C0; }
+QPushButton#gateRestore[hot="yes"] {
+    color: #241A0A; background: #E6CF98; border-radius: 14px;
+}
+QPushButton#gateRestore:disabled { color: #6E6450; }
 QPushButton#gateEye {
     background: transparent; color: #A2916A; border: none;
     padding: 0 8px; font-size: 15px; font-weight: normal;
@@ -287,6 +296,10 @@ def _greeting():
     return "أهلاً بك في هدأة الليل"
 
 
+RESTORE_TEXT = "♻ استعادة من فلاشة"
+OFFER_EVERY = 6000          # البحث عن فلاشةٍ وُصلت وشاشة الدخول ظاهرة
+
+
 class _LoginWorker(QtCore.QObject):
     """جسرُ الدخول الخلفي — إشاراته تصل خيطَ الواجهة مصفوفةً في دورها.
 
@@ -405,6 +418,8 @@ class GateWindow(QtWidgets.QDialog):
         self._card_shown = False
         self._card_k = 0.0          # نسبة ظهور اللوحة في الكتلة
         self._pending_state = ""    # سطر حالةٍ قيل قبل بناء اللوحة
+        self._offer = None          # فلاشةٌ عليها ما يُستعاد (5.12.87)
+        self._offer_on = False
         # يُضبط من `main`: يُنادى بالجلسة بعد نجاح الدخول **والبوابة
         # ما زالت على الشاشة**، فيبني النظام تحتها ثم يطلب التسليم.
         self.on_signed_in = None
@@ -690,7 +705,25 @@ class GateWindow(QtWidgets.QDialog):
         quit_.setFocusPolicy(QtCore.Qt.NoFocus)
         self.quit_btn = quit_
         quit_.clicked.connect(self.reject)
-        lay.addWidget(quit_, alignment=QtCore.Qt.AlignCenter)
+        # 5.12.87: استعادة كل البيانات من فلاشة — قبل الدخول، فالجهاز الجديد
+        # لا بيانات عليه بعد ليُدخل إليها. بالفأرة وحدها كزر الإغلاق
+        self.restore_btn = QtWidgets.QPushButton(RESTORE_TEXT)
+        self.restore_btn.setObjectName("gateRestore")
+        self.restore_btn.setCursor(QtCore.Qt.PointingHandCursor)
+        self.restore_btn.setToolTip(
+            "ثبّتّ البرنامج على جهازٍ جديد، أو عملت على جهازٍ آخر؟ صِل الفلاشة "
+            "التي نُسخ إليها عملك واستعده هنا كاملاً")
+        self.restore_btn.setAutoDefault(False)
+        self.restore_btn.setDefault(False)
+        self.restore_btn.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.restore_btn.clicked.connect(self.open_restore)
+        feet = QtWidgets.QHBoxLayout()
+        feet.setSpacing(6)
+        feet.addStretch(1)
+        feet.addWidget(self.restore_btn)
+        feet.addWidget(quit_)
+        feet.addStretch(1)
+        lay.addLayout(feet)
 
         self.stamp = QtWidgets.QLabel("  ·  ".join(x for x in (
             (getattr(config, "COMPANY_NAME", "") or "").strip(),
@@ -1370,6 +1403,7 @@ class GateWindow(QtWidgets.QDialog):
             # اللوحة تُبنى لاحقاً وتُولد بزرٍّ صالح — لا شيء يُلمس
             if self._failed:
                 self.set_state("تنبيه أثناء التجهيز — " + self._failed[0])
+            self._after_restore()
             return not self._failed
         if not self._busy:
             self.btn.setEnabled(True)
@@ -1379,6 +1413,7 @@ class GateWindow(QtWidgets.QDialog):
             self.set_state("تنبيه أثناء التجهيز — " + self._failed[0])
         elif mine or not cur:
             self.set_state("")
+        self._after_restore()
         if self._busy or self.user:
             return          # الدخول جارٍ — لا يُسرق منه التركيز
         self.username.setFocus()
@@ -1388,6 +1423,75 @@ class GateWindow(QtWidgets.QDialog):
         if callable(cb):
             cb(not self._failed)
         return not self._failed
+
+    # ─────────────────────────────── الاستعادة من فلاشة (5.12.87)
+    def _after_restore(self):
+        """ما بعد التجهيز: نتيجة استعادةٍ رُكّبت الآن، ثم هل على فلاشةٍ
+        موصولة عملٌ ليس على هذا الجهاز؟"""
+        try:
+            from services import usb_restore
+            res = usb_restore.take_result()
+        except Exception:
+            return
+        if res:
+            self.set_state(usb_restore.result_text(res))
+            if res.get("ok"):
+                return
+        self._look_for_flash()
+
+    def _look_for_flash(self):
+        """في خيطٍ جانبي كل بضع ثوانٍ ما دامت شاشة الدخول ظاهرة: توصيل
+        الفلاشة وحده يُضيء الزر — بلا نافذةٍ تقفز."""
+        if self._offer_on or self.user:
+            return
+        self._offer_on = True
+        w = self._offer_worker = _LoginWorker(self)
+        w.done.connect(self._offered)
+
+        def _run():
+            try:
+                from services import usb_restore
+                got = usb_restore.offer()
+            except Exception:
+                got = None
+            try:
+                w.done.emit(got or {})
+            except RuntimeError:
+                pass                            # أُغلقت البوابة
+        threading.Thread(target=_run, daemon=True,
+                         name="GateFlash").start()
+
+    def _offered(self, got):
+        self._offer_on = False
+        if self.user or getattr(self, "_handed_off", False):
+            return
+        self._offer = got or None
+        if self.card is not None:
+            text = RESTORE_TEXT
+            if got:
+                text = (f"♻ على الفلاشة {got['drive']} عملٌ أحدث — استعده"
+                        if got.get("why") == "newer"
+                        else f"♻ استعد بياناتك من الفلاشة {got['drive']}")
+            hot = "yes" if got else "no"
+            if self.restore_btn.text() != text \
+                    or self.restore_btn.property("hot") != hot:
+                self.restore_btn.setText(text)
+                self.restore_btn.setProperty("hot", hot)
+                self.restore_btn.style().unpolish(self.restore_btn)
+                self.restore_btn.style().polish(self.restore_btn)
+        QtCore.QTimer.singleShot(OFFER_EVERY, self._look_again)
+
+    def _look_again(self):
+        if self.isVisible() and not self.user:
+            self._look_for_flash()
+
+    def open_restore(self):
+        if self._busy or self.user or not self._ready:
+            return None
+        from ui import usb_restore_dialog as urd
+        return urd.open_dialog(
+            self, relaunch=urd.gate_relaunch,
+            prefer=(self._offer or {}).get("root"))
 
     def _on_ripple(self, v):
         self.stage.ripple = float(v)

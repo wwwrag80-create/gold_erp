@@ -162,6 +162,16 @@ def listen(app, name):
     return True
 
 
+def _restored():
+    """5.12.87: نحن النسخة الوحيدة ولم يُفتح ملفٌّ بعد — هنا تُركَّب استعادةٌ
+    من الفلاشة جُهّزت قبل إعادة التشغيل (`services.usb_restore`)."""
+    try:
+        from services import usb_restore
+    except Exception:
+        return True
+    return usb_restore.at_boot()
+
+
 def claim(app):
     """يُستدعى بعد إنشاء التطبيق وقبل أي نافذة.
 
@@ -174,7 +184,7 @@ def claim(app):
         if os.environ.pop(RELAUNCH_ENV, None) and not _wait_gone(name, 30):
             # القديمة ما زالت تُغلق (نسخٌ احتياطي عند الخروج مثلاً): نحن
             # إعادة تشغيلٍ مطلوبة لا نقرةٌ ثانية — نُكمل بلا قناة
-            return True
+            return _restored()
         state = probe(name)
     except Exception:
         return True
@@ -183,7 +193,7 @@ def claim(app):
             listen(app, name)
         except Exception:
             pass
-        return True
+        return _restored()
     if state == "busy":
         try:
             from PyQt5 import QtCore, QtWidgets

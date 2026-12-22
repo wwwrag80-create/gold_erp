@@ -17,6 +17,7 @@ on:
       - ".github/workflows/desktop-folder.yml"
       - "tools/folder_pack/**"
       - "services/usb_mirror.py"
+      - "services/usb_restore.py"
       - "services/customer_setup.py"
 
 permissions:
@@ -128,7 +129,11 @@ jobs:
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python tools/check_usb_mirror.py
+        run: |
+          python tools/check_usb_mirror.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python tools/check_usb_restore.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: الفلاشة بالبرنامج المبني — المشغّل الحقيقي يفتح بياناتها
         shell: pwsh

@@ -89,6 +89,7 @@ jobs:
           python tools/smoke_flow.py
           python tools/check_update_publish.py
           python tools/check_usb_mirror.py
+          python tools/check_usb_restore.py
           python tools/check_customer_setup.py
           python tools/check_fixing.py
           python tools/check_models_stones.py

@@ -27,6 +27,14 @@
 * البرنامج المفتوح من الفلاشة نفسها لا ينسخ (لا ينسخ الشيء إلى نفسه).
 * قفلٌ على الفلاشة: نسختان من البرنامج على جهازٍ واحد لا تكتبان معاً.
 * المساحة تُفحص قبل كل ملفٍ كبير؛ وتُكتب نسخة أخيرة عند إغلاق البرنامج.
+
+**أكثر من فلاشة (5.12.87)**: قائمةٌ من الأقراص، لكلٍّ هويته وحالته وقفله —
+فلاشةٌ غير موصولة أو ممتلئة لا توقف البقية.
+
+**العمل بين جهازين (5.12.87)**: من استعاد من الفلاشة ثم أكمل عليها أخذها
+باسمه: هوية الفلاشة تتغيّر، والسابقة تُحفظ في `prev`. فالجهاز الأول يعرف أن
+ما عليها صار أحدث منه، ولا يكتب فوقه أبداً (ولا إصدارٌ أقدم من البرنامج: لا
+يجد هويته فيراها «غير موصولة»)، ويُعرض عليه استعادته (`services.usb_restore`).
 """
 import hashlib
 import json
@@ -60,8 +68,11 @@ MIN_FREE = 64 * 1024 * 1024             # يبقى على الفلاشة هذا 
 DB_EXT = (".db", ".sqlite", ".sqlite3")
 SKIP_SUFFIX = ("-wal", "-shm", "-journal", ".tmp", ".part", ".lock",
                ".mirror-tmp")
+# وما يخصّ هذا الجهاز وحده: إعداد الفلاشات · تذكرة الفتح · مجلد الاستعادة
+RESTORE_DIR = "_restore"
 SKIP_NAMES = {".boot_pending", "__pycache__", "Thumbs.db", "desktop.ini",
-              ".DS_Store"}
+              ".DS_Store", "usb_mirror.json", ".resume", ".resume_key",
+              RESTORE_DIR, ".restore_plan.json", ".restore_done.json"}
 EXACT_PREFIX = "app_code"               # الكود يُطابَق تماماً (لا إضافة فقط)
 SETTINGS_FILES = ("cloud_public.env", "update_source.json")
 SQLITE_HEAD = b"SQLite format 3\x00"
@@ -69,9 +80,18 @@ SQLITE_HEAD = b"SQLite format 3\x00"
 PROGRAM_DIR = None                      # للفحص: مجلد «البرنامج» بدل الـexe
 _now = time.time                        # للفحص: ساعةٌ قابلة للتبديل
 
-STATUS = {"state": "off", "drive": "", "last_ok": 0.0, "msg": "",
-          "progress": None, "first": False, "files": 0, "dbs": 0}
-_PASS = threading.Lock()
+_BLANK = {"state": "off", "drive": "", "last_ok": 0.0, "msg": "",
+          "progress": None, "first": False, "files": 0, "dbs": 0,
+          "taken": False}
+STATUS = dict(_BLANK)                   # الحال العام (شريط الحالة)
+STATES = {}                             # حال كل فلاشة على حدة {هويتها: حالها}
+_LOCKS = {}                             # قفل كل فلاشة داخل البرنامج
+_LOCKS_GUARD = threading.Lock()
+_CFG_LOCK = threading.RLock()
+_TL = threading.local()                 # الفلاشة التي يعمل عليها هذا الخيط
+REMEMBER_EVERY = 600.0                  # «آخر نسخة» تُحفظ في الإعداد كل 10 د
+PREV_KEEP = 60                          # هويات سابقة تُحفظ على الفلاشة
+HANDOVER_KEEP = 10
 _worker = None
 
 
@@ -87,12 +107,69 @@ class NoSpace(MirrorError):
     pass
 
 
+def _lock_for(tid):
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault(tid or "", threading.Lock())
+
+
+@contextmanager
+def _as_target(tid):
+    """ما يُقال من حالٍ في هذا الخيط يخصّ هذه الفلاشة."""
+    old = getattr(_TL, "tid", None)
+    _TL.tid = tid
+    try:
+        yield
+    finally:
+        _TL.tid = old
+
+
 def _set(**kw):
-    STATUS.update(kw)
+    tid = getattr(_TL, "tid", None)
+    if tid:
+        STATES.setdefault(tid, dict(_BLANK)).update(kw)
+    if tid and len(targets()) > 1:
+        _total()
+    else:
+        STATUS.update(kw)
+
+
+# الأهم أولاً: ما يحتاج يد المستخدم يظهر قبل غيره
+_RANK = ("diverged", "error", "syncing", "missing", "ok", "off")
+
+
+def _total():
+    """الحال العام من أحوال الفلاشات كلها."""
+    ts = [t for t in targets() if t.get("enabled", True)]
+    sts = [STATES.get(t["id"]) or dict(_BLANK, state="syncing")
+           for t in ts]
+    if not sts:
+        return
+    good = [s for s in sts if s["state"] == "ok"]
+    top = min(sts, key=lambda s: _RANK.index(s["state"])
+              if s["state"] in _RANK else 99)
+    STATUS.update(state=top["state"], drive=top.get("drive", ""),
+                  msg=top.get("msg", ""), taken=top.get("taken", False),
+                  progress=top.get("progress"), first=top.get("first", False),
+                  files=top.get("files", 0), dbs=top.get("dbs", 0),
+                  last_ok=max([s.get("last_ok") or 0.0 for s in sts]),
+                  good=len(good), count=len(sts))
 
 
 def status():
     return dict(STATUS)
+
+
+def state_of(t):
+    """حال فلاشةٍ بعينها (بندٌ من `targets()`)."""
+    if len(targets()) <= 1:
+        st = dict(STATUS)
+    else:
+        st = dict(STATES.get(t.get("id")) or _BLANK)
+    if not st.get("last_ok") and t.get("last_ok"):
+        st["last_ok"] = t["last_ok"]
+    if not st.get("drive"):
+        st["drive"] = _short(t.get("root") or "")
+    return st
 
 
 # ── الإعداد (في مجلد البيانات) ─────────────────────────────────────────
@@ -106,25 +183,88 @@ def _cfg_path():
     return _base() / CONFIG
 
 
+_TOP = ("id", "root", "enabled", "since")
+
+
+def _normal(c):
+    """الإعداد بقائمة `targets` — ومفاتيح الفلاشة الأولى مكرَّرةٌ في أعلاه
+    كما كانت قبل 5.12.87 (فيقرؤه الإصدار الأقدم، ويُقرأ إعداده هو)."""
+    if not isinstance(c, dict):
+        return {}
+    c = dict(c)
+    ts = [dict(t) for t in c.get("targets") or []
+          if isinstance(t, dict) and t.get("id")]
+    if c.get("id"):
+        top = {k: c[k] for k in _TOP if k in c}
+        if ts and ts[0]["id"] == c["id"]:
+            ts[0].update(top)
+        elif c["id"] not in [t["id"] for t in ts]:
+            ts.insert(0, top)
+    if not ts:
+        for k in _TOP:
+            c.pop(k, None)
+        c.pop("targets", None)
+        return c
+    c["targets"] = ts
+    for k in _TOP:
+        if k in ts[0]:
+            c[k] = ts[0][k]
+        else:
+            c.pop(k, None)
+    return c
+
+
 def load_config():
     try:
-        return json.loads(_cfg_path().read_text(encoding="utf-8"))
+        return _normal(json.loads(_cfg_path().read_text(encoding="utf-8")))
     except Exception:
         return {}
 
 
 def save_config(cfg):
     p = _cfg_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=1),
-                   encoding="utf-8")
-    os.replace(tmp, p)
+    with _CFG_LOCK:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text(json.dumps(_normal(cfg), ensure_ascii=False, indent=1),
+                       encoding="utf-8")
+        os.replace(tmp, p)
+
+
+def targets():
+    """كل الفلاشات والأقراص المختارة: [{id, root, enabled, since, …}]."""
+    return load_config().get("targets") or []
+
+
+def _save_targets(ts, **extra):
+    with _CFG_LOCK:
+        c = load_config()
+        for k in _TOP:
+            c.pop(k, None)
+        c["targets"] = list(ts)
+        if ts:
+            c["id"] = ts[0]["id"]
+            for k in _TOP[1:]:
+                if k in ts[0]:
+                    c[k] = ts[0][k]
+        c.update(extra)
+        save_config(c)
+
+
+def update_target(tid, **kw):
+    """يعدّل بنداً واحداً من القائمة — والقيمة None تحذف مفتاحها."""
+    with _CFG_LOCK:
+        ts = targets()
+        for t in ts:
+            if t["id"] == tid:
+                t.update(kw)
+                for k in [k for k, v in kw.items() if v is None]:
+                    t.pop(k, None)
+        _save_targets(ts)
 
 
 def configured():
-    c = load_config()
-    return bool(c.get("id")) and c.get("enabled", True)
+    return any(t.get("enabled", True) for t in targets())
 
 
 # ── الأقراص ────────────────────────────────────────────────────────────
@@ -234,32 +374,67 @@ def _read_marker(mroot):
         return {}
 
 
-def find_target(cfg=None):
-    """مجلد TreeSoft_Mirror على الفلاشة المختارة — أينما كان حرفها."""
-    cfg = cfg or load_config()
-    want = cfg.get("id")
+def locate(t):
+    """(مجلد TreeSoft_Mirror, الحال) للفلاشة `t` أينما كان حرفها.
+
+    الحال: "ok" · "taken" (أكمل عليها جهازٌ آخر بعد هذا الجهاز) · "missing".
+    """
+    want = (t or {}).get("id")
     if not want:
-        return None
+        return None, "missing"
     roots = []
-    hint = cfg.get("root")
+    hint = t.get("root")
     if hint:
         roots.append(Path(hint))
     roots += [r for r in _drive_roots() if str(r) != hint]
+    taken = None
     with _quiet_errors():
         for r in roots:
             m = r / ROOT_NAME
             try:
-                if (m / MARKER).is_file() and _read_marker(m).get("id") == want:
-                    if str(r) != hint:
-                        cfg = dict(cfg, root=str(r))
-                        try:
-                            save_config(cfg)
-                        except Exception:
-                            pass
-                    return m
+                if not (m / MARKER).is_file():
+                    continue
+                mk = _read_marker(m)
             except Exception:
                 continue
-    return None
+            if mk.get("id") == want:
+                if str(r) != hint:
+                    try:
+                        update_target(want, root=str(r))
+                    except Exception:
+                        pass
+                return m, "ok"
+            if taken is None and want in (mk.get("prev") or []):
+                taken = m
+    return (taken, "taken") if taken is not None else (None, "missing")
+
+
+def find_target(t=None):
+    """مجلد TreeSoft_Mirror على الفلاشة المختارة — أينما كان حرفها.
+
+    بلا بندٍ: الفلاشة الأولى في القائمة."""
+    m, how = locate(t or load_config())
+    return m if how == "ok" else None
+
+
+def device_name():
+    try:
+        import platform
+        return (platform.node() or "").strip()[:40]
+    except Exception:
+        return ""
+
+
+def _when(ts):
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else ""
+
+
+def _taken_text(mroot):
+    """من أكمل على هذه الفلاشة ومتى."""
+    mk, st = _read_marker(mroot), _load_state(mroot, files=False)
+    who = " · ".join(x for x in (mk.get("pc") or "",
+                                 _when(st.get("last_ok"))) if x)
+    return "على الفلاشة عملٌ أحدث من جهاز آخر" + (f" ({who})" if who else "")
 
 
 def running_from_mirror(base=None):
@@ -374,6 +549,43 @@ def _put(src, dst, keep_time=True, data=None):
         raise
 
 
+def _app_version():
+    try:
+        import config
+        return str(config.APP_VERSION)
+    except Exception:
+        return ""
+
+
+def read_db(src, dst_local):
+    """نسخةٌ محلية مفحوصة من قاعدةٍ على الفلاشة — **بلا أي كتابةٍ عليها**.
+
+    تُنسخ مع ملفّها المفتوح (-wal أو -journal) إن وُجد فلا يضيع آخر ما أُدخل
+    عليها، ثم تُفتح على هذا الجهاز وتُفحص."""
+    src, dst = Path(src), Path(dst_local)
+    raw = dst.with_name(dst.name + ".raw")
+    parts = [(src, raw)] + [
+        (Path(str(src) + e), Path(str(raw) + e)) for e in ("-wal", "-journal")
+        if Path(str(src) + e).exists()]
+    try:
+        for a, b in parts:
+            with open(a, "rb") as fi, open(b, "wb") as fo:
+                shutil.copyfileobj(fi, fo, 1 << 20)
+        try:
+            snapshot_db(raw, dst)
+        except sqlite3.DatabaseError as e:
+            raise MirrorError(f"القاعدة {src.name} تالفة على الفلاشة ({e})")
+    finally:
+        for e in ("", "-wal", "-shm", "-journal"):
+            try:
+                Path(str(raw) + e).unlink()
+            except FileNotFoundError:
+                pass
+            except Exception:
+                pass
+    return dst
+
+
 def snapshot_db(src, dst_local):
     """لقطةٌ متّسقة من قاعدةٍ قيد الاستعمال، مفحوصة — على قرص الجهاز."""
     src = Path(src)
@@ -447,12 +659,14 @@ def _log(target, msg):
 FILES_STATE = ".mirror_files.json"     # سجلّ الملفات (كبير) — يُكتب حين يتغيّر
 
 
-def _load_state(target):
+def _load_state(target, files=True):
     try:
         st = json.loads((Path(target) / STATE_NAME).read_text(
             encoding="utf-8"))
     except Exception:
         return {}
+    if not files:
+        return st
     try:
         st["files"] = json.loads((Path(target) / FILES_STATE).read_text(
             encoding="utf-8"))
@@ -554,7 +768,15 @@ README_TEXT = """نسخة الفلاشة — نظام محاسبة الذهب
 هذه الفلاشة تحمل نسخة كاملة من برنامج المصنع وبياناته، يحدّثها البرنامج
 تلقائياً كل بضع ثوانٍ ما دامت موصولة بجهاز المصنع.
 
-إذا تعطّل جهاز المصنع (لا قدّر الله):
+لتعمل على جهازٍ آخر (أو جديد) بكل بياناتك:
+  1. ثبّت البرنامج عليه وافتحه، وصِل هذه الفلاشة.
+  2. في شاشة الدخول اضغط «♻ استعادة من فلاشة» ثم «استعد الآن».
+  3. يُعاد فتح البرنامج وحده وعليه كل بياناتك — سجّل الدخول واعمل.
+  4. وعند رجوعك إلى الجهاز الأول: صِل الفلاشة به وافعل الشيء نفسه، فيظهر
+     عليه كل ما عملته هناك.
+  (اعمل على جهازٍ واحد في الوقت نفسه: عمل الجهازين معاً لا يُدمج)
+
+إذا تعطّل جهاز المصنع (لا قدّر الله) — بلا تثبيت:
   1. صِل هذه الفلاشة بأي جهاز ويندوز.
   2. افتح الفلاشة واضغط مرتين على «افتح نظام الذهب من الفلاشة».
   3. سجّل الدخول باسمك وكلمة مرورك كالمعتاد — تظهر بياناتك كلها.
@@ -693,30 +915,240 @@ def _history(target, state, today):
         pass
 
 
-def sync_once(target=None, full=True):
-    """مرورٌ واحد: البيانات ثم البرنامج ثم الملحقات. يُعيد ملخّصاً."""
+def sync_once():
+    """مرورٌ واحد على كل الفلاشات: البيانات ثم البرنامج ثم الملحقات.
+
+    فلاشةٌ واحدة: يُعيد ملخّصها ويرفع خطأها. وأكثر: ملخّصٌ جامع، وخطأ
+    إحداها لا يوقف غيرها."""
     if running_from_mirror():
-        _set(state="portable", msg="تعمل الآن من نسخة الفلاشة")
+        STATUS.update(state="portable", msg="تعمل الآن من نسخة الفلاشة")
         return {"skipped": "portable"}
-    cfg = load_config()
-    target = Path(target) if target else find_target(cfg)
-    if target is None:
-        _set(state="missing", drive=cfg.get("root", ""),
-             msg="الفلاشة غير موصولة")
+    ts = targets()
+    ts = [t for t in ts if t.get("enabled", True)] or ts[:1]
+    if not ts:
+        STATUS.update(state="missing", drive="", msg="الفلاشة غير موصولة")
         return {"skipped": "missing"}
-    with _usb_lock(target) as got:
-        if not got:
-            return {"skipped": "locked"}
-        return _sync_locked(target, cfg)
+    if len(ts) == 1:
+        return sync_target(ts[0])
+    out = {}
+    for t in ts:
+        out[t["id"]] = _guarded(t)
+    return _summary(ts, out)
 
 
-def _stopped(target, why):
+def sync_target(t):
+    """مرورٌ واحد على فلاشةٍ بعينها."""
+    with _as_target(t["id"]):
+        target, how = locate(t)
+        if target is None:
+            _set(state="missing", drive=_short(t.get("root") or ""),
+                 msg="الفلاشة غير موصولة", taken=False)
+            return {"skipped": "missing"}
+        with _usb_lock(target) as got:
+            if not got:
+                return {"skipped": "locked"}
+            if t.get("adopt"):
+                t = _adopt(target, t)
+                _TL.tid = t["id"]
+            elif how == "taken":
+                _stopped(target, _taken_text(target), taken=True)
+            return _sync_locked(target, t)
+
+
+def _guarded(t):
+    """مرورٌ لا يرفع خطأً: السبب في النتيجة وفي حال الفلاشة."""
+    with _as_target(t["id"]):
+        try:
+            return sync_target(t)
+        except MirrorError as e:
+            if (STATES.get(t["id"]) or {}).get("state") not in ("error",
+                                                                "diverged"):
+                _set(state="error", msg=str(e))
+            return {"error": str(e)}
+        except PermissionError:
+            # برنامج حماية أو معاينة ويندوز يمسك ملفاً على الفلاشة لحظة
+            msg = ("ملفٌّ على الفلاشة مشغول الآن (برنامج حماية؟) — سيُعاد "
+                   "تلقائياً")
+        except OSError:
+            # نُزعت الفلاشة أثناء الكتابة: النسخة السابقة عليها سليمة
+            msg = "انقطع الاتصال بالفلاشة أثناء النسخ — سيُعاد تلقائياً"
+        except Exception as e:                     # noqa: BLE001
+            msg = f"{type(e).__name__}: {e}"[:200]
+        _set(state="error", msg=msg, progress=None)
+        return {"error": msg}
+
+
+def _summary(ts, res):
+    """ملخّصٌ لأكثر من فلاشة: ما نُسخ، وما لم يُنسخ ولماذا."""
+    bad, missing, done = [], [], 0
+    for t in ts:
+        r = res.get(t["id"]) or {}
+        drv = _short(t.get("root") or "")
+        if r.get("error"):
+            bad.append(f"{drv}: {r['error']}")
+        elif r.get("skipped") == "missing":
+            missing.append(drv)
+        elif not r.get("skipped"):
+            done += 1
+    out = {"targets": res, "done": done, "count": len(ts), "missing": missing}
+    for k in ("dbs", "files", "program"):
+        out[k] = sum((r or {}).get(k) or 0 for r in res.values())
+    if bad:
+        out["error"] = "\n".join(bad)
+    elif missing and not done:
+        out["skipped"] = "missing"
+    return out
+
+
+def _stopped(target, why, taken=False):
     _set(state="diverged", drive=_short(Path(target).parent), msg=why,
-         progress=None)
-    if STATUS.get("_logged") != why:
+         progress=None, taken=taken)
+    st = STATES.setdefault(getattr(_TL, "tid", None) or "", dict(_BLANK))
+    if st.get("_logged") != why:
         _log(target, f"STOPPED: {why}")
-        STATUS["_logged"] = why
+        st["_logged"] = why
     raise Diverged(why)
+
+
+def _keep_dbs(target, aside):
+    """نسخةٌ من قواعد الفلاشة وإعداداتها كما هي الآن في `aside` — وما فيها من
+    ملفات قاعدةٍ مفتوحة (-wal) يُدمج في قاعدته أولاً."""
+    data = Path(target) / "Data"
+    tmpdir = Path(tempfile.mkdtemp(prefix="gold_keep_"))
+    try:
+        for rel, p in list(_walk(data)):
+            low = rel.lower()
+            if low.endswith(DB_EXT) and _is_db(p):
+                local = tmpdir / "one.db"
+                read_db(p, local)
+                _free_ok(target, 2 * local.stat().st_size)
+                _put(local, aside / "Data" / rel, keep_time=False)
+                side = [Path(str(p) + e) for e in ("-wal", "-shm", "-journal")]
+                if any(s.exists() for s in side):
+                    _put(local, p, keep_time=False)
+                    for s in side:
+                        if s.exists():
+                            s.unlink()
+                local.unlink()
+            elif low.endswith(".json"):
+                _free_ok(target, p.stat().st_size)
+                _put(p, aside / "Data" / rel)
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _new_name(folder, name):
+    p, n = Path(folder) / name, 1
+    while p.exists():
+        n += 1
+        p = Path(folder) / f"{name}_{n}"
+    return p
+
+
+def _rename_mirror(target, extra=None):
+    """هويةٌ جديدة للفلاشة، والسابقة في `prev` — فيعرف الجهاز الذي كان يكتب
+    عليها أن غيره أكمل بعده."""
+    mk = _read_marker(target)
+    old = mk.get("id")
+    prev = [i for i in mk.get("prev") or [] if i != old]
+    if old:
+        prev.append(old)
+    mk.update(id=uuid.uuid4().hex, prev=prev[-PREV_KEEP:], pc=device_name(),
+              taken_at=datetime.now().isoformat(timespec="seconds"))
+    seen = dict(mk.get("last") or {})
+    st = _load_state(target, files=False)
+    last = st.get("upto") or st.get("last_ok")
+    if old and last:
+        seen[old] = last                 # آخر ما كتبه صاحبها السابق
+    mk["last"] = {k: v for k, v in seen.items() if k in mk["prev"]}
+    mk.update(extra or {})
+    _put(None, Path(target) / MARKER, keep_time=False,
+         data=json.dumps(mk, ensure_ascii=False).encode("utf-8"))
+    return mk["id"]
+
+
+def _forget_last(target):
+    """ما على الفلاشة لم يعد امتداداً لما كتبته الأجهزة قبلنا (استُعيدت على
+    هذا الجهاز نسخةٌ أقدم أو غيرها) — فلا يُقال لها «عملكم وصل»."""
+    mk = _read_marker(target)
+    if mk.get("last"):
+        mk["last"] = {}
+        _put(None, Path(target) / MARKER, keep_time=False,
+             data=json.dumps(mk, ensure_ascii=False).encode("utf-8"))
+
+
+def _adopt(target, t):
+    """هذا الجهاز استعاد من الفلاشة ويُكمل عليها: ما عليها الآن يُحفظ في
+    History، ثم تصير باسمه — ويُنسخ إليها ما تغيّر وحده."""
+    target = Path(target)
+    state = _load_state(target)
+    was = t.get("adopt_ok")
+    if was is not None and abs((state.get("last_ok") or 0) - was) > 1.0:
+        # كُتب عليها من جهازٍ آخر بعد استعادتنا: ليست النسخة التي استعدناها
+        update_target(t["id"], adopt=None, adopt_ok=None)
+        why = _taken_text(target)
+        mk = _read_marker(target)
+        if mk.get("id") == t["id"]:      # صاحبها كتب بهويته: لا نكتب بها
+            tid = uuid.uuid4().hex
+            _put(None, target / MARKER, keep_time=False, data=json.dumps(
+                dict(mk, prev=(mk.get("prev") or []) + [tid]),
+                ensure_ascii=False).encode("utf-8"))
+            _rekey(t["id"], tid)
+            _TL.tid = tid
+        _stopped(target, why, taken=True)
+    aside = _new_name(target / "History",
+                      f"handover_{datetime.now():%Y%m%d_%H%M%S}")
+    _keep_dbs(target, aside)
+    data = target / "Data"
+    if (target / OPENED).exists():
+        aside.mkdir(parents=True, exist_ok=True)
+        os.replace(target / OPENED, aside / OPENED)
+    # ما على الفلاشة الآن هو المعتمد: بصماته من واقعها، والقواعد تُنسخ كلها
+    state["dbs"] = {rel: [None, None, _sig(data / rel)]
+                    for rel in state.get("dbs") or {} if (data / rel).exists()}
+    files = state.get("files") or {}
+    for rel, rec in list(files.items()):
+        s = _sig(data / rel)
+        if s is None:
+            files.pop(rel)
+        elif not _same_written(rec[1] if len(rec) > 1 else None, s):
+            files[rel] = [None, s]
+    state["files"] = files
+    _save_state(target, state, files=True)
+    tid = _rename_mirror(target, {"last": {}} if t.get("cut") else None)
+    with _CFG_LOCK:
+        known = list(dict.fromkeys(
+            (load_config().get("known") or []) + [t["id"], tid]))[-PREV_KEEP:]
+        _rekey(t["id"], tid, adopt=None, adopt_ok=None, cut=None)
+        c = load_config()
+        c["known"] = known
+        save_config(c)
+    _log(target, f"taken over by this PC ({device_name()}); previous copy "
+                 f"kept in {aside.name}")
+    try:
+        old = sorted(d for d in (target / "History").iterdir()
+                     if d.is_dir() and d.name.startswith("handover_"))
+        for d in old[:-HANDOVER_KEEP]:
+            shutil.rmtree(d, ignore_errors=True)
+    except Exception:
+        pass
+    return next((x for x in targets() if x["id"] == tid),
+                {"id": tid, "root": str(target.parent)})
+
+
+def _rekey(old, new, **kw):
+    """هوية بندٍ في القائمة تتغيّر، وحاله معه."""
+    with _CFG_LOCK:
+        ts = targets()
+        for x in ts:
+            if x["id"] == old:
+                x["id"] = new
+                x.update(kw)
+                for k in [k for k, v in kw.items() if v is None]:
+                    x.pop(k, None)
+        _save_targets(ts)
+    if old in STATES:
+        STATES[new] = STATES.pop(old)
 
 
 def _sync_locked(target, cfg):
@@ -727,6 +1159,10 @@ def _sync_locked(target, cfg):
     why = check_diverged(target, state)
     if why:
         _stopped(target, why)
+    if cfg.get("cut"):
+        _forget_last(target)
+        update_target(cfg.get("id"), cut=None)
+    began = _now()               # ما يُدخل بعد هذه اللحظة قد لا يشمله المرور
     data = target / "Data"
     files = state.setdefault("files", {})
     dbs = state.setdefault("dbs", {})
@@ -745,7 +1181,7 @@ def _sync_locked(target, cfg):
             if files.get(rel, [None])[0] != s or not (data / rel).exists():
                 todo.append(("file", rel, p, s))
                 total += s[0]
-    first = fresh or STATUS.get("first")
+    first = fresh or (STATES.get(cfg.get("id")) or STATUS).get("first")
     _set(drive=_short(target.parent), first=bool(fresh), progress=0.0 if
          (fresh and total) else None)
     if fresh:
@@ -814,7 +1250,10 @@ def _sync_locked(target, cfg):
         today = datetime.fromtimestamp(_now()).date().isoformat()
         _history(target, state, today)
         state["last_ok"] = _now()
+        state["upto"] = began
         state["id"] = cfg.get("id")
+        state["pc"] = device_name()
+        state["version"] = _app_version()
         n_gone = 0
         for rel in [r for r in files if r.startswith(EXACT_PREFIX)]:
             if not (base / rel).exists():
@@ -830,8 +1269,13 @@ def _sync_locked(target, cfg):
     if n_db or n_file or n_prog or first:
         _log(target, f"ok: {n_db} db, {n_file} files, {n_prog} program files")
     _set(state="ok", msg="", last_ok=_now(), progress=None, first=False,
-         files=len(files), dbs=len(dbs))
-    STATUS.pop("_logged", None)
+         files=len(files), dbs=len(dbs), taken=False)
+    (STATES.get(cfg.get("id")) or {}).pop("_logged", None)
+    if abs(_now() - (cfg.get("last_ok") or 0)) >= REMEMBER_EVERY:
+        try:
+            update_target(cfg.get("id"), last_ok=_now())
+        except Exception:
+            pass
     return {"dbs": n_db, "files": n_file, "program": n_prog,
             "target": str(target)}
 
@@ -856,109 +1300,232 @@ def estimate_size():
 
 
 def configure(root, factory=""):
-    """يختار الفلاشة: يكتب هويتها ويبدأ النسخ.
+    """فلاشةٌ واحدة بدل كل ما في القائمة (وما على الأقراص الأخرى يبقى)."""
+    return _choose(Path(root), factory, only=True)
 
-    مجلد TreeSoft_Mirror قديم بهويةٍ أخرى على القرص نفسه لا يُحذف: يُنقل
-    جانباً باسمٍ فيه التاريخ.
-    """
-    if not _PASS.acquire(timeout=8.0):
+
+def add_target(root, factory=""):
+    """يضيف فلاشةً أو قرصاً إلى القائمة ويبدأ النسخ عليه مع البقية."""
+    return _choose(Path(root), factory, only=False)
+
+
+def remove_target(tid):
+    """يُخرج قرصاً من القائمة: يتوقف النسخ إليه، وما عليه يبقى كما هو."""
+    lock = _lock_for(tid)
+    if not lock.acquire(timeout=8.0):
         raise MirrorError("النسخ جارٍ الآن — أعد المحاولة بعد لحظات")
     try:
-        return _configure(Path(root), factory)
+        with _CFG_LOCK:
+            _save_targets([t for t in targets() if t["id"] != tid])
+        STATES.pop(tid, None)
+        left = targets()
+        if len(left) == 1:
+            STATUS.update(dict(_BLANK, state="syncing"))
+            STATUS.update(STATES.get(left[0]["id"]) or {})
+        elif left:
+            _total()
+        else:
+            STATUS.update(_BLANK)
     finally:
-        _PASS.release()
+        lock.release()
 
 
-def _configure(root, factory):
+def _choose(root, factory, only):
+    """يجهّز القرص: يكتب هويته ويُدخله القائمة.
+
+    نسخةٌ سابقة على القرص: نسختنا نحن (أُخرجت ثم أُعيدت) تُكمَّل؛ ونسخةٌ
+    استعدنا منها ولم تتغيّر بعدها نأخذها باسمنا؛ ونسخةٌ أكمل عليها جهازٌ
+    آخر بعدنا تبقى كما هي حتى يختار المستخدم (استعادتها أو الاستئناف)؛
+    وغير ذلك يُنقل جانباً باسمٍ فيه التاريخ — لا يُحذف.
+    """
+    cur = targets()
+    locks = [_lock_for(t["id"]) for t in cur]
+    got = []
+    try:
+        for k in locks:
+            if not k.acquire(timeout=8.0):
+                raise MirrorError("النسخ جارٍ الآن — أعد المحاولة بعد لحظات")
+            got.append(k)
+        return _configure(root, factory, only)
+    finally:
+        for k in got:
+            k.release()
+
+
+def _configure(root, factory, only=True):
     mroot = root / ROOT_NAME
     cfg = load_config()
+    ts = cfg.get("targets") or []
     old = _read_marker(mroot) if mroot.exists() else {}
-    moved = ""
-    if mroot.exists() and not (old.get("id") and old.get("id") == cfg.get("id")):
-        stamp = f"{ROOT_NAME}_old_{datetime.now():%Y%m%d_%H%M%S}"
-        aside, n = root / stamp, 1
-        while aside.exists():
-            n += 1
-            aside = root / f"{stamp}_{n}"
-        os.replace(mroot, aside)
-        moved = str(aside)
-    if old.get("id") and old.get("id") == cfg.get("id"):
-        mid = old["id"]
+    oid = old.get("id")
+    mine = set(cfg.get("known") or []) | {t["id"] for t in ts}
+    ours = [i for i in old.get("prev") or [] if i in mine]
+    seen = (cfg.get("lineage") or {}).get(oid) if oid else None
+    if seen is not None:
+        last = _load_state(mroot, files=False).get("last_ok") or 0
+        if abs(last - seen) > 1.0:
+            seen = None                  # تغيّرت بعد استعادتنا منها
+    moved, extra = "", {}
+    if oid and oid in mine:
+        mid = oid
+        keep = next((t for t in ts if t["id"] == oid), {})
+        extra = {k: v for k, v in keep.items() if k not in _TOP}
+    elif oid and seen is not None:
+        mid = oid
+        extra = {"adopt": True, "adopt_ok": seen}
+    elif ours:
+        mid = ours[-1]                   # locate() يراها «taken» فلا يُكتب
     else:
+        if mroot.exists():
+            aside = _new_name(
+                root, f"{ROOT_NAME}_old_{datetime.now():%Y%m%d_%H%M%S}")
+            os.replace(mroot, aside)
+            moved = str(aside)
         mid = uuid.uuid4().hex
         mroot.mkdir(parents=True, exist_ok=True)
         _put(None, mroot / MARKER, keep_time=False, data=json.dumps(
             {"id": mid, "created": datetime.now().isoformat(timespec="seconds"),
-             "factory": factory}, ensure_ascii=False).encode("utf-8"))
-    save_config({"id": mid, "root": str(root), "enabled": True,
-                 "since": datetime.now().isoformat(timespec="seconds")})
-    _set(state="syncing", drive=_short(root), msg="", first=True)
+             "factory": factory, "pc": device_name()},
+            ensure_ascii=False).encode("utf-8"))
+    t = dict(extra, id=mid, root=str(root), enabled=True,
+             since=datetime.now().isoformat(timespec="seconds"))
+    if only:
+        new = [t]
+    else:
+        new = [t if x["id"] == mid else x for x in ts]
+        if t not in new:
+            new.append(t)
+    known = list(dict.fromkeys((cfg.get("known") or [])
+                               + [x["id"] for x in ts] + [mid]))[-PREV_KEEP:]
+    _save_targets(new, known=known)
+    if only:
+        for k in list(STATES):
+            STATES.pop(k, None)
+        STATUS.pop("good", None)
+        STATUS.pop("count", None)
+    with _as_target(mid):
+        _set(state="syncing", drive=_short(root), msg="", first=True,
+             taken=False)
     kick()
-    return {"target": str(mroot), "moved": moved}
+    return {"target": str(mroot), "moved": moved, "id": mid}
 
 
-def set_enabled(on):
-    cfg = load_config()
-    if cfg.get("id"):
-        cfg["enabled"] = bool(on)
-        save_config(cfg)
-    _set(state="ok" if on else "off", msg="")
+def set_enabled(on, tid=None):
+    """تشغيل النسخ أو إيقافه — لفلاشةٍ واحدة، أو لها كلها بلا `tid`."""
+    with _CFG_LOCK:
+        ts = targets()
+        for t in ts:
+            if tid is None or t["id"] == tid:
+                t["enabled"] = bool(on)
+        _save_targets(ts)
+    for t in ts:
+        if tid is None or t["id"] == tid:
+            with _as_target(t["id"]):
+                _set(state="syncing" if on and len(ts) > 1 else
+                     "ok" if on else "off", msg="")
+    if len(ts) > 1 and not any(t.get("enabled", True) for t in ts):
+        STATUS.update(_BLANK)
     if on:
         kick()
 
 
-def resume_after_use_elsewhere():
-    """بعد فتح الفلاشة على جهاز آخر: نسختها تُنقل كاملةً إلى History ثم
-    يُستأنف النسخ من هذا الجهاز. لا يُحذف شيء."""
-    target = find_target()
+def resume_after_use_elsewhere(tid=None):
+    """بعد فتح الفلاشة على جهاز آخر (أو أكمل عليها جهازٌ آخر): نسختها تُنقل
+    كاملةً إلى History ثم يُستأنف النسخ من هذا الجهاز. لا يُحذف شيء."""
+    ts = targets()
+    if tid is None:
+        t = next((x for x in ts if state_of(x).get("state") == "diverged"),
+                 ts[0] if ts else None)
+    else:
+        t = next((x for x in ts if x["id"] == tid), None)
+    target, _how = locate(t)
     if target is None:
         raise MirrorError("الفلاشة غير موصولة")
-    if not _PASS.acquire(timeout=8.0):
+    lock = _lock_for(t["id"])
+    if not lock.acquire(timeout=8.0):
         raise MirrorError("النسخ جارٍ الآن — أعد المحاولة بعد لحظات")
     try:
-        return _resume(target)
+        with _as_target(t["id"]):
+            return _resume(target, t)
     finally:
-        _PASS.release()
+        lock.release()
 
 
-def _resume(target):
+def _resume(target, t):
     with _usb_lock(target) as got:
         if not got:
             raise MirrorError("نسخةٌ أخرى من البرنامج تكتب على الفلاشة الآن")
-        stamp = f"used_on_another_pc_{datetime.now():%Y%m%d_%H%M%S}"
-        aside, n = target / "History" / stamp, 1
-        while aside.exists():                 # استئنافان في الثانية نفسها
-            n += 1
-            aside = target / "History" / f"{stamp}_{n}"
+        aside = _new_name(target / "History", "used_on_another_pc_"
+                          f"{datetime.now():%Y%m%d_%H%M%S}")
         aside.mkdir(parents=True)
+        # الهوية أولاً: الجهاز الآخر (إن بقي يعمل) لا يكتب فوق ما سيُنسخ
+        try:
+            # يُكتب عليها ما على هذا الجهاز لا ما كان عليها: `last` يُنسى
+            tid = _rename_mirror(target, {"last": {}})
+        except OSError:
+            raise MirrorError("تعذّرت الكتابة على الفلاشة — أعد المحاولة")
         for name in ("Data", OPENED, STATE_NAME, FILES_STATE):
             p = target / name
             if p.exists():
                 try:
                     os.replace(p, aside / name)
                 except OSError:
+                    _rekey(t["id"], tid)
                     raise MirrorError("ملفات الفلاشة مستعملة الآن — أغلق "
                                       "البرنامج المفتوح من الفلاشة ثم أعد "
                                       "المحاولة")
+        _rekey(t["id"], tid, adopt=None, adopt_ok=None, cut=None)
+        _TL.tid = tid
+        with _CFG_LOCK:
+            c = load_config()
+            c["known"] = list(dict.fromkeys(
+                (c.get("known") or []) + [t["id"], tid]))[-PREV_KEEP:]
+            save_config(c)
         _log(target, f"resumed: previous flash copy kept in {aside.name}")
-    STATUS.pop("_logged", None)
-    _set(state="syncing", msg="", first=True)
+    (STATES.get(tid) or {}).pop("_logged", None)
+    _set(state="syncing", msg="", first=True, taken=False)
     kick()
     return str(aside)
 
 
 def sync_now(timeout=30.0):
-    """نسخٌ فوري (عند الإغلاق أو بطلب) — ينتظر مروراً جارياً إن وُجد."""
+    """نسخٌ فوري (عند الإغلاق أو بطلب) — على كل الفلاشات معاً، وينتظر
+    مروراً جارياً إن وُجد."""
     if not configured() or running_from_mirror():
         return None
-    if not _PASS.acquire(timeout=timeout):
+    ts = [t for t in targets() if t.get("enabled", True)]
+    if len(ts) == 1:
+        return _now_one(ts[0], timeout)
+    res = {}
+
+    def one(t):
+        res[t["id"]] = _now_one(t, timeout, guarded=True) or {
+            "skipped": "busy"}
+
+    ths = [threading.Thread(target=one, args=(t,), daemon=True,
+                            name="usb_mirror_now") for t in ts]
+    for th in ths:
+        th.start()
+    for th in ths:
+        th.join()
+    return _summary(ts, res)
+
+
+def _now_one(t, timeout, guarded=False):
+    lock = _lock_for(t["id"])
+    if not lock.acquire(timeout=timeout):
         return None
     try:
-        return sync_once()
+        # هويتها قد تتغيّر أثناء الانتظار (أخذناها باسمنا)
+        t = next((x for x in targets() if x["id"] == t["id"]), None) or next(
+            (x for x in targets() if x.get("root") == t.get("root")), t)
+        if guarded:
+            return _guarded(t)
+        return sync_target(t)
     except MirrorError as e:
         return {"error": str(e)}
     finally:
-        _PASS.release()
+        lock.release()
 
 
 def _writes_token():
@@ -969,15 +1536,24 @@ def _writes_token():
         return None
 
 
+class _Mem:
+    """ما يتذكّره الخيط الخلفي عن فلاشةٍ واحدة."""
+
+    def __init__(self):
+        self.last_w = object()
+        self.last_full = -1e9
+        self.last_missing = -1e9
+        self.last_presence = 0.0
+
+
 class _Worker(threading.Thread):
     def __init__(self):
         super().__init__(daemon=True, name="usb_mirror")
         self.stop_evt = threading.Event()
         self.force = threading.Event()
-        self.last_w = object()
-        self.last_full = 0.0
-        self.last_missing = 0.0
-        self.last_presence = 0.0
+        self.mem = {}
+        self.kids = {}
+        self.forced = False
 
     def run(self):
         while not self.stop_evt.is_set():
@@ -987,66 +1563,77 @@ class _Worker(threading.Thread):
                 pass
             self.forced = self.force.wait(CHECK_EVERY)
             self.force.clear()
-
-    forced = False
+        for k in list(self.kids.values()):
+            k.join(5.0)
 
     def tick(self):
-        cfg = load_config()
-        if not cfg.get("id"):
-            _set(state="off", msg="")
-            return
-        if not cfg.get("enabled", True):
-            _set(state="off", msg="النسخ موقوف")
-            return
         if running_from_mirror():
-            _set(state="portable", msg="تعمل الآن من نسخة الفلاشة")
+            STATUS.update(state="portable", msg="تعمل الآن من نسخة الفلاشة")
             return
-        now = time.monotonic()
-        wait = ERROR_EVERY if STATUS.get("state") == "error" else MISSING_EVERY
-        if STATUS.get("state") in ("missing", "diverged", "error") \
-                and now - self.last_missing < wait and not self.forced:
+        ts = targets()
+        if not ts:
+            STATUS.update(state="off", msg="")
             return
+        on = [t for t in ts if t.get("enabled", True)]
+        if not on:
+            STATUS.update(state="off", msg="النسخ موقوف")
+            return
+        if len(on) == 1:
+            self.one(on[0])
+            return
+        # أكثر من فلاشة: لكلٍّ خيطٌ وقتَ النسخ — البطيئة لا تؤخّر غيرها
+        for t in on:
+            k = self.kids.get(t["id"])
+            if k is not None and k.is_alive():
+                continue
+            w = _writes_token()
+            if not self.due(t, w):
+                continue
+            k = threading.Thread(target=self.copy, args=(t, w), daemon=True,
+                                 name="usb_mirror_copy")
+            self.kids[t["id"]] = k
+            k.start()
+
+    def one(self, t):
         w = _writes_token()
-        due = (w != self.last_w or now - self.last_full >= FULL_EVERY
-               or STATUS.get("state") in ("missing", "syncing", "error",
-                                          "diverged", "off"))
-        if not due:
-            # لا جديد للنسخ — لكن نُزعت الفلاشة؟ تظهر الحالة خلال ثوانٍ لا دقيقة
-            if now - self.last_presence >= MISSING_EVERY:
-                self.last_presence = now
-                if find_target(cfg) is None:
-                    _set(state="missing", msg="الفلاشة غير موصولة")
-                    self.last_missing = now
+        if self.due(t, w):
+            self.copy(t, w)
+
+    def due(self, t, w):
+        m = self.mem.setdefault(t["id"], _Mem())
+        st = state_of(t).get("state")
+        now = time.monotonic()
+        wait = ERROR_EVERY if st == "error" else MISSING_EVERY
+        if st in ("missing", "diverged", "error") \
+                and now - m.last_missing < wait and not self.forced:
+            return False
+        if (w != m.last_w or now - m.last_full >= FULL_EVERY or st in
+                ("missing", "syncing", "error", "diverged", "off")):
+            return True
+        # لا جديد للنسخ — لكن نُزعت الفلاشة؟ تظهر الحالة خلال ثوانٍ لا دقيقة
+        if now - m.last_presence >= MISSING_EVERY:
+            m.last_presence = now
+            if locate(t)[1] != "ok":
+                return True
+        return False
+
+    def copy(self, t, w):
+        tid = t["id"]
+        lock = _lock_for(tid)
+        if not lock.acquire(blocking=False):
             return
-        if not _PASS.acquire(blocking=False):
-            return
+        m = self.mem.setdefault(tid, _Mem())
+        now = time.monotonic()
         try:
-            self.last_w = w
-            sync_once()
-            self.last_full = now
-        except Diverged:
-            self.last_missing = now
-        except MirrorError as e:
-            self.last_missing = now
-            if STATUS.get("state") != "error":
-                _set(state="error", msg=str(e))
-        except PermissionError:
-            # برنامج حماية أو معاينة ويندوز يمسك ملفاً على الفلاشة لحظة
-            self.last_missing = now
-            _set(state="error", msg="ملفٌّ على الفلاشة مشغول الآن (برنامج "
-                                    "حماية؟) — سيُعاد تلقائياً")
-        except OSError:
-            # نُزعت الفلاشة أثناء الكتابة: النسخة السابقة عليها سليمة
-            self.last_missing = now
-            _set(state="error", msg="انقطع الاتصال بالفلاشة أثناء النسخ — "
-                                    "سيُعاد تلقائياً")
-        except Exception as e:                     # noqa: BLE001
-            self.last_missing = now
-            _set(state="error", msg=f"{type(e).__name__}: {e}"[:200])
+            res = _guarded(t)
+            if res.get("error"):
+                m.last_missing = now
+            elif res.get("skipped") == "missing":
+                m.last_missing = now
+            elif not res.get("skipped"):
+                m.last_w, m.last_full = w, now
         finally:
-            _PASS.release()
-            if STATUS.get("state") == "missing":
-                self.last_missing = now
+            lock.release()
 
 
 def start_worker():
@@ -1070,29 +1657,77 @@ def stop_worker():
 
 def describe(st=None):
     """(النص القصير لشريط الحالة, اللون: ok/warn/bad/info/off)."""
+    ts = targets()
+    on = [t for t in ts if t.get("enabled", True)]
+    whole = st is None
     st = st or status()
     s, drv = st.get("state"), st.get("drive") or ""
-    cfg = load_config()
-    if cfg.get("id") and not cfg.get("enabled", True) and s != "portable":
+    name = drv.rstrip(":")               # «E:» لا «E::» قبل النقطتين
+    if s == "portable":
+        return "🛡 تعمل من نسخة الفلاشة", "info"
+    if ts and not on:
         return "🛡 نسخة الفلاشة موقوفة", "warn"
+    many = whole and len(on) > 1
+    if s == "diverged":
+        head = f"🛡 الفلاشة {name}" if many else "🛡 الفلاشة"
+        if st.get("taken"):
+            return f"{head}: عملٌ أحدث من جهاز آخر — استعده", "bad"
+        return f"{head}: استُعملت على جهاز آخر — توقّف النسخ", "bad"
+    if s == "error":
+        head = f"🛡 الفلاشة {name}" if many else "🛡 الفلاشة"
+        return f"{head}: {st.get('msg') or 'خطأ'}"[:70], "bad"
+    if many:
+        n, good = st.get("count") or len(on), st.get("good") or 0
+        last = st.get("last_ok")
+        when = f" {datetime.fromtimestamp(last):%H:%M}" if last else ""
+        if s == "syncing":
+            pr = st.get("progress")
+            pct = f" {int(pr * 100)}%" if isinstance(pr, float) else ""
+            return f"🛡 الفلاشات {good}/{n}: جارٍ النسخ{pct}", "info"
+        if good == n:
+            return f"🛡 الفلاشات {n}/{n} ✓{when}", "ok"
+        return (f"🛡 الفلاشات {good}/{n} ✓{when}" if good
+                else "🛡 الفلاشات غير موصولة"), "warn"
     if s == "ok":
         t = datetime.fromtimestamp(st.get("last_ok") or _now())
-        return f"🛡 الفلاشة {drv} ✓ {t:%H:%M:%S}", "ok"
+        return f"🛡 الفلاشة {drv} ✓ {t:%H:%M}", "ok"
     if s == "syncing":
         pr = st.get("progress")
         pct = f" {int(pr * 100)}%" if isinstance(pr, float) else ""
-        return f"🛡 الفلاشة {drv}: جارٍ النسخ{pct}", "info"
+        return f"🛡 الفلاشة {name}: جارٍ النسخ{pct}", "info"
     if s == "missing":
-        last = st.get("last_ok")
-        when = f" — آخر نسخة {datetime.fromtimestamp(last):%H:%M}" \
-            if last else ""
+        last = st.get("last_ok") or (on[0].get("last_ok") if len(on) == 1
+                                     else 0)
+        when = f" — آخر نسخة {_ago(last)}" if last else ""
         return f"🛡 الفلاشة غير موصولة{when}", "warn"
-    if s == "diverged":
-        return "🛡 الفلاشة استُعملت على جهاز آخر — النسخ متوقف", "bad"
-    if s == "error":
-        return f"🛡 الفلاشة: {st.get('msg') or 'خطأ'}"[:70], "bad"
-    if s == "portable":
-        return "🛡 تعمل من نسخة الفلاشة", "info"
-    if cfg.get("id"):
+    if ts:
         return "🛡 الفلاشة: …", "info"
     return "🛡 فعّل نسخة الفلاشة", "off"
+
+
+def short_forms(kind):
+    """صيغٌ أقصر لشريط الحالة حين تضيق الشاشة."""
+    on = [t for t in targets() if t.get("enabled", True)]
+    st = status()
+    mark = {"ok": "✓", "warn": "⚠", "bad": "✕", "info": "…"}.get(kind, "")
+    if len(on) > 1:
+        n = f"{st.get('good') or 0}/{st.get('count') or len(on)}"
+        mid = f"🛡 الفلاشات {n} {mark}"
+        if st.get("state") == "diverged":
+            mid = "🛡 عملٌ أحدث على الفلاشة ✕"
+        return [mid, f"🛡 {n} {mark}"]
+    if kind == "off":
+        return ["🛡 الفلاشة", "🛡"]
+    if st.get("state") == "diverged":
+        return ["🛡 عملٌ أحدث على الفلاشة ✕" if st.get("taken")
+                else "🛡 استُعملت على جهاز آخر ✕", "🛡 الفلاشة ✕"]
+    drv = st.get("drive") or ""
+    return [f"🛡 الفلاشة {drv} {mark}" if drv else f"🛡 الفلاشة {mark}",
+            f"🛡 {drv} {mark}" if len(drv) <= 3 and drv else f"🛡 {mark}"]
+
+
+def _ago(ts):
+    """«10:32» اليوم، و«21/12» قبله."""
+    d = datetime.fromtimestamp(ts)
+    return f"{d:%H:%M}" if d.date() == datetime.fromtimestamp(_now()).date() \
+        else f"{d:%d/%m}"

@@ -92,7 +92,9 @@ jobs:
         run: python tools/check_update_publish.py
 
       - name: 4.66) نسخة الفلاشة التلقائية — لا يضيع شيء (5.12.37)
-        run: python tools/check_usb_mirror.py
+        run: |
+          python tools/check_usb_mirror.py
+          python tools/check_usb_restore.py
 
       - name: 4.67) ملف تثبيت لعميل جديد — الختم والتحميل والتحقق (5.12.37)
         run: python tools/check_customer_setup.py

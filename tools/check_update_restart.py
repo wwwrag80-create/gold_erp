@@ -195,8 +195,9 @@ p_.write_text(_hm.new(login_flow._resume_key(), body.encode(), _hl.sha256).hexdi
               + "\n" + body, encoding="utf-8")
 check("ومنتهية المدة (أكثر من دقيقتين) لا تُقبل — تظهر شاشة الدخول", login_flow.take_resume() is None)
 check("وإعادة التشغيل تكتب التذكرة وتُغلق بسرعة (بلا نسخة إغلاقٍ ثانية)",
-      "login_flow.write_resume(self.user)" in mw_src or "login_flow.write_resume(self.user)"
-      in (ROOT / "ui" / "main_window.py").read_text(encoding="utf-8"))
+      "spawn_again(self.user if resume else None)" in mw_src
+      and "login_flow.write_resume(user)" in mw_src
+      and "self._fast_exit = True" in mw_src)
 gsrc = (ROOT / "ui" / "gate_window.py").read_text(encoding="utf-8")
 check("والبوابة تفتح النظام بالتذكرة، وإلا شاشة الدخول كالعادة",
       "_resume_after_update()" in gsrc and "def _resume_failed" in gsrc)

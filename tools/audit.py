@@ -341,7 +341,9 @@ def check_blocking_ui():
             continue
         src = p.read_text(encoding="utf-8", errors="ignore")
         safe = ("threading.Thread" in src or "QTimer" in src
-                or "QThread" in src)
+                or "QThread" in src
+                # ينتظر في الخيط الجانبي وحده، ويفحص ذلك بنفسه
+                or "is threading.main_thread()" in src)
         for call in BLOCKING:
             if call not in src or safe:
                 continue

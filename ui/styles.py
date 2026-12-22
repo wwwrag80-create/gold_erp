@@ -463,9 +463,10 @@ QDateEdit:hover { border-color: @line3; }
 /* شريط الحالة */
 QStatusBar#statusbar { background: @surface; border-top: 1px solid @line; }
 QStatusBar#statusbar::item { border: none; }
-QLabel#statusItem { color: @hdrFg; font-size: 11.5pt; padding: 5px 14px;
-  border-left: 1px solid @line; }
-QLabel#statusHint { color: @muted; font-size: 11pt; padding: 5px 14px; }
+QWidget#statusStrip { background: transparent; }
+QFrame#statusSep { background: @line; border: none; margin: 7px 0; }
+QLabel#statusItem { color: @hdrFg; font-size: 11pt; padding: 5px 10px; }
+QLabel#statusHint { color: @muted; font-size: 10.5pt; padding: 5px 10px; }
 
 /* بحثٌ فوريّ داخل الجدول (Ctrl+F) */
 QFrame#tableSearch { background: @surface; border: 1px solid @goldEdge2;
@@ -481,7 +482,7 @@ QLabel#toast { background: @tipBg; color: @tipFg; font-size: 12pt;
 
 /* حالة الربط مع الهيئة في شريط الحالة — رابطٌ لا زرّ */
 QPushButton#statusLink { background: transparent; border: none;
-  padding: 5px 14px; font-size: 11.5pt; }
+  padding: 5px 10px; font-size: 11pt; }
 QPushButton#statusLink:hover { background: @hover; }
 
 /* 5.12.47: أزرار الاختيار المتلاصقة («📋 دليل · 🖼 صور» · «4 · 5 · 6») */
