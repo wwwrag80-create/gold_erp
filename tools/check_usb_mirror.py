@@ -458,6 +458,33 @@ ROOTS[:] = [USB]
 um.configure(str(USB))                 # العودة إلى الأولى: هويتها الجديدة
 um.sync_once()
 
+print("── 13.5) كل حفظٍ يُرى ولو لم يتغيّر حجم الملف ولا وقته (ويندوز)")
+WAL = pathlib.Path(str(DBP) + "-wal")
+missed = same = 0
+for i in range(40):
+    plain = um._sig(WAL)
+    write_rows(1, f"tick{i}")
+    same += um._sig(WAL) == plain        # ما كان يفوت بالحجم والوقت وحدهما
+    um.sync_once()
+    missed += probe_count(UDB) != probe_count(DBP)
+check(f"40 حفظاً متتابعاً: كلها على الفلاشة (لم يتغيّر وقت الملف في {same})",
+      missed == 0, missed)
+if WAL.exists():
+    st0 = WAL.stat()
+    k0 = um._db_sig(DBP)
+    for i in range(40):                  # حتى يدور الملف من أوله بحجمٍ ثابت
+        write_rows(1, "frozen")
+        os.utime(WAL, ns=(st0.st_atime_ns, st0.st_mtime_ns))
+        k1 = um._db_sig(DBP)
+        if k1 == k0:
+            missed += 1
+        k0 = k1
+    check("ووقتٌ مجمّد: عدّاد القاعدة يكشف كل حفظ", missed == 0, missed)
+    k0 = um._db_sig(DBP)
+    probe_count(DBP)
+    check("والقراءة وحدها ليست تغييراً", um._db_sig(DBP) == k0)
+um.sync_once()
+
 print("── 14) الخيط الخلفي: يصل الحفظ خلال ثوانٍ")
 um.CHECK_EVERY = 0.5
 w = um.start_worker()

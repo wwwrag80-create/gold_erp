@@ -494,6 +494,29 @@ def _sig(path):
         return None
 
 
+def _head(path, at, n):
+    try:
+        with open(path, "rb") as f:
+            f.seek(at)
+            return f.read(n).hex()
+    except OSError:
+        return ""
+
+
+def _db_sig(p):
+    """حال قاعدةٍ على هذا الجهاز: [ملفها, ملف -wal] بعدّاد تغييرها هي.
+
+    5.12.87: ويندوز يؤخّر وقت تعديل الملف وحجمُه ثابتٌ وهو مفتوح، فكان آخر
+    ما حُفظ قد يُظنّ «لا جديد» ويبقى حتى الحفظ التالي. SQLite تغيّر رأس
+    الفهرس (-shm) مع كل حفظ، وعدّاد رأس القاعدة نفسها بلا WAL."""
+    s = _sig(p)
+    if s is None:
+        return None
+    wal = _sig(str(p) + "-wal")
+    return [s + [_head(p, 24, 4)],
+            None if wal is None else wal + [_head(str(p) + "-shm", 0, 48)]]
+
+
 def _same_written(rec, now_sig):
     """ما على الفلاشة هو ما كتبناه؟ (حجمٌ مطابق، والوقت بتسامح FAT/التوقيت).
 
@@ -1187,8 +1210,9 @@ def _sync_locked(target, cfg):
         if s is None:
             continue
         if _is_db(p):
-            wal = _sig(str(p) + "-wal")
-            key = [s, wal]
+            key = _db_sig(p)
+            if key is None:
+                continue
             if (dbs.get(rel) or [None])[:2] != key or not (data / rel).exists():
                 todo.append(("db", rel, p, key))
                 total += s[0]
