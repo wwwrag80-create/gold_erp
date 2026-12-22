@@ -4345,6 +4345,7 @@ def _tpl_models_catalog(conn, _id=0, mode="all", sort="az",
     from models import models_catalog as mc
     expanded = set(expanded or [])
     models = mc.list_models(conn)
+    cat = mc.full_catalog(conn) if expanded else {}
     if mode == "in_stock":
         models = [m for m in models if m["in_count"]]
     elif mode == "sold":
@@ -4388,7 +4389,7 @@ def _tpl_models_catalog(conn, _id=0, mode="all", sort="az",
                 continue
             if mode == "sold" and branch == "in_stock":
                 continue
-            items = mc.model_items(conn, m["model"], branch)
+            items = (cat.get(m["model"]) or {}).get(branch) or []
             n = m["out_count"] if branch == "sold" else m["in_count"]
             w = m["out_weight"] if branch == "sold" else m["in_weight"]
             body += ("<tr>" + cells(
@@ -4401,7 +4402,9 @@ def _tpl_models_catalog(conn, _id=0, mode="all", sort="az",
                     f'<td class="r" style="padding-right:30px">'
                     f'{en(i["wo"])}</td>',
                     '<td></td>', f'<td>{_gw(i["reg"])}</td>',
-                    f'<td>{i["holder"]}  ·  {en(i["date"])}</td>')
+                    f'<td>{i["holder"]}  ·  {en(i["date"])}</td>'
+                    if branch == "sold" else
+                    f'<td>آخر دخول: {en(i["date"])}</td>')
                     + "</tr>")
     if not body:
         body = f'<tr><td {TD} colspan="4">لا توجد موديلات</td></tr>'
@@ -5156,8 +5159,9 @@ def _invoice_model_sets(conn, ids):
     الطقم (والرقم التجميعي قائمه مقيده) — كما في الفاتورة المجمّعة."""
     if not ids:
         return {}
+    from models import models_catalog as mc
     q = ",".join("?" * len(ids))
-    out = {}
+    named, out = mc.namer(conn), {}
     for r in conn.execute(
             "SELECT COALESCE(NULLIF(TRIM(w.model_no),''),'— بلا موديل —') m,"
             " COALESCE(w.work_order_no,'—') no, it.registered_weight wt,"
@@ -5169,7 +5173,8 @@ def _invoice_model_sets(conn, ids):
         reg = float(r["wt"] or 0)
         bulk = bool(r["bulk"]) or is_bulk_no(r["no"] or "")
         st = reg if bulk or r["st"] is None else float(r["st"] or 0)
-        out.setdefault(r["m"], []).append((shown_no(r["no"]), reg, st))
+        out.setdefault(named(r["m"]), []).append((shown_no(r["no"]), reg,
+                                                  st))
     return out
 
 
@@ -5185,9 +5190,10 @@ def _invoice_model_groups(conn, ids):
         " LEFT JOIN work_orders w ON w.id=it.work_order_id"
         f" WHERE it.invoice_id IN ({q}) AND COALESCE(w.is_service,0)=0"
         " GROUP BY m", list(ids)).fetchall()
-    out = [(r["m"], int(r["n"] or 0)) for r in rows]
-    out.sort(key=lambda x: mc.model_key(x[0]))
-    return out
+    named, got = mc.namer(conn), {}
+    for r in rows:
+        got[named(r["m"])] = got.get(named(r["m"]), 0) + int(r["n"] or 0)
+    return sorted(got.items(), key=lambda x: mc.model_key(x[0]))
 
 
 def _gallery(models, per_row=3, sets=None, per_page=None, with_bg=False,

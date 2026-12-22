@@ -104,7 +104,9 @@ def _top_models(conn, entity_id, date_from=None, date_to=None, limit=8):
     from models import models_catalog as mc
     out = mc.merge_models(out, ("sold", "returned", "weight", "wages"),
                           rank=lambda r: r["sold"])
+    named = mc.namer(conn)
     for r in out:
+        r["model"] = named(r["model"])
         r["net_count"] = r["sold"] - r["returned"]
         r["weight"] = round(r["weight"], 3)
         r["wages"] = round(r["wages"], 2)
@@ -136,9 +138,11 @@ def model_items(conn, entity_id, date_from=None, date_to=None):
         " LEFT JOIN work_orders w ON w.id=it.work_order_id"
         " WHERE i.is_deleted=0 AND i.customer_id=?" + _rv.live(conn) + c +
         " ORDER BY m, i.invoice_date, i.id", p).fetchall()
-    out = {}
+    from models import models_catalog as mc
+    named, out = mc.namer(conn), {}
     for r in rows:
-        m = out.setdefault(r["m"], {"model": r["m"], "items": [],
+        m = out.setdefault(named(r["m"]), {
+                                    "model": named(r["m"]), "items": [],
                                     "sold": 0, "returned": 0,
                                     "weight": 0.0})
         sale = r["k"] == "sale"

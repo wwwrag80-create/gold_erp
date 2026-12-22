@@ -478,7 +478,8 @@ class OpeningStockScreen(QtWidgets.QWidget):
                     h_code, h_name = ops.home_for(c, r.get("home_code"))
                     self.wos.append({
                         "wo_no": no, "model_no": str(my.current_name(
-                            c, r.get("model_no")) or ""),
+                            c, r.get("model_no"), r.get("db_year"))
+                            or my.saved_model(c, no) or ""),
                         "gold": kv.g(float(r.get("gold_weight") or 0)),
                         "small_stones": kv.g(float(r.get("small_stones") or 0)),
                         "big_stones": kv.g(float(r.get("big_stones") or 0)),

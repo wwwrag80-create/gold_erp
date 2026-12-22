@@ -576,7 +576,8 @@ def prev_in_stock():
     5.12.88: من كل السنوات: ما بقي في خزنة 2026 ولم يُدخل في 2027 يُستورد
     في 2028 أيضاً — وحالة الرقم من أحدث سنةٍ ورد فيها."""
     out, seen = [], set()
-    for _y, p in earlier_db_paths():
+    first = min(fresh_years() or [0])
+    for y, p in earlier_db_paths():
         try:
             c = _ro(p)
         except Exception:
@@ -593,8 +594,9 @@ def prev_in_stock():
                 no = str(r["work_order_no"] or "").strip()
                 here.add(no)
                 if r["status"] == "in_stock" and no not in seen:
-                    out.append(dict(r, home_code=codes.get(
-                        r["stock_account_id"]) or ""))
+                    out.append(dict(
+                        r, db_year=y or ((first - 1) if first else None),
+                        home_code=codes.get(r["stock_account_id"]) or ""))
             seen |= here
         except Exception:
             continue

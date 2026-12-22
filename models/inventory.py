@@ -1008,6 +1008,9 @@ def opening_stock_batch(conn, rows, entry_date, username,
         model_no = str(r.get("model_no") or "").strip() or None
         if not wo_no:
             raise ValueError("رقم تشغيل فارغ في أحد الأسطر")
+        if model_no is None and not is_bulk_no(wo_no):
+            # 5.12.89: الرقم يذهب إلى موديله المحفوظ من سنةٍ سابقة
+            model_no = saved_model(conn, wo_no)
         # الرقم التجميعي يقبل رصيداً افتتاحياً كغيره: فالمصنع قد
         # يبدأ برصيد وزني مجمّع بلا قطع مفردة. يُعالَج بزيادة رصيده
         # بدل إنشاء سجل جديد (لأنه سجل واحد ثابت).
@@ -1467,6 +1470,15 @@ def turnover_all(conn, date_from=None, date_to=None):
     return out
 
 
+def saved_model(conn, wo_no):
+    """موديل الرقم المحفوظ من سنةٍ سابقة — أو None (`model_years`)."""
+    from models import model_years
+    try:
+        return model_years.saved_model(conn, wo_no) or None
+    except Exception:                            # noqa: BLE001
+        return None
+
+
 def create_return_stub(conn, wo_no, gold, small_stones, big_stones,
                        discount_rate, wage_per_gram, username):
     """ينشئ طقماً غير مسجّل عائداً بمرتجع، بحالة «مباع».
@@ -1495,12 +1507,14 @@ def create_return_stub(conn, wo_no, gold, small_stones, big_stones,
     reg = gold_math.registered_weight(gold, small, big, rate)
     standing = gold_math.standing_gold(gold, small, big)
     conn.execute(
-        "INSERT INTO work_orders(work_order_no,gold_weight,small_stones,"
+        "INSERT INTO work_orders(model_no,work_order_no,gold_weight,"
+        "small_stones,"
         "big_stones,stones_after_discount,discount_rate,registered_weight,"
         "standing_gold,gross_weight,stones_weight,"
         "wage_per_gram,item_type,status,notes,created_by)"
-        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'sold',?,?)",
-        (wo_no, gold, small, big, after, rate, reg, standing,
+        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'sold',?,?)",
+        (saved_model(conn, wo_no), wo_no, gold, small, big, after, rate, reg,
+         standing,
          standing, round(small + big, 3),
          float(config.DEFAULT_WAGE_PER_GRAM
                if wage_per_gram is None or wage_per_gram == ''
@@ -1863,11 +1877,19 @@ def batch_reference(conn, entry_id):
     return (r["doc_no"] or "").strip() if r else ""
 
 
+# 5.12.89: موديل سطر الدفعة موديلُ طقمه **الآن** (بعد إعادة تسميته أو ربطه
+# في الدليل) — وإلا رجعت الدفعة كلها إلى الاسم القديم عند تعديل طقمٍ منها.
+# والرقم التجميعي بسطره.
+LINE_MODEL = ("CASE WHEN COALESCE(w.is_bulk,0)=1 THEN l.model_no"
+              " ELSE w.model_no END")
+
+
 def _batch_rows(conn, entry_id):
     """سطور الدفعة كما يقبلها `update_supply_batch` — لتعديل طقمٍ واحد
     منها أو حذفه دون المساس بإخوته في الدفعة نفسها (4.75)."""
     lines = conn.execute(
-        "SELECT l.*, w.work_order_no wno FROM wo_batch_lines l"
+        "SELECT l.*, w.work_order_no wno, "
+        + LINE_MODEL + " mnow FROM wo_batch_lines l"
         " JOIN work_orders w ON w.id=l.work_order_id AND w.is_deleted=0"
         " WHERE l.entry_id=? ORDER BY l.seq, l.id", (entry_id,)).fetchall()
     if lines:
@@ -1877,7 +1899,7 @@ def _batch_rows(conn, entry_id):
                  "big_stones": l["big_stones"],
                  "discount_rate": l["discount_rate"],
                  "wage_per_gram": l["wage_per_gram"],
-                 "notes": l["notes"] or "", "model_no": l["model_no"],
+                 "notes": l["notes"] or "", "model_no": l["mnow"],
                  "karat": l["karat"] if "karat" in keys else 0}
                 for l in lines]
     return [{"wo_no": w["work_order_no"], "gold": w["gold_weight"],
@@ -1965,13 +1987,19 @@ def delete_supply_item(conn, wo_id, username, notes=""):
     if wo["status"] != "in_stock":
         raise ValueError("الطقم مباع — أعد فاتورته أولاً")
     wo_moves.assert_deletable(conn, [wo_id])
-    others = 0
+    others = kept = 0
     if wo["entry_id"]:
         others = conn.execute(
             "SELECT COUNT(*) FROM work_orders WHERE entry_id=?"
             " AND is_deleted=0 AND id<>?",
             (wo["entry_id"], wo_id)).fetchone()[0]
-    if wo["entry_id"] and others:
+        # 5.12.89: أخٌ حُذف من الخزنة بتسوية (أو من القوائم وهو مباع) سطرُه
+        # باقٍ في الدفعة بوزنه، وخروجه بقيدٍ آخر — فعكسُ قيد الدفعة كله كان
+        # يُخرج وزنه مرتين، فتردّه حماية الحسابات ولا يُحذف الطقم أبداً
+        kept = conn.execute(
+            "SELECT COUNT(*) FROM wo_batch_lines WHERE entry_id=?"
+            " AND work_order_id<>?", (wo["entry_id"], wo_id)).fetchone()[0]
+    if wo["entry_id"] and (others or kept):
         rows = [r for r in _batch_rows(conn, wo["entry_id"])
                 if r["wo_no"] != wo["work_order_no"]]
         d = conn.execute("SELECT entry_date FROM journal_entries WHERE id=?",
@@ -2128,13 +2156,13 @@ def _follow_models(conn, renamed):
     """صورة الموديل تتبع اسمه الجديد حين لم يبقَ للقديم طقم — تصحيح رقم
     موديلٍ كُتب خطأً لا يُفقد صورته في الدليل."""
     from models import models_catalog as _mc
+    keys = {_mc.canon_model(r[0]) for r in conn.execute(
+        "SELECT DISTINCT model_no FROM work_orders WHERE is_deleted=0"
+        " AND TRIM(COALESCE(model_no,''))<>''")} if renamed else set()
     for old, new in dict.fromkeys(renamed):
         if not old or not new or old == new:
             continue
-        left = conn.execute(
-            "SELECT 1 FROM work_orders WHERE TRIM(model_no)=? AND"
-            " is_deleted=0 LIMIT 1", (old,)).fetchone()
-        if not left:
+        if _mc.canon_model(old) not in keys:
             _mc._move_images(old, new)
 
 
@@ -2284,6 +2312,12 @@ def update_supply_batch(conn, entry_id, rows, entry_date, username,
             model_no = _m             # كما كان قبل القاعدة — لا يُرفض حفظه
         else:
             model_no = model_for(no, _m)
+            if model_no is None and cur is None and conn.execute(
+                    "SELECT 1 FROM journal_lines jl JOIN accounts a ON"
+                    " a.id=jl.account_id WHERE jl.entry_id=? AND"
+                    " a.code='3900' LIMIT 1", (entry_id,)).fetchone():
+                # رقمٌ أُضيف إلى رصيدٍ افتتاحي: موديله المحفوظ (5.12.89)
+                model_no = saved_model(conn, no)
 
         if cur is None:
             # ── طقم جديد يُضاف للدفعة ──

@@ -77,6 +77,9 @@ def by_model(conn, date_from=None, date_to=None):
     raw = mc.merge_models(raw, ("sold_n", "ret_n", "net_w", "net_wages",
                                 "small", "big"),
                           rank=lambda r: r["sold_n"])
+    named = mc.namer(conn)               # اسمه كما في الدليل وكل الشاشات
+    for r in raw:
+        r["model"] = named(r["model"])
     stock = _in_stock_now(conn)
     back = _returned_now(conn, date_from, date_to)
     out = []
@@ -111,12 +114,16 @@ def by_model(conn, date_from=None, date_to=None):
 
 
 def by_stock(conn, date_from=None, date_to=None):
-    """جدول الموديلات كما يُحسب في المصنع (5.12.88):
+    """جدول الموديلات كما يُقرأ في المصنع (5.12.89 بطلب صاحب النظام):
 
-        العدد = الوارد + المرتجع − المبيعات
+        العدد = المباع + المخزون
 
-    «كيف تعرف العدد؟ يجي من المرتجع يزيد، ومن الوارد اللي هو التوريد يزيد،
-    وينقص بالمبيعات». فـ«العدد» ما في الخزنة من الموديل، وبجانبه من أين جاء:
+      • `pieces`  العدد: قطع الموديل **بلا تكرار** — ما خرج ورجع قطعةٌ واحدة.
+      • `outside` المباع: كم منها في الخارج الآن.
+      • `count`   المخزون: كم منها موجودٌ في الخزنة حالياً.
+
+    والثلاثة **حالٌ** في آخر الفترة لا حركةُ الفترة. و`count` محسوبٌ من حركته:
+    المخزون = الوارد + المرتجع − المبيعات (5.12.88)، وهي في الصف أيضاً:
 
       • الوارد    = قطعٌ دخلت الخزنة أول مرة: توريد أو مشتريات أو رصيد افتتاحي.
       • المرتجع   = مرّاتٌ رجعت فيها قطعةٌ من عميل.
@@ -133,8 +140,7 @@ def by_stock(conn, date_from=None, date_to=None):
     have = {mc.canon_model(r["model"]): r for r in rows}
     cnt = my.counts(conn, date_from, date_to)
     for k, c in cnt.items():
-        if k in have or not (c["count"] or c["supply"] or c["before"]
-                             or c["returned"] or c["sold"]):
+        if k in have:
             continue
         have[k] = {"model": c["name"], "sold": 0, "returned": 0,
                    "net_count": 0, "net_weight": 0.0, "wages": 0.0,
@@ -143,18 +149,20 @@ def by_stock(conn, date_from=None, date_to=None):
                    "share": 0.0}
         rows.append(have[k])
     bulk = {mc.canon_model(p["model"]) for p in my.pieces(conn) if p["bulk"]}
-    zero = {"before": 0, "supply": 0, "returned": 0, "sold": 0, "count": 0}
+    zero = {"before": 0, "supply": 0, "returned": 0, "sold": 0, "count": 0,
+            "pieces": 0}
     for k, r in have.items():
         c = cnt.get(k) or zero
         r["before"], r["supply"] = c["before"], c["supply"]
         r["back"], r["out"], r["count"] = c["returned"], c["sold"], c["count"]
+        r["pieces"], r["outside"] = c["pieces"], c["pieces"] - c["count"]
         r["by_weight"] = k in bulk and k not in cnt
         # سطورٌ بالوزن بلا رقم تشغيل ولا موديل: وزنٌ لا قطع
         if not r["by_weight"] and k not in cnt:
             r["by_weight"] = k == "—"
-    # الأكثر مبيعاً بالصافي أولاً (ما رجع ليس مبيعاً)، ثم ما لم يُبَع منه
-    # مرتّباً بما في الخزنة
-    rows.sort(key=lambda r: (r["back"] - r["out"], -float(r["net_weight"]),
+    # الأكثر مبيعاً أولاً (ما رجع ليس مبيعاً)، ثم ما لم يُبَع منه مرتّباً
+    # بما في الخزنة
+    rows.sort(key=lambda r: (-r["outside"], -float(r["net_weight"]),
                              -r["count"], str(r["model"])))
     return rows
 
@@ -254,7 +262,8 @@ def totals(rows):
         "sold_models": sum(1 for r in rows
                            if r.get("out") or r.get("by_weight")),
         **{f: sum(r.get(f, 0) for r in rows)
-           for f in ("before", "supply", "back", "out", "count")},
+           for f in ("before", "supply", "back", "out", "count", "pieces",
+                     "outside")},
     }
 
 
@@ -266,18 +275,21 @@ def unsold(conn, date_from=None, date_to=None):
     """
     p = []
     c = ""
+    # بتاريخ التوريد (قيده) لا بيوم كتابته
+    day = "COALESCE(e.entry_date, substr(w.created_at,1,10), '')"
     if date_from:
-        c += " AND COALESCE(substr(w.created_at,1,10),'') >= ?"
+        c += f" AND {day} >= ?"
         p.append(date_from)
     if date_to:
-        c += " AND COALESCE(substr(w.created_at,1,10),'') <= ?"
+        c += f" AND {day} <= ?"
         p.append(date_to)
     rows = conn.execute(
         "SELECT COALESCE(NULLIF(TRIM(w.model_no),''),'— بلا موديل —') mno,"
         "  COUNT(*) n, ROUND(SUM(COALESCE(w.remaining_weight, w.registered_weight)),3) wt,"
         "  ROUND(AVG(w.wage_per_gram),2) wpg"
-        " FROM work_orders w"
-        " WHERE w.is_deleted=0 AND w.status='in_stock'" + c +
+        " FROM work_orders w LEFT JOIN journal_entries e ON e.id=w.entry_id"
+        " WHERE w.is_deleted=0 AND w.status='in_stock'"
+        " AND COALESCE(w.is_service,0)=0" + c +
         " GROUP BY mno ORDER BY SUM(COALESCE(w.remaining_weight, w.registered_weight)) DESC", p).fetchall()
     out = [{"model": r["mno"], "count": int(r["n"] or 0),
             "weight": float(r["wt"] or 0),
@@ -292,13 +304,15 @@ def unsold(conn, date_from=None, date_to=None):
              "wage_per_gram": x["wage_per_gram"],
              "potential": x["weight"] * x["wage_per_gram"]}
             for x in my.extra(conn) if x["status"] == my.IN_STOCK
-            and (not date_from or x["created"] >= date_from)
-            and (not date_to or x["created"] <= date_to)]
+            and (not date_from or x["sup"] >= date_from)
+            and (not date_to or x["sup"] <= date_to)]
     # 5.12.10: موديلٌ واحد مهما اختلفت كتابة رقمه
     from models import models_catalog as mc
     out = mc.merge_models(out, ("count", "weight", "potential"),
                           rank=lambda r: r["count"])
+    named = mc.namer(conn)
     for r in out:
+        r["model"] = named(r["model"])
         r["wage_per_gram"] = (r["potential"] / r["weight"]
                               if r["weight"] else r["wage_per_gram"])
     out.sort(key=lambda r: -r["weight"])

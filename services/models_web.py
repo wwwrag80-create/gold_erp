@@ -3295,7 +3295,7 @@ def _guide(conn, base, view, sort, imgs, unit, sort_sel):
                            for i in sold) + '</table>')
         if stock:
             det.append('<h3 class="in">الموجود (متاح للبيع)</h3><table><tr>'
-                       '<th>رقم التشغيل</th><th>الوزن</th><th>أُدخل</th>'
+                       '<th>رقم التشغيل</th><th>الوزن</th><th>آخر دخول</th>'
                        '</tr>' + "".join(
                            f'<tr{_rk(i, False)}><td>{_e(i["wo"])}</td>'
                            f'<td class="n">{_w(i["reg"])}</td>'

@@ -9,10 +9,15 @@
 السابقة **للقراءة فقط** وتُوصل بقاعدة السنة المفتوحة قطعةً قطعة برقم التشغيل:
 
 * طقمٌ بقي في الخزنة ودخل السنة الجديدة برصيدٍ افتتاحي: القطعة نفسها — عمرها
-  من أول دخولها لا من يوم الرصيد الافتتاحي، ولا تُعدّ وارداً مرةً ثانية.
-* طقمٌ بِيع في سنةٍ سابقة: يبقى «في الخارج» عند صاحبه حتى يرجع.
+  من **آخر دخولٍ فعليّ** لها (توريدها أو آخر مرتجعٍ رجع بها) لا من يوم الرصيد
+  الافتتاحي، ولا تُعدّ وارداً مرةً ثانية.
+* طقمٌ بِيع في سنةٍ سابقة: يبقى «في الخارج» عند صاحبه من آخر خروجٍ له حتى
+  يرجع — فيبدأ عمره في الخزنة من يوم رجوعه.
 * طقمٌ بقي في الخزنة ولم يُدخل رصيده بعد: يبقى ظاهراً ومعه سنته.
 * رقمٌ أُعيد استعماله في السنة الجديدة لتوريدٍ جديد: قطعةٌ أخرى.
+* طقمٌ حُذف بعد ترحيله (أو فُقد في الجرد): خرج من كل القوائم ولا يعود من سجل
+  السنة السابقة. وسطرٌ أُلغي من الرصيد الافتتاحي: يعود كما كان قبل ترحيله.
+* طقمٌ صُحّح رقمه بعد ترحيله: القطعة نفسها بعمرها وموديلها (5.12.89).
 
 **وحركة القطعة تُعدّ بالقطعة لا بعدد الفواتير**: دخولٌ إلى الخزنة وخروجٌ
 منها. طقمٌ بِيع على جزءين خرج مرةً واحدة (حين خرج آخره)، والفاتورة الملغاة
@@ -103,12 +108,43 @@ def _alias_path(root):
     return (root / ALIAS_NAME) if root is not None else None
 
 
-def _aliases(root):
+def _renames(root):
+    """[(السنة، مفتاح الاسم القديم، الاسم الجديد)] بترتيب حدوثها.
+
+    إعادة تسميةٍ في سنة 2027 غيّرت أطقم 2027 في قاعدتها، وتُقرأ بها السنوات
+    **قبلها** وحدها: من كتب الاسم القديم بعدها في 2028 يعني موديلاً آخر."""
     try:
         d = json.loads(_alias_path(root).read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
     except Exception:                            # noqa: BLE001
-        return {}
+        return []
+    if isinstance(d, dict):                      # صيغة 5.12.88
+        return [(9999, k, str(v or "")) for k, v in d.items()]
+    try:
+        return [(int(y), str(k), str(v or "")) for y, k, v in d]
+    except (TypeError, ValueError):
+        return []
+
+
+def _renamer(root, year, events=None):
+    """دالةٌ تعيد اسم موديلٍ كُتب في قاعدة سنة `year` كما يُسمّى الآن —
+    و'' إن حُذف موديله."""
+    from models.models_catalog import canon_model
+    ev = [e for e in (_renames(root) if events is None else events)
+          if e[0] > (year or 0)]
+    memo = {}
+
+    def name(model):
+        model = str(model or "").strip()
+        if not ev or not model:
+            return model
+        if model not in memo:
+            m = model
+            for _y, old, new in ev:
+                if m and canon_model(m) == old:
+                    m = new
+            memo[model] = m
+        return memo[model]
+    return name
 
 
 def remember_rename(conn, old, new):
@@ -125,28 +161,20 @@ def remember_rename(conn, old, new):
     if a == "—":
         return False
     with _lock:
-        d = _aliases(root)
-        for k, v in list(d.items()):         # A ← B ثم B ← C: A يصير C
-            if v and canon_model(v) == a:
-                d[k] = b
-        d[a] = b
-        d = {k: v for k, v in d.items() if canon_model(v) != k}
+        d = [list(e) for e in _renames(root)] + [[int(year), a, b]]
         p = _alias_path(root)
         tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1),
-                       encoding="utf-8")
+        tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
         tmp.replace(p)
     return True
 
 
-def current_name(conn, model):
-    """اسم موديلٍ كُتب في سنةٍ سابقة كما يُسمّى الآن."""
-    from models.models_catalog import canon_model
-    _f0, root, year = _where(conn)
-    if not _earlier(root, year):
+def current_name(conn, model, year=None):
+    """اسم موديلٍ كُتب في سنةٍ سابقة (`year`) كما يُسمّى الآن."""
+    _f0, root, here = _where(conn)
+    if not _earlier(root, here):
         return model
-    a = _aliases(root).get(canon_model(model))
-    return model if a is None else a
+    return _renamer(root, year)(model)
 
 
 # ══════════════════════════ قطع قاعدةٍ واحدة ══════════════════════════
@@ -184,10 +212,30 @@ def _steps(wo, moves, skip):
     return born, out
 
 
+def _renumbered(conn):
+    """{معرّف الطقم: أرقامه السابقة} من سجل «تصحيح رقم التشغيل»."""
+    out = {}
+    try:
+        rows = conn.execute(
+            "SELECT record_id, details FROM audit_log WHERE action='rename'"
+            " AND table_name='work_orders' ORDER BY id").fetchall()
+    except Exception:                            # noqa: BLE001
+        return out
+    for wid, txt in rows:
+        head, sep, rest = str(txt or "").partition(" ← ")
+        old = head.partition(": ")[2].strip()
+        if sep and old:
+            out.setdefault(wid, []).append(old)
+    return out
+
+
 def snapshot(conn):
     """قطع هذه القاعدة وحدها: [قاموسٌ لكل رقم تشغيل قائم].
 
-    لا يدخلها السطر الخدمي «أجر» ولا بطاقات الذهب بالوزن بلا رقم «⚖»."""
+    لا يدخلها السطر الخدمي «أجر» ولا بطاقات الذهب بالوزن بلا رقم «⚖».
+    وما حُذف بعد دخوله (`gone`) يُذكر ليُعرف أنه خرج — ولا يُعرض: وعلامته أن
+    قيد دخوله وسطره فيه قائمان (أو هو طقم مرتجع)، فإن أُلغي سطره أو قيده
+    فكأنه لم يدخل هذه السنة."""
     from models import reversal
     wc, ic = _cols(conn, "work_orders"), _cols(conn, "invoices")
     if not wc:
@@ -212,13 +260,18 @@ def snapshot(conn):
         if wid in moves:
             moves[wid].extend(adj)
     names = {r[0]: r[1] for r in conn.execute("SELECT id, name FROM entities")}
+    was = _renumbered(conn)
 
     out = []
     for w in conn.execute(
             "SELECT w.*, e.entry_date ed, e.source_table src"
             " FROM work_orders w LEFT JOIN journal_entries e"
-            " ON e.id=w.entry_id WHERE w.is_deleted=0"
-            " AND COALESCE(w.work_order_no,'') NOT LIKE '⚖%'" + svc):
+            " ON e.id=w.entry_id WHERE (w.is_deleted=0 OR ("
+            "  COALESCE(w.is_bulk,0)=0 AND (w.notes LIKE ? OR ("
+            "   e.is_deleted=0 AND EXISTS(SELECT 1 FROM wo_batch_lines l"
+            "    WHERE l.work_order_id=w.id AND l.entry_id=w.entry_id)))))"
+            " AND COALESCE(w.work_order_no,'') NOT LIKE '⚖%'" + svc
+            + " ORDER BY w.id", (f"%{wm.STUB_NOTE}%",)):
         mv = moves.get(w["id"], [])
         bulk = bool(w["is_bulk"])
         sup = str(w["ed"] or w["created_at"] or "")[:10]
@@ -244,6 +297,7 @@ def snapshot(conn):
             # طقمٌ أُدخل عبر مرتجع — لا توريدٌ جديد بالرقم نفسه
             "carry": is_open or wm.STUB_NOTE in str(w["notes"] or ""),
             "carried": False, "out_date": "", "holder": "—",
+            "gone": bool(w["is_deleted"]), "was": was.get(w["id"], ()),
             "born": IN_STOCK, "ev": [], "ins": [], "outs": [],
         }
         live = [m for m in mv if m["id"] not in skip
@@ -281,8 +335,32 @@ def _snap_file(path):
     finally:
         c.close()
     with _lock:
-        _SNAP[key] = (st, rows)
+        _SNAP[key] = (st, rows, {p["wo"]: p["model"] for p in rows
+                                 if p["model"] and not p["bulk"]})
     return rows
+
+
+def saved_model(conn, wo_no):
+    """موديل رقم التشغيل المحفوظ من السنوات السابقة — أحدثُها، وباسمه الحالي
+    إن أُعيدت تسميته. '' إن لم يُحفظ له موديل (أو حُذف موديله).
+
+    «كل رقم تشغيلٍ يُحفظ موديله بين كل السنوات» (5.12.89): فالرقم الذي يدخل
+    السنة الجديدة بلا موديلٍ مكتوب يذهب إلى موديله في الدليل."""
+    no = str(wo_no or "").strip()
+    _f0, root, year = _where(conn)
+    early = _earlier(root, year)
+    if not no or not early:
+        return ""
+    for y, path in reversed(early):
+        try:
+            _snap_file(path)
+        except Exception:                        # noqa: BLE001
+            continue
+        with _lock:
+            m = (_SNAP.get(str(path)) or (0, 0, {}))[2].get(no)
+        if m:
+            return _renamer(root, y)(m)
+    return ""
 
 
 # ══════════════════════════ السلسلة ══════════════════════════
@@ -303,6 +381,8 @@ def _same(q, p):
     (أُدخل رصيدها توريداً) — وإلا فالرقم أُعيد استعماله لقطعةٍ أخرى."""
     if p["carry"]:
         return True
+    if q["gone"]:                        # حُذف ثم وُرّد برقمه: قطعةٌ جديدة
+        return False
     return (q["status"] == IN_STOCK and
             abs(q["weight"] - p["reg"]) <= max(0.05, 0.02 * q["weight"]))
 
@@ -310,6 +390,12 @@ def _same(q, p):
 def _link(live, rest, p):
     no = p["wo"]
     q = live.get(no)
+    if q is None and p["carry"]:         # صُحّح رقمه بعد ترحيله
+        for old in p["was"]:
+            if old in live and not live[old]["bulk"] \
+                    and live[old]["year"] != p["year"]:
+                q = live.pop(old)
+                break
     if q is None:
         live[no] = _begin(p)
         return
@@ -321,7 +407,8 @@ def _link(live, rest, p):
         live[no] = _begin(p)
         return
     n = dict(p)
-    n["model"] = p["model"] or q["model"]
+    # ما مُسح موديله في السنة المفتوحة عمداً يبقى بلا موديل كما في الدليل
+    n["model"] = p["model"] or ("" if p["id"] else q["model"])
     n["carried"] = True
     ev, ins = list(q["ev"]), list(q["ins"])
     if p["born"] == IN_STOCK:
@@ -350,25 +437,55 @@ def pieces(conn):
             hit = _CHAIN.get(here)
             if hit and hit[0] == key:
                 return hit[1]
-    from models.models_catalog import canon_model
+    from models.models_catalog import best_name, canon_model
     live, rest = {}, []
-    alias = _aliases(root) if early else {}
+    events = _renames(root) if early else []
     for y, path in early:
         try:
             snap = _snap_file(path)
         except Exception:                        # noqa: BLE001
             continue                             # سنةٌ تعذّرت: الباقي يُعرض
+        now = _renamer(root, y, events)
         for p in snap:
-            a = alias.get(canon_model(p["model"]))
             _link(live, rest, dict(p, id=None, year=y,
-                                   model=p["model"] if a is None else a))
+                                   model=now(p["model"])))
     for p in snapshot(conn):
         _link(live, rest, p)
-    out = list(live.values()) + rest
+    out = [p for p in list(live.values()) + rest if not p["gone"]]
+    votes = {}                       # الاسم الواحد كما في `models_catalog.namer`
+    for p in out:
+        if p["model"]:
+            v = votes.setdefault(canon_model(p["model"]), {})
+            v[p["model"]] = v.get(p["model"], 0) + 1
+    shown = {k: best_name(v) for k, v in votes.items()}
+    for p in out:
+        if p["model"]:
+            p["model"] = shown[canon_model(p["model"])]
     if key is not None:
         with _lock:
             _CHAIN[here] = (key, out)
     return out
+
+
+def fill_saved(conn, username="system"):
+    """مرةً واحدة لكل سنة: ما دخلها رصيداً افتتاحياً (أو مرتجعاً) وخانة
+    موديله فارغة يعود إلى موديله المحفوظ (5.12.89). يعيد عدد ما عاد."""
+    from models import models_catalog as mc
+    key = "saved_models_filled"
+    if not has_earlier(conn) or conn.execute(
+            "SELECT 1 FROM app_settings WHERE key=?", (key,)).fetchone():
+        return 0
+    n = 0
+    for p in snapshot(conn):
+        if p["carry"] and not p["model"] and not p["bulk"] \
+                and not p["gone"]:
+            m = saved_model(conn, p["wo"])
+            if m:
+                mc.assign_model(conn, p["id"], m, username)
+                n += 1
+    conn.execute("INSERT INTO app_settings(key, value) VALUES(?,?)",
+                 (key, str(n)))
+    return n
 
 
 def extra(conn):
@@ -390,22 +507,21 @@ def carried(conn):
 def each_earlier(conn, read):
     """صفوف `read(قاعدةٍ سابقة)` من كل سنةٍ قبل المفتوحة — قراءةٌ فقط، وحقل
     `model` بالاسم الجديد إن أُعيدت تسميته. وسنةٌ تعذّرت قراءتها تُترك."""
-    from models.models_catalog import canon_model
     from services import year_db
     _f0, root, year = _where(conn)
     out = []
     early = _earlier(root, year)
-    alias = _aliases(root) if early else {}
-    for _y, path in early:
+    events = _renames(root) if early else []
+    for y, path in early:
         try:
             c = year_db._ro(path)
         except Exception:                        # noqa: BLE001
             continue
         try:
+            now = _renamer(root, y, events)
             for r in read(c):
-                a = alias.get(canon_model(r.get("model")))
-                out.append(r if a is None else
-                           dict(r, model=a or "— بلا موديل —"))
+                out.append(dict(r, model=now(r.get("model"))
+                                or "— بلا موديل —"))
         except Exception:                        # noqa: BLE001
             pass
         finally:
@@ -438,7 +554,11 @@ def first_day(conn):
 
 
 def counts(conn, date_from=None, date_to=None):
-    """{مفتاح الموديل: {name, before, supply, returned, sold, count}} — بالقطعة.
+    """{مفتاح الموديل: {name, before, supply, returned, sold, count, pieces}}
+    — بالقطعة.
+
+    5.12.89: `pieces` كل قطع الموديل حتى آخر الفترة **بلا تكرار** (خرجت ورجعت
+    عشر مراتٍ فهي قطعةٌ واحدة) — فما في الخارج منها = pieces − count.
 
     before = ما كان في الخزنة قبل الفترة · supply = الوارد فيها · returned =
     ما رجع · sold = ما خرج بالبيع · count = before + supply + returned − sold:
@@ -450,12 +570,14 @@ def counts(conn, date_from=None, date_to=None):
         if p["bulk"]:
             continue
         ev = [e for e in p["ev"] if e[0] <= d2]
-        if not ev:
+        if not ev and (p["ev"] or p["sup"] > d2):
             continue
         name = p["model"] or "— بلا موديل —"
         k = canon_model(name)
         r = out.setdefault(k, {"name": name, "before": 0, "supply": 0,
-                               "returned": 0, "sold": 0, "count": 0})
+                               "returned": 0, "sold": 0, "count": 0,
+                               "pieces": 0})
+        r["pieces"] += 1
         v = votes.setdefault(k, {})
         v[name] = v.get(name, 0) + 1
         for d, kind, n in ev:

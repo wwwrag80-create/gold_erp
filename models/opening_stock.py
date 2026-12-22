@@ -53,7 +53,9 @@ def prev_row(conn, wo_no):
         from services import year_db
         r = year_db.lookup_prev_wo(wo_no)
         if r:
-            r["model_no"] = model_years.current_name(conn, r.get("model_no"))
+            r["model_no"] = (model_years.current_name(
+                conn, r.get("model_no"), r.get("db_year"))
+                or model_years.saved_model(conn, wo_no))
         return r
     except Exception:                            # noqa: BLE001
         return None

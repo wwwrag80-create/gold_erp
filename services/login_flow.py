@@ -59,6 +59,13 @@ def bootstrap_tenant_db():
         ensure_internal_counterparties(conn)
         ensure_employee_accrual_accounts(conn)
         ensure_system_tags(conn)
+    try:
+        # كل رقم تشغيلٍ يُحفظ موديله بين السنوات (5.12.89)
+        from models import model_years
+        with db() as conn:
+            model_years.fill_saved(conn)
+    except Exception:                            # noqa: BLE001
+        pass                                     # لا يمنع الدخول أبداً
 
 
 def _trade_all_years():

@@ -511,7 +511,7 @@ class ModelsScreen(QtWidgets.QWidget):
     @staticmethod
     def _leaf_vals(kind, i):
         tail = (f"{i['holder']}  ·  {i['date']}" if kind == "sold"
-                else f"أُدخل: {i['date']}")
+                else f"آخر دخول: {i['date']}")
         # 5.12.88: قطعةٌ من سنةٍ سابقة لم تدخل هذه السنة بعد
         if i.get("year"):
             tail += f"  ·  سنة {i['year']}"

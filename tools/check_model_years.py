@@ -270,20 +270,23 @@ pr = ModelProfitScreen(U)
 pr.load()
 pump()
 h = heads(pr.table)
-check("أعمدة الربحية: الموديل · العدد · الوارد · المرتجع · المبيعات",
-      h[1:6] == ["الموديل", "العدد", "الوارد (+)", "المرتجع (+)",
-                 "المبيعات (−)"], h)
+check("أعمدة الربحية: رقم الموديل · العدد · المباع · المخزون (5.12.89)",
+      h[1:5] == ["رقم الموديل", "العدد", "المباع (في الخارج)",
+                 "المخزون (الموجود حالياً)"], h)
 r = col(pr.table, 1).index("A")
-check("وصفّ A فيها ٤ = ٥ + ١ − ٢",
-      [pr.table.item(r, c).text() for c in range(2, 6)] == ["4", "5", "1", "2"])
+check("وصفّ A: ٥ قطعٍ بلا تكرار = ١ في الخارج + ٤ في المخزون",
+      [pr.table.item(r, c).text() for c in range(2, 5)] == ["5", "1", "4"],
+      [pr.table.item(r, c).text() for c in range(2, 5)])
 check("والفترة تبدأ وحدها من أول حركة",
       pr.d_from.date().toString("yyyy-MM-dd") == ago(300),
       pr.d_from.date().toString("yyyy-MM-dd"))
 pr.d_from.setDate(QtCore.QDate.fromString(ago(85), "yyyy-MM-dd"))
 pr.load()
 pump()
-check("وفترةٌ من وسطها تُظهر عمود «قبل الفترة»",
-      "قبل الفترة" in heads(pr.table), heads(pr.table))
+r = col(pr.table, 1).index("A")
+check("وفترةٌ من وسطها: العدد والمباع والمخزون هي نفسها (حالٌ لا حركة)",
+      [pr.table.item(r, c).text() for c in range(2, 5)] == ["5", "1", "4"]
+      and heads(pr.table) == h, heads(pr.table))
 from services import print_manager as pm  # noqa: E402
 html = pm.build_body("stock_aging", 0, as_of=D0, detail=True)
 check("وورقة الطباعة: صفٌّ للموديل وتحته أرقامه (عمرها)",

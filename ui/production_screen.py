@@ -300,6 +300,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         self.wo_no = kit.LineEdit()
         # 5.1.8: الرقمان التجميعيان موديلهما «ايطاليات» ثابتاً
         self.wo_no.textChanged.connect(self._lock_italian)
+        self.wo_no.editingFinished.connect(self._saved_model)
         # المقيد والقائم **مشتقّان** من المكوّنات لا يُكتبان: إدخالهما
         # يدوياً يجعل السطر يناقض نفسه (مجموعٌ لا يساوي أجزاءه).
         self.reg = wspin()
@@ -444,6 +445,18 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         self.model_no.setToolTip(
             f"الرقمان {inventory.BULK_LABEL} موديلهما «{inventory.ITALIAN_MODEL}»"
             " دائماً" if bulk else "")
+
+    def _saved_model(self):
+        """رقمٌ محفوظٌ من سنةٍ سابقة وخانة الموديل فارغة ⇒ يظهر موديله فيها
+        (5.12.89) — يُراجَع ويُغيَّر بحرّية."""
+        no = self.wo_no.text().strip()
+        if not no or self.model_no.currentText().strip() \
+                or inventory.is_bulk_no(no):
+            return
+        with db(readonly=True) as conn:
+            m = inventory.saved_model(conn, no)
+        if m:
+            self.model_no.setCurrentText(m)
 
     # ══ صورة الموديل (4.82) ══
     def _schedule_pic(self, *_):
@@ -1231,10 +1244,11 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
                 # الطقم المحذوف من القوائم (5.1.8) لا يظهر هنا — وسطره
                 # باقٍ في الدفعة بوزنه فلا يتغيّر قيدها بالحفظ
                 lines = conn.execute(
-                    "SELECT * FROM wo_batch_lines WHERE entry_id=?"
-                    " AND work_order_id IN (SELECT id FROM work_orders"
-                    "  WHERE is_deleted=0)"
-                    " ORDER BY seq, id", (wo["entry_id"],)).fetchall()
+                    "SELECT l.*, " + inventory.LINE_MODEL + " mnow"
+                    " FROM wo_batch_lines l JOIN work_orders w"
+                    " ON w.id=l.work_order_id AND w.is_deleted=0"
+                    " WHERE l.entry_id=? ORDER BY l.seq, l.id",
+                    (wo["entry_id"],)).fetchall()
                 if lines:
                     rows = lines
                     src = "batch"
@@ -1251,7 +1265,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
             # المخزَّن بمكافئ 18 ← المعروض بعيار سطره
             if src == "batch":
                 self.batch = [_to_view({
-                    "model_no": r["model_no"] or "",
+                    "model_no": r["mnow"] or "",
                     "wo_no": r["wo_no"], "gold": r["gold"],
                     "small_stones": r["small_stones"],
                     "big_stones": r["big_stones"],

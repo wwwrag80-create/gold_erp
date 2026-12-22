@@ -2487,12 +2487,6 @@ class SalesScreen(QtWidgets.QWidget):
                             kv.store(d["small"], k), kv.store(d["big"], k),
                             d["rate"], kv.rate_store(d["wage"] or 0, k),
                             self.user["username"])
-                        old = self._old_year_row(no)
-                        if old and str(old.get("model_no") or "").strip():
-                            from models import models_catalog as _mc
-                            _mc.assign_model(conn, wo["id"], old["model_no"],
-                                             self.user["username"])
-                            wo = inventory.get_wo_by_no(conn, no)
                 self._wo = wo
             if not wo:
                 old = self._old_year_row(no) if is_sale else None

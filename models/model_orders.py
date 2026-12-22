@@ -59,18 +59,18 @@ def ensure_schema(conn):
 
 def _stock(conn):
     """{الموديل: (بالخزنة، عند المناديب)} من الأطقم الآن."""
-    out = {}
+    from models import model_years, models_catalog as mc
+    named, out = mc.namer(conn), {}
     for r in conn.execute(
             "SELECT TRIM(model_no) m,"
             " SUM(CASE WHEN status='in_stock' THEN 1 ELSE 0 END) i,"
             " SUM(CASE WHEN status='sold' THEN 1 ELSE 0 END) o"
             " FROM work_orders WHERE is_deleted=0 AND model_no IS NOT NULL"
             " AND TRIM(model_no)<>'' GROUP BY TRIM(model_no)"):
-        out[r["m"]] = (int(r["i"] or 0), int(r["o"] or 0))
+        i, o = out.get(named(r["m"]), (0, 0))
+        out[named(r["m"])] = (i + int(r["i"] or 0), o + int(r["o"] or 0))
     # 5.12.88: وقطع السنوات السابقة التي لم تدخل هذه السنة بعد — العدد هنا
     # هو عدد «دليل الموديلات» نفسه
-    from models import model_years, models_catalog as mc
-    named = mc._namer(out)
     for p in model_years.extra(conn):
         if not (p["model"] or "").strip():
             continue
@@ -87,13 +87,13 @@ def catalog(conn):
     stock = _stock(conn)
     imgs = mc.models_with_images(conn)
     names = set(stock)
-    known_safe = {mc._safe_name(n) for n in names}
-    names |= {s for s in imgs if s not in known_safe}
+    known = {mc.canon_model(mc._safe_name(n)) for n in names}
+    names |= {s for s in imgs if mc.canon_model(s) not in known}
     out = []
     for n in names:
         i, o = stock.get(n, (0, 0))
         out.append({"model": n, "in_count": i, "out_count": o,
-                    "has_image": mc._safe_name(n) in imgs})
+                    "has_image": mc._stem(n) in imgs})
     out.sort(key=lambda m: mc.model_key(m["model"]))
     return out
 
@@ -175,15 +175,16 @@ def get_order(conn, order_id):
     if not o:
         return None
     stock = _stock(conn)
+    named = mc.namer(conn)
     imgs = mc.models_with_images(conn)
     lines = []
     for r in conn.execute("SELECT * FROM model_order_lines WHERE"
                           " order_id=? ORDER BY seq, id", (order_id,)):
-        i, o_n = stock.get(r["model_no"], (0, 0))
+        i, o_n = stock.get(named(r["model_no"]), (0, 0))
         lines.append({"model": r["model_no"], "qty": int(r["qty"]),
                       "note": r["note"] or "", "in_count": i,
                       "short": max(0, int(r["qty"]) - i),
-                      "has_image": mc._safe_name(r["model_no"]) in imgs})
+                      "has_image": mc._stem(r["model_no"]) in imgs})
     d = dict(o)
     d["status_label"] = STATUSES.get(d["status"], d["status"])
     d["lines"] = lines
