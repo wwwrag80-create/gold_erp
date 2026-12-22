@@ -44,9 +44,10 @@ PREFIX = {"purchase": "PS", "purchase_return": "PSR"}
 KIND_LABEL = {"purchase": "فاتورة مشتريات ضريبية",
               "purchase_return": "مرتجع مشتريات ضريبي"}
 PLAIN_LABEL = "فاتورة مشتريات عادية"
-PLAIN_MSG = ("فاتورة المشتريات العادية (بلا ضريبة) لا مرتجع لها — عدّلها أو"
-             " احذفها من تبويب «الفواتير العادية» في شاشة المشتريات"
-             " الضريبية")
+PLAIN_RET_LABEL = "مرتجع مشتريات عادي"
+PLAIN_MSG = ("فاتورة المشتريات العادية (بلا ضريبة) لا مرتجع ضريبي لها — سجّل"
+             " المرتجع «عادي» من تبويب المرتجع، أو عدّلها أو احذفها من"
+             " تبويب «الفواتير العادية» في شاشة المشتريات الضريبية")
 COST = "5530"          # تكلفة مصنعية الأطقم المشتراة (حتى 5.8.0)
 VAT_IN = "1900"        # ضريبة القيمة المضافة — المدخلات
 # 5.8.1: حسابان يُتابَع كشفهما — المشتريات الضريبية ومردوداتها (الوزن
@@ -137,9 +138,31 @@ def _vat_ok(conn):
 def _prepare_line(conn, i, x, tx, seen, free=False):
     from models.inventory import (assert_not_legacy, is_bulk_no,
                                   model_for)
+    from models import tax_free as _tf
     wo_no = " ".join(str(x.get("wo_no") or "").split())[:40]
+    plain = bool(tx.get("plain"))
+    w0 = round(float(x.get("registered") or 0), 3)
+    amount = _tf.line_amount(x, w0, tx)
+    if amount:
+        # 5.12.88: «مبلغ فقط» في العادية — لا ذهب ولا طقم يدخل الخزنة
+        wo_no = wo_no or _tf.auto_name(0, purchase=True)
+        return {"wo_no": wo_no, "bulk": False, "only_amount": True,
+                "model_no": "", "pieces": 0, "reg": 0.0, "std": 0.0,
+                "karat": int(x.get("karat") or 0) or 18, "wage": 0.0,
+                "gold_price": 0.0, "piece_price": 0.0, "wages": amount,
+                "gv": 0.0, "net": amount,
+                "notes": str(x.get("notes") or "").strip()}
     if not wo_no:
-        raise ValueError(f"السطر {i}: اكتب رقم التشغيل كما في فاتورة المورد")
+        if not plain:
+            raise ValueError(f"السطر {i}: اكتب رقم التشغيل كما في فاتورة"
+                             " المورد")
+        if w0 <= 0:
+            raise ValueError(f"السطر {i}: اكتب الوزن أو المبلغ")
+        if not free:
+            raise ValueError(f"السطر {i}: وزنٌ بلا رقم طقم لا يدخل خزنة"
+                             " الأطقم — اكتب رقم الطقم، أو اختر «إدخال يدوي"
+                             " حر» فيدخل الوزن «مخزون الذهب»")
+        wo_no = _tf.auto_name(w0)
     # 5.8.0: الإدخال الحر — الرقم وصفٌ للسطر (ولو تكرّر أو وُجد في الخزنة)
     bulk = False if free else is_bulk_no(wo_no)
     if not bulk and not free:
@@ -172,7 +195,7 @@ def _prepare_line(conn, i, x, tx, seen, free=False):
     wages, gv = _tx.line_amounts(li, tx, wo_no)
     gp = float(_tx.line_tx(li, tx).get("gold_price") or 0) \
         if tx["pricing"] in _tx.RIYAL else 0.0
-    return {"wo_no": wo_no, "bulk": bulk,
+    return {"wo_no": wo_no, "bulk": bulk, "only_amount": False,
             "model_no": (" ".join(str(x.get("model_no") or "").split())[:60]
                          if free else
                          model_for(wo_no, x.get("model_no")) or ""),
@@ -221,11 +244,14 @@ def _post(conn, kind, sup, doc_no, doc_date, tx, set_by_acc, bulk_w, wages,
     # فاتورة. والوزن يعود للمخزون بالمقابل 5549 فلا يُحسب فاقداً ولا ربحاً
     # سطرٌ واحد بالوزن والمصنعية معاً، وبيانه بيانُ سطر المورد نفسه —
     # فيظهر في كشف الحساب صفاً واحداً لكل فاتورة مقابل اسم المورد
-    label = PLAIN_LABEL if plain else KIND_LABEL[kind]
+    label = ((PLAIN_LABEL if buy else PLAIN_RET_LABEL) if plain
+             else KIND_LABEL[kind])
     if plain:
         # 5.12.83: العادية في «مشتريات الأطقم» العادية — لا في الضريبية
-        from models.invoices import PURCHASES_ACC
-        pl = {"account_id": acc_id(conn, PURCHASES_ACC),
+        # (5.12.88: ومرتجعها في مردوداتها 5565)
+        from models.invoices import PURCHASE_RETURNS_ACC, PURCHASES_ACC
+        pl = {"account_id": acc_id(conn, PURCHASES_ACC if buy
+                                   else PURCHASE_RETURNS_ACC),
               "line_desc": f"{label} {doc_no}"}
     else:
         pl = {"account_id": acc_id(conn, PURCHASES if buy
@@ -295,11 +321,14 @@ def create_purchase(conn, supplier_id, doc_date, supplier_inv_no, lines,
                     username, pricing="wage", gold_price=0.0, price_karat=0,
                     notes="", dest_account_id=None, mode="vault",
                     discount=0.0, pay_mode="credit", pay_account_id=None,
-                    vat=True):
+                    vat=True, ret=False):
     """فاتورة مشتريات ضريبية بالأطقم — تُدخل الأطقم الخزنة.
 
     5.12.83 — `vat=False`: فاتورةٌ **عادية** بلا ضريبة مدخلات (رقم فاتورة
     المورد اختياري)، لا تدخل الإقرار، وتُحذف وتُعدَّل (`delete_plain`).
+    5.12.88 — وأسطر العادية: وزنٌ فقط، أو مبلغٌ فقط (`amount` بلا وزن)، أو
+    الاثنان، والرقم اختياري. و`ret=True`: **مرتجع مشترياتٍ عادي** بالإدخال
+    اليدوي — يخرج الوزن من حساب المخزون ويُنقص ما للمورد.
 
     5.8.0 — `mode`: ``vault`` (كما كان: لكل طقمٍ بطاقته في الخزنة برقمٍ
     فريد) · ``free`` (إدخال يدوي: الرقم وصفٌ للسطر ولو تكرّر، والوزن يدخل
@@ -330,6 +359,10 @@ def create_purchase(conn, supplier_id, doc_date, supplier_inv_no, lines,
     dest = (_tf.check_stock(conn, dest_account_id) if free
             else check_dest(conn, dest_account_id))
     plain = not vat
+    if ret and not (plain and free):
+        raise ValueError("مرتجع المشتريات الضريبي من فاتورته الأصلية —"
+                         " والإدخال اليدوي للمرتجع العادي وحده")
+    kind = "purchase_return" if ret else "purchase"
     inv_no = str(supplier_inv_no or "").strip()
     if not inv_no and not plain:
         raise ValueError("اكتب رقم فاتورة المورد — بها تُخصم ضريبة المدخلات"
@@ -337,33 +370,36 @@ def create_purchase(conn, supplier_id, doc_date, supplier_inv_no, lines,
     dup = conn.execute(
         "SELECT doc_no FROM set_purchases WHERE supplier_id=? AND"
         " supplier_inv_no=? AND kind='purchase' AND is_deleted=0",
-        (supplier_id, inv_no)).fetchone() if inv_no else None
+        (supplier_id, inv_no)).fetchone() if inv_no and not ret else None
     if dup:
         raise ValueError(f"فاتورة المورد {inv_no} مسجّلة من قبل ({dup[0]})"
                          " — لا تُقيَّد الفاتورة مرتين")
     tx = _tx.norm({"pricing": pricing, "gold_price": gold_price,
-                   "price_karat": price_karat})
+                   "price_karat": price_karat, "plain": plain,
+                   "no_gold": _tf.no_gold(lines, "registered")})
     seen = set()
     prep = [_prepare_line(conn, i, x, tx, seen, free=free)
             for i, x in enumerate(lines or [], 1)]
     if not prep:
-        raise ValueError("أضف طقماً واحداً على الأقل")
+        raise ValueError("أضف سطراً واحداً على الأقل" if plain else
+                         "أضف طقماً واحداً على الأقل")
     wages = round(sum(p["wages"] for p in prep), 2)
     gv = round(sum(p["gv"] for p in prep), 2)
     net = round(wages + gv, 2)
     disc = _tf.check_discount(net, discount)
     vat = 0.0 if plain else _tx.doc_vat(round(net - disc, 2))
     total = round(net - disc + vat, 2)
-    if total <= 0:
-        raise ValueError("إجمالي الفاتورة صفر")
     set_w = round(sum(p["reg"] for p in prep if not p["bulk"]), 3)
     bulk_w = round(sum(p["reg"] for p in prep if p["bulk"]), 3)
+    # 5.12.88: العادية بالوزن وحده (بلا أجور) فاتورةٌ صحيحة: ذهبٌ للمورد
+    if total <= 0 and not (plain and set_w + bulk_w > 0):
+        raise ValueError("إجمالي الفاتورة صفر")
     cur = conn.execute(
         "INSERT INTO set_purchases(kind,supplier_id,doc_date,supplier_inv_no,"
         "pricing,gold_price,price_karat,vat_rate,total_weight,wages,"
         "gold_value,net,vat,total,notes,created_by,dest_account_id)"
-        " VALUES('purchase',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (supplier_id, doc_date, inv_no, tx["pricing"], tx["gold_price"],
+        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (kind, supplier_id, doc_date, inv_no, tx["pricing"], tx["gold_price"],
          tx["price_karat"], 0.0 if plain else float(config.VAT_RATE),
          round(set_w + bulk_w, 3),
          wages, gv, net, vat, total, (notes or "").strip(), username, dest))
@@ -371,11 +407,11 @@ def create_purchase(conn, supplier_id, doc_date, supplier_inv_no, lines,
     conn.execute("UPDATE set_purchases SET free_lines=?, discount=?,"
                  " pay_mode=?, pay_account_id=?, plain=? WHERE id=?",
                  (int(free), disc, pay_mode, pay_acc, int(plain), pid))
-    doc_no = _numbering.next_no(conn, PREFIX["purchase"])
+    doc_no = _numbering.next_no(conn, PREFIX[kind])
     note = ((f"فاتورة المورد {inv_no}" if inv_no else "")
             + (" — " if inv_no and (notes or "").strip() else "")
             + (notes or "").strip())
-    entry_id = _post(conn, "purchase", sup, doc_no, doc_date, tx,
+    entry_id = _post(conn, kind, sup, doc_no, doc_date, tx,
                      {dest: set_w}, bulk_w, wages, gv, vat, total, username,
                      note, discount=disc, plain=plain)
     conn.execute("UPDATE set_purchases SET doc_no=?, entry_id=? WHERE id=?",
@@ -383,7 +419,7 @@ def create_purchase(conn, supplier_id, doc_date, supplier_inv_no, lines,
     conn.execute("UPDATE journal_entries SET source_id=? WHERE id=?",
                  (pid, entry_id))
     for i, p in enumerate(prep, 1):
-        if free:
+        if free or p["only_amount"]:
             wid = None              # الحر: لا بطاقة طقمٍ في الخزنة
         elif p["bulk"]:
             wo = adjust_bulk_wo(conn, p["reg"], username, wo_no=p["wo_no"])
@@ -418,7 +454,7 @@ def create_purchase(conn, supplier_id, doc_date, supplier_inv_no, lines,
     log_action(conn, username, "create", "set_purchases", pid,
                f"{doc_no} total={total}" + (" plain" if plain else ""))
     return {"id": pid, "doc_no": doc_no, "entry_id": entry_id,
-            "plain": plain,
+            "plain": plain, "ret": bool(ret),
             "supplier_name": sup["name"], "net": net, "vat": vat,
             "total": total, "wages": wages, "gold_value": gv,
             "discount": disc, "free": free, "dest_account_id": dest,
@@ -622,7 +658,7 @@ def undo_plain(conn, o, username):
     from models.inventory import adjust_bulk_wo
     from models import wo_moves
     od = dict(o)
-    if not od.get("plain") or od.get("kind") != "purchase":
+    if not od.get("plain"):
         raise ValueError("مستند المشتريات الضريبية لا يُحذف — لتصحيح الشراء"
                          " أصدر «مرتجع مشتريات» من شاشة المشتريات الضريبية")
     if od.get("is_deleted"):
@@ -663,7 +699,8 @@ def undo_plain(conn, o, username):
     conn.execute("UPDATE set_purchases SET is_deleted=1 WHERE id=?",
                  (od["id"],))
     log_action(conn, username, "soft_delete", "set_purchases", od["id"],
-               f"حذف {PLAIN_LABEL} {od.get('doc_no')}")
+               f"حذف {PLAIN_LABEL if od.get('kind') == 'purchase' else PLAIN_RET_LABEL}"
+               f" {od.get('doc_no')}")
 
 
 def lines_for_edit(conn, doc_id):

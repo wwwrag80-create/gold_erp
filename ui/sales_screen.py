@@ -2403,6 +2403,13 @@ class SalesScreen(QtWidgets.QWidget):
         self.btn_save.setText("حفظ التعديل (في مكانه بنفس الرقم)"
                               if editing else "ترحيل الفاتورة")
 
+    @staticmethod
+    def _old_year_row(no):
+        """بيانات رقم تشغيلٍ من السنوات السابقة — أو None (5.12.88)."""
+        from models import opening_stock
+        with db(readonly=True) as conn:
+            return opening_stock.prev_row(conn, no)
+
     def add_item(self):
         """يضيف سطر الإدخال إلى بنود الفاتورة بعد التحقّق منه."""
         self._commit_spins()
@@ -2445,6 +2452,19 @@ class SalesScreen(QtWidgets.QWidget):
                      "small": self.line_small.value(),
                      "big": self.line_big.value(),
                      "rate": self._rate, "wage": self.line_wage.value()}
+                # 5.12.88: رقمٌ محفوظٌ من سنةٍ سابقة ← بياناته منها: وزنه
+                # وفصوصه وأحجاره وموديله، بلا إعادة كتابتها
+                if not is_sale and d["gold"] <= 0 and reg_view <= 0:
+                    old = self._old_year_row(no)
+                    if old:
+                        d = {"gold": kv.g(float(old["gold_weight"] or 0), k),
+                             "small": kv.g(float(old["small_stones"] or 0), k),
+                             "big": kv.g(float(old["big_stones"] or 0), k),
+                             "rate": float(old["discount_rate"]
+                                           if old["discount_rate"] is not None
+                                           else self._rate),
+                             "wage": d["wage"] or kv.rate(float(
+                                 old["wage_per_gram"] or 0), k)}
                 if d["gold"] <= 0 and reg_view <= 0:
                     dlg = NewReturnItemDialog(self, no, sale=direct_sale)
                     if dlg.exec_() != QtWidgets.QDialog.Accepted:
@@ -2467,8 +2487,20 @@ class SalesScreen(QtWidgets.QWidget):
                             kv.store(d["small"], k), kv.store(d["big"], k),
                             d["rate"], kv.rate_store(d["wage"] or 0, k),
                             self.user["username"])
+                        old = self._old_year_row(no)
+                        if old and str(old.get("model_no") or "").strip():
+                            from models import models_catalog as _mc
+                            _mc.assign_model(conn, wo["id"], old["model_no"],
+                                             self.user["username"])
+                            wo = inventory.get_wo_by_no(conn, no)
                 self._wo = wo
             if not wo:
+                old = self._old_year_row(no) if is_sale else None
+                if old:
+                    raise ValueError(
+                        f"رقم التشغيل {no} محفوظٌ من سنة {old['db_year']} ولم"
+                        " يدخل هذه السنة بعد — أدخله أولاً من «الأرصدة"
+                        " الافتتاحية» برقمه (تظهر بياناته وحدها) ثم بِعه.")
                 raise ValueError(
                     f"لا يوجد طقم برقم التشغيل {no}"
                     + (" — تحقق من الرقم أو أدخله من شاشة التوريد"

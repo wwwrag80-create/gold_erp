@@ -67,6 +67,16 @@ def _stock(conn):
             " FROM work_orders WHERE is_deleted=0 AND model_no IS NOT NULL"
             " AND TRIM(model_no)<>'' GROUP BY TRIM(model_no)"):
         out[r["m"]] = (int(r["i"] or 0), int(r["o"] or 0))
+    # 5.12.88: وقطع السنوات السابقة التي لم تدخل هذه السنة بعد — العدد هنا
+    # هو عدد «دليل الموديلات» نفسه
+    from models import model_years, models_catalog as mc
+    named = mc._namer(out)
+    for p in model_years.extra(conn):
+        if not (p["model"] or "").strip():
+            continue
+        n = named(p["model"])
+        i, o = out.get(n, (0, 0))
+        out[n] = (i, o + 1) if p["status"] == "sold" else (i + 1, o)
     return out
 
 

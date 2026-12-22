@@ -103,6 +103,10 @@ def _invoice(conn, sid):
     if "free_lines" in inv.keys() and inv["free_lines"]:
         from models import tax_free as _tf
         for ln in _tf.lines_of(conn, sid):
+            if float(ln["weight"] or 0) <= 0:       # 5.12.88: مبلغٌ بلا ذهب
+                wages_only.append({"note": ln["wo_no"],
+                                   "amount": float(ln["wages"] or 0)})
+                continue
             sets.append({"wo": ln["wo_no"], "model": ln["model_no"] or "",
                          "weight": round(float(ln["weight"] or 0), 3),
                          "wages": float(ln["wages"] or 0)})

@@ -26,27 +26,32 @@ from ui.widgets.model_pic import TopModel, fill_table_pics
 from services import numfmt as _nf
 
 
-def _cols():
+def _cols(before=False):
     """أعمدة الجدول — بلا تفصيل الأجور بطلب صاحب النظام.
 
     حُذفت ثلاثة أعمدة (صافي الأجور · متوسط أجرة الجرام · حصته من
     الأجور): الجدول صار يقرأ **الحركة** — كم خرج وكم رجع وكم بقي
     وزناً وحجراً. وإجماليات الأجور للمصنع كله باقيةٌ في اللوحات
     أعلاه. 5.12.9: صورة الموديل بجانبه.
-    5.12.86 بطلب صاحب النظام: **الموديل · العدد · المباع منه · الباقي
-    بالمخزن** — بدل مباع/مرتجع/صافي/المرتجع الآن. وفي كل صفٍّ العدد −
-    المباع = الباقي (`model_profit.by_stock`).
+    5.12.88 بطلب صاحب النظام: **الموديل وجنبه العدد، والعدد = الوارد +
+    المرتجع − المبيعات** — والثلاثة ظاهرةٌ بجانبه فيُعرف من أين جاء
+    (`model_profit.by_stock`). و«قبل الفترة» عمودٌ لا يظهر إلا إن بدأت
+    الفترة بعد أول حركة، وإلا لم يصحّ الجمع في السطر.
     """
     u = kv.unit()
-    return ["الصورة", "الموديل", "العدد", "المباع", "الباقي (بالمخزن)",
-            f"وزن المباع ({u})", "فصوص", "أحجار"]
+    return (["الصورة", "الموديل", "العدد"]
+            + (["قبل الفترة"] if before else [])
+            + ["الوارد (+)", "المرتجع (+)", "المبيعات (−)",
+               f"وزن المباع ({u})", "فصوص", "أحجار"])
 
 
-def _counts(r):
-    """(العدد، المباع، الباقي) — والرقم التجميعي رصيدٌ بالوزن لا قطع."""
+def _counts(r, before=False):
+    """(العدد، [قبل الفترة]، الوارد، المرتجع، المبيعات) — والرقم التجميعي
+    رصيدٌ بالوزن لا قطع."""
     if r.get("by_weight"):
-        return ("بالوزن", "—", "—")
-    return (r["count"], r["out"], r["left"])
+        return ("بالوزن",) + ("—",) * (4 if before else 3)
+    return ((r["count"],) + ((r["before"],) if before else ())
+            + (r["supply"], r["back"], r["out"]))
 
 
 def _cols_unsold():
@@ -59,11 +64,20 @@ class ModelProfitScreen(QtWidgets.QWidget):
         super().__init__()
         self.user = user
         self.rows = []
+        self._before = False                 # عمود «قبل الفترة» معروض؟
 
         self.d_from = date_edit()
         self.d_from.setDate(QtCore.QDate(QtCore.QDate.currentDate().year(),
                                          1, 1))
         self.d_to = date_edit()
+        # 5.12.88: الأصل كل الفترات من أول حركة (وفي السنة الجديدة: مع ما
+        # قبلها) — حتى يختار المستخدم تاريخاً بنفسه
+        self._all = True
+        self.d_from.dateChanged.connect(self._picked)
+        self.btn_all = kit.PushButton("كل الفترات")
+        self.btn_all.setObjectName("ghost")
+        self.btn_all.setToolTip("من أول حركةٍ مسجّلة — ومعها السنوات السابقة")
+        self.btn_all.clicked.connect(self.load_all)
         btn = kit.PushButton("📊 إعداد التقرير")
         btn.clicked.connect(self.load)
         btn_copy = kit.PushButton("📋 نسخ الجدول")
@@ -75,12 +89,14 @@ class ModelProfitScreen(QtWidgets.QWidget):
         top.addWidget(self.d_from)
         top.addWidget(QtWidgets.QLabel("إلى:"))
         top.addWidget(self.d_to)
+        top.addWidget(self.btn_all)
         top.addWidget(btn)
         top.addWidget(btn_copy)
         top.addStretch(1)
 
         self.c_models = Card("موديلات بِيع منها", "خلال الفترة")
-        self.c_count = Card("العدد", "المباع منه · الباقي بالمخزن")
+        self.c_count = Card("العدد في الخزنة",
+                            "الوارد + المرتجع − المبيعات")
         self.c_wages = Card("صافي الأجور", "بعد طرح المرتجع")
         self.c_avg = Card("متوسط أجرة الجرام", "للمصنع كله")
         # 5.12.9: الأعلى مبيعاً بالصافي — بصورته بجانب اسمه
@@ -91,13 +107,15 @@ class ModelProfitScreen(QtWidgets.QWidget):
         tiles.addWidget(self.c_top, 2)
 
         self.table = make_table()
-        _enhance(self.table, key="model_profit_v4")
+        _enhance(self.table, key="model_profit_v5")
         self.table_unsold = make_table()
         _enhance(self.table_unsold, key="model_unsold")
-        self.state = big_label("اختر الفترة ثم «إعداد التقرير».")
+        self.state = big_label("اضغط «إعداد التقرير» — كل الفترات، أو اختر"
+                               " فترةً قبله.")
 
         tabs = tab_widget()
-        tabs.addTab(self.table, "الموديلات: العدد · المباع · الباقي")
+        tabs.addTab(self.table, "الموديلات: العدد · الوارد · المرتجع ·"
+                                " المبيعات")
         tabs.addTab(self.table_unsold, "ما لم يُبَع بعد (من المخزن)")
 
         lay = QtWidgets.QVBoxLayout(self)
@@ -116,9 +134,11 @@ class ModelProfitScreen(QtWidgets.QWidget):
         lay.addWidget(self.state)
         lay.addWidget(tabs, 1)
         note = QtWidgets.QLabel(
-            "«العدد» كل أطقم الموديل، و«المباع» ما خرج منها في الفترة ولم "
-            "يرجع، و«الباقي» ما في المخزن فعلاً الآن — فالعدد − المباع = "
-            "الباقي في كل صف. وما رجع من البيع يُعدّ باقياً لا مباعاً.\n"
+            "«العدد» ما في الخزنة من الموديل: يزيد بالوارد (التوريد) "
+            "وبالمرتجع، وينقص بالمبيعات — العدد = الوارد + المرتجع − "
+            "المبيعات في كل صف. وعند بدء سنةٍ جديدة يبقى كما هو: الطقم "
+            "الذي تُدخله رصيداً افتتاحياً برقم تشغيله لا يُعدّ وارداً "
+            "ثانياً.\n"
             "«ما لم يُبَع بعد» أجرةٌ متوقَّعة لا محقَّقة: هي ما كان المصنع "
             "سيكسبه لو بِيع ما في المخزن بأجرته المسجّلة — تُقرأ لقياس "
             "الركود، ولا تدخل في أي قائمة دخل.")
@@ -138,10 +158,15 @@ class ModelProfitScreen(QtWidgets.QWidget):
         الموديلات يطول. الآن يجري جانباً وحلقةُ الأحداث تعمل.
         """
         d1, d2 = dstr(self.d_from), dstr(self.d_to)
+        every = self._all
 
         def _read():
+            from models import model_years as my
             with db(readonly=True) as conn:
-                return (mp.by_stock(conn, d1, d2), mp.unsold(conn))
+                first = my.first_day(conn)
+                a = min(first or d2, d2) if every else d1
+                return (mp.by_stock(conn, a, d2), mp.unsold(conn), a,
+                        bool(first) and a > first)
 
         ok, out, ex = run_bg(_read, parent=self,
                              text="جارٍ حساب ربحية الموديلات…",
@@ -153,24 +178,30 @@ class ModelProfitScreen(QtWidgets.QWidget):
             self.state.setText(
                 "تأخّر الحساب أكثر من دقيقتين — ضيّق الفترة وأعد المحاولة.")
             return
-        self.rows, unsold = out
+        self.rows, unsold, a, later = out
+        if every:
+            self.d_from.blockSignals(True)
+            self.d_from.setDate(QtCore.QDate.fromString(a, "yyyy-MM-dd"))
+            self.d_from.blockSignals(False)
         t = mp.totals(self.rows)
-        data = [("", r["model"], *_counts(r),
+        before = self._before = later and any(r["before"] for r in self.rows)
+        data = [("", r["model"], *_counts(r, before),
                  f"{_nf.f2(kv.g(r['net_weight']))}",
                  f"{_nf.f2(kv.g(r['small_stones']))}",
                  f"{_nf.f2(kv.g(r['big_stones']))}") for r in self.rows]
         if data:
-            data.append(("", "الإجمالي", t["count"], t["out"], t["left"],
+            data.append(("", "الإجمالي", *_counts(t, before),
                          f"{_nf.f2(kv.g(t['net_weight']))}",
                          f"{_nf.f2(kv.g(t['small_stones']))}",
                          f"{_nf.f2(kv.g(t['big_stones']))}"))
-        fill(self.table, _cols(), data)
+        cols = _cols(before)
+        fill(self.table, cols, data)
         self._bold_last(self.table, len(data))
         fill_table_pics(self.table, 0, [r["model"] for r in self.rows] + [""])
-        # عنوانا «الباقي» و«وزن المباع» يُقرآن كاملين لا مقصوصين
+        # عناوين الأعداد و«وزن المباع» تُقرأ كاملةً لا مقصوصة
         fm = self.table.horizontalHeader().fontMetrics()
-        for c in (4, 5):
-            need = fm.horizontalAdvance(_cols()[c]) + 40
+        for c in range(2, len(cols) - 2):
+            need = fm.horizontalAdvance(cols[c]) + 40
             self.table.setColumnWidth(c, max(self.table.columnWidth(c), need))
         fill(self.table_unsold, _cols_unsold(),
              [(u["model"], u["count"], f"{_nf.f2(kv.g(u['weight']))}",
@@ -180,15 +211,18 @@ class ModelProfitScreen(QtWidgets.QWidget):
         self.c_models.set_value(f"{t['sold_models']:,}",
                                 f"من {t['models']:,} موديلاً")
         self.c_count.set_value(f"{t['count']:,}",
-                               f"مباع {t['out']:,} · باقي {t['left']:,}")
+                               (f"قبل الفترة {t['before']:,} · " if before
+                                else "")
+                               + f"وارد {t['supply']:,} + مرتجع "
+                                 f"{t['back']:,} − مبيعات {t['out']:,}")
         self.c_wages.set_value(f"{_nf.f2(t['wages'])}", "ريال")
         self.c_avg.set_value(f"{_nf.f2(t['avg_wage'])}",
                              f"ريال لكل {kv.unit()}")
-        best = next((r for r in self.rows if r["out"]), None)
+        best = next((r for r in self.rows if r["out"] > r["back"]), None)
         self.c_top.set_model(
             best["model"] if best else "",
-            (f"مباع {best['out']:,} من {best['count']:,} · الباقي "
-             f"{best['left']:,} · {_nf.f2(kv.g(best['net_weight']))}"
+            (f"مبيعات {best['out']:,} · مرتجع {best['back']:,} · في الخزنة "
+             f"{best['count']:,} · {_nf.f2(kv.g(best['net_weight']))}"
              f" {kv.unit()} · أجوره {_nf.f2(best['wages'])} ريال")
             if best else "")
         idle = sum(u["potential"] for u in unsold)
@@ -197,6 +231,15 @@ class ModelProfitScreen(QtWidgets.QWidget):
             f"{_nf.f2(t['wages'])} ريال"
             + (f"   |   وفي المخزن أجرةٌ لم تُحصَّل بعد: {_nf.f2(idle)} ريال"
                if idle else ""))
+
+    def _picked(self, *_):
+        """اختار المستخدم بداية الفترة بنفسه."""
+        self._all = False
+
+    def load_all(self):
+        """من أول حركةٍ مسجّلة إلى التاريخ المختار."""
+        self._all = True
+        self.load()
 
     def _bold_last(self, table, n):
         """صف الإجمالي يُميَّز: العين تلتقطه قبل أن تقرأ الأرقام."""
@@ -218,10 +261,10 @@ class ModelProfitScreen(QtWidgets.QWidget):
         """ينسخ الجدول نصّاً مفصولاً بجدولات — يُلصق في أي جدول بيانات."""
         if not self.rows:
             return
-        out = ["\t".join(_cols()[1:])]
+        out = ["\t".join(_cols(self._before)[1:])]
         for r in self.rows:
             out.append("\t".join(str(x) for x in (
-                r["model"], *_counts(r),
+                r["model"], *_counts(r, self._before),
                 round(kv.g(r["net_weight"]), 3),
                 round(kv.g(r["small_stones"]), 2),
                 round(kv.g(r["big_stones"]), 2))))

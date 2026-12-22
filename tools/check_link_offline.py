@@ -374,17 +374,24 @@ with db(readonly=True) as c:
           mweb.offline_ok(c, ["doc", "invoices", "1"])
           and not mweb.offline_ok(c, ["doc", "customer_analytics", "1"]))
 want = [p["u"] for p in L if not p.get("img")][:12] + docs[:3]
-r = mw.handle("POST", [TOK, "offline", "pack"], {}, {},
-              json.dumps({"u": want}).encode())
-pk = json.loads(r["body"])
-same = 0
-for it in pk["p"]:
-    from urllib.parse import parse_qs as _pq, urlsplit as _us  # noqa: E402
-    sp = _us(it["u"])
-    rr = mw.handle("GET", [x for x in sp.path.split("/") if x][1:],
-                   {k: x[-1] for k, x in _pq(sp.query).items()}, {}, None)
-    bb = rr["body"].decode() if isinstance(rr["body"], bytes) else rr["body"]
-    same += int(it.get("s") == rr["code"] and it.get("b") == bb)
+from urllib.parse import parse_qs as _pq, urlsplit as _us  # noqa: E402
+for _try in range(3):
+    # الصفحة تحمل وقت عرضها بالدقيقة: فإن انقلبت الدقيقة بين الرسمتين
+    # أُعيدت المقارنة — لا يُحسب ذلك اختلافاً بينهما
+    minute = _tm.strftime("%H:%M")
+    r = mw.handle("POST", [TOK, "offline", "pack"], {}, {},
+                  json.dumps({"u": want}).encode())
+    pk = json.loads(r["body"])
+    same = 0
+    for it in pk["p"]:
+        sp = _us(it["u"])
+        rr = mw.handle("GET", [x for x in sp.path.split("/") if x][1:],
+                       {k: x[-1] for k, x in _pq(sp.query).items()}, {}, None)
+        bb = rr["body"].decode() if isinstance(rr["body"], bytes) \
+            else rr["body"]
+        same += int(it.get("s") == rr["code"] and it.get("b") == bb)
+    if _tm.strftime("%H:%M") == minute:
+        break
 check("حزمة صفحات في طلبٍ واحد: كل صفحةٍ كما يردّها الرابط وحدها تماماً",
       len(pk["p"]) == len(want) and same == len(want), (len(pk["p"]), same))
 r = mw.handle("POST", [TOK, "offline", "pack"], {}, {},

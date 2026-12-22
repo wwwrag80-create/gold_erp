@@ -512,6 +512,9 @@ class ModelsScreen(QtWidgets.QWidget):
     def _leaf_vals(kind, i):
         tail = (f"{i['holder']}  ·  {i['date']}" if kind == "sold"
                 else f"أُدخل: {i['date']}")
+        # 5.12.88: قطعةٌ من سنةٍ سابقة لم تدخل هذه السنة بعد
+        if i.get("year"):
+            tail += f"  ·  سنة {i['year']}"
         return [i["wo"], "", f"{_nf.f2(kv.g(i['reg']))}", tail]
 
     def _lazy_branch(self, item, kind, rows):
@@ -1119,6 +1122,10 @@ class ModelsScreen(QtWidgets.QWidget):
             m.addSeparator()
             m.addAction("📝 طلب عميل بهذا الموديل",
                         lambda: self.open_orders(preset=[val]))
+        elif kind == "wo" and not val:
+            # 5.12.88: قطعةٌ من سنةٍ سابقة — تُعرض ولا تُعدَّل من هنا
+            m.addAction("محفوظٌ من سنةٍ سابقة — يُعدَّل من سنته (زرّ 📅)",
+                        lambda: None).setEnabled(False)
         elif kind == "wo":
             m.addAction("✎ تغيير موديل هذا الطقم",
                         lambda: self.assign_model(val))
@@ -1170,7 +1177,7 @@ class ModelsScreen(QtWidgets.QWidget):
             return
         item = self.model.itemFromIndex(idx.siblingAtColumn(0))
         d = item.data(QtCore.Qt.UserRole) if item is not None else None
-        if d and d[0] == "wo":
+        if d and d[0] == "wo" and d[1]:
             self.delete_wo(d[1])
 
     # ══════════ صور الموديلات ══════════
@@ -1318,11 +1325,8 @@ class ModelsScreen(QtWidgets.QWidget):
         """يحذف الموديل بكامله — بلا أي أثر محاسبي."""
         try:
             with db() as conn:
-                n = conn.execute(
-                    "SELECT COUNT(*) c FROM work_orders"
-                    " WHERE is_deleted=0"
-                    " AND TRIM(COALESCE(model_no,''))=?",
-                    (str(model_no).strip(),)).fetchone()["c"]
+                n = next((m["count"] for m in mc.list_models(conn)
+                          if str(m["model"]) == str(model_no)), 0)
             if not ask(self,
                        f"حذف الموديل «{model_no}» وفروعه؟\n\n"
                        f"سيُفكّ عن {n} طقم، وتُحذف صورته إن وُجدت.\n\n"

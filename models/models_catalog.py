@@ -116,7 +116,8 @@ def stone_wo_ids(conn):
 
 
 def list_models(conn, date_from=None, date_to=None):
-    """كل الموديلات المسجّلة مع إجمالياتها."""
+    """كل الموديلات المسجّلة مع إجمالياتها — ومعها في السنة الجديدة موديلات
+    السنوات السابقة وقطعها (5.12.88): الدليل لا يبدأ فارغاً."""
     p = []
     clause = ""
     if date_from:
@@ -141,12 +142,70 @@ def list_models(conn, date_from=None, date_to=None):
         " FROM work_orders w WHERE w.is_deleted=0"
         " AND COALESCE(w.is_service,0)=0 AND w.work_order_no NOT LIKE '⚖%'" + clause +
         " GROUP BY mno ORDER BY mno", p).fetchall()
-    return [{"model": r["mno"], "count": r["n"],
-             "in_count": r["in_n"] or 0, "out_count": r["out_n"] or 0,
-             "in_weight": r["in_w"] or 0.0,
-             "out_weight": r["out_w"] or 0.0,
-             "stones": bool(r["has_st"]),
-             "any_stones": bool(r["has_any"])} for r in rows]
+    out = [{"model": r["mno"], "count": r["n"],
+            "in_count": r["in_n"] or 0, "out_count": r["out_n"] or 0,
+            "in_weight": r["in_w"] or 0.0,
+            "out_weight": r["out_w"] or 0.0,
+            "stones": bool(r["has_st"]),
+            "any_stones": bool(r["has_any"])} for r in rows]
+    by = {m["model"]: m for m in out}
+    named = _namer(by)
+    for p in _earlier_pieces(conn):
+        d = p["ins"][0][0] if p["ins"] else ""
+        if (date_from and d < date_from) or (date_to and d > date_to):
+            continue
+        name = named(p["model"])
+        m = by.get(name)
+        if m is None:
+            m = by[name] = {"model": name, "count": 0, "in_count": 0,
+                            "out_count": 0, "in_weight": 0.0,
+                            "out_weight": 0.0, "stones": False,
+                            "any_stones": False}
+            out.append(m)
+        side = "out" if p["status"] == "sold" else "in"
+        m["count"] += 1
+        m[side + "_count"] += 1
+        m[side + "_weight"] = round(m[side + "_weight"] + (
+            p["reg"] if side == "out" else p["weight"]), 2)
+        m["stones"] = m["stones"] or p["stones"]
+        m["any_stones"] = m["any_stones"] or p["any_stones"]
+    return out
+
+
+BARE = "— بلا موديل —"
+
+
+def _earlier_pieces(conn):
+    """قطع السنوات السابقة التي لم تدخل هذه السنة (`model_years.extra`)."""
+    from models import model_years as my
+    return my.extra(conn)
+
+
+def _namer(names):
+    """دالةٌ تعيد اسم الموديل كما هو معروضٌ في `names` — فلا يتكرّر الموديل
+    لأن رقمه كُتب في سنةٍ سابقة بشكلٍ آخر."""
+    known = {}
+    for n in names:
+        known.setdefault(canon_model(n), n)
+
+    def name(model):
+        model = (model or "").strip() or BARE
+        return model if model in names else \
+            known.setdefault(canon_model(model), model)
+    return name
+
+
+def _earlier_item(p):
+    """قطعةُ سنةٍ سابقة كما يعرضها الدليل — بلا `id`: لا تُعدَّل من هنا."""
+    from models import model_years as my
+    sold = p["status"] == "sold"
+    got = (my.last_out(p) if sold else my.last_in(p)) or ("", "")
+    return {"id": None, "wo": p["wo"], "year": p["year"],
+            "reg": round(p["reg"] if sold else p["weight"], 2),
+            "standing": round(p["standing"], 2), "gold": round(p["gold"], 2),
+            "holder": (got[1] or "—") if sold else "—",
+            "stones": p["stones"], "any_stones": p["any_stones"],
+            "date": got[0] or p["created"]}
 
 
 def weight_range(conn, mode="all"):
@@ -164,8 +223,18 @@ def weight_range(conn, mode="all"):
         " FROM work_orders w WHERE w.is_deleted=0"
         " AND COALESCE(w.is_service,0)=0 AND w.work_order_no NOT LIKE '⚖%' AND COALESCE(w.is_bulk,0)=0"
         f" AND {w_expr} > 0" + st + " GROUP BY mno").fetchall()
-    return {r["mno"]: (float(r["lo"] or 0), float(r["hi"] or 0))
-            for r in rows}
+    out = {r["mno"]: (float(r["lo"] or 0), float(r["hi"] or 0))
+           for r in rows}
+    named = _namer(out)
+    for p in _earlier_pieces(conn):
+        w = p["weight"] if mode == "in_stock" else p["reg"]
+        if p["bulk"] or w <= 0 or (mode in ("in_stock", "sold")
+                                   and p["status"] != mode):
+            continue
+        name = named(p["model"])
+        lo, hi = out.get(name, (w, w))
+        out[name] = (min(lo, w), max(hi, w))
+    return out
 
 
 def model_items(conn, model_no, branch):
@@ -199,13 +268,19 @@ def model_items(conn, model_no, branch):
         f" FROM work_orders w WHERE w.is_deleted=0"
         f" AND COALESCE(w.is_service,0)=0 AND w.work_order_no NOT LIKE '⚖%' AND {where}"
         f" AND w.status=? ORDER BY w.work_order_no", p + [status]).fetchall()
-    return [{"id": r["id"], "wo": r["wo"],
-             "reg": round(r["reg"] or 0, 2),
-             "standing": round(r["standing"] or 0, 2),
-             "gold": round(r["gold"] or 0, 2),
-             "holder": r["holder"] or "—",
-             "date": r["sold_date"] or r["created"] or ""}
-            for r in rows]
+    out = [{"id": r["id"], "wo": r["wo"],
+            "reg": round(r["reg"] or 0, 2),
+            "standing": round(r["standing"] or 0, 2),
+            "gold": round(r["gold"] or 0, 2),
+            "holder": r["holder"] or "—",
+            "date": r["sold_date"] or r["created"] or ""}
+           for r in rows]
+    k = canon_model(model_no)
+    more = [_earlier_item(x) for x in _earlier_pieces(conn)
+            if x["status"] == status and canon_model(x["model"]) == k]
+    if more:
+        out = sorted(out + more, key=lambda i: str(i["wo"]))
+    return out
 
 
 def full_catalog(conn):
@@ -253,6 +328,27 @@ def full_catalog(conn):
             "any_stones": bool(r["has_any"]),
             "date": (dates.get(r["id"]) or r["created"] or "") if sold
             else (r["created"] or "")})
+    # 5.12.88: قطع السنوات السابقة — وما دخل منها هذه السنة برصيدٍ افتتاحي
+    # يبقى تاريخ دخوله الأول لا يوم تسجيل الرصيد
+    from models import model_years as my
+    old = my.carried(conn)
+    if old:
+        for g in out.values():
+            for i in g["in_stock"]:
+                p = old.get(i["id"])
+                got = my.last_in(p) if p else None
+                if got:
+                    i["date"] = got[0]
+    touched = set()
+    named = _namer(out)
+    for p in _earlier_pieces(conn):
+        name = named(p["model"])
+        g = out.setdefault(name, {"sold": [], "in_stock": []})
+        side = "sold" if p["status"] == "sold" else "in_stock"
+        g[side].append(_earlier_item(p))
+        touched.add((name, side))
+    for name, side in touched:
+        out[name][side].sort(key=lambda i: str(i["wo"]))
     return out
 
 
@@ -338,6 +434,41 @@ def _holders(conn, ids):
     return out
 
 
+def _received_rows(conn, d1, d2):
+    """سطور الوارد في فترةٍ من قاعدةٍ واحدة — وأين القطعة فيها الآن."""
+    rows = conn.execute(_RECV_SQL, (d1, d2, d1, d2)).fetchall()
+    names = _holders(conn, {r["wid"] for r in rows if r["st"] == "sold"})
+    return [{
+        "model": (r["mno"] or "").strip() or BARE,
+        "id": r["wid"], "wo": r["wo"], "reg": round(float(r["reg"] or 0), 2),
+        "wage": round(float(r["wage"] or 0), 2),
+        "date": r["d"] or "", "bulk": bool(r["bulk"]),
+        # 5.12.43: أحجار هذا السطر نفسه (لا مجموع الرقم التجميعي)
+        "stones": bool(r["has_st"]), "any_stones": bool(r["has_any"]),
+        "safe": r["st"] != "sold",
+        "holder": (SAFE if r["st"] != "sold"
+                   else (names.get(r["wid"]) or "جهة"))} for r in rows]
+
+
+def _received_before(conn, d1, d2):
+    """الوارد في السنوات السابقة ضمن الفترة (5.12.88) — ومكان كل قطعةٍ
+    **اليوم**: قد تكون بِيعت أو رجعت في السنة المفتوحة."""
+    from models import model_years as my
+    rows = my.each_earlier(conn, lambda c: _received_rows(c, d1, d2))
+    if not rows:
+        return []
+    now = {p["wo"]: p for p in my.pieces(conn)
+           if p["carried"] or p["year"] is not None}
+    for r in rows:
+        p = now.get(str(r["wo"]))
+        r["id"] = p["id"] if p else None
+        if p and not r["bulk"]:
+            r["safe"] = p["status"] != "sold"
+            r["holder"] = (SAFE if r["safe"]
+                           else (my.last_out(p) or ("", "جهة"))[1])
+    return rows
+
+
 def received(conn, date_from, date_to, models=None):
     """الوارد من التصنيع في فترة — موديلاً موديلاً، ومع من كل قطعة.
 
@@ -351,36 +482,23 @@ def received(conn, date_from, date_to, models=None):
     d2 = str(date_to or d1)
     if d2 < d1:
         d1, d2 = d2, d1
-    rows = conn.execute(_RECV_SQL, (d1, d2, d1, d2)).fetchall()
     want = {str(m).strip() for m in (models or []) if str(m).strip()}
-
-    groups, wids = {}, set()
+    rows = _received_rows(conn, d1, d2) + _received_before(conn, d1, d2)
+    groups = {}
     for r in rows:
-        mno = (r["mno"] or "").strip() or "— بلا موديل —"
+        mno = r["model"]
         if want and mno not in want:
             continue
-        if r["st"] == "sold":
-            wids.add(r["wid"])
         groups.setdefault(mno, []).append(r)
-    names = _holders(conn, wids)
 
     out, t_n, t_w, in_n, in_w = [], 0, 0.0, 0, 0.0
     for mno in sorted(groups):
         items, g_n, g_w, g_in, g_inw = [], 0, 0.0, 0, 0.0
-        for r in sorted(groups[mno], key=lambda x: (x["d"] or "",
+        for i in sorted(groups[mno], key=lambda x: (x["date"],
                                                     str(x["wo"]))):
-            reg = round(float(r["reg"] or 0), 2)
-            safe = r["st"] != "sold"
-            items.append({
-                "id": r["wid"], "wo": r["wo"], "reg": reg,
-                "wage": round(float(r["wage"] or 0), 2),
-                "date": r["d"] or "", "bulk": bool(r["bulk"]),
-                # 5.12.43: أحجار هذا السطر نفسه (لا مجموع الرقم التجميعي)
-                "stones": bool(r["has_st"]),
-                "any_stones": bool(r["has_any"]),
-                "safe": safe,
-                "holder": SAFE if safe else (names.get(r["wid"]) or "جهة"),
-            })
+            i = {k: v for k, v in i.items() if k != "model"}
+            items.append(i)
+            reg, safe = i["reg"], i["safe"]
             g_n += 1
             g_w = round(g_w + reg, 2)
             if safe:
@@ -411,8 +529,19 @@ def received_days(conn, limit=400):
     """أيامُ التوريد الفعلية — ليختار المستخدم يوماً موجوداً.
 
     قائمةُ أيامٍ فيها وارد أنفعُ من تقويمٍ يفتح على يومٍ فارغ: فمن
-    أراد «ماذا ورد آخر مرة» وجده في أول السطر.
+    أراد «ماذا ورد آخر مرة» وجده في أول السطر. وفي السنة الجديدة تتبعها
+    أيامُ السنوات السابقة (5.12.88).
     """
+    from models import model_years as my
+    out = _received_days(conn, limit)
+    have = {r["date"] for r in out}
+    out += [r for r in my.each_earlier(
+        conn, lambda c: _received_days(c, limit)) if r["date"] not in have]
+    out.sort(key=lambda r: r["date"], reverse=True)
+    return out[:int(limit)]
+
+
+def _received_days(conn, limit):
     rows = conn.execute(f"""
         SELECT d, COUNT(*) n, ROUND(SUM(reg),2) w,
                COUNT(DISTINCT COALESCE(mno,'')) k FROM (
@@ -440,11 +569,21 @@ def received_days(conn, limit=400):
 
 
 def model_names(conn):
-    """أرقام الموديلات المسجّلة — للاقتراح في شاشة التوريد."""
-    return [r["m"] for r in conn.execute(
+    """أرقام الموديلات المسجّلة — للاقتراح في شاشة التوريد. وموديلات
+    السنوات السابقة منها (5.12.88): السنة الجديدة لا تنسى موديلاً."""
+    out = [r["m"] for r in conn.execute(
         "SELECT DISTINCT TRIM(model_no) m FROM work_orders"
         " WHERE is_deleted=0 AND model_no IS NOT NULL"
         " AND TRIM(model_no)<>'' ORDER BY m")]
+    more = _earlier_pieces(conn)
+    if more:
+        have = {canon_model(m) for m in out}
+        for p in more:
+            if p["model"] and canon_model(p["model"]) not in have:
+                have.add(canon_model(p["model"]))
+                out.append(p["model"])
+        out.sort()
+    return out
 
 
 def _italian_guard(old=None, new=None):
@@ -475,6 +614,12 @@ def rename_model(conn, old_no, new_no, username):
         "UPDATE work_orders SET model_no=? WHERE TRIM(model_no)=?"
         " AND is_deleted=0", (new_no, str(old_no).strip()))
     n = cur.rowcount or 0
+    k = canon_model(old_no)
+    n += sum(1 for p in _earlier_pieces(conn)
+             if canon_model(p["model"]) == k)
+    # 5.12.88: وأطقمه في السنوات السابقة تُقرأ باسمه الجديد (قواعدها لا تُمسّ)
+    from models import model_years as my
+    my.remember_rename(conn, old_no, new_no)
     moved = _move_images(old_no, new_no)
     log_action(conn, username, "rename", "work_orders", None,
                f"موديل: {old_no} ← {new_no} ({n} طقم)"
@@ -488,8 +633,8 @@ def _move_images(old_no, new_no):
     كانت الصورة تبقى باسمه القديم بعد إعادة التسمية فتختفي من الدليل.
     """
     try:
-        cur = image_path(old_no)
-        if cur is None or image_path(new_no) is not None \
+        cur = image_path(old_no, exact=True)
+        if cur is None or image_path(new_no, exact=True) is not None \
                 or _safe_name(old_no) == _safe_name(new_no):
             return False
         new_safe = _safe_name(new_no)
@@ -615,7 +760,7 @@ def _newest(base):
     return best
 
 
-_IDX = {"key": None, "map": {}}
+_IDX = {"key": None, "map": {}, "canon": {}}
 
 
 def _image_index(d):
@@ -639,15 +784,25 @@ def _image_index(d):
                         m.setdefault(stem, []).append(e.name)
         except OSError:
             m = {}
-        _IDX["key"], _IDX["map"] = key, m
+        # 5.12.88: «a» و«A» و«A١» موديلٌ واحد — فصورته واحدة كيفما كُتب
+        cn = {}
+        for stem in m:
+            cn.setdefault(canon_model(stem), stem)
+        _IDX["key"], _IDX["map"], _IDX["canon"] = key, m, cn
     return _IDX["map"]
 
 
-def image_path(model_no):
-    """مسار صورة الموديل إن وُجدت (الأحدث إن تعدّدت امتداداتها)."""
+def image_path(model_no, exact=False):
+    """مسار صورة الموديل إن وُجدت (الأحدث إن تعدّدت امتداداتها).
+
+    `exact` = باسمه كما كُتب وحده (لمن ينقل الصورة أو يحذفها)."""
     d = images_dir()
     safe = _safe_name(model_no)
-    names = _image_index(d).get(safe)
+    idx = _image_index(d)
+    names = idx.get(safe)
+    if not names and safe and not exact:
+        safe = _IDX["canon"].get(canon_model(safe)) or safe
+        names = idx.get(safe)
     if not names:
         return None
     if len(names) == 1:
@@ -917,7 +1072,7 @@ def remove_image(model_no):
     _meta_set(model_no, None)
     safe = _safe_name(model_no)
     _drop_files(_orig_dir() / safe)
-    had = image_path(model_no) is not None
+    had = image_path(model_no, exact=True) is not None
     left = _drop_files(images_dir() / safe)
     return had and not left
 
@@ -959,6 +1114,11 @@ def delete_model(conn, model_no, username, reason=""):
     conn.execute(
         "UPDATE wo_batch_lines SET model_no=NULL"
         " WHERE TRIM(COALESCE(model_no,''))=?", (name,))
+    k = canon_model(name)
+    n += sum(1 for p in _earlier_pieces(conn)
+             if canon_model(p["model"]) == k)
+    from models import model_years as my
+    my.remember_rename(conn, name, "")
     removed_img = remove_image(name)
     log_action(conn, username, "delete", "work_orders", None,
                f"حذف الموديل «{name}»: فُكّ عن {n} طقم"

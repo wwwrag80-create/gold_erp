@@ -241,8 +241,10 @@ def _doc_info(conn, src, sid, cache):
         r = conn.execute("SELECT * FROM set_purchases WHERE id=?",
                          (sid,)).fetchone()
         if r:
-            label = ("مرتجع مشتريات ضريبي" if r["kind"] == "purchase_return"
-                     else "مشتريات عادية" if dict(r).get("plain")
+            _pl = bool(dict(r).get("plain"))
+            label = (("مرتجع مشتريات عادي" if _pl else "مرتجع مشتريات ضريبي")
+                     if r["kind"] == "purchase_return"
+                     else "مشتريات عادية" if _pl
                      else "مشتريات ضريبية")
     elif src == "tax_sales":
         r = conn.execute("SELECT kind FROM tax_sales WHERE id=?",

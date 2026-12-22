@@ -176,11 +176,13 @@ def norm(tax):
     gp = round(float(tax.get("gold_price") or 0), 4)
     if gp < 0:
         raise ValueError("سعر الجرام لا يكون سالباً")
-    if p in RIYAL and gp <= 0:
+    # 5.12.88: فاتورةٌ عادية أسطرها كلها «مبلغ فقط» — لا ذهب فيها يُسعَّر
+    no_gold = bool(tax.get("plain")) and bool(tax.get("no_gold"))
+    if p in RIYAL and gp <= 0 and not no_gold:
         raise ValueError("اكتب سعر جرام الذهب — به تُحسب قيمة الذهب بالريال"
                          " وتُفصل عن المصنعية في الدفتر")
     k = int(tax.get("price_karat") or 0)
-    if p in RIYAL and k not in (18, 21, 22, 24):
+    if p in RIYAL and k not in (18, 21, 22, 24) and not no_gold:
         raise ValueError("عيار سعر الجرام غير معروف")
     st = str(tax.get("subtype") or "")
     if st and st not in dict(SUBTYPES):
@@ -225,9 +227,18 @@ def line_tx(li, tx):
     return dict(tx, gold_price=round(gp, 4), price_karat=k)
 
 
+def only_amount(li):
+    """(5.12.88) سطر «مبلغ فقط» في الفاتورة العادية: لا وزن له — مبلغُه كلّه
+    أجورٌ بلا ذهب، بأي طريقة تسعير."""
+    return (float(li.get("weight") or 0) <= 0
+            and float(li.get("amount") or 0) > 0)
+
+
 def line_amounts(li, tx, wo_no=""):
     """(الأجور، قيمة الذهب) لسطرٍ مُحلَّل — بطريقة تسعير الفاتورة."""
     from services import gold_math
+    if only_amount(li):
+        return round(float(li["amount"]), 2), 0.0
     w = float(li["weight"] or 0)
     tx = line_tx(li, tx)
     if tx["pricing"] in RIYAL and float(tx.get("gold_price") or 0) <= 0:
@@ -376,6 +387,7 @@ def create_invoice(conn, customer_id, cart, doc_date, username, pricing,
                wage_override (18), piece_price, pieces, karat, note}]
     `subtype`: standard (محل/شركة برقمها الضريبي) · simplified (فرد).
     `customer_id` فارغٌ مع المبسطة = «عميل نقدي» (اسمه وجواله على الفاتورة).
+    5.12.88: وفي العادية سطر «مبلغ فقط»: {wage_only: True, amount, note}.
     `pay_mode`: credit (على حسابه) · cash · bank — وحساب الدفع
     `pay_account_id` (صندوق/بنك): يُسجَّلان ويُطبعان فقط، والفاتورة على
     حساب المشتري دائماً؛ السداد بسند قبضٍ يدوي (5.8.2).
@@ -412,6 +424,8 @@ def create_invoice(conn, customer_id, cart, doc_date, username, pricing,
     tax = {"pricing": pricing, "gold_price": gold_price,
            "price_karat": price_karat, "subtype": subtype,
            "pay_mode": pay_mode, "discount": discount, "plain": plain,
+           "no_gold": plain and bool(cart) and all(
+               c.get("wage_only") for c in cart),
            "buyer_name": buyer_name if is_walkin(conn, customer_id) else "",
            "buyer_phone": buyer_phone if is_walkin(conn, customer_id) else ""}
     if float(discount or 0) > 0 and inv.split_cart(conn, cart):
@@ -481,7 +495,8 @@ def create_credit_note(conn, original_id, doc_date, returns, reason,
                          " الضريبية")
     if not o["vat_applied"]:
         raise ValueError("الفاتورة العادية (بلا ضريبة) لا إشعار دائن لها —"
-                         " عدّلها أو احذفها من تبويب «الفواتير العادية»")
+                         " مرتجعها «عادي» من تبويب المرتجع، أو عدّلها أو"
+                         " احذفها من تبويب «الفواتير العادية»")
     if not str(reason or "").strip():
         raise ValueError("اكتب سبب الإشعار الدائن — يُطبع عليه ويُرسل"
                          " للهيئة")

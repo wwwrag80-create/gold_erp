@@ -63,7 +63,9 @@ QUERIES = {
                CASE p.kind WHEN 'purchase_return' THEN -p.total
                            ELSE p.total END cash,
                p.total_weight gold, p.is_deleted,
-               CASE WHEN p.kind='purchase_return' THEN 'مرتجع مشتريات'
+               CASE WHEN p.kind='purchase_return' THEN
+                    CASE WHEN COALESCE(p.plain,0)=1 THEN 'مرتجع مشتريات عادي'
+                         ELSE 'مرتجع مشتريات' END
                     WHEN COALESCE(p.plain,0)=1 THEN 'فاتورة مشتريات عادية'
                     ELSE 'فاتورة مشتريات ضريبية' END label
         FROM set_purchases p LEFT JOIN entities e ON e.id=p.supplier_id""",

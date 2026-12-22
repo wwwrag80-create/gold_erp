@@ -27,7 +27,8 @@ def wo_info(conn, wo_no):
     {"state": "bulk"|"used"|"prev"|"new", "row": {...}|None, "year": سنةٌ|None}
     * bulk — رقمٌ تجميعي (0010 · 00010): يتكرّر ويدخل النواعم.
     * used — مستخدمٌ في هذه السنة من قبل (لا يُضاف ثانية).
-    * prev — محفوظٌ في السنة السابقة: بياناته جاهزة.
+    * prev — محفوظٌ في سنةٍ سابقة: بياناته جاهزة، وموديله باسمه الحالي
+      (فتظهر صورته) ولو أُعيدت تسميته في هذه السنة.
     * new — رقمٌ جديد: تُكتب بياناته."""
     no = str(wo_no or "").strip()
     if not no:
@@ -39,15 +40,23 @@ def wo_info(conn, wo_no):
                      (no,)).fetchone()
     if r:
         return {"state": "used", "row": dict(r), "year": None}
-    try:
-        from services import year_db, tenant_db
-        prev = year_db.lookup_prev_wo(no)
-        y = tenant_db.active_year()
-    except Exception:
-        prev, y = None, None
+    prev = prev_row(conn, no)
     if prev:
-        return {"state": "prev", "row": prev, "year": (y - 1) if y else None}
+        return {"state": "prev", "row": prev, "year": prev.get("db_year")}
     return {"state": "new", "row": None, "year": None}
+
+
+def prev_row(conn, wo_no):
+    """بيانات الطقم المحفوظة من سنةٍ سابقة — أو None."""
+    try:
+        from models import model_years
+        from services import year_db
+        r = year_db.lookup_prev_wo(wo_no)
+        if r:
+            r["model_no"] = model_years.current_name(conn, r.get("model_no"))
+        return r
+    except Exception:                            # noqa: BLE001
+        return None
 
 
 def home_for(conn, code):

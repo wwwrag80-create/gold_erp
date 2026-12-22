@@ -121,31 +121,32 @@ def cell(model, title):
     return s.table.item(row[model], hdr.index(title)).text()
 
 
-check("الأعمدة كما طُلبت: الموديل · العدد · المباع · الباقي بالمخزن (5.12.86)",
-      hdr[1:5] == ["الموديل", "العدد", "المباع", "الباقي (بالمخزن)"]
-      and "مرتجع" not in hdr, hdr)
+check("الأعمدة كما طُلبت: الموديل · العدد · الوارد · المرتجع · المبيعات (5.12.88)",
+      hdr[1:6] == ["الموديل", "العدد", "الوارد (+)", "المرتجع (+)",
+                   "المبيعات (−)"], hdr)
 
 
 def nums(model):
-    return tuple(int(cell(model, h)) for h in hdr[2:5])
+    return tuple(int(cell(model, h)) for h in hdr[2:6])
 
 
-check("TA: العدد ٥ · المباع ٣ · الباقي ٢ (طقمٌ بِيع مرتين يُعدّ قطعةً)",
-      nums("TA") == (5, 3, 2), nums("TA"))
-check("TC: طقمٌ رجع (رجع · بِيع · رجع) باقٍ بالمخزن لا مباع",
-      nums("TC") == (1, 0, 1), nums("TC"))
-check("وTB: ما لم يُبَع منه (« TB ») هو الباقي ١", nums("TB") == (5, 4, 1),
-      nums("TB"))
-_bad = [(m, nums(m)) for m in row if nums(m)[0] - nums(m)[1] != nums(m)[2]]
-check("وفي كل صفٍّ (والإجمالي): العدد − المباع = الباقي", not _bad, _bad)
+check("TA: وارد ٥ + مرتجع ٣ − مبيعات ٦ = ٢ (طقمٌ بِيع مرتين خرج مرتين)",
+      nums("TA") == (2, 5, 3, 6), nums("TA"))
+check("TC: طقمٌ بِيع ورجع وبِيع ورجع: ١ + ٢ − ٢ = ١ في الخزنة",
+      nums("TC") == (1, 1, 2, 2), nums("TC"))
+check("وTB: وارد ٥ − مبيعات ٤ = ١", nums("TB") == (1, 5, 0, 4), nums("TB"))
+_bad = [(m, nums(m)) for m in row
+        if nums(m)[1] + nums(m)[2] - nums(m)[3] != nums(m)[0]]
+check("وفي كل صفٍّ (والإجمالي): العدد = الوارد + المرتجع − المبيعات", not _bad,
+      _bad)
 with db(readonly=True) as c:
     n_vault = c.execute("SELECT COUNT(*) FROM work_orders WHERE is_deleted=0"
                         " AND status='in_stock' AND is_bulk=0"
                         " AND COALESCE(is_service,0)=0").fetchone()[0]
-check("ومجموع الباقي = عدد أطقم المخزن الفعلي", nums("الإجمالي")[2] == n_vault,
+check("ومجموع العدد = عدد أطقم المخزن الفعلي", nums("الإجمالي")[0] == n_vault,
       (nums("الإجمالي"), n_vault))
-check("وموديلٌ لم يُبَع منه شيء يظهر: العدد كله باقٍ",
-      "TZ" in row and nums("TZ") == (2, 0, 2), row)
+check("وموديلٌ لم يُبَع منه شيء يظهر: عدده وارده",
+      "TZ" in row and nums("TZ") == (2, 2, 0, 0), row)
 uns = [s.table_unsold.item(i, 0).text()
        for i in range(s.table_unsold.rowCount())]
 check("و«ما لم يُبَع بعد» بلا تكرار", len(uns) == len(set(uns)), uns)
@@ -155,7 +156,7 @@ check("عمود الصورة أولاً، وفيه صورة الموديل",
       and s.table.item(2, 0).text() == "—", s.table.item(2, 0).text())
 check("وبطاقة «الأكثر مبيعاً» باسمه وصورته",
       s.c_top.name.text().strip("\u200f") == "TB" and s.c_top.pic.pixmap() is not None
-      and not s.c_top.pic.pixmap().isNull() and "مباع 4 من 5" in s.c_top.sub.text(),
+      and not s.c_top.pic.pixmap().isNull() and "مبيعات 4 · مرتجع 0 · في الخزنة 1" in s.c_top.sub.text(),
       (s.c_top.name.text(), s.c_top.sub.text()))
 check("وصفّ الإجمالي بلا صورة", s.table.item(s.table.rowCount() - 1, 0)
       .icon().isNull())

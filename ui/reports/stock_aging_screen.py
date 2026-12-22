@@ -6,10 +6,9 @@
 ذهبٌ مجمَّدٌ لا يدور ولا يُباع.
 
 ┌ أربع لوحات: في المخزن · فوق ٩٠ يوماً · متوسط المكث · أقدم قطعة
-└ **برقم التشغيل**: كل قطعةٍ بعمرها وفئتها، الأقدم أولاً
-
-جدولٌ واحد لا ثلاثة: السؤال عن **القطعة** — أيُّها رقد ومنذ متى —
-والتجميع بالفئة أو بالموديل يخفي القطعةَ التي يُراد الوصول إليها.
+└ **صفٌّ واحد لكل موديل** (5.12.88): صورته · عدده · أكثر عمرٍ وأقله ·
+  وزنه، و«التفاصيل» تفتح أرقام تشغيله كلها بأعمارها. قسمان: ما في
+  الخزنة، وما في الخارج عند العملاء.
 
 قراءةٌ محضة: لا تكتب رقماً ولا تُنشئ قيداً.
 """
@@ -22,11 +21,111 @@ from models import stock_aging as sa
 from models.aging import BUCKET_LABELS
 from services import karat_view as kv
 from ui.widgets.common import (Card, big_label, date_edit, dstr, err, fill,
-                               ledger_rows, make_table, run_bg, tab_widget,
-                               title_label)
+                               ledger_rows, make_table, run_bg,
+                               style_total_row, tab_widget, title_label)
+from ui.widgets.model_pic import ModelPic, fill_table_pics
 from ui.widgets.table_fit import fit_columns
-from ui.widgets.table_tools import enhance as _enhance
+from ui.widgets.table_tools import TOTAL_ROLE, enhance as _enhance
 from services import numfmt as _nf
+
+MODEL_ROLE = QtCore.Qt.UserRole + 11       # موديل الصف — يبقى معه بعد الفرز
+C_MODEL, C_MORE = 1, 6
+
+
+def _days(n):
+    return f"{int(n):,}"
+
+
+class ModelAgesDialog(QtWidgets.QDialog):
+    """تفاصيل موديلٍ واحد: كل أرقام تشغيله بأعمارها — الأقدم أولاً.
+
+    `where` = "in" ما في الخزنة (وآخر دخوله)، أو "out" ما في الخارج (وعند
+    من، ومن أي يوم). والنقر المزدوج يفتح الرقم في «حركة الطقم»."""
+
+    def __init__(self, parent, m, where="in", on_wo=None):
+        super().__init__(parent)
+        self.m, self.where, self.on_wo = m, where, on_wo
+        out = where == "out"
+        self.setWindowTitle(f"أعمار الموديل {m['model']}")
+        self.setLayoutDirection(QtCore.Qt.RightToLeft)
+        self.resize(900, 600)
+        u = kv.unit()
+        self.pic = ModelPic(size=(150, 112))
+        name = str(m["model"])
+        self.pic.show_model("" if name.startswith("—") else name)
+        self.pic.clicked.connect(self._zoom)
+        c_n = Card("العدد", "", summary=True)
+        c_n.set_value(f"{m['count']:,}",
+                      "عند العملاء" if out else "في الخزنة")
+        c_old = Card("أكثر عمر", "")
+        c_old.set_value(_days(m["oldest"]), "يوماً")
+        c_new = Card("أقل عمر", "")
+        c_new.set_value(_days(m["newest"]), "يوماً")
+        c_w = Card("الوزن", "")
+        c_w.set_value(_nf.f2(kv.g(m["weight"])), u)
+        self.cards = (c_n, c_old, c_new, c_w)
+
+        self.table = make_table()
+        head = ["رقم التشغيل", "العمر (يوم)",
+                "عند" if out else "كيف دخل",
+                "آخر خروج" if out else "آخر دخول للخزنة",
+                "الفئة", f"الوزن ({u})"]
+        old_year = any(x.get("year") for x in m["rows"])
+        if old_year:
+            head.append("محفوظ من")
+        rows = []
+        for x in m["rows"]:
+            row = [x["wo_no"], _days(x["days"]),
+                   x["holder"] if out else x["how"],
+                   x["out_date"] if out else x["in_date"],
+                   BUCKET_LABELS[x["bucket"]], _nf.f2(kv.g(x["weight"]))]
+            if old_year:
+                row.append(f"سنة {x['year']}" if x.get("year") else "")
+            rows.append(tuple(row))
+        fill(self.table, head, rows)
+        fit_columns(self.table, [15, 11, 22, 16, 15, 13]
+                    + ([12] if old_year else []))
+        _enhance(self.table, key=f"model_ages_{where}")
+        self.table.cellDoubleClicked.connect(self._open_wo)
+
+        top = QtWidgets.QHBoxLayout()
+        top.setSpacing(8)
+        top.addWidget(self.pic, 0)
+        for c in self.cards:
+            top.addWidget(c, 1)
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.addWidget(title_label(
+            f"الموديل {name} — " + ("في الخارج" if out else "في الخزنة")))
+        lay.addLayout(top)
+        lay.addWidget(self.table, 1)
+        tip = "انقر مرتين على رقم التشغيل لفتحه في «حركة الطقم»."
+        if old_year and not out:
+            tip += ("  «محفوظ من سنة…»: بقي في الخزنة من تلك السنة ولم"
+                    " يُدخل رصيده الافتتاحي في هذه السنة بعد.")
+        lb = QtWidgets.QLabel(tip)
+        lb.setObjectName("cardSub")
+        lb.setWordWrap(True)
+        close = kit.PushButton("إغلاق")
+        close.clicked.connect(self.accept)
+        foot = QtWidgets.QHBoxLayout()
+        foot.addWidget(lb, 1)
+        foot.addWidget(close, 0)
+        lay.addLayout(foot)
+
+    def _zoom(self):
+        try:
+            from ui.widgets.common import show_model_image
+            show_model_image(self, self.m["model"])
+        except Exception:                            # noqa: BLE001
+            pass
+
+    def _open_wo(self, row, _col=0):
+        it = self.table.item(row, 0)
+        no = it.text().strip() if it is not None else ""
+        if no and callable(self.on_wo):
+            self.accept()
+            self.on_wo(no)
+
 
 class StockAgingScreen(QtWidgets.QWidget):
     def __init__(self, user, embedded=False):
@@ -85,10 +184,18 @@ class StockAgingScreen(QtWidgets.QWidget):
         self.verdict.setWordWrap(True)
 
         self.t_items = make_table()
-        _enhance(self.t_items, key="stock_aging_items")
+        _enhance(self.t_items, key="stock_aging_models")
 
         self.t_out = make_table()
-        _enhance(self.t_out, key="stock_aging_outside")
+        _enhance(self.t_out, key="stock_aging_models_out")
+        for t, where in ((self.t_items, "in"), (self.t_out, "out")):
+            t.cellClicked.connect(
+                lambda row, c, tb=t, wh=where:
+                self.open_details(tb, wh, row) if c == C_MORE else None)
+            t.cellDoubleClicked.connect(
+                lambda row, c, tb=t, wh=where:
+                self.open_details(tb, wh, row) if c not in (0, C_MORE)
+                else None)
 
         self.tabs = tab_widget()
         self.tabs.addTab(self.t_items, "في الخزنة")
@@ -102,9 +209,9 @@ class StockAgingScreen(QtWidgets.QWidget):
             lay.addWidget(
                 title_label("أعمار الموديلات — ما رقد في المخزن"))
         intro = QtWidgets.QLabel(
-            "الطقم الذي دخل أمس بضاعة، والذي دخل قبل سنةٍ مالٌ مدفونٌ في "
-            "الرفّ لا يدور. هنا كل قطعةٍ برقم تشغيلها وعمرها وفئتها — "
-            "بالفئات نفسها المستعملة في أعمار الديون، والأقدم أولاً.")
+            "كل موديلٍ في صفٍّ واحد: صورته وعدده وأكثر عمرٍ فيه وأقله. "
+            "ومن «التفاصيل» أرقام تشغيله كلها بأعمارها — ما في الخزنة في "
+            "قسم، وما في الخارج عند العملاء في قسم.")
         intro.setObjectName("cardSub")
         intro.setWordWrap(True)
         lay.addWidget(intro)
@@ -113,10 +220,12 @@ class StockAgingScreen(QtWidgets.QWidget):
         lay.addWidget(self.verdict)
         lay.addWidget(self.tabs, 1)
         note = QtWidgets.QLabel(
-            "تاريخ الدخول من قيد التوريد لا من وقت كتابة السجل، فالدفعة "
-            "التي تُسجَّل اليوم وقد ورَدَت الشهر الماضي عمرها من تاريخ "
-            "قيدها. والرقمان التجميعيان 00010 و0010 رصيدُ وزنٍ لا قطع فلا "
-            "عمر لهما — يُعرض كلٌّ منهما في سطرٍ مستقل خارج الفئات.")
+            "العمر في الخزنة من آخر دخول (التوريد أو آخر مرتجع)، وفي "
+            "الخارج من آخر بيع. وعند بدء سنةٍ جديدة تبقى الأعمار كما هي: "
+            "الطقم الذي تُدخله في الأرصدة الافتتاحية برقم تشغيله يكمل "
+            "عمره القديم. والرقمان التجميعيان 00010 و0010 رصيدُ وزنٍ لا "
+            "قطع فلا عمر لهما.")
+        self.note = note
         note.setObjectName("cardSub")
         note.setWordWrap(True)
         lay.addWidget(note)
@@ -125,24 +234,18 @@ class StockAgingScreen(QtWidgets.QWidget):
 
     # ─────────────────────────────── بيانات
     def _load_models(self):
-        """موديلات المخزون — ومعها «بلا موديل» إن وُجدت قطعٌ بلا موديل.
+        """موديلات الخزنة والخارج — ومعها «بلا موديل» إن وُجدت.
 
         القطعةُ بلا موديلٍ جزءٌ من المخزون، فلو غابت عن قائمة الاختيار
         تعذّر على المستخدم أن يرى ما لم يُصنَّف — وهو أوّل ما يُراجع.
         """
         try:
             with db(readonly=True) as conn:
-                rows = conn.execute(
-                    "SELECT COALESCE(NULLIF(TRIM(model_no),''),?) m,"
-                    "  COUNT(*) n"
-                    " FROM work_orders"
-                    " WHERE is_deleted=0 AND status='in_stock'"
-                    "   AND is_bulk=0"
-                    " GROUP BY m ORDER BY m", (sa.NO_MODEL,)).fetchall()
+                rows = sa.model_list(conn)
         except Exception as e:
             err(self, e)
             return
-        self.all_models = [(r["m"], int(r["n"] or 0)) for r in rows]
+        self.all_models = rows
         self._update_models_label()
 
     def pick_models(self):
@@ -270,48 +373,88 @@ class StockAgingScreen(QtWidgets.QWidget):
                                  if o else "لا قطعَ مفردة"))
         self.verdict.setText("   ·   ".join(sa.verdict(r, w, m)))
 
-        # ── برقم التشغيل ──
-        # الوزن هو ما يُقرأ هنا؛ والأجرة حُذفت بطلب صاحب النظام —
-        # السؤال «ما الذي رقد» لا «كم كان سيكسب لو بِيع».
-        # عمود «النوع» حُذف بطلب صاحب النظام: التصنيف الآلي
-        # (ألماس/زركون/أحجار) وصفٌ مشتقٌّ من المكوّنات لا يضيف شيئاً
-        # إلى سؤال «ما الذي رقد ومنذ متى» — وإزاحته تُوسّع الموديل
-        # والفئة، وهما ما يُقرأ فعلاً.
-        rows = [(x["wo_no"], x["model"],
-                 f"{x['in_date']}  ({x.get('how', 'توريد')})",
-                 f"{x['days']:,}",
-                 BUCKET_LABELS[x["bucket"]], w(x["weight"]))
-                for x in r["items"]]
-        marks = []
-        if r["bulk"]["count"]:
-            # الرقم التجميعي رصيدُ وزنٍ لا قطعة، فلا عمر له — يُعرض
-            # في ذيل الجدول معلَّماً بأنه خارج الفئات لا ضمنها
-            # سطرٌ لكل رقمٍ تجميعي (00010 · 0010): رصيدان مستقلّان
-            for b in r.get("bulk_rows") or []:
-                marks.append(len(rows))
-                rows.append((b["wo_no"], "رصيد تجميعي", "—", "—",
-                             "بلا عمر — خارج الفئات", w(b["weight"])))
-        fill(self.t_items,
-             ["رقم التشغيل", "الموديل", "آخر دخول للخزنة",
-              "العمر (يوم)", "الفئة", f"الوزن ({u})"], rows)
-        fit_columns(self.t_items, [15, 22, 22, 11, 16, 14])
-        ledger_rows(self.t_items, wrap_cols=(1, 4))
-        self._mark(self.t_items, marks)
-        self.tabs.setTabText(0, f"في الخزنة ({len(r['items']):,})")
-
-        # ── في الخارج: من آخر خروج (آخر فاتورة مبيعات) ──
-        outs = r.get("outside") or []
-        orows = [(x["wo_no"], x["model"], x["holder"], x["out_date"],
-                  f"{x['days']:,}", BUCKET_LABELS[x["bucket"]],
-                  w(x["weight"])) for x in outs]
-        fill(self.t_out,
-             ["رقم التشغيل", "الموديل", "عند", "آخر خروج",
-              "في الخارج (يوم)", "الفئة", f"الوزن ({u})"], orows)
-        fit_columns(self.t_out, [13, 18, 20, 13, 11, 13, 12])
-        ledger_rows(self.t_out, wrap_cols=(1, 2, 5))
+        # ── صفٌّ لكل موديل (5.12.88) ──
+        # «ما يكرّر الموديل: جنبه العدد، وجنبه أكثر عمر وأقل عمر، وتفاصيل»
         ot = r.get("outside_total") or {"count": 0, "weight": 0}
-        self.tabs.setTabText(
-            1, f"في الخارج ({ot['count']:,} · {w(ot['weight'])} {u})")
+        extra = [(b["wo_no"], b["model"], w(b["weight"]))
+                 for b in r.get("bulk_rows") or []]
+        self._fill(self.t_items, r["in_models"], t, extra)
+        self._fill(self.t_out, r["out_models"], ot, [])
+        self.tabs.setTabText(0, f"في الخزنة ({len(r['in_models']):,} موديل"
+                                f" · {t['count']:,} طقم)")
+        self.tabs.setTabText(1, f"في الخارج ({len(r['out_models']):,} موديل"
+                                f" · {ot['count']:,} طقم)")
+
+    def _fill(self, table, models, total, bulk):
+        """يملأ جدول قسمٍ: موديلاته، ثم الأرصدة بالوزن، ثم الإجمالي."""
+        u = kv.unit()
+
+        def w(v):
+            return _nf.f2(kv.g(v))
+
+        rows = [("", m["model"], f"{m['count']:,}", _days(m["oldest"]),
+                 _days(m["newest"]), w(m["weight"]), "📋 التفاصيل")
+                for m in models]
+        marks = []
+        for no, name, wt in bulk:
+            marks.append(len(rows))
+            rows.append(("", name if not name.startswith("—") else no,
+                         "بالوزن", "—", "—", wt,
+                         f"رصيد {no}" if not name.startswith("—") else "—"))
+        n_total = None
+        if models:
+            n_total = len(rows)
+            rows.append(("", "الإجمالي", f"{total['count']:,}",
+                         _days(max(m["oldest"] for m in models)),
+                         _days(min(m["newest"] for m in models)),
+                         w(total["weight"]), ""))
+        fill(table, ["الصورة", "الموديل", "العدد", "أكثر عمر (يوم)",
+                     "أقل عمر (يوم)", f"الوزن ({u})", "التفاصيل"], rows)
+        fit_columns(table, [9, 24, 10, 14, 14, 14, 15])
+        ledger_rows(table, wrap_cols=(1,))
+        fill_table_pics(table, 0, [m["model"] for m in models]
+                        + [""] * (len(rows) - len(models)))
+        link = QtGui.QColor("#8B6A14")
+        for i, m in enumerate(models):
+            it = table.item(i, C_MODEL)
+            it.setData(MODEL_ROLE, m["model"])
+            f = it.font()
+            f.setBold(True)
+            it.setFont(f)
+            more = table.item(i, C_MORE)
+            f = more.font()
+            f.setBold(True)
+            f.setUnderline(True)
+            more.setFont(f)
+            more.setForeground(link)
+            more.setToolTip("كل أرقام تشغيل الموديل بأعمارها")
+        self._mark(table, marks)
+        if n_total is not None:
+            style_total_row(table, n_total)
+        # الأرصدة بالوزن والإجمالي ثابتةٌ في الأسفل مهما فُرز الجدول
+        for i in range(len(models), len(rows)):
+            table.item(i, 0).setData(TOTAL_ROLE, True)
+
+    def open_details(self, table, where, row):
+        """يفتح أرقام تشغيل موديل الصف بأعمارها."""
+        it = table.item(row, C_MODEL)
+        name = it.data(MODEL_ROLE) if it is not None else None
+        if not name or not self.res:
+            return None
+        m = next((x for x in self.res["in_models" if where == "in"
+                                      else "out_models"]
+                  if x["model"] == name), None)
+        if m is None:
+            return None
+        dlg = ModelAgesDialog(self, m, where, on_wo=self._open_wo_movement)
+        self._last_details = dlg
+        dlg.exec_()
+        return dlg
+
+    def _open_wo_movement(self, wo):
+        fn = getattr(self.window(), "_open_named", None)
+        if callable(fn):
+            fn("حركة الطقم", "open_for_wo", wo)
 
     def _mark(self, table, rows):
         from ui import theme
@@ -367,6 +510,14 @@ class StockAgingScreen(QtWidgets.QWidget):
                        f"{w(r['bulk']['weight']):>12} {u}")
         out += ["", f"  الإجمالي: {r['total']['count']:,} قطعة · "
                     f"{w(r['total']['weight'])} {u}"]
+        # 5.12.88: صفٌّ لكل موديل كما في الشاشة
+        for title, ms in (("في الخزنة", r["in_models"]),
+                          ("في الخارج", r["out_models"])):
+            if ms:
+                out += ["", f"{title}:"]
+                out += [f"  {m['model']}: {m['count']:,} طقم · أكثر عمر "
+                        f"{m['oldest']:,} يوماً · أقل عمر {m['newest']:,}"
+                        for m in ms]
         QtWidgets.QApplication.clipboard().setText("\n".join(out))
         self.verdict.setText("نُسخت الخلاصة — الصقها في أي رسالة.")
 

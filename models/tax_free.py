@@ -161,16 +161,58 @@ def balance(conn, account_id=None):
 
 
 # ══════════════════════════ الأسطر والخصم ══════════════════════════
+# 5.12.88: الفاتورة العادية يُكتب سطرها كما يُراد — وزنٌ فقط، أو مبلغٌ فقط،
+# أو الاثنان، والرقم اختياري: فإن تُرك فارغاً سُمّي السطر بما فيه
+ONLY_GOLD, ONLY_WAGES, ONLY_AMOUNT = "ذهب", "أجور", "مبلغ"
+
+
+def auto_name(weight, purchase=False):
+    """اسم سطرٍ عاديٍّ بلا رقم: «ذهب» إن كان له وزن، وإلا «أجور» في البيع
+    و«مبلغ» في الشراء."""
+    if float(weight or 0) > 0:
+        return ONLY_GOLD
+    return ONLY_AMOUNT if purchase else ONLY_WAGES
+
+
+def line_amount(x, weight, tx):
+    """مبلغ سطر «مبلغ فقط» (عاديٌّ بلا وزن) — وإلا صفر."""
+    if not tx.get("plain") or float(weight or 0) > 0:
+        return 0.0
+    a = round(float(x.get("amount") or 0), 2)
+    if a < 0:
+        raise ValueError("المبلغ لا يكون سالباً — للإرجاع سجّل مرتجعاً")
+    return a
+
+
+def no_gold(lines, wkey="weight"):
+    """هل الأسطر كلها «مبلغ فقط»؟ — فلا يلزم سعر الجرام."""
+    return bool(lines) and all(float(x.get(wkey) or 0) <= 0 for x in lines)
+
+
 def prepare_line(i, x, tx):
     """سطرٌ حر مُتحقَّقاً: رقم التشغيل (نصٌّ حر — ولو تكرّر) · الموديل ·
     العدد · الوزن (مكافئ 18) · العيار · الأجر (18) أو سعر الطقم · سعر الجرام."""
     from models import tax_invoices as _tx
     wo_no = " ".join(str(x.get("wo_no") or "").split())[:40]
-    if not wo_no:
-        raise ValueError(f"السطر {i}: اكتب رقم التشغيل")
     w = round(float(x.get("weight") or 0), 4)
-    if w <= 0:
-        raise ValueError(f"الطقم {wo_no}: اكتب الوزن")
+    amount = line_amount(x, w, tx)
+    if not wo_no:
+        if not tx.get("plain"):
+            raise ValueError(f"السطر {i}: اكتب رقم التشغيل")
+        wo_no = auto_name(w)
+    if w <= 0 and amount <= 0:
+        raise ValueError(f"السطر {i} ({wo_no}): اكتب الوزن أو المبلغ"
+                         if tx.get("plain") else
+                         f"الطقم {wo_no}: اكتب الوزن")
+    if amount:
+        # مبلغٌ بلا ذهب: لا عيار ولا سعر جرام ولا عدد
+        return {"wo_no": wo_no,
+                "model_no": " ".join(str(x.get("model_no") or "").split())[:60],
+                "pieces": 0, "weight": 0.0,
+                "karat": int(x.get("karat") or 0) or 18, "wage": 0.0,
+                "piece_price": 0.0, "gold_price": 0.0, "wages": amount,
+                "gv": 0.0, "net": amount,
+                "notes": str(x.get("notes") or "").strip()[:120]}
     k = int(x.get("karat") or 0)
     if k not in (18, 21, 22, 24):
         raise ValueError(f"الطقم {wo_no}: اختر العيار")
@@ -237,11 +279,14 @@ def create_sale(conn, customer_id, lines, doc_date, username, pricing,
                 gold_price=0.0, price_karat=0, description="",
                 subtype="standard", buyer_name="", buyer_phone="",
                 pay_mode="credit", account_id=None, discount=0.0,
-                pay_account_id=None, vat=True):
+                pay_account_id=None, vat=True, ret=False):
     """فاتورة مبيعات ضريبية بالإدخال اليدوي: `lines` = [{wo_no, model_no,
     pieces, weight (18), karat, wage (18) | piece_price, gold_price}].
     `pay_account_id` (5.8.1) الصندوق أو البنك الذي يُقبض فيه.
-    `vat=False` (5.12.83): فاتورةٌ عادية — بلا ضريبة ولا رفعٍ للهيئة."""
+    `vat=False` (5.12.83): فاتورةٌ عادية — بلا ضريبة ولا رفعٍ للهيئة.
+    5.12.88 — وأسطر العادية: وزنٌ فقط، أو مبلغٌ فقط (`amount` بلا وزن)، أو
+    الاثنان، والرقم اختياري. و`ret=True`: **مرتجع مبيعاتٍ عادي** بالإدخال
+    نفسه — يعود الوزن إلى حساب المخزون ويُنقص ما على العميل."""
     from models import tax_invoices as _tx
     from models.accounts import resolve_pay
     from models.entities import get_entity
@@ -251,6 +296,9 @@ def create_sale(conn, customer_id, lines, doc_date, username, pricing,
         raise ValueError("طريقة الدفع غير معروفة")
     pay_mode, pay_acc = resolve_pay(conn, pay_mode, pay_account_id)
     plain = not vat
+    if ret and not plain:
+        raise ValueError("مرتجع المبيعات الضريبي إشعارٌ دائن من فاتورته —"
+                         " والإدخال الحر للمرتجع العادي وحده")
     if plain:
         subtype = ""                 # العادية: لا ضريبية ولا مبسطة
     if not customer_id:
@@ -267,19 +315,22 @@ def create_sale(conn, customer_id, lines, doc_date, username, pricing,
         if pay_mode == "credit":
             raise ValueError("«العميل النقدي» يدفع في الحال — اختر «نقداً» أو"
                              " «شبكة»، أو اختر عميلاً من الدليل للبيع الآجل")
-        if pricing not in _tx.RIYAL:
+        if pricing not in _tx.RIYAL and not (plain and no_gold(lines)):
             raise ValueError("البيع لعميلٍ نقدي بالريال كاملاً — اختر «سعر"
                              " الجرام + الأجر» أو «سعر الطقم»")
     tx = _tx.norm({"pricing": pricing, "gold_price": gold_price,
                    "price_karat": price_karat, "subtype": subtype,
                    "pay_mode": pay_mode, "plain": plain,
+                   "no_gold": no_gold(lines),
                    "buyer_name": buyer_name if walk else "",
                    "buyer_phone": buyer_phone if walk else ""})
     prep = [prepare_line(i, x, tx) for i, x in enumerate(lines or [], 1)]
     if not prep:
-        raise ValueError("أضف طقماً واحداً على الأقل")
+        raise ValueError("أضف سطراً واحداً على الأقل" if plain else
+                         "أضف طقماً واحداً على الأقل")
     acc = check_stock(conn, account_id)
-    res = _save(conn, "sale", ent, prep, doc_date, username, tx, acc,
+    res = _save(conn, "sale_return" if ret else "sale", ent, prep, doc_date,
+                username, tx, acc,
                 discount, description)
     _tx.record_pay(conn, [res], pay_acc)      # 5.8.2: بلا سندٍ تلقائي
     return res

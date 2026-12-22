@@ -23,6 +23,7 @@ from services import numfmt as _nf
 from ui.widgets.common import (ask, big_label, date_edit, dstr, enter_chain,
                                err, fill, info, make_table, mspin,
                                reload_combo, search_combo, title_label, wspin)
+from ui.widgets.model_pic import ModelPic
 
 M_WEIGHT, M_WO, M_KARAT = 0, 1, 2
 METHODS = ((M_WEIGHT, "⚖  وزن وأجور"), (M_WO, "🏷  أرقام التشغيل"),
@@ -182,6 +183,10 @@ class OpeningStockScreen(QtWidgets.QWidget):
         self.o_no.setPlaceholderText("مثلاً 12345 · 0010 · 00010")
         self.o_no.editingFinished.connect(self.lookup_wo)
         self.o_model = kit.LineEdit()
+        # 5.12.88: صورة الموديل بجانب رقمه — المحفوظة من السنة السابقة
+        self.o_pic = ModelPic()
+        self.o_model.textChanged.connect(self.o_pic.show_model)
+        self.o_pic.clicked.connect(self._zoom_model)
         self.o_gold, self.o_small, self.o_big = wspin(), wspin(), wspin()
         self.o_wage = mspin()
         self.o_wage.setValue(kv.rate(config.DEFAULT_WAGE_PER_GRAM))
@@ -192,6 +197,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
         add.clicked.connect(self.add_wo)
         row.addLayout(_field("رقم التشغيل", self.o_no, 130))
         row.addLayout(_field("الموديل", self.o_model, 90))
+        row.addWidget(self.o_pic, 0, QtCore.Qt.AlignBottom)
         row.addLayout(_field("الذهب", self.o_gold, 85))
         row.addLayout(_field("الفصوص", self.o_small, 80))
         row.addLayout(_field("الأحجار", self.o_big, 80))
@@ -354,6 +360,12 @@ class OpeningStockScreen(QtWidgets.QWidget):
             err(self, e)
 
     # ══════════════════ أرقام التشغيل ══════════════════
+    def _zoom_model(self):
+        no = self.o_model.text().strip()
+        if no:
+            from ui.widgets.common import show_model_image
+            show_model_image(self, no)
+
     def _clear_wo_fields(self):
         self.o_model.clear()
         for s in (self.o_gold, self.o_small, self.o_big):
@@ -389,6 +401,10 @@ class OpeningStockScreen(QtWidgets.QWidget):
             except (TypeError, ValueError):
                 self.rate = config.STONE_DISCOUNT_RATE
             sold = " (كان مباعاً)" if row.get("status") == "sold" else ""
+            if not sold and row.get("remaining_weight") is not None:
+                sold = (" (بقي منه "
+                        f"{_nf.f2(kv.g(float(row['remaining_weight'])))}"
+                        f" {kv.unit()} — صحّح الوزن)")
             yr = f" من سنة {r['year']}" if r.get("year") else ""
             self.o_state.setText(f"✔ بياناته المحفوظة{yr}{sold}: الموديل "
                                  f"{row.get('model_no') or '—'} — راجعها ثم أضِف.")
@@ -438,6 +454,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
     def import_prev_stock(self):
         """أطقم الخزنة في السنة السابقة ← أسطر الدفعة (5.11.18)."""
         try:
+            from models import model_years as my
             from services import year_db
             prev = year_db.prev_in_stock()
             if not prev:
@@ -460,7 +477,8 @@ class OpeningStockScreen(QtWidgets.QWidget):
                     # كل طقمٍ يعود إلى حسابه نفسه في السنة السابقة (5.12.86)
                     h_code, h_name = ops.home_for(c, r.get("home_code"))
                     self.wos.append({
-                        "wo_no": no, "model_no": str(r.get("model_no") or ""),
+                        "wo_no": no, "model_no": str(my.current_name(
+                            c, r.get("model_no")) or ""),
                         "gold": kv.g(float(r.get("gold_weight") or 0)),
                         "small_stones": kv.g(float(r.get("small_stones") or 0)),
                         "big_stones": kv.g(float(r.get("big_stones") or 0)),

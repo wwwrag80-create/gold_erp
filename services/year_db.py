@@ -487,23 +487,31 @@ def prev_db_path():
 
 
 def lookup_prev_wo(wo_no):
-    """بيانات رقم تشغيلٍ من السنة السابقة (للأرصدة الافتتاحية) — أو None."""
-    p = prev_db_path()
-    if p is None or not str(wo_no or "").strip():
+    """بيانات رقم تشغيلٍ من السنوات السابقة (للأرصدة الافتتاحية) — أو None.
+
+    5.12.88: من كل السنوات لا السابقة وحدها، الأحدث أولاً: طقمٌ بِيع قبل
+    سنتين ورجع الآن بياناته محفوظةٌ كلها. و`db_year` سنةُ ما وُجد فيها."""
+    no = str(wo_no or "").strip()
+    if not no:
         return None
-    try:
-        c = _ro(p)
-    except Exception:
-        return None
-    try:
-        r = c.execute(
-            "SELECT * FROM work_orders WHERE work_order_no=? AND is_deleted=0"
-            " ORDER BY id DESC LIMIT 1", (str(wo_no).strip(),)).fetchone()
-        return dict(r) if r else None
-    except Exception:
-        return None
-    finally:
-        c.close()
+    early = earlier_db_paths()
+    for y, p in early:
+        try:
+            c = _ro(p)
+        except Exception:
+            continue
+        try:
+            r = c.execute(
+                "SELECT * FROM work_orders WHERE work_order_no=? AND"
+                " is_deleted=0 ORDER BY id DESC LIMIT 1", (no,)).fetchone()
+        except Exception:
+            r = None
+        finally:
+            c.close()
+        if r:
+            first = min(fresh_years() or [0])
+            return dict(r, db_year=y or ((first - 1) if first else None))
+    return None
 
 
 # ══════════════════ 5.11.18: الطقم عبر السنوات ══════════════════
@@ -561,27 +569,35 @@ def prev_years_history(wo_no):
 
 
 def prev_in_stock():
-    """أطقم السنة السابقة الباقية في الخزنة (لا تجميعي ولا خدمة) — لاستيرادها
-    أرصدةً افتتاحية بنقرة، ببياناتها كلها. [صفّ work_orders كقاموس]، ومعه
-    `home_code` رمز الحساب الذي يقيم فيه الطقم (5.12.86)."""
-    p = prev_db_path()
-    if p is None:
-        return []
-    try:
-        c = _ro(p)
-    except Exception:
-        return []
-    try:
-        rows = [dict(r) for r in c.execute(
-            "SELECT * FROM work_orders WHERE is_deleted=0 AND status='in_stock'"
-            " AND COALESCE(is_bulk,0)=0 AND COALESCE(is_service,0)=0"
-            " ORDER BY work_order_no")]
-        codes = {r["id"]: r["code"] for r in c.execute(
-            "SELECT id, code FROM accounts")}
-        for r in rows:
-            r["home_code"] = codes.get(r.get("stock_account_id")) or ""
-        return rows
-    except Exception:
-        return []
-    finally:
-        c.close()
+    """أطقم السنوات السابقة الباقية في الخزنة (لا تجميعي ولا خدمة) —
+    لاستيرادها أرصدةً افتتاحية بنقرة، ببياناتها كلها. [صفّ work_orders
+    كقاموس]، ومعه `home_code` رمز الحساب الذي يقيم فيه الطقم (5.12.86).
+
+    5.12.88: من كل السنوات: ما بقي في خزنة 2026 ولم يُدخل في 2027 يُستورد
+    في 2028 أيضاً — وحالة الرقم من أحدث سنةٍ ورد فيها."""
+    out, seen = [], set()
+    for _y, p in earlier_db_paths():
+        try:
+            c = _ro(p)
+        except Exception:
+            continue
+        try:
+            codes = {r["id"]: r["code"] for r in c.execute(
+                "SELECT id, code FROM accounts")}
+            here = set()
+            for r in c.execute(
+                    "SELECT * FROM work_orders WHERE is_deleted=0"
+                    " AND COALESCE(is_bulk,0)=0 AND COALESCE(is_service,0)=0"
+                    " AND work_order_no NOT LIKE '⚖%'"
+                    " ORDER BY work_order_no"):
+                no = str(r["work_order_no"] or "").strip()
+                here.add(no)
+                if r["status"] == "in_stock" and no not in seen:
+                    out.append(dict(r, home_code=codes.get(
+                        r["stock_account_id"]) or ""))
+            seen |= here
+        except Exception:
+            continue
+        finally:
+            c.close()
+    return out

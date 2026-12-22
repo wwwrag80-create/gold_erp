@@ -76,8 +76,9 @@ def _doc(conn, entry_id):
     elif src == "set_purchases" and sid:
         r = conn.execute("SELECT * FROM set_purchases WHERE id=?",
                          (sid,)).fetchone()
-        if r and dict(r).get("plain") and r["kind"] == "purchase":
+        if r and dict(r).get("plain"):
             d.update(kind="set_purchase", no=r["doc_no"] or d["no"],
+                     plain_ret=r["kind"] == "purchase_return",
                      table="set_purchases", col="doc_no", rec_id=r["id"],
                      party_id=r["supplier_id"], purchase=True)
     elif src == "fixing_ops" and sid:
@@ -94,7 +95,8 @@ def _doc(conn, entry_id):
 
 def label_of(d):
     if d.get("kind") == "set_purchase":
-        return KINDS["set_purchase"]
+        return ("مرتجع المشتريات العادي" if d.get("plain_ret")
+                else KINDS["set_purchase"])
     if d.get("purchase"):
         return PURCHASE_LABELS.get(d["kind"], "")
     return KINDS.get(d["kind"], "")

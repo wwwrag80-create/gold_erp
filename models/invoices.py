@@ -825,7 +825,8 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
     if tx:
         if internal:
             raise ValueError("الفاتورة الضريبية لا تكون لجهةٍ داخلية")
-        if any(li.get("wage_only") for li in lines_info):
+        # 5.12.88: «مبلغ فقط» في العادية مسموح — والضريبية بأطقمها وحدها
+        if not plain and any(li.get("wage_only") for li in lines_info):
             raise ValueError("سطر «أجر فقط» لا يصح في الفاتورة الضريبية"
                              " بالأطقم")
         apply_vat = not plain

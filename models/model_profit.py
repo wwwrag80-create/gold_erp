@@ -31,12 +31,8 @@ def _clause(date_from, date_to, params):
     return c
 
 
-def by_model(conn, date_from=None, date_to=None):
-    """صافي كل موديل في الفترة: العدد والوزن والأجرة، مرتّباً بالأجرة.
-
-    البيع موجب والمرتجع سالب في البنود الثلاثة معاً — فالصافي هو ما
-    بقي للمصنع فعلاً، لا ما صدرت به فواتير.
-    """
+def _net_rows(conn, date_from, date_to):
+    """صافي كل موديل من فواتير قاعدةٍ واحدة — كما كُتب رقمه فيها."""
     from models import reversal as _rv
     p = []
     clause = _clause(date_from, date_to, p)
@@ -59,14 +55,25 @@ def by_model(conn, date_from=None, date_to=None):
         # 5.12.51: الفاتورة الملغاة بعكس ومستند عكسها ليسا بيعاً ولا مرتجعاً
         + _rv.live(conn) + clause +
         " GROUP BY mno", p).fetchall()
+    return [{"model": r["mno"], "sold_n": int(r["sold_n"] or 0),
+             "ret_n": int(r["ret_n"] or 0), "net_w": float(r["net_w"] or 0),
+             "net_wages": float(r["net_wages"] or 0),
+             "small": float(r["small"] or 0), "big": float(r["big"] or 0)}
+            for r in rows]
 
+
+def by_model(conn, date_from=None, date_to=None):
+    """صافي كل موديل في الفترة: العدد والوزن والأجرة، مرتّباً بالأجرة.
+
+    البيع موجب والمرتجع سالب في البنود الثلاثة معاً — فالصافي هو ما
+    بقي للمصنع فعلاً، لا ما صدرت به فواتير.
+    """
     # 5.12.10: موديلٌ واحد مهما اختلفت كتابة رقمه (A12 · a12 · A١٢)
+    # 5.12.88: ومعه ما بِيع منه في السنوات السابقة إن شملتها الفترة
     from models import models_catalog as mc
-    raw = [{"model": r["mno"], "sold_n": int(r["sold_n"] or 0),
-            "ret_n": int(r["ret_n"] or 0), "net_w": float(r["net_w"] or 0),
-            "net_wages": float(r["net_wages"] or 0),
-            "small": float(r["small"] or 0), "big": float(r["big"] or 0)}
-           for r in rows]
+    from models import model_years as my
+    raw = _net_rows(conn, date_from, date_to)
+    raw += my.each_earlier(conn, lambda c: _net_rows(c, date_from, date_to))
     raw = mc.merge_models(raw, ("sold_n", "ret_n", "net_w", "net_wages",
                                 "small", "big"),
                           rank=lambda r: r["sold_n"])
@@ -104,59 +111,51 @@ def by_model(conn, date_from=None, date_to=None):
 
 
 def by_stock(conn, date_from=None, date_to=None):
-    """جدول الموديلات كما يُقرأ في المصنع (5.12.86): **العدد · المباع منه ·
-    الباقي بالمخزن** — وفي كل صفٍّ: العدد − المباع = الباقي، دائماً.
+    """جدول الموديلات كما يُحسب في المصنع (5.12.88):
 
-    يُعدّ بالقطعة لا بعدد الفواتير: طقمٌ بِيع ثم رجع ثم بِيع قطعةٌ واحدة
-    مباعة، وطقمٌ رجع وبقي في الخزنة باقٍ لا مباع.
-      • المباع  = قطعٌ بِيعت في الفترة وليست في المخزن اليوم.
-      • الباقي  = ما في المخزن الآن فعلاً.
-      • العدد   = المباع + الباقي (ما كان متاحاً للبيع).
-    ويدخله الموديل الذي لم يُبَع منه شيء: عددُه كلُّه باقٍ. والرقمان
-    التجميعيان (ايطاليات) رصيدٌ بالوزن لا قطع — `by_weight`."""
+        العدد = الوارد + المرتجع − المبيعات
+
+    «كيف تعرف العدد؟ يجي من المرتجع يزيد، ومن الوارد اللي هو التوريد يزيد،
+    وينقص بالمبيعات». فـ«العدد» ما في الخزنة من الموديل، وبجانبه من أين جاء:
+
+      • الوارد    = قطعٌ دخلت الخزنة أول مرة: توريد أو مشتريات أو رصيد افتتاحي.
+      • المرتجع   = مرّاتٌ رجعت فيها قطعةٌ من عميل.
+      • المبيعات  = مرّاتٌ خرجت فيها قطعةٌ بالبيع.
+      • قبل الفترة = ما كان في الخزنة قبل أولها (صفرٌ إن بدأت من أول حركة).
+
+    يُعدّ بالقطعة من حركتها الحقيقية وعبر السنوات (`model_years.counts`):
+    فاتورةٌ حُذفت أو أُلغيت لا تُعدّ، وطقمٌ بِيع على جزءين خرج مرةً، وما دخل
+    السنة الجديدة برصيدٍ افتتاحي ليس وارداً ثانياً. والرقمان التجميعيان
+    (ايطاليات) رصيدٌ بالوزن لا قطع — `by_weight`."""
     from models import models_catalog as mc
-    from models import reversal as _rv
+    from models import model_years as my
     rows = by_model(conn, date_from, date_to)
     have = {mc.canon_model(r["model"]): r for r in rows}
-    stock = {}
-    for r in _stock_rows(conn):
-        k = mc.canon_model(r["m"])
-        nm, n, best = stock.get(k, (r["m"], 0, 0))
-        c = int(r["n"] or 0)
-        stock[k] = (r["m"] if c > best else nm, n + c, max(best, c))
-    for k, (name, n, _b) in stock.items():
-        if k in have:
+    cnt = my.counts(conn, date_from, date_to)
+    for k, c in cnt.items():
+        if k in have or not (c["count"] or c["supply"] or c["before"]
+                             or c["returned"] or c["sold"]):
             continue
-        have[k] = {"model": name, "sold": 0, "returned": 0, "net_count": 0,
-                   "net_weight": 0.0, "wages": 0.0, "avg_wage": 0.0,
-                   "small_stones": 0.0, "big_stones": 0.0, "in_stock": n,
-                   "ret_in_stock": 0, "ret_resold": 0, "share": 0.0}
+        have[k] = {"model": c["name"], "sold": 0, "returned": 0,
+                   "net_count": 0, "net_weight": 0.0, "wages": 0.0,
+                   "avg_wage": 0.0, "small_stones": 0.0, "big_stones": 0.0,
+                   "in_stock": 0, "ret_in_stock": 0, "ret_resold": 0,
+                   "share": 0.0}
         rows.append(have[k])
-    p = []
-    clause = _clause(date_from, date_to, p)
-    out, bulk = {}, set()
-    for r in conn.execute(
-            "SELECT COALESCE(NULLIF(TRIM(w.model_no),''),'— بلا موديل —') m,"
-            " COALESCE(w.is_bulk,0) b,"
-            " COUNT(DISTINCT CASE WHEN w.status<>'in_stock' THEN w.id END) n"
-            " FROM invoice_items it JOIN invoices i ON i.id=it.invoice_id"
-            " JOIN work_orders w ON w.id=it.work_order_id"
-            " WHERE i.is_deleted=0 AND i.kind='sale'"
-            " AND COALESCE(w.is_service,0)=0" + _rv.live(conn) + clause +
-            " GROUP BY m, b", p):
-        k = mc.canon_model(r["m"])
-        if r["b"]:
-            bulk.add(k)
-        else:
-            out[k] = out.get(k, 0) + int(r["n"] or 0)
+    bulk = {mc.canon_model(p["model"]) for p in my.pieces(conn) if p["bulk"]}
+    zero = {"before": 0, "supply": 0, "returned": 0, "sold": 0, "count": 0}
     for k, r in have.items():
-        r["out"] = out.get(k, 0)
-        r["left"] = int(r["in_stock"] or 0)
-        r["count"] = r["out"] + r["left"]
-        r["by_weight"] = k in bulk and not r["count"]
-    # الأكثر مبيعاً أولاً، ثم ما لم يُبَع منه مرتّباً بما بقي منه
-    rows.sort(key=lambda r: (-r["out"], -float(r["net_weight"]), -r["left"],
-                             str(r["model"])))
+        c = cnt.get(k) or zero
+        r["before"], r["supply"] = c["before"], c["supply"]
+        r["back"], r["out"], r["count"] = c["returned"], c["sold"], c["count"]
+        r["by_weight"] = k in bulk and k not in cnt
+        # سطورٌ بالوزن بلا رقم تشغيل ولا موديل: وزنٌ لا قطع
+        if not r["by_weight"] and k not in cnt:
+            r["by_weight"] = k == "—"
+    # الأكثر مبيعاً بالصافي أولاً (ما رجع ليس مبيعاً)، ثم ما لم يُبَع منه
+    # مرتّباً بما في الخزنة
+    rows.sort(key=lambda r: (r["back"] - r["out"], -float(r["net_weight"]),
+                             -r["count"], str(r["model"])))
     return rows
 
 
@@ -251,12 +250,11 @@ def totals(rows):
         "small_stones": sum(r["small_stones"] for r in rows),
         "big_stones": sum(r["big_stones"] for r in rows),
         "in_stock": sum(r.get("in_stock", 0) for r in rows),
-        # 5.12.86: العدد · المباع منه · الباقي (`by_stock`)
+        # 5.12.88: العدد = قبل الفترة + الوارد + المرتجع − المبيعات
         "sold_models": sum(1 for r in rows
                            if r.get("out") or r.get("by_weight")),
-        "count": sum(r.get("count", 0) for r in rows),
-        "out": sum(r.get("out", 0) for r in rows),
-        "left": sum(r.get("left", 0) for r in rows),
+        **{f: sum(r.get(f, 0) for r in rows)
+           for f in ("before", "supply", "back", "out", "count")},
     }
 
 
@@ -287,6 +285,15 @@ def unsold(conn, date_from=None, date_to=None):
             # أجرةٌ لم تُحصَّل بعد: ما كان المصنع سيكسبه لو بِيع
             "potential": float(r["wt"] or 0) * float(r["wpg"] or 0)}
            for r in rows]
+    # 5.12.88: وما بقي في الخزنة من سنةٍ سابقة ولم يُدخل رصيده هنا بعد
+    from models import model_years as my
+    out += [{"model": x["model"] or "— بلا موديل —", "count": 1,
+             "weight": round(x["weight"], 3),
+             "wage_per_gram": x["wage_per_gram"],
+             "potential": x["weight"] * x["wage_per_gram"]}
+            for x in my.extra(conn) if x["status"] == my.IN_STOCK
+            and (not date_from or x["created"] >= date_from)
+            and (not date_to or x["created"] <= date_to)]
     # 5.12.10: موديلٌ واحد مهما اختلفت كتابة رقمه
     from models import models_catalog as mc
     out = mc.merge_models(out, ("count", "weight", "potential"),

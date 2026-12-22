@@ -18,8 +18,11 @@ from ui.widgets.common import (StatChip, ask, err, info, live_search,
                                text_item)
 from ui.widgets.table_fit import fit_columns
 
-COLS = ["رقم الفاتورة", "التاريخ", "", "الأصناف", "الوزن", "الإجمالي", ""]
-C_PARTY, C_ACT = 2, 6
+COLS = ["رقم المستند", "النوع", "التاريخ", "", "الأصناف", "الوزن",
+        "الإجمالي", ""]
+C_PARTY, C_ACT = 3, 7
+# 5.12.88: السجل يجمع الفواتير العادية ومرتجعاتها العادية
+RET_KIND = {"sale": "sale_return", "purchase": "purchase_return"}
 
 
 class PlainDocsTab(QtWidgets.QWidget):
@@ -39,11 +42,13 @@ class PlainDocsTab(QtWidgets.QWidget):
                                   " رقم الباركود/الصنف…")
         live_search(self.q, self.reload)
         self.c_n = StatChip("الفواتير العادية", "")
-        self.c_total = StatChip("الإجمالي", "بلا ضريبة", summary=True)
+        self.c_total = StatChip("الصافي", "الفواتير − المرتجعات",
+                                summary=True)
         note = QtWidgets.QLabel(
-            "الفاتورة العادية بلا ضريبة ولا ترفع للهيئة — تُعدَّل (تعود إلى"
-            " تبويب الفاتورة وتُحفظ برقمها) وتُحذف (يُعكس قيدها ويتحرّر"
-            " رقمها). اخترها «عادية» في رأس الفاتورة لتصدر هنا.")
+            "الفواتير والمرتجعات العادية بلا ضريبة ولا ترفع للهيئة — تُعدَّل"
+            " (تعود إلى تبويبها وتُحفظ برقمها) وتُحذف (يُعكس قيدها ويتحرّر"
+            " رقمها). اختر «عادية» في رأس الفاتورة أو «عادي» في المرتجع"
+            " لتصدر هنا.")
         note.setObjectName("cardSub")
         note.setWordWrap(True)
         self.empty = QtWidgets.QLabel("")
@@ -53,7 +58,7 @@ class PlainDocsTab(QtWidgets.QWidget):
         hdr = list(COLS)
         hdr[C_PARTY] = "المورد" if self.kind == "purchase" else "العميل"
         self.tbl.setHorizontalHeaderLabels(hdr)
-        fit_columns(self.tbl, [10, 9, 22, 7, 9, 11, 22])
+        fit_columns(self.tbl, [10, 8, 9, 21, 7, 9, 11, 22])
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(4, 0, 4, 4)
         lay.setSpacing(6)
@@ -71,9 +76,10 @@ class PlainDocsTab(QtWidgets.QWidget):
                      "party": r["supplier_name"], "n": r["n_items"],
                      "weight": float(r["total_weight"] or 0),
                      "total": float(r["total"] or 0),
+                     "ret": r["kind"] == RET_KIND["purchase"],
                      "entry_id": r["entry_id"]}
-                    for r in sp.search(conn, q, a, b, kind="purchase",
-                                       limit=2000, plain=True)]
+                    for r in sp.search(conn, q, a, b, limit=2000,
+                                       plain=True)]
         from models import tax_invoices as tx
         return [{"id": r["id"], "no": r["invoice_no"],
                  "date": r["invoice_date"],
@@ -82,9 +88,9 @@ class PlainDocsTab(QtWidgets.QWidget):
                  "n": r["n_items"],
                  "weight": float(r["total_weight"] or 0),
                  "total": float(r["grand_total"] or 0),
+                 "ret": r["kind"] == RET_KIND["sale"],
                  "entry_id": r["entry_id"]}
-                for r in tx.search(conn, q, a, b, kind="sale", limit=2000,
-                                   plain=True)]
+                for r in tx.search(conn, q, a, b, limit=2000, plain=True)]
 
     def reload(self, *_):
         q = self.q.text().strip()
@@ -97,18 +103,20 @@ class PlainDocsTab(QtWidgets.QWidget):
         t.setRowCount(len(rows) + (1 if rows else 0))
         tw = tt = 0.0
         for r, d in enumerate(rows):
-            tw += d["weight"]
-            tt += d["total"]
-            vals = [d["no"], d["date"], d["party"], str(d["n"] or 0),
+            sign = -1 if d["ret"] else 1
+            tw += sign * d["weight"]
+            tt += sign * d["total"]
+            vals = [d["no"], "مرتجع" if d["ret"] else "فاتورة", d["date"],
+                    d["party"], str(d["n"] or 0),
                     tk.w(d["weight"]), tk.m(d["total"])]
             for c, v in enumerate(vals):
-                t.setItem(r, c, num_item(v) if c >= 3 else text_item(v))
+                t.setItem(r, c, num_item(v) if c >= 4 else text_item(v))
             t.setCellWidget(r, C_ACT, self._actions(r))
         if rows:
             n = len(rows)
-            for c, v in enumerate(["الإجمالي", "", f"{n} فاتورة", "",
+            for c, v in enumerate(["الصافي", "", "", f"{n} مستند", "",
                                    tk.w(tw), tk.m(tt), ""]):
-                t.setItem(n, c, num_item(v) if c >= 3 else text_item(v))
+                t.setItem(n, c, num_item(v) if c >= 4 else text_item(v))
             style_total_row(t, n)
         tk.fix_rows(t, 4)
         self.c_n.set_value(str(len(rows)), (f"نتائج «{q}» في كل الفترات"
@@ -124,10 +132,10 @@ class PlainDocsTab(QtWidgets.QWidget):
         h = QtWidgets.QHBoxLayout(box)
         h.setContentsMargins(4, 2, 4, 2)
         h.setSpacing(4)
-        for text, tip, fn in (("عرض", "معاينة الفاتورة وطباعتها",
+        for text, tip, fn in (("عرض", "معاينة المستند وطباعته",
                                self._preview),
-                              ("✏ تعديل", "تعود الفاتورة إلى تبويب الفاتورة"
-                               " — وتُحفظ برقمها", self._edit),
+                              ("✏ تعديل", "يعود إلى تبويبه بأسطره"
+                               " — ويُحفظ برقمه", self._edit),
                               ("🗑 حذف", "يُعكس قيدها وتعود أطقمها ويتحرّر"
                                " رقمها", self._delete)):
             b = QtWidgets.QToolButton()
@@ -167,16 +175,18 @@ class PlainDocsTab(QtWidgets.QWidget):
         d = self._row(r)
         if not d:
             return
-        if not ask(self, f"حذف الفاتورة العادية {d['no']} — «{d['party']}»"
+        what = "المرتجع العادي" if d["ret"] else "الفاتورة العادية"
+        if not ask(self, f"حذف {what} {d['no']} — «{d['party']}»"
                          f" — {tk.m(d['total'])} ريال؟\n\n"
                          "يُعكس قيدها كاملاً (الأرصدة والأطقم)، وتختفي من"
-                         " الكشوف، وأول فاتورةٍ جديدة تأخذ رقمها."):
+                         " الكشوف، وأول مستندٍ جديد من نوعه يأخذ رقمه."):
             return
         try:
             from models import doc_delete
             msg = doc_delete.delete_document(d["entry_id"],
                                              self.user.get("username", ""),
-                                             "حذف فاتورة عادية")
+                                             "حذف مرتجع عادي" if d["ret"]
+                                             else "حذف فاتورة عادية")
             self.reload()
             info(self, msg)
         except Exception as e:                       # noqa: BLE001

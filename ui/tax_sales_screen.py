@@ -1117,8 +1117,18 @@ class TaxSalesScreen(QtWidgets.QWidget):
         self._lazy = LazyTabs(self.tabs)
         self._lazy.add("🧾  فاتورة مبيعات", lambda: SetsInvoiceTab(
             user, new_customer=self._new_customer), wrap=_scroll)
-        self._lazy.add("↩  مرتجع مبيعات (إشعار دائن)",
-                       lambda: SetsCreditTab(user), wrap=_scroll)
+        # 5.12.88: المرتجع «ضريبي» (إشعارٌ دائن من فاتورته)، أو «عادي»
+        # يُكتب سطره بالذهب أو الأجور
+        from ui import tax_trade_kit as _tk
+        self._lazy.add("↩  مرتجع مبيعات", lambda: _tk.ReturnKindTab(
+            lambda: SetsCreditTab(user),
+            lambda: SetsInvoiceTab(user, new_customer=self._new_customer,
+                                   ret=True),
+            "tax_sales_ret_kind", (user or {}).get("username", ""),
+            tax_tip="إشعارٌ دائن من فاتورةٍ ضريبية — يُرفع للهيئة",
+            plain_tip="بلا ضريبة وبلا فاتورةٍ أصلية: الذهب أو الأجور أو"
+                      " كلاهما — يُحذف ويُعدَّل من «الفواتير العادية»"),
+            wrap=_scroll)
         self._lazy.add("☰  السجل", lambda: SetsRegisterTab(user))
         # 5.12.83: الفواتير العادية (بلا ضريبة) — تُعدَّل وتُحذف
         from ui.tax_plain_docs import PlainDocsTab
@@ -1157,7 +1167,15 @@ class TaxSalesScreen(QtWidgets.QWidget):
         return self._lazy.get(self._rep_i) if self._has_rep else None
 
     def edit_plain(self, invoice_id):
-        """(5.12.83) الفاتورة العادية تعود إلى تبويب الفاتورة لتعديلها."""
+        """(5.12.83) الفاتورة العادية تعود إلى تبويب الفاتورة لتعديلها —
+        والمرتجع العادي إلى تبويب المرتجع (5.12.88)."""
+        with db(readonly=True) as conn:
+            r = conn.execute("SELECT kind FROM invoices WHERE id=?",
+                             (int(invoice_id),)).fetchone()
+        if r is not None and r["kind"] == "sale_return":
+            self.tabs.setCurrentIndex(1)
+            self.cn_tab.load_plain(invoice_id)
+            return
         self.tabs.setCurrentIndex(0)
         w = self.inv_tab
         w.reload()

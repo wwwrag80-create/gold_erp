@@ -489,6 +489,8 @@ class ModelDetailsDialog(QtWidgets.QDialog):
             h = str(r.get("holder") or "").strip()
             where = "بالخزنة" if safe else (h if h not in ("", "—")
                                             else "عند المناديب")
+            if r.get("year"):         # 5.12.88: من سنةٍ سابقة لم تدخل هذه
+                where += f" · سنة {r['year']}"
             vals = [str(r.get("wo") or ""), _nf.f2(kv.g(r.get("reg") or 0)),
                     where, str(r.get("date") or "")]
             for c, v in enumerate(vals):

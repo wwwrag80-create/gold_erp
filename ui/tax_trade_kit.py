@@ -338,6 +338,138 @@ def line_calc(weight18, wage18, piece_price, t):
         return 0.0, gv, 0.0, str(e)
 
 
+# ══ 5.12.88: سطر الفاتورة العادية — وزنٌ فقط، أو مبلغٌ فقط، أو الاثنان ══
+def item_calc(it, wkey, t, plain=False):
+    """`line_calc` لسطرٍ في جدول الأصناف — ومنه سطر «مبلغ فقط» العادي."""
+    a = round(float(it.get("amount") or 0), 2)
+    if a > 0:
+        if plain:
+            return a, 0.0, a, ""
+        return 0.0, 0.0, 0.0, ("سطر «مبلغ فقط» للفاتورة العادية وحدها —"
+                               " احذفه أو اختر «عادية»")
+    return line_calc(it[wkey], it["wage18"], it["piece_price"], t)
+
+
+def auto_named(name):
+    """هل الاسم سمّاه النظام لسطرٍ بلا رقم؟ — فلا يعود إلى خانة الرقم."""
+    from models import tax_free as _tf
+    return name in (_tf.ONLY_GOLD, _tf.ONLY_WAGES, _tf.ONLY_AMOUNT)
+
+
+class PlainLine:
+    """مزيجٌ لتبويبي فاتورة المبيعات والمشتريات (5.12.88): في «العادية»
+    يُضاف السطر بما فيه — الوزن وحده، أو المبلغ وحده، أو الاثنان معاً،
+    والرقم اختياري. والضريبية على شروطها كما هي."""
+
+    _amount_typed = False            # كُتب المبلغ قبل الوزن في سطرٍ عادي
+    PURCHASE = False
+    # يعرّفها التبويب نفسه (المبيعات · المشتريات)
+    _k = _plain = _net_edited = add_item = None
+
+    def _typed_amount(self):
+        """مبلغ سطر الإدخال إن كان «مبلغاً فقط» (عاديٌّ بلا وزن) — وإلا 0."""
+        if not self._plain() or self.e_reg.value() > 0:
+            return 0.0
+        x = num_text(self.e_net.text())
+        if x <= 0 and self.pricing.is_piece():
+            x = self.e_rate.value()
+        return round(x, 2)
+
+    def _amount_first(self, x):
+        """كُتب المبلغ ولا وزن في السطر (عاديّ) — يبقى كما كُتب."""
+        if not self._plain() or self.e_reg.value() > 0:
+            return False
+        self._amount_typed = x > 0
+        if self.pricing.is_piece():
+            self.e_rate.blockSignals(True)
+            self.e_rate.setValue(x)
+            self.e_rate.blockSignals(False)
+        self.e_net.setToolTip("مبلغٌ فقط بلا ذهب — «إضافة سطر» تضيفه وحده،"
+                              " وإن كتبت الوزن حُسب منه الأجر للجرام")
+        return True
+
+    def _keep_amount(self):
+        """يُستدعى أول `_line_changed`: المبلغ المكتوب قبل الوزن لا يُمحى —
+        وإن جاء الوزن بعده حُسب الأجر منه. True = لا يُكمَل."""
+        if not self._plain():
+            self._amount_typed = False
+            return False
+        if self._amount_typed:
+            if self.e_reg.value() > 0 and not self.e_net.hasFocus():
+                self._net_edited(self.e_net.text())
+            return True
+        if self.e_reg.value() <= 0:
+            if not self.e_net.hasFocus():
+                self.e_net.clear()
+                self.e_vat.clear()
+            return True
+        return False
+
+    def _plain_missing(self):
+        """رسالة سطرٍ عاديٍّ لا وزن فيه ولا مبلغ — والمؤشر إلى خانته."""
+        self.e_net.setFocus()
+        if self.e_rate.value() > 0 and not self.pricing.is_piece():
+            return ("السطر بلا وزن — اكتب المبلغ في خانة «المبلغ» لا في"
+                    " «الأجر/جم»")
+        return "اكتب الوزن أو المبلغ"
+
+    def _gp_missing(self):
+        t = f"اكتب سعر الجرام (عيار {self._k()})"
+        if self._plain():
+            t += (" — ولإضافة الذهب بوزنه وحده بلا سعر اختر طريقة التسعير"
+                  " «الأجر فقط — الذهب بالوزن»")
+        return t
+
+    def _enter_last(self):
+        """Enter في آخر السطر: يُضاف، وإن كان عادياً بلا وزنٍ ولا مبلغ
+        انتقل المؤشر إلى خانة «المبلغ»."""
+        if self._plain() and self.e_reg.value() <= 0 and \
+                self._typed_amount() <= 0:
+            return self.e_net
+        return self.e_wo if self.add_item() else False
+
+    def _wo_ready(self):
+        return self._plain() or bool(self.e_wo.text().strip())
+
+    def _put_amount(self, it):
+        """يعيد سطر «مبلغ فقط» إلى الإدخال لتصحيحه."""
+        a = float(it["amount"])
+        self._amount_typed = True
+        self.e_net.setText(m(a))
+        if self.pricing.is_piece():
+            self.e_rate.blockSignals(True)
+            self.e_rate.setValue(a)
+            self.e_rate.blockSignals(False)
+
+    def _item_no(self, it):
+        return "" if auto_named(it["wo_no"]) else it["wo_no"]
+
+    def _line_kinds(self):
+        """«· منها سطران ذهبٌ فقط …» — لرسالة التأكيد في العادية."""
+        if not self._plain():
+            return ""
+        amt = sum(1 for it in self.items if it.get("amount"))
+        return f" (منها {amt} مبلغٌ فقط بلا ذهب)" if amt else ""
+
+    def _vault_note(self, items):
+        """المرتجع العادي بالإدخال اليدوي لا يحرّك بطاقات الأطقم — يُقال ذلك
+        إن طابق رقمٌ مكتوب طقماً مسجّلاً."""
+        from database.database import db
+        from models import inventory
+        nos = [it["wo_no"] for it in items if not auto_named(it["wo_no"])]
+        try:
+            with db(readonly=True) as conn:
+                hit = [n for n in nos
+                       if inventory.get_wo_by_no(conn, n) is not None]
+        except Exception:                            # noqa: BLE001
+            return ""
+        if not hit:
+            return ""
+        return ("\n⚠ " + "، ".join(hit[:5]) + (" …" if len(hit) > 5 else "")
+                + " مسجّلٌ في الأطقم — هذا المرتجع يحرّك الوزن والمبلغ وحدهما،"
+                " ولا يغيّر حالة الطقم في الخزنة.")
+
+
 class TotalsRow(QtWidgets.QWidget):
     """بطاقات المستند: العدد · الوزن · قيمة الذهب · المصنعية · الصافي ·
     الضريبة · الإجمالي — والضريبة على صافي المستند كلّه مرةً واحدة."""
@@ -1100,17 +1232,20 @@ class VatKindBox(QtWidgets.QWidget):
     والمرتجعات). الاختيار يُحفظ باسم `pref_key` ويعود عند كل فتح."""
     changed = QtCore.pyqtSignal()
 
-    def __init__(self, pref_key, username="", parent=None):
+    def __init__(self, pref_key, username="", parent=None,
+                 tax_text="ضريبية", plain_text="عادية",
+                 tax_tip="ضريبة القيمة المضافة 15% — ترفع للهيئة،"
+                         " ولا تُحذف ولا تُعدَّل بعد إصدارها",
+                 plain_tip="بلا ضريبة ولا رفعٍ للهيئة — تُحذف وتُعدَّل"
+                           " من تبويب «الفواتير العادية»"):
         super().__init__(parent)
         from ui.widgets.common import load_pref
         self.pref_key = pref_key
         self.username = username or ""
-        self.b_tax = kit.RadioButton("ضريبية")
-        self.b_tax.setToolTip("ضريبة القيمة المضافة 15% — ترفع للهيئة،"
-                              " ولا تُحذف ولا تُعدَّل بعد إصدارها")
-        self.b_plain = kit.RadioButton("عادية")
-        self.b_plain.setToolTip("بلا ضريبة ولا رفعٍ للهيئة — تُحذف وتُعدَّل"
-                                " من تبويب «الفواتير العادية»")
+        self.b_tax = kit.RadioButton(tax_text)
+        self.b_tax.setToolTip(tax_tip)
+        self.b_plain = kit.RadioButton(plain_text)
+        self.b_plain.setToolTip(plain_tip)
         g = QtWidgets.QButtonGroup(self)
         g.addButton(self.b_tax)
         g.addButton(self.b_plain)
@@ -1148,6 +1283,76 @@ class VatKindBox(QtWidgets.QWidget):
             self._toggled()
         else:
             self.changed.emit()
+
+
+class ReturnKindTab(QtWidgets.QWidget):
+    """تبويب المرتجع (5.12.88): «ضريبي» من فاتورته الأصلية كما كان، أو
+    «عادي» بلا ضريبة يُكتب سطره بالوزن أو المبلغ — والاختيار محفوظ."""
+
+    def __init__(self, make_tax, make_plain, pref_key, username="",
+                 tax_tip="", plain_tip=""):
+        super().__init__()
+        self._make = (make_tax, make_plain)
+        self._w = [None, None]
+        self.kind = VatKindBox(pref_key, username, tax_text="ضريبي",
+                               plain_text="عادي", tax_tip=tax_tip,
+                               plain_tip=plain_tip)
+        self.kind.changed.connect(self._show)
+        self.stack = QtWidgets.QStackedWidget()
+        for _i in (0, 1):
+            page = QtWidgets.QWidget()
+            pv = QtWidgets.QVBoxLayout(page)
+            pv.setContentsMargins(0, 0, 0, 0)
+            self.stack.addWidget(page)
+        lbl = QtWidgets.QLabel("نوع المرتجع")
+        lbl.setObjectName("cardSub")
+        row = QtWidgets.QHBoxLayout()
+        row.setContentsMargins(8, 2, 8, 0)
+        row.addWidget(lbl)
+        row.addSpacing(10)
+        row.addWidget(self.kind, 1)
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        lay.addLayout(row)
+        lay.addWidget(self.stack, 1)
+        self._show(load=False)
+
+    def _get(self, i):
+        if self._w[i] is None:
+            self._w[i] = self._make[i]()
+            self.stack.widget(i).layout().addWidget(self._w[i])
+        return self._w[i]
+
+    @property
+    def tax(self):
+        return self._get(0)
+
+    @property
+    def plain(self):
+        return self._get(1)
+
+    def current(self):
+        return self._get(1 if self.kind.is_plain() else 0)
+
+    def _show(self, *_, load=True):
+        w = self.current()
+        self.stack.setCurrentIndex(1 if self.kind.is_plain() else 0)
+        if load:
+            from ui.widgets.common import err
+            try:
+                w.reload()
+            except Exception as e:                   # noqa: BLE001
+                err(self, e)
+
+    def reload(self):
+        self.current().reload()
+
+    def load_plain(self, doc_id):
+        """يفتح مرتجعاً عادياً لتعديله — بلا تغيير الاختيار المحفوظ."""
+        self.kind.set_plain(True)
+        self.plain.reload()
+        self.plain.load_plain(doc_id)
 
 
 TODAY_TIP = ("تاريخ الفاتورة الضريبية والإشعار هو تاريخ اليوم ولا يُغيَّر — "

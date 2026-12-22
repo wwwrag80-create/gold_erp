@@ -1090,6 +1090,17 @@ def _tpl_tax_invoice(conn, inv, items, cust):
         from services import karat_view as _kv
         rate = (_w(it.get("piece_price") or 0, 2) if piece
                 else _w(_kv.rate(it["wage_per_gram"], k), 2))
+        if reg <= 0:
+            # 5.12.88: «مبلغ فقط» — لا وزن له ولا عيار ولا سعر
+            _nm = (it.get("line_note") or "").strip() or (
+                "أجور" if wo is not None and not it.get("_wo") else
+                (wo["work_order_no"] if wo else "أجور"))
+            body_rows += "<tr>" + cells(
+                tdw(en(i)), tdw(en(_nm)), tdw("—"), tdw("—"), tdw("—"),
+                *([tdw("—")] if riyal else []), tdw("—"),
+                *([tdw("—")] if riyal else []), tdw(_w(wg, 2)),
+                *([] if plain else [tdw("—"), tdw("—")])) + "</tr>"
+            continue
         body_rows += "<tr>" + cells(
             tdw(en(i)),
             tdw(en(shown_no(wo["work_order_no"]) if wo else "—")),
@@ -1162,10 +1173,12 @@ def _tpl_tax_invoice(conn, inv, items, cust):
         ref = conn.execute("SELECT invoice_no, invoice_date FROM invoices"
                            " WHERE id=?", (inv.get("ref_invoice_id"),)
                            ).fetchone()
-        doc_pairs.append(("على الفاتورة",
-                          en(f"{ref[0]} — {ref[1]}") if ref else "—"))
-        party_pairs.append(("سبب الإشعار", inv.get("tax_reason")
-                            or inv.get("description") or "—"))
+        if ref or not plain:         # المرتجع العادي بلا فاتورةٍ أصلية
+            doc_pairs.append(("على الفاتورة",
+                              en(f"{ref[0]} — {ref[1]}") if ref else "—"))
+        if not plain:
+            party_pairs.append(("سبب الإشعار", inv.get("tax_reason")
+                                or inv.get("description") or "—"))
     if pay:
         # 5.8.1: الدفع بالصندوق أو البنك الذي قُبض فيه
         from models.accounts import pay_label
@@ -1174,7 +1187,8 @@ def _tpl_tax_invoice(conn, inv, items, cust):
     # 5.12.56: البيان في مربع المستند تحت الوقت (يلتفّ بطوله) — إلا إن كان
     # هو سبب الإشعار المطبوع في جدول الأطراف
     _note = (inv.get("description") or "").strip()
-    if _note and not (credit and _note == (inv.get("tax_reason") or "").strip()):
+    if _note and (plain or not (
+            credit and _note == (inv.get("tax_reason") or "").strip())):
         doc_pairs.append(("البيان", f'<div align="{_desc_align(_note)}" '
                                     f'style="{_DESC_TD} text-align:'
                                     f'{_desc_align(_note)};">'
@@ -1237,6 +1251,14 @@ def _tpl_set_purchase(conn, doc_id):
         n_pcs += int(li["pieces"] or 0)
         rate = (_w(li["piece_price"], 2) if piece
                 else _w(_kv.rate(li["wage_per_gram"], k), 2))
+        if float(li["registered_weight"] or 0) <= 0:
+            # 5.12.88: «مبلغ فقط» — لا وزن له ولا عيار ولا سعر
+            rows += "<tr>" + cells(
+                tdw(en(li["line_no"])), tdw(en(li["wo_no"])), tdw("—"),
+                tdw("—"), tdw("—"), *([tdw("—")] if riyal else []), tdw("—"),
+                *([tdw("—")] if riyal else []), tdw(_w(li["net"], 2)),
+                *([] if plain else [tdw("—"), tdw("—")])) + "</tr>"
+            continue
         rows += "<tr>" + cells(
             tdw(en(li["line_no"])), tdw(en(li["wo_no"])),
             tdw(en(li["pieces"] or "—")),
@@ -1286,7 +1308,7 @@ def _tpl_set_purchase(conn, doc_id):
     from models.accounts import pay_label
     doc_pairs.append(("الدفع", pay_label(conn, d.get("pay_mode") or "credit",
                                          d.get("pay_account_id"))))
-    if ret:
+    if ret and not plain:
         doc_pairs.append(("على الفاتورة", en(d.get("ref_no") or "—")))
         party_pairs.append(("سبب المرتجع", d.get("reason") or "—"))
     sup_acc = conn.execute("SELECT account_id FROM entities WHERE id=?",
@@ -1301,14 +1323,16 @@ def _tpl_set_purchase(conn, doc_id):
              [("الإجمالي قبل الضريبة", _w(d["net"], 2), False)])
     if plain:
         trows = ([("الإجمالي قبل الخصم", _w(d["net"], 2), False),
-                  ("خصم نقدي من المورد", _w(disc, 2), False)]
+                  ("خصم نقدي" + (" مردود" if ret else " من المورد"),
+                   _w(disc, 2), False)]
                  if disc else [])
     else:
         trows += [(("ضريبة مدخلات تُعكس" if ret else "ضريبة المدخلات")
                   + f" {rate_pct}%", _w(d["vat"], 2), False)]
     trows += [("يُنقص من رصيد المورد" if ret else "المستحق للمورد",
                _w(d["total"], 2), True)]
-    title = ("فاتورة مشتريات" if plain else
+    title = ("مرتجع مشتريات" if plain and ret else
+             "فاتورة مشتريات" if plain else
              "مرتجع مشتريات ضريبي" if ret else "فاتورة مشتريات ضريبية")
     return (_header(title, d["doc_no"] or f"#{doc_id}", d["doc_date"],
                     show_meta=False) + _meta_tables(doc_pairs, party_pairs)
@@ -6414,9 +6438,9 @@ def _tpl_day_close(conn, _id=0, date=None):
 def _tpl_stock_aging(conn, _id=0, as_of=None, model=None, detail=False):
     """أعمار الموديلات — ورقةٌ تُرفق بالجرد أو تُسلَّم للإدارة.
 
-    جدولٌ واحد بالقطع، الأقدم أولاً، ورأسٌ يقول الخلاصة قبله. والفئات
-    والموديلات لا تُطبع جداولَ لأن السؤال عن **القطعة**، والتجميع
-    يخفي القطعةَ التي يُراد الوصول إليها.
+    صفٌّ لكل موديل كما في الشاشة (5.12.88): عدده وأكثر عمرٍ وأقله ووزنه،
+    وتحته أرقام تشغيله كلها — كل رقمٍ وعمره بين قوسين — فلا يتكرّر الموديل
+    ولا تضيع القطعة. قسمان: ما في الخزنة، وما في الخارج.
     """
     from models import stock_aging
     from services import karat_view
@@ -6430,34 +6454,39 @@ def _tpl_stock_aging(conn, _id=0, as_of=None, model=None, detail=False):
     def _g(v):
         return _gw(v, 3)
 
-    body = ""
-    for x in r["items"]:
-        body += "<tr>" + cells(
-            tdw(en(x["wo_no"])), tdw(x["model"], align="right"),
-            tdw(en(x["in_date"]) + f' ({x.get("how", "توريد")})'),
-            tdw(en(f"{x['days']:,}")),
-            tdw(stock_aging.BUCKET_LABELS[x["bucket"]]),
-            tdw(_g(x["weight"]))) + "</tr>"
+    from html import escape as _x
+
+    def _models(ms, out=False):
+        html = ""
+        for m in ms:
+            html += "<tr>" + cells(
+                tdw(f"<b>{_x(str(m['model']))}</b>", align="right"),
+                tdw("<b>" + en(f"{m['count']:,}") + "</b>"),
+                tdw(en(f"{m['oldest']:,}")), tdw(en(f"{m['newest']:,}")),
+                tdw(_g(m["weight"]))) + "</tr>"
+            nums = " · ".join(
+                f"<b>{en(x['wo_no'])}</b> ({en(str(x['days']))}"
+                + (f" — {_x(str(x['holder']))}" if out else "") + ")"
+                for x in m["rows"])
+            html += (f'<tr><td {TD} colspan="5" align="right"'
+                     f' style="text-align:right">{nums}</td></tr>')
+        return html
+
+    body = _models(r["in_models"])
     # 5.3.1: ما في الخارج — من آخر خروج (آخر فاتورة مبيعات)
-    obody = "".join(
-        "<tr>" + cells(
-            tdw(en(x["wo_no"])), tdw(x["model"], align="right"),
-            tdw(x["holder"], align="right"), tdw(en(x["out_date"])),
-            tdw(en(f"{x['days']:,}")),
-            tdw(stock_aging.BUCKET_LABELS[x["bucket"]]),
-            tdw(_g(x["weight"]))) + "</tr>"
-        for x in r.get("outside") or [])
+    obody = _models(r["out_models"], out=True)
     if not obody:
-        obody = f'<tr><td {TD} colspan="7">لا أطقم في الخارج</td></tr>'
+        obody = f'<tr><td {TD} colspan="5">لا أطقم في الخارج</td></tr>'
     ot = r.get("outside_total") or {"count": 0, "weight": 0}
     # سطرٌ لكل رقمٍ تجميعي (00010 · 0010): رصيدان مستقلّان
     for b in r.get("bulk_rows") or []:
         body += "<tr>" + cells(
-            thw(en(b["wo_no"])), thw("رصيد تجميعي"), thw("—"), thw("—"),
-            thw("بلا عمر — خارج الفئات"),
-            thw(_g(b["weight"]))) + "</tr>"
+            thw("رصيد بالوزن — " + en(b["wo_no"])), thw("—"), thw("—"),
+            thw("بلا عمر"), thw(_g(b["weight"]))) + "</tr>"
     if not body:
-        body = f'<tr><td {TD} colspan="6">لا مخزون</td></tr>'
+        body = f'<tr><td {TD} colspan="5">لا مخزون</td></tr>'
+    head = cells(thw("الموديل"), thw("العدد"), thw("أكثر عمر (يوم)"),
+                 thw("أقل عمر (يوم)"), thw(f"الوزن ({u})"))
 
     # الفئات في سطرٍ واحد أعلى الورقة — خلاصةٌ لا جدول
     bl = " · ".join(
@@ -6478,20 +6507,17 @@ def _tpl_stock_aging(conn, _id=0, as_of=None, model=None, detail=False):
     </table>
 
     <div class="note"><b>في الخزنة</b> — العمر من آخر دخول (التوريد أو
-      آخر مرتجع)</div>
+      آخر مرتجع). وتحت كل موديل: رقم التشغيل (عمره بالأيام)</div>
     {TBL}
-      <tr>{cells(thw("رقم التشغيل"), thw("الموديل"),
-                 thw("آخر دخول للخزنة"), thw("العمر (يوم)"), thw("الفئة"),
-                 thw(f"الوزن ({u})"))}</tr>
+      <tr>{head}</tr>
       {body}
     </table>
 
     <div class="note"><b>في الخارج</b> — {en(f"{ot['count']:,}")} طقم ·
-      {en(_g(ot["weight"]))} {u} — المدّة من آخر خروج</div>
+      {en(_g(ot["weight"]))} {u} — المدّة من آخر خروج. وتحت كل موديل:
+      رقم التشغيل (أيامه في الخارج — وعند من)</div>
     {TBL}
-      <tr>{cells(thw("رقم التشغيل"), thw("الموديل"), thw("عند"),
-                 thw("آخر خروج"), thw("في الخارج (يوم)"), thw("الفئة"),
-                 thw(f"الوزن ({u})"))}</tr>
+      <tr>{head}</tr>
       {obody}
     </table>
 
