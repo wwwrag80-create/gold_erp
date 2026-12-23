@@ -196,14 +196,20 @@ tenant_db.set_active_year(None)
 check("الدخول: activate_for_user ينقل إلى سنته",
       year_db.activate_for_user("t") and tenant_db.active_year() == NEW
       and str(config.DB_PATH) == str(dst))
-check("ومستخدمٌ بلا سنة يبقى على الرئيسية",
-      year_db.activate_for_user("other") and tenant_db.active_year() is None)
+login_flow.bootstrap_tenant_db()
+tenant_db.set_active_year(None)
+check("ومستخدمٌ لم يختر سنةً يدخل على سنة البرنامج — لا على الأولى (5.12.95)",
+      year_db.activate_for_user("other") and tenant_db.active_year() == NEW
+      and year_db.user_year("other") == NEW, tenant_db.active_year())
 
-print("── 4ب) رابط المدير على سنة اليوم الحقيقي")
+print("── 4ب) رابط المدير على سنة البرنامج نفسه (5.12.95)")
 import threading  # noqa: E402
-year_db.activate(NEW)                                  # المفتوح على الجهاز: الجديدة
-check("سنة الرابط: الرئيسية ما دامت السنة الجديدة لم تأتِ",
+year_db.activate(Y)
+login_flow.bootstrap_tenant_db()
+check("سنة الرابط: الرئيسية ما دام البرنامج عليها — ولو بُدئت الجديدة",
       year_db.link_year() is None)
+year_db.activate(NEW)                                  # المفتوح على الجهاز: الجديدة
+check("ولا ينتقل قبل أن تُجهَّز قاعدة السنة", year_db.link_year() is None)
 seen = {}
 
 
@@ -219,30 +225,22 @@ def _srv():
 th = threading.Thread(target=_srv)
 th.start()
 th.join()
-check("خيط الرابط يقرأ قاعدة سنة اليوم — والجهاز على غيرها",
+check("خيط الرابط يقرأ قاعدة سنته — والجهاز في طريقه إلى غيرها",
       seen["db"] == MAIN and str(config.DB_PATH) == str(dst), seen)
 check("والتثبيت لسنةٍ مستقلة يقرأ قاعدتها، والمجلّد المشترك واحد",
       seen["db2"] == str(dst) and seen["shared"] == seen["shared2"]
       == str(pathlib.Path(MAIN).parent), seen)
 
 
-class _D(datetime.date):
-    @classmethod
-    def today(cls):
-        return datetime.date(NEW, 3, 1)
-
-
-_orig = datetime.date
-datetime.date = _D
-try:
-    ly = year_db.link_year()
-finally:
-    datetime.date = _orig
-check("وإذا جاءت السنة الجديدة: الرابط عليها", ly == NEW, ly)
+login_flow.bootstrap_tenant_db()
+check(f"وإذا استقرّ البرنامج على {NEW}: الرابط عليها — واليوم في {Y}",
+      year_db.link_year() == NEW, year_db.link_year())
 from services import photo_server  # noqa: E402
-check("خادم الرابط يثبّت سنة اليوم لكل طلب",
+check("خادم الرابط يثبّت سنة البرنامج لكل طلب",
       "pin_thread_year" in open(photo_server.__file__, encoding="utf-8").read())
 year_db.activate(Y)
+login_flow.bootstrap_tenant_db()
+check(f"ويرجع معه إلى {Y}", year_db.link_year() is None)
 
 print("── 4ج) الرابط: السنة الجارية افتراضاً، والسابقة بتاريخها للاطلاع (5.12.54)")
 from models import vouchers  # noqa: E402
@@ -259,13 +257,13 @@ with db() as c:                                       # المستقلة: سنة
 year_db.activate(Y)
 
 v0 = year_db.view_for()
-check("بلا تاريخ: سنة الرابط (اليوم) — لا شريط سنةٍ أخرى",
+check("بلا تاريخ: سنة الرابط (البرنامج) — لا شريط سنةٍ أخرى",
       v0["db"] == year_db.link_year() and not v0["past"], v0)
 v1 = year_db.view_for(f"{NEW}-01-01", f"{NEW}-12-31")
 check(f"تاريخٌ في {NEW} (بدأها المصنع مبكراً): قاعدتها للاطلاع",
       v1["db"] == NEW and v1["past"] and v1["future"], v1)
 _ly = year_db.link_year
-year_db.link_year = lambda: NEW                       # جاءت السنة الجديدة
+year_db.link_year = lambda: NEW                       # انتقل البرنامج إليها
 try:
     v2 = year_db.view_for()
     v3 = year_db.view_for(f"{Y}-01-01", f"{Y}-12-31")
@@ -285,7 +283,7 @@ PAGES = {}
 
 
 def _link_get(key, query, now_year=None):
-    """طلبٌ كما يمرّ بخادم الرابط: سنة اليوم مثبّتة، ثم الصفحة."""
+    """طلبٌ كما يمرّ بخادم الرابط: سنة البرنامج مثبّتة، ثم الصفحة."""
     def run():
         saved = year_db.link_year
         if now_year:
@@ -317,7 +315,7 @@ check("وشريط «للاطلاع فقط» وشارة السنة — ولا أ�
       and 'data-delx="' not in h_old and "edit=" not in h_old,
       ('class="yrban"' in h_old, f'data-yr="{Y}"' in h_old,
        'data-delx="' in h_old, "edit=" in h_old))
-check("وفي سنة اليوم أزرار التعديل والحذف كما كانت",
+check("وفي سنة البرنامج أزرار التعديل والحذف كما كانت",
       'data-delx="' in h_new, 'data-delx="' in h_new)
 if os.environ.get("YR_SHOT"):                        # لقطةٌ للمراجعة بالعين
     for _k, _h in (("new", h_new), ("old", h_old)):
@@ -352,19 +350,24 @@ check(f"سنة {Y} كاملةً حتى يومٍ قبل بداية {NEW}",
 
 
 def _link_on(day):
+    """قبل أول دخولٍ بعد التحديث: لا تُعرف سنة البرنامج ⇐ بتاريخ اليوم."""
     class _DD(datetime.date):
         @classmethod
         def today(cls):
             return datetime.date.fromisoformat(day)
-    keep = datetime.date
+    keep, was = datetime.date, dict(year_db._OPEN)
+    reg = year_db.registry
     datetime.date = _DD
+    year_db._OPEN.clear()
+    year_db.registry = lambda: {k: v for k, v in reg().items() if k != "open"}
     try:
         return year_db.link_year()
     finally:
-        datetime.date = keep
+        datetime.date, year_db.registry = keep, reg
+        year_db._OPEN.update(was)
 
 
-check(f"الرابط يوم {NEW}-01-03: ما زال على {Y} (لم تبدأ {NEW} بعد)",
+check(f"قبل أول دخولٍ بعد التحديث، يوم {NEW}-01-03: على {Y} (لم تبدأ {NEW})",
       _link_on(f"{NEW}-01-03") is None, _link_on(f"{NEW}-01-03"))
 check(f"ومن {S}: على سنة {NEW}", _link_on(S) == NEW, _link_on(S))
 

@@ -792,7 +792,8 @@ class DashboardScreen(QtWidgets.QWidget):
 
     def _pnl_apply(self, p):
         """يكتب تواريخ لوحة الأرباح والخسائر من فترتها المختارة هنا."""
-        rg = dp.pnl_range(self._pnl_per, self._pnl_m, dp.pnl_start(p))
+        rg = dp.pnl_range(self._pnl_per, self._pnl_m, dp.pnl_start(p),
+                          _wy.ref_date())
         self._pnl_per, self._pnl_m = rg["per"], rg["m"]
         p["date_from"] = rg["from"].isoformat()
         p["date_to"] = rg["to"].isoformat()
@@ -831,7 +832,7 @@ class DashboardScreen(QtWidgets.QWidget):
                 p["date_from"] = dstr(self.d_from)
                 p["date_to"] = dstr(self.d_to)
             else:
-                dp.apply_period(p)
+                dp.apply_period(p, _wy.ref_date())
             dp.save_panels(self.panels)
             self.refresh()
         except Exception:
@@ -987,7 +988,7 @@ class DashboardScreen(QtWidgets.QWidget):
                     self._pnl_sync(p, self._pnl_apply(p))
                     k = dp.panel_period(p)
                 else:
-                    k = dp.apply_period(p)
+                    k = dp.apply_period(p, _wy.ref_date())
                 self.period.setCurrentIndex(
                     max(self.period.findData(k), 0))
                 if p.get("date_from"):
@@ -1399,7 +1400,7 @@ class DashboardScreen(QtWidgets.QWidget):
         import datetime as _dt
         from database.database import data_token
         return (data_token(), kv.active(), _dt.date.today().isoformat(),
-                self._pnl_per, self._pnl_m, len(self.buttons),
+                _wy.ref_date().isoformat(), self._pnl_per, self._pnl_m, len(self.buttons),
                 repr([(p.get("title"), p.get("kind"), p.get("unit"),
                        tuple(p.get("accounts") or ()),
                        p.get("date_from") or "", p.get("date_to") or "",
@@ -1441,7 +1442,7 @@ class DashboardScreen(QtWidgets.QWidget):
                 pnl = dp.is_pnl(p)
                 if pnl:
                     rg = dp.pnl_range(self._pnl_per, self._pnl_m,
-                                      dp.pnl_start(p))
+                                      dp.pnl_start(p), _wy.ref_date())
                     p["date_from"] = rg["from"].isoformat()
                     p["date_to"] = rg["to"].isoformat()
                 rows = dp.account_rows(

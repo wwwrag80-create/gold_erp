@@ -154,7 +154,7 @@ class YearStartDialog(QtWidgets.QDialog):
         nxt.setTextFormat(QtCore.Qt.RichText)
         lay.addWidget(nxt)
         # 5.12.55: السنة تبدأ من تاريخٍ تختاره — لا بالضرورة 1 يناير: ما قبله
-        # يبقى في السنة السابقة، ومنه يبدأ تسجيل الجديدة ورابط المدير عليها
+        # يبقى في السنة السابقة، ومنه يبدأ تسجيل الجديدة
         srow = QtWidgets.QHBoxLayout()
         srow.addWidget(QtWidgets.QLabel(f"<b>تبدأ سنة {self.year} من تاريخ:</b>"))
         self.start = QtWidgets.QDateEdit()
@@ -170,8 +170,8 @@ class YearStartDialog(QtWidgets.QDialog):
         lay.addLayout(srow)
         snote = QtWidgets.QLabel(
             f"ما قبل هذا التاريخ يبقى في سنة {self.year - 1} (ولو كان في يناير)،"
-            f" ومنه تُسجَّل سنة {self.year} بأرصدتها الافتتاحية — ورابط المدير"
-            " ينتقل إليها من هذا اليوم.")
+            f" ومنه تُسجَّل سنة {self.year} بأرصدتها الافتتاحية."
+            " ورابط المدير ينتقل إليها مع البرنامج في اللحظة نفسها.")
         snote.setWordWrap(True)
         snote.setObjectName("cardSub")
         lay.addWidget(snote)

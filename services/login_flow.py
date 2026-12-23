@@ -66,6 +66,12 @@ def bootstrap_tenant_db():
             model_years.fill_saved(conn)
     except Exception:                            # noqa: BLE001
         pass                                     # لا يمنع الدخول أبداً
+    try:
+        # رابط المدير ينتقل مع البرنامج إلى سنته — وقاعدتها جاهزة (5.12.95)
+        from services import year_db
+        year_db.follow_program()
+    except Exception:                            # noqa: BLE001
+        pass
 
 
 def _trade_all_years():

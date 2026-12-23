@@ -88,6 +88,7 @@ jobs:
           python tools/check_manager_web.py
           python tools/check_link_parity.py
           python tools/check_link_busy.py
+          python tools/check_link_year.py
           python tools/check_day_feed.py
 
       - name: 4.62) السنة الجديدة وأرصدتها الافتتاحية — بلا تكرار ولا فشل (5.12.91)

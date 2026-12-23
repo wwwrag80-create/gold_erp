@@ -465,7 +465,8 @@ def last_out(conn, wo, as_of=None):
     mv = moves_of(conn, wo["id"])
     if not mv:
         return None
-    d = str(as_of or _dt.date.today().isoformat())[:10]
+    from services import year_db
+    d = str(as_of or year_db.ref_today().isoformat())[:10]
     sale, out = None, 0.0
     for m, _rem, o in trail(mv, birth(wo), _full(wo)):
         if (m["date"] or "") > d:

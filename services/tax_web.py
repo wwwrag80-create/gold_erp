@@ -41,8 +41,10 @@ WALKIN = "walkin"
 def _tax_date(data):
     """5.12.85: فاتورة المبيعات الضريبية وإشعارها بتاريخ اليوم وحده — الهيئة
     تمنع تغيير تاريخ الفاتورة (والمشتريات مستند المورد فتبقى بتاريخها)."""
-    d = M._post_date(data.get("date") or M._today().isoformat())
-    today = M._today().isoformat()
+    # يوم التقويم لا «يوم السنة» (5.12.95)؛ وإن لم يكن من أيام السنة المفتوحة
+    # رُفض برسالةٍ تدلّ على سنته — كما في البرنامج
+    today = M._real_today().isoformat()
+    d = M._post_date(data.get("date") or today)
     if d != today:
         raise ValueError(f"تاريخ الفاتورة الضريبية والإشعار هو تاريخ اليوم"
                          f" ({today}) — لا يُرحَّل بتاريخ {d}")
@@ -70,12 +72,13 @@ def _pricing_opts():
             + [{"k": k, "label": lbl} for k, lbl, _b in tx.INCL_PRICING])
 
 
-def _base(conn, mode):
+def _base(conn, mode, real=False):
     import config
     from models import tax_invoices as tx
     from services import karat_view as kv
     return {"mode": mode, "k": int(kv.active()), "unit": M._unit(),
-            "today": M._today().isoformat(), "karats": list(M.KARATS),
+            "today": (M._real_today() if real else M._today()).isoformat(),
+            "karats": list(M.KARATS),
             "vat": float(getattr(config, "VAT_RATE", 0.15) or 0),
             "riyal": list(tx.RIYAL), "incl": dict(tx.INCL_BASE),
             "pricing": _pricing_opts()}
@@ -381,7 +384,7 @@ def _entry_fields(sale):
 
 def _sale_form(conn):
     from models import tax_free, tax_invoices as tx
-    d = _base(conn, "sinv")
+    d = _base(conn, "sinv", real=True)
     d["pay"] = _pay_opts(conn, "آجل — على حساب المشتري")
     d["stock"] = _acc_opts(tax_free.stock_accounts(conn))
     d["walkin"] = WALKIN
@@ -497,7 +500,7 @@ def _ret_form(d, opts, what, reasons, today_only=False):
 
 def _sret_form(conn):
     from models import tax_invoices as tx
-    d = _base(conn, "sret")
+    d = _base(conn, "sret", real=True)
     opts = [{"id": r["id"], "label": _sale_label(r)}
             for r in tx.open_invoices(conn)]
     return (_ret_form(d, opts, "الفاتورة الأصلية", (

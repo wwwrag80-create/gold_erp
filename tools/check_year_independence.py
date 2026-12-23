@@ -228,7 +228,7 @@ drafts.flush(5.0)
 login_flow.bootstrap_tenant_db()
 with db() as c:
     work_year.set_year(c, "t", NEW)
-year_db.link_year = lambda: NEW                     # بلغ تاريخ اليوم السنة الجديدة
+check("ورابط المدير انتقل معه", year_db.link_year() == NEW, year_db.link_year())
 # 5.12.85: والمستند الضريبي بتاريخ اليوم وحده — فاليوم في السنة الجديدة
 from services.fatoora import ledger as _fl  # noqa: E402
 _fl.today = lambda: f"{NEW}-01-05"

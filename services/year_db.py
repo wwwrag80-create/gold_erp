@@ -167,7 +167,7 @@ def fresh_years():
 # ══ تاريخ بداية السنة المستقلة (5.12.55) ══
 # السنة لا تبدأ بالضرورة في 1 يناير: قد يعمل المصنع في 2026 حتى 5 يناير ثم
 # يبدأ 2027 من ذلك اليوم بأرصدته الافتتاحية. فما قبل البداية يبقى في السنة
-# السابقة، ومنها يتبع الرابطُ والتواريخُ السنةَ الجديدة.
+# السابقة، ومنها تتبع التواريخُ السنةَ الجديدة.
 
 def _iso(v):
     import datetime as _dt
@@ -335,14 +335,120 @@ def activate(year):
     return True
 
 
+# ══ رابط المدير على سنة البرنامج (5.12.95) ══
+# كان الرابط على سنة اليوم بالتاريخ: من انتقل بالبرنامج إلى 2027 في ديسمبر
+# بقي رابطه على 2026 حتى يأتي يومها. الآن ينتقل **مع البرنامج نفسه** في
+# اللحظة نفسها، ذهاباً ورجوعاً: ما يراه المدير هو ما يعمل عليه المصنع.
+_OPEN = {}                       # مجلّد المصنع ← السنة المفتوحة فيه (0 = الرئيسية)
+
+# إعدادات الرابط (رمزه وأقفاله وصناديقه وجوالاته) محفوظةٌ في قاعدة كل سنة
+LINK_KEYS = ("models_web_", "mw_", "link_")
+
+
 def link_year():
-    """سنة رابط المدير: سنة اليوم الحقيقي — أحدث سنةٍ مستقلة بدأت حتى اليوم،
-    وإلا القاعدة الرئيسية (None). لا تتبع السنة المفتوحة على الجهاز: من
-    يراجع سنةً سابقة على الحاسب لا يُري المديرَ أرقامها على جواله."""
+    """سنة رابط المدير: السنة المفتوحة في البرنامج — وعلى شاشة الدخول وبعد
+    إعادة التشغيل آخرُ سنةٍ كان عليها. ولا يُعرف بعد (أول تشغيلٍ بعد
+    التحديث وقبل الدخول)؟ فبتاريخ اليوم كما كان."""
     import datetime as _dt
-    # 5.12.55: بتاريخ بداية السنة لا بـ1 يناير — من يعمل في 2026 حتى 5 يناير
-    # يبقى رابطه عليها حتى يبدأ 2027 فعلاً
-    return db_for_date(_dt.date.today().isoformat())
+    y = _OPEN.get(str(tenant_root()))
+    if y is None:
+        y = registry().get("open")
+        try:
+            y = int(y) if y is not None else None
+        except (TypeError, ValueError):
+            y = None
+        if y is None or (y and not is_fresh(y)):
+            return db_for_date(_dt.date.today().isoformat())
+    return y or None
+
+
+def follow_program():
+    """البرنامج استقرّ على سنته (`login_flow.bootstrap_tenant_db`: بعد الدخول
+    وبعد تبديل السنة، وقاعدتها مجهّزة) ⇐ ينتقل الرابط معه إليها."""
+    from services import tenant_db
+    now, was = tenant_db.active_year(), link_year()
+    if now != was:
+        _carry_link(was, now)
+    _OPEN[str(tenant_root())] = now or 0
+    if fresh_years():
+        with _lock:
+            reg = registry()
+            if reg.get("open") != (now or 0):
+                reg["open"] = now or 0
+                _save(reg)
+
+
+def _carry_link(src, dst):
+    """إعدادات الرابط من السنة التي كان عليها إلى التي انتقل إليها.
+
+    رمز الرابط وأقفاله وصناديقه وجوالاته في قاعدة كل سنة. فمن غيّر الرمز في
+    2027 ثم فتح 2026 لمراجعةٍ وجد جوالُ المدير فيها رمزاً غير رمزه فيقول
+    «أُلغي الرابط» ويمسح نسخته. إعدادٌ واحد يتبع الرابط حيث كان."""
+    a, b = (year_db_path(y) if y else main_db_path() for y in (src, dst))
+    like = " OR ".join("substr(key,1,%d)='%s'" % (len(k), k)
+                       for k in LINK_KEYS)
+    sql = f"SELECT key, value FROM app_settings WHERE {like}"
+    try:
+        c = _ro(a)
+        try:
+            new = {r[0]: r[1] for r in c.execute(sql)}
+        finally:
+            c.close()
+        # مصدرٌ بلا رابط (لم يُفعَّل يوماً) لا يمحو رابط السنة الأخرى
+        if not str(new.get("models_web_token") or "").strip():
+            return
+        c = sqlite3.connect(str(b), timeout=5)
+        try:
+            old = {r[0]: r[1] for r in c.execute(sql)}
+            diff = [(k, v) for k, v in new.items() if old.get(k) != v]
+            if diff:
+                with c:
+                    c.executemany(
+                        "INSERT INTO app_settings(key,value,updated_by)"
+                        " VALUES(?,?,'link') ON CONFLICT(key) DO UPDATE SET"
+                        " value=excluded.value, updated_by='link',"
+                        " updated_at=datetime('now','localtime')", diff)
+        finally:
+            c.close()
+    except Exception as e:                       # noqa: BLE001
+        try:
+            from services.health import log_error
+            log_error("year_db/carry_link", e)
+        except Exception:                        # noqa: BLE001
+            pass
+
+
+def ref_today():
+    """«اليوم» داخل السنة التي تُقرأ قاعدتها الآن (`datetime.date`).
+
+    5.12.95: من انتقل إلى 2027 في ديسمبر 2026 أرصدتُه الافتتاحية بتاريخ
+    أول يومٍ فيها — فتقريرٌ «حتى اليوم» الحقيقي يخرج صفراً. فاليوم هنا أول
+    يومٍ في سنةٍ لم يأتِ يومها، وآخرُ يومٍ في سنةٍ بدأت بعدها أخرى، واليوم
+    نفسه فيما عدا ذلك."""
+    import datetime as _dt
+    from services import tenant_db
+    t = _dt.date.today()
+    try:
+        y, d = tenant_db.effective_year(), t.isoformat()
+        if y:
+            d = max(d, year_start(y))
+        _n, nst = next_start_after(y)
+        if nst and d >= nst:
+            d = _day_before(nst)
+        return _dt.date.fromisoformat(d)
+    except Exception:                            # noqa: BLE001
+        return t
+
+
+def floor_day(day):
+    """تاريخ «من» الافتراضي لا يسبق بداية السنة المستقلة: ما قبلها ليس في
+    قاعدتها — وإرساله من النموذج كان يفتح السنة السابقة للاطلاع."""
+    from services import tenant_db
+    try:
+        y = tenant_db.effective_year()
+        return max(str(day)[:10], year_start(y)) if y and day else day
+    except Exception:                            # noqa: BLE001
+        return day
 
 
 def db_year_for(year):
@@ -359,7 +465,7 @@ def db_year_for(year):
 def view_for(date_from=None, date_to=None):
     """أيّ سنةٍ يعرضها رابط المدير لفترةٍ مختارة (5.12.54 · 5.12.55).
 
-    بلا تاريخ: سنة اليوم (`link_year`) — أرصدتها الافتتاحية وحركتها. وبتاريخٍ
+    بلا تاريخ: سنة البرنامج (`link_year`) — أرصدتها الافتتاحية وحركتها. وبتاريخٍ
     في سنةٍ أخرى: قاعدة تلك السنة **للاطلاع فقط** كما أُغلقت. والسنة تُعرف
     بتاريخ بدايتها لا بـ1 يناير: 2027-01-03 قبل بداية 2027 (5 يناير) يُقرأ
     من قاعدة 2026. والفترة التي تعبر سنتين تُعرض من سنة بدايتها وحدها: كل
@@ -385,8 +491,16 @@ def view_for(date_from=None, date_to=None):
 
 
 def activate_for_user(username):
-    """عند الدخول: سنة عمل المستخدم (قبل تجهيز القاعدة)."""
-    return activate(user_year(username))
+    """عند الدخول: سنة عمل المستخدم (قبل تجهيز القاعدة).
+
+    5.12.95: مستخدمٌ لم يختر سنةً من قبل يدخل على السنة التي يعمل عليها
+    البرنامج — كان يُفتح له ملفّ السنة الأولى وزرّ السنة يقول غيرها."""
+    y = user_year(username)
+    if y is None and fresh_years():
+        y = db_label(link_year())
+        if username:
+            set_user_year(username, y)
+    return activate(y)
 
 
 # ══════════════════════════ بدء سنةٍ مستقلة ══════════════════════════
@@ -522,7 +636,9 @@ def main_db_path():
     import config
     from services import tenant_db
     from pathlib import Path
-    if not tenant_db.active_year():
+    # 5.12.95: سنة الخيط لا سنة الجهاز — صفحةٌ في الرابط على سنةٍ أخرى كانت
+    # تقرأ قاعدتها هي على أنها الرئيسية
+    if not tenant_db.effective_year():
         return Path(str(config.DB_PATH))
     return tenant_root() / DB_NAME
 
@@ -575,7 +691,7 @@ def prev_db_path():
     منها تُقرأ بيانات أرقام التشغيل المحفوظة (الوزن · الموديل · الأحجار …)
     عند تسجيل الأرصدة الافتتاحية بأرقام التشغيل."""
     from services import tenant_db
-    y = tenant_db.active_year()
+    y = tenant_db.effective_year()
     if not y:
         return None
     prev = [f for f in fresh_years() if f < y]
@@ -626,7 +742,7 @@ def earlier_db_paths():
     أولاً. في القاعدة الرئيسية (لا سنة مستقلة مفتوحة): لا شيء."""
     from services import tenant_db
     try:
-        y = tenant_db.active_year()
+        y = tenant_db.effective_year()
     except Exception:
         y = None
     if not y:

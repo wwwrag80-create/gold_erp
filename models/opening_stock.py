@@ -117,7 +117,7 @@ def first_day():
     القاعدة الرئيسية (تاريخ القطع يختاره صاحبه)."""
     from services import tenant_db, year_db
     try:
-        y = tenant_db.active_year()
+        y = tenant_db.effective_year()
         return year_db.year_start(y) if y else None
     except Exception:                            # noqa: BLE001
         return None

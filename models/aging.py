@@ -30,6 +30,13 @@ EPS_GOLD = 0.001
 EPS_CASH = 0.01
 
 
+def _today():
+    """«اليوم» داخل السنة التي تُقرأ — لا يوم التقويم في سنةٍ لم يأتِ يومها
+    بعد: أرصدتها الافتتاحية بتاريخ أولها فكان التقرير يخرج صفراً (5.12.95)."""
+    from services import year_db
+    return year_db.ref_today()
+
+
 def _days(a, b):
     """عدد الأيام بين تاريخين نصيّين (a أقدم)."""
     try:
@@ -126,7 +133,7 @@ def _entity_rows(conn, entity_type=None, as_of=None, entity_id=None):
 
 def report(conn, entity_type="customer", as_of=None, entity_id=None):
     """صفوف التقرير: لكل جهة رصيدها موزَّعاً على الفئات العمرية."""
-    as_of = str(as_of or _dt.date.today().isoformat())[:10]
+    as_of = str(as_of or _today().isoformat())[:10]
     rows = _entity_rows(conn, entity_type, as_of, entity_id)
     by_entity = {}
     for r in rows:
@@ -179,7 +186,7 @@ def ages(r, dim="both", as_of=None):
     if dim in ("gold", "cash") and r.get("by_dim"):
         d = r["by_dim"][dim]
         as_of = str(as_of or r.get("as_of")
-                    or _dt.date.today().isoformat())[:10]
+                    or _today().isoformat())[:10]
         return ((_days(d["newest"], as_of) if d["newest"] else None),
                 (_days(d["oldest"], as_of) if d["oldest"] else None))
     return ((r["newest_days"] if r.get("newest") else None),

@@ -50,7 +50,9 @@ def _shown(no):
     return shown_no(no)
 
 def _today():
-    return _dt.date.today().isoformat()
+    """«اليوم» داخل السنة التي تُقرأ (5.12.95)."""
+    from services import year_db
+    return year_db.ref_today().isoformat()
 
 
 def _months_ago(as_of, n=1):

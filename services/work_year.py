@@ -6,7 +6,7 @@
 هذه السنة) تُحسب منها، وتاريخ المستند الجديد يبدأ بها.
 
 تُحفظ لكل مستخدمٍ في قاعدة البيانات (`models.fiscal_years.work_year`) وتُحمَّل
-عند الدخول. والرابط (خيط الخادم) لا يتبعها: يبقى على اليوم الحقيقي.
+عند الدخول. ورابط المدير ينتقل معها إلى قاعدة السنة (`year_db.link_year`).
 """
 import datetime as _dt
 
@@ -51,8 +51,17 @@ def end():
 
 def ref_date():
     """«اليوم» داخل السنة المختارة: اليوم نفسه في السنة الجارية، وآخر السنة
-    لسنةٍ سابقة، وأولها لسنةٍ قادمة."""
+    لسنةٍ سابقة، وأولها لسنةٍ قادمة.
+
+    5.12.95: بمدى السنة الحقيقي — سنةٌ تبدأ في 5 يناير أولها ذلك اليوم، وما
+    قبله ما زال من أيام السنة التي قبلها."""
     t, y = today(), year()
+    try:
+        from services import year_db
+        a, b = (_dt.date.fromisoformat(x) for x in year_db.year_range(y))
+        return min(max(t, a), b)
+    except Exception:                            # noqa: BLE001
+        pass
     if y == t.year:
         return t
     return _dt.date(y, 12, 31) if y < t.year else _dt.date(y, 1, 1)

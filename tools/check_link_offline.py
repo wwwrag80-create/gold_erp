@@ -68,7 +68,8 @@ def get(path, query=None):
 print("── 1) بصمة البيانات")
 r, b = get("ver")
 v1 = json.loads(b)["v"]
-check("/ver تردّ بصمةً صغيرة بلا تخزين", r["code"] == 200 and len(v1) == 16
+check("/ver تردّ بصمةً صغيرة بلا تخزين", r["code"] == 200
+      and len(v1.split(".")[0]) == 16 and v1.endswith(".main")
       and r["headers"].get("Cache-Control") == "no-store", b)
 r, _ = get("ver")
 check("ولا تتغيّر بلا حفظ (قراءة الصفحات لا تغيّرها)",
@@ -409,6 +410,9 @@ check("الصور بإصدارها تُعرض من الجوال فوراً، و�
       "if(hit&&fixed)return hit;" in sw and "searchParams.delete('full')" in sw)
 check("الصفحة المحفوظة الحاليّة تُعرض فوراً بلا انتظار الجهاز",
       "hh.set('X-MW-From','cache')" in sw)
+
+check("ما حُفظ من سنةٍ أخرى يُجدَّد فوراً، وما لا وجود له في هذه يُزال (5.12.95)",
+      "||yr(v)!==yr(j.v))q.push" in sw and "return prune(cs[0],L,j.v)" in sw)
 
 print("── 7) متصلٌ مهما حدث (5.11.22)")
 import config as _cfg  # noqa: E402

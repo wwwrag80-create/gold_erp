@@ -999,6 +999,16 @@ var SY={v:'',ok:false,due:0,run:null};
 function say(m){self.clients.matchAll({includeUncontrolled:true}).then(function(cs){
  cs.forEach(function(c){c.postMessage(Object.assign({mw:'sync'},m));});});}
 function abs(u){return new URL(u,self.location.href).href;}
+// 5.12.95: سنة البصمة (ما بعد نقطتها) — صفحةٌ حُفظت من سنةٍ أخرى تُجدَّد في الحال
+function yr(v){v=String(v||'');var i=v.indexOf('.');return i<0?'main':v.slice(i+1);}
+// وما حُفظ من سنةٍ أخرى ولا وجود له في هذه (كشفٌ · طقمٌ · مستند) يُزال من نسخة
+// الجوال وحدها — وإلا عُرض والجهاز مطفأ كأنه كشف السنة الحالية
+var PY='';
+function prune(c,L,v){var y=yr(v);if(!v||PY===y)return Promise.resolve();var k={};
+ L.forEach(function(it){k[abs(it.u)]=1;});
+ return c.keys().then(function(ks){return Promise.all(ks.map(function(r){if(k[r.url])return null;
+  return c.match(r).then(function(x){var w=x&&x.headers.get('X-MW-V');if(w&&yr(w)!==y)return c['delete'](r);});}));})
+ .then(function(){PY=y;}).catch(function(){});}
 function bgSync(v){if(SY.run){if(v&&v!==SY.rv)SY.again=true;return SY.run;}   // جديدٌ أثناء الحفظ: جولةٌ بعدها
  if(v&&SY.ok&&SY.v===v&&Date.now()<SY.due)return Promise.resolve();
  SY.rv=v||'';SY.again=false;
@@ -1016,11 +1026,11 @@ function doSync(){var b=self.registration.scope.replace(/\/$/,''),due=Date.now()
  .then(function(j){lastV(j.v);jv=j.v||'';AL=0;var fl=alive();return Promise.all([caches.open(P),caches.open(I),fl]).then(function(cs){var now=Date.now(),q=[],im=[];
   var L=j.pages||[],cf={};
   L.forEach(function(it){if(it.f&&!it.img)cf[abs(it.u)]=encodeURIComponent(it.f);});CUR={v:j.v,f:cf};
-  return Promise.all(L.map(function(it,k){var u=abs(it.u);
+  return prune(cs[0],L,j.v).then(function(){return Promise.all(L.map(function(it,k){var u=abs(it.u);
    return cs[it.img?1:0].match(u).then(function(x){if(it.img){if(!x)im.push({k:k,u:u});return;}
     var f=x&&x.headers.get('X-MW-F'),v=x&&x.headers.get('X-MW-V'),t=+((x&&x.headers.get('X-MW-Saved'))||0),ef=encodeURIComponent(it.f||'');
     if(!x||(it.f&&f!==ef))q.push({k:k,u:u,f:ef});
-    else if(it.r&&v!==j.v){if(now-t>=it.r*1000)q.push({k:k,u:u,f:ef});else due=Math.min(due,t+it.r*1000);}});}))
+    else if(it.r&&v!==j.v){if(now-t>=it.r*1000||yr(v)!==yr(j.v))q.push({k:k,u:u,f:ef});else due=Math.min(due,t+it.r*1000);}});}));})
   .then(function(){q.sort(function(a,b){return a.k-b.k;});im.sort(function(a,b){return a.k-b.k;});total=q.length+im.length;all=L.length;have=all-total;
    var bad=0,packOK=true;
    function save(it,x,v){if(WG!==g0||!x||x.s!==200||(x.h&&x.h['X-MW-Offline']==='no'))return Promise.resolve();
@@ -1373,7 +1383,10 @@ def data_version():
             parts.append(f"{st.st_mtime_ns}:{st.st_size}")
         except OSError:
             parts.append("-")
-    return hashlib.sha1("|".join(parts).encode()).hexdigest()[:16]
+    # 5.12.95: وبعد النقطة سنةُ القاعدة — يعرف بها الجوال أن كل ما حُفظ عنده من
+    # سنةٍ أخرى فيجدّده فوراً، لا بعد مهلة كل صفحة
+    year = p.parent.name if p.parent.parent.name == "years" else "main"
+    return hashlib.sha1("|".join(parts).encode()).hexdigest()[:16] + "." + year
 
 
 def _mark_offline(r, rest, query, headers=None, csrf=""):
@@ -1413,6 +1426,18 @@ PACK_MAX = 30
 PACK_SECONDS = 12
 
 
+def _follow_year():
+    """طلبٌ ينتظر والبرنامج انتقل إلى سنةٍ أخرى: ينتقل معه في لحظته."""
+    try:
+        from services import tenant_db, year_db
+        if getattr(tenant_db._tl, "pinned", False):
+            y = year_db.link_year()
+            if y != tenant_db.effective_year():
+                tenant_db.pin_thread_year(y)
+    except Exception:                            # noqa: BLE001
+        pass
+
+
 def _wait_change(w):
     """ينتظر حتى تختلف بصمة البيانات عن w (أو تمضي المهلة) — ويردّها."""
     v = data_version()
@@ -1423,6 +1448,7 @@ def _wait_change(w):
         end = time.monotonic() + LONGPOLL
         while time.monotonic() < end:
             tick.wait(0.35)
+            _follow_year()
             v = data_version()
             if v != w:
                 break
@@ -1479,6 +1505,7 @@ def _locate_tenant(token):
     """5.11.22: الرابط يجد مصنعه بنفسه — أي قاعدة مصنعٍ على هذا الجهاز فيها
     رمزه (وإن لم يكن آخرَ من دخل، أو ضاع ملفّ «آخر مصنع»). يعيد معرّفه."""
     import sqlite3
+    from pathlib import Path
     import config
     from services import tenant_db
     tok = str(token or "").strip()
@@ -1492,9 +1519,13 @@ def _locate_tenant(token):
         dbs = tenant_db.list_tenant_dbs(config.BASE_DIR)
     except Exception:
         dbs = []
-    for t in dbs:
+    # 5.12.95: وقواعد سنواته المستقلة — رمزٌ غُيّر في 2027 ليس في الرئيسية
+    paths = [(t["tenant_id"], p) for t in dbs for p in
+             [Path(str(t["path"]))] + sorted(Path(str(t["path"])).parent.glob(
+                 "years/*/" + Path(str(t["path"])).name))]
+    for tid, path in paths:
         try:
-            c = sqlite3.connect(f"file:{t['path']}?mode=ro", uri=True,
+            c = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
                                 timeout=3)
             try:
                 r = c.execute("SELECT value FROM app_settings WHERE key=?",
@@ -1502,7 +1533,7 @@ def _locate_tenant(token):
             finally:
                 c.close()
             if r and r[0] and hmac.compare_digest(str(r[0]).strip(), tok):
-                found = t["tenant_id"]
+                found = tid
                 break
         except Exception:
             continue
@@ -1530,7 +1561,7 @@ def handle(method, parts, query, headers, body):
                         getattr(tl, "pinned", False), getattr(tl, "year", None))
                 try:
                     tenant_db.pin_thread_tenant(tid)
-                    tenant_db.unpin_thread_year()
+                    tenant_db.pin_thread_year(None)
                     tenant_db.pin_thread_year(year_db.link_year())
                     tenant_db.remember_link_tenant(tid)
                     r = _handle_v(method, parts, query, headers, body)
@@ -2689,6 +2720,9 @@ def page_html(conn, query, base):
     hint = ("ابحث في حسابات اللوحة…" if tab == "pnl" else
             "ابحث باسم العميل أو رقم حسابه…" if board else
             "ابحث برقم الموديل أو رقم التشغيل أو اسم الجهة…")
+    # 5.12.95: سنة البرنامج في رأس الدليل والعملاء والأرباح كبقية اللوحات
+    yr = _mweb.year_now()
+    yr = f'<b class="yrnow">📅 سنة {yr}</b> · ' if yr else ""
     sect = "board" if board else "grid"
     # اللوحة تتجدّد وحدها كل ربع ساعة: فترتها باسمها («هذا الشهر»)
     # تنتقل مع الأيام بلا لمس، وأرقام اليوم تتبع ما يُرحَّل
@@ -2709,7 +2743,7 @@ def page_html(conn, query, base):
 <title>{title}</title>
 <style>{_CSS}{_BOARD_CSS}{_PNL_CSS}{_mweb.NAV_CSS}{_mweb.LIVE_CSS}</style></head><body data-live="{"1" if board else "0"}">
 <header><div class="hi"><div class="t"><h1>{title}</h1>
-<div class="sub">مباشرةً من جهاز المصنع · {now} · الأوزان {unit}</div></div>
+<div class="sub">{yr}مباشرةً من جهاز المصنع · {now} · الأوزان {unit}</div></div>
 <div class="bar">{lock_chip}{cam}<button type="button" id="inst" class="inst"
  title="يضع الرابط على سطح مكتب هذا الجهاز أيقونةً تفتحه بنقرة">📌 تثبيت
  على سطح المكتب</button><input id="q" type="search"
@@ -2803,6 +2837,8 @@ def _pnl_title():
 def _pnl_period(query, start=None, today=None):
     """فترة الرابط من الاستعلام — «خلال السنة» افتراضاً (`dp.pnl_range`)."""
     from models import dash_panels as dp
+    from services import year_db
+    today = today or year_db.ref_today()
     per = "month" if query.get("per") == "month" else "year"
     try:
         m = int(query.get("m") or 0)
@@ -3025,14 +3061,14 @@ _INSTALL_JS = r"""
 
 def _board_period(query):
     """الفترة من الرابط: «منذ البداية» افتراضاً كالشاشة."""
-    from datetime import date
+    from services import year_db
     to = query.get("to") if _DATE.match(query.get("to") or "") else ""
-    to = to or date.today().isoformat()
+    to = to or year_db.ref_today().isoformat()
     frm = query.get("from") if _DATE.match(query.get("from") or "") else ""
     # النموذج يرسل `f=1`: بلا مربّع «منذ البداية» المؤشَّر ← الفترة
     all_ = (query.get("all") == "1") if query.get("f") == "1" else not frm
     if not frm:
-        frm = f"{to[:4]}-01-01"
+        frm = year_db.floor_day(f"{to[:4]}-01-01")
     return (None if all_ else frm), frm, to, all_
 
 

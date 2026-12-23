@@ -434,7 +434,8 @@ def financial_position(conn, as_of=None, compare_to=None):
     الافتراضي للمقارنة: نهاية السنة المالية السابقة (31-12)، كما يطلب
     IAS 1. تعيد لكل بُعد (cash/gold) قيم البنود والمجاميع والتفصيل.
     """
-    as_of = as_of or date.today().isoformat()
+    from services import year_db
+    as_of = as_of or year_db.ref_today().isoformat()
     if compare_to is None:
         compare_to = f"{int(as_of[:4]) - 1}-12-31"
     rows, by_id, _roots = _tree(conn)

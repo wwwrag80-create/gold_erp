@@ -170,7 +170,7 @@ class _Handler(BaseHTTPRequestHandler):
         pass                    # لا نلوّث سجل النظام بكل طلب صورة
 
     def handle_one_request(self):
-        # 5.11: الرابط على سنة اليوم الحقيقي — لا على السنة المفتوحة بالجهاز
+        # 5.12.95: الرابط على سنة البرنامج نفسه — ينتقل معه (`link_year`)
         try:
             from services import tenant_db, year_db
             tenant_db.unpin_thread_year()
@@ -181,6 +181,7 @@ class _Handler(BaseHTTPRequestHandler):
                 t = tenant_db.link_tenant()
                 if t:
                     tenant_db.pin_thread_tenant(t)
+                    tenant_db.pin_thread_year(None)
             tenant_db.pin_thread_year(year_db.link_year())
         except Exception:
             pass

@@ -96,6 +96,13 @@ def _link(base, path="", **kw):
 
 
 def _today():
+    """«اليوم» داخل سنة الصفحة — كما تفتح شاشات البرنامج (5.12.95)."""
+    from services import year_db
+    return year_db.ref_today()
+
+
+def _real_today():
+    """يوم التقويم: للمستند الضريبي وحده (الهيئة تمنع غيره)."""
     import datetime as _dt
     return _dt.date.today()
 
@@ -106,7 +113,7 @@ def _date(v, default=""):
 
 
 # ══ السنوات المستقلة في الرابط (5.12.54) ══
-# الرابط على سنة اليوم دائماً (أرصدتها الافتتاحية وحركتها). وصفحةٌ بتاريخٍ في
+# الرابط على سنة البرنامج نفسه، ينتقل معه (5.12.95). وصفحةٌ بتاريخٍ في
 # سنةٍ أخرى تُقرأ من قاعدة تلك السنة **للاطلاع فقط** — بلا تسجيلٍ ولا تعديل.
 _YV = threading.local()
 
@@ -118,7 +125,9 @@ def _pick_year(query):
         from services import tenant_db, year_db
         yv = year_db.view_for(_date((query or {}).get("from")),
                               _date((query or {}).get("to")))
-        if yv["past"]:
+        # والبرنامج قد يبدّل سنته أثناء الطلب: ما يُقرأ هو ما كُتب على الصفحة
+        if yv["past"] or (getattr(tenant_db._tl, "pinned", False)
+                          and tenant_db.effective_year() != yv["db"]):
             tenant_db.pin_thread_year(yv["db"])
     except Exception:                            # noqa: BLE001
         yv = None
@@ -129,14 +138,14 @@ def _pick_year(query):
 def _db_tag(page=True):
     """هوية القاعدة: «main» أو رقم السنة المستقلة (5.12.80).
 
-    `page`: قاعدة الصفحة الجارية (سنةٌ أخرى للاطلاع أو سنة اليوم)؛ وبدونها
-    قاعدة التسجيل الآن (سنة اليوم)."""
+    `page`: قاعدة الصفحة الجارية (سنةٌ أخرى للاطلاع أو سنة البرنامج)؛ وبدونها
+    القاعدة التي يُسجَّل فيها هذا الطلب."""
     try:
         yv = getattr(_YV, "v", None) if page else None
         if yv:
             return str(yv.get("db") or "main")
-        from services import year_db
-        return str(year_db.link_year() or "main")
+        from services import tenant_db
+        return str(tenant_db.effective_year() or "main")
     except Exception:                            # noqa: BLE001
         return ""
 
@@ -147,27 +156,97 @@ _ID_OPS_API = ("edit", "delete", "merge")
 _ID_OPS_TAX = ("tax_sale_ret", "tax_pur_ret")
 
 
+def _tag_path(tag):
+    """ملف قاعدة هوية `_db_tag` — أو None إن لم يعد موجوداً."""
+    from services import year_db
+    tag = str(tag or "")
+    p = (year_db.main_db_path() if tag == "main" else
+         year_db.year_db_path(int(tag)) if tag.isdigit() else None)
+    return p if p is not None and p.exists() else None
+
+
 def _stale_year(data, head, rest):
     """رسالة الرفض إن كانت الصفحة من قاعدة سنةٍ غير قاعدة التسجيل الآن."""
     got = str((data or {}).get("db") or "").strip()
-    if not got:
-        return None
-    if head == "api" and rest[1:2] and rest[1] in _ID_OPS_API:
-        pass
-    elif head == "tax" and len(rest) == 3 and rest[1] == "post" \
-            and rest[2] in _ID_OPS_TAX:
-        pass
-    else:
-        return None
     now = _db_tag(page=False)
-    if not now or got == now:
+    if not got or not now or got == now:
         return None
-    return ("بدأت سنةٌ جديدة منذ فُتحت هذه الصفحة — والمستندات فيها غير "
-            "مستندات السنة السابقة. حدّث الصفحة ثم أعد المحاولة.")
+    if (head == "api" and rest[1:2] and rest[1] in _ID_OPS_API) or (
+            head == "tax" and len(rest) == 3 and rest[1] == "post"
+            and rest[2] in _ID_OPS_TAX):
+        return ("تغيّرت سنة البرنامج منذ فُتحت هذه الصفحة — والمستندات فيها "
+                "غير مستندات السنة الأخرى. حدّث الصفحة ثم أعد المحاولة.")
+    if head in ("api", "tax") and rest[1:2] == ["post"]:
+        who = _moved_refs(data, got, now)
+        if who:
+            return (f"تغيّرت سنة البرنامج منذ فُتحت هذه الصفحة، و«{who}» الذي "
+                    "اخترته فيها ليس الحساب نفسه في السنة المفتوحة الآن. "
+                    "حدّث الصفحة واختره من جديد.")
+    return None
+
+
+# 5.12.95: خانات النموذج التي تحمل معرّف جهةٍ أو حساب. المعرّفات واحدةٌ في
+# السنتين لما نُقل يوم بدء السنة، وما أُضيف بعده في إحداهما قد يحمل رقماً
+# أخذه غيره في الأخرى — فتُرحَّل العملية المكتوبة قبل الانتقال على حسابٍ آخر
+_ENT_REFS = ("party",)
+_ACC_REFS = ("account", "gacc", "src", "stock", "pay")
+
+
+def _moved_refs(data, got, now):
+    """اسم أول جهةٍ أو حسابٍ في النموذج ليس هو نفسه في القاعدتين — أو ""."""
+    rows = [data] + [x for v in data.values() if isinstance(v, list)
+                     for x in v if isinstance(x, dict)]
+
+    def ids(keys):
+        return sorted({int(str(r[k])) for r in rows for k in keys
+                       if str(r.get(k) or "").isdigit()})
+    refs = [("SELECT id, name FROM entities WHERE id IN (%s)", ids(_ENT_REFS)),
+            ("SELECT id, code || ' — ' || name AS name FROM accounts"
+             " WHERE id IN (%s)", ids(_ACC_REFS)),
+            ("SELECT code AS id, name FROM accounts WHERE code IN (%s)",
+             sorted({str(r[k]) for r in rows for k in ("box", "acc")
+                     if r.get(k)}))]
+    from services import year_db
+    try:
+        a, b = _tag_path(got), _tag_path(now)
+        if a is None or b is None:
+            return ""
+        for sql, want in refs:
+            if not want:
+                continue
+            q = sql % ",".join("?" * len(want))
+            x, y = ({r["id"]: r["name"] for r in year_db.read_other(
+                p, q, want, strict=True)} for p in (a, b))
+            for i in want:
+                if i in x and x[i] != y.get(i):
+                    return x[i]
+    except Exception:                            # noqa: BLE001
+        return ""
+    return ""
+
+
+def _nonce_other(data):
+    """ردّ عمليةٍ رُحّلت في السنة التي فُتحت منها صفحتها وانقطع ردّها قبل
+    تبديل السنة — فلا يُقال للمدير إنها رُفضت وهي مسجّلة. أو None."""
+    got = str((data or {}).get("db") or "").strip()
+    nonce = _txt((data or {}).get("nonce"), 40)
+    if len(nonce) < 8 or not got or got == _db_tag(page=False):
+        return None
+    from services import year_db
+    p = _tag_path(got)
+    r = p and year_db.read_other(
+        p, "SELECT result FROM web_nonces WHERE nonce=?", (nonce,),
+        table="web_nonces")
+    if not r:
+        return None
+    try:
+        return dict(json.loads(r[0]["result"]), again=True)
+    except ValueError:
+        return {"ok": True, "msg": "سُجّلت من قبل", "again": True}
 
 
 def _year_view():
-    """سنة الصفحة الجارية — None لسنة اليوم أو لطلبٍ بلا صفحة."""
+    """سنة الصفحة الجارية — None لسنة البرنامج أو لطلبٍ بلا صفحة."""
     yv = getattr(_YV, "v", None)
     return yv if yv and yv.get("past") else None
 
@@ -181,6 +260,18 @@ def _years_list():
         return [int(r["year"]) for r in year_db.all_years()]
     except Exception:                            # noqa: BLE001
         return []
+
+
+def year_now():
+    """سنة هذه الصفحة كما تُكتب في رأسها — أو None (لا سنة مستقلة)."""
+    ys = _years_list()
+    if not ys:
+        return None
+    try:
+        from services import tenant_db, year_db
+        return year_db.db_label(tenant_db.effective_year())
+    except Exception:                            # noqa: BLE001
+        return max([y for y in ys if y <= _today().year] or ys)
 
 
 def _year_chips(base, path, keep, d1=None, d2=None):
@@ -207,12 +298,8 @@ def _year_banner(base):
     if not yv:
         return ""
     y, cur = yv["year"], yv["cur"]
-    if yv.get("future"):
-        msg = (f"سنة {y} — بدأها المصنع وتظهر هنا للاطلاع حتى يبدأ يومها الأول؛"
-               f" والتسجيل والتعديل الآن في سنة {cur}.")
-    else:
-        msg = (f"سنة {y} — للاطلاع فقط: كل سنةٍ مستقلة بحساباتها، والتسجيل"
-               f" والتعديل في سنة {cur}.")
+    msg = (f"سنة {y} — للاطلاع فقط: كل سنةٍ مستقلة بحساباتها، والبرنامج الآن"
+           f" على سنة {cur} وفيها التسجيل والتعديل.")
     if yv.get("cross"):
         msg += (f" الفترة تعبر سنتين: يُعرض ما في سنة {y} وحدها، وسنة"
                 f" {yv['to_year']} مستقلة تبدأ بأرصدتها الافتتاحية.")
@@ -818,6 +905,11 @@ def offline_list(conn, base, unlocked=False):
     # البرنامج نفسه: كل تحديثٍ كان يُعيد تنزيل كل ما على الجوال (آلاف
     # الصفحات) فلا يكتمل الحفظ أبداً. يُرفع OFFLINE_LAYOUT حين يتغيّر شكلها
     av = OFFLINE_LAYOUT
+    # 5.12.95: وسنةُ القاعدة إن كانت سنةً مستقلة — كشفٌ أو طقمٌ من سنةٍ أخرى
+    # قد يحمل البصمة نفسها، فلا يُعرض مكان كشف هذه السنة
+    yr = _db_tag(page=False)
+    if yr not in ("", "main"):
+        av = f"{av}@{yr}"
     for it in out:
         if it["u"] not in seen:
             seen.add(it["u"])
@@ -1322,7 +1414,7 @@ _BASE_JS = r"""
   function(k){return k+'='+encodeURIComponent(q[k]);}).join('&')):'');
   return fetch(u,{credentials:'same-origin',cache:'no-store'}).then(
   function(r){return r.json();});};
- // 5.12.54: «العودة إلى سنة اليوم» = الصفحة نفسها بلا تاريخيها
+ // 5.12.54: «العودة إلى سنة البرنامج» = الصفحة نفسها بلا تاريخيها
  [].forEach.call(document.querySelectorAll('[data-yrback]'),function(a){
   try{var u=new URL(location.href);['from','to','per'].forEach(function(k){
    u.searchParams.delete(k);});a.href=u.pathname+u.search;}catch(_){}});
@@ -1372,6 +1464,13 @@ _BASE_JS = r"""
 """
 
 
+def _real_day():
+    """يوم الصفحة إن كان يوم التقويم نفسه — وإلا "": صفحةُ سنةٍ لم يأتِ يومها
+    (أو مضى) لا يبدّل الجوالُ تاريخَها إلى يومه."""
+    t = _today()
+    return t.isoformat() if t == _real_today() else ""
+
+
 def frame(base, active, title, inner, csrf="", css="", js="", sub=""):
     """صفحةٌ كاملة بالرأس وشريط التنقل — كل صفحات الهيكل الجديد."""
     from datetime import datetime
@@ -1382,13 +1481,7 @@ def frame(base, active, title, inner, csrf="", css="", js="", sub=""):
     _ys = _years_list()
     _yr_pill = ""
     if _ys:
-        _y_now = (_yv or {}).get("year")
-        if not _y_now:
-            try:
-                from services import year_db as _ydb
-                _y_now = _ydb.db_label(_ydb.link_year())
-            except Exception:                    # noqa: BLE001
-                _y_now = max([y for y in _ys if y <= _today().year] or _ys)
+        _y_now = (_yv or {}).get("year") or year_now()
         _yr_pill = (f'<span class="yrpill{" old" if _yv else ""}" title="كل'
                     f' سنةٍ مستقلة بحساباتها">📅 سنة {_y_now}</span>')
 
@@ -1406,7 +1499,7 @@ def frame(base, active, title, inner, csrf="", css="", js="", sub=""):
                 f'title="اضغط لقفل التعديل والحذف في الرابط كله بالرمز">'
                 f'🔓 قفل التعديل والحذف</button>')
     return f"""<!DOCTYPE html>
-<html dir="rtl" lang="ar" data-base="{_e(base)}" data-csrf="{_e(csrf)}" data-ver="{_e(_mw().data_version())}" data-app="{_e(_mw()._version())}" data-today="{_e(_today().isoformat())}"{(' data-yr="' + _e(str(_yv["year"])) + '"') if _yv else ""} data-db="{_e(_db_tag())}"><head>
+<html dir="rtl" lang="ar" data-base="{_e(base)}" data-csrf="{_e(csrf)}" data-ver="{_e(_mw().data_version())}" data-app="{_e(_mw()._version())}" data-today="{_e(_real_day())}"{(' data-yr="' + _e(str(_yv["year"])) + '"') if _yv else ""} data-db="{_e(_db_tag())}"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">{_mw()._install_head(base)}
@@ -1753,8 +1846,11 @@ def route(method, rest, query, headers, body, base, csrf, pin_set=False):
             # (أرقام مستنداتها من قاعدةٍ غير قاعدة التسجيل)
             return _json({"ok": False, "error": (
                 f"هذه صفحة سنة {_e(str(data.get('yr'))[:4])} للاطلاع فقط — "
-                "التسجيل والتعديل في سنة اليوم: افتح الصفحة بلا تاريخٍ من "
+                "التسجيل والتعديل في سنة البرنامج: افتح الصفحة بلا تاريخٍ من "
                 "تلك السنة.")})
+        _done = _nonce_other(data) if head in ("api", "tax") else None
+        if _done:
+            return _json(_done)
         _stale = _stale_year(data, head, rest)
         if _stale:
             return _json({"ok": False, "error": _stale})
@@ -3104,7 +3200,11 @@ def _period(query, default="month"):
     if d1 or d2:
         return d1 or None, d2 or None, "custom"
     key = query.get("per") if query.get("per") in dict(PERIODS) else default
-    a, b = dp.period_range(key)
+    # 5.12.95: «هذا الشهر» و«هذه السنة» من سنة البرنامج — كشاشاته
+    from services import year_db
+    a, b = dp.period_range(key, _today())
+    if a and b and b >= year_db.floor_day(a):
+        a = year_db.floor_day(a)
     return a, b, key
 
 
@@ -3950,11 +4050,15 @@ def _an_default_from():
     """من: قبل ستة أشهر — كما تفتح شاشة البرنامج."""
     import calendar
     from datetime import date
-    t = date.today()
+    from services import year_db
+    t = _today()
     y, m = t.year, t.month - 6
     if m < 1:
         y, m = y - 1, m + 12
-    return date(y, m, min(t.day, calendar.monthrange(y, m)[1])).isoformat()
+    # 5.12.95: ولا يسبق بداية السنة المستقلة — كان النموذج يُرسل تاريخاً من
+    # السنة السابقة فيُفتح تحليلُها هي بدل السنة الجارية
+    return year_db.floor_day(
+        date(y, m, min(t.day, calendar.monthrange(y, m)[1])).isoformat())
 
 
 def search_customers(conn, q, limit=14):
@@ -5014,6 +5118,8 @@ def _post_date(v):
     if not d:
         raise ValueError("اكتب التاريخ")
     if d > _today().isoformat():
+        from models import fiscal
+        fiscal._assert_in_year(d)        # بدأت بعدها سنة ⇐ رسالةٌ تدلّ عليها
         raise ValueError("لا يُرحَّل من الرابط بتاريخٍ بعد اليوم")
     return d
 

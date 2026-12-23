@@ -319,7 +319,8 @@ with db(readonly=True) as c:
     empty = all(c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] == 0
                 for t in ("work_orders", "invoices", "journal_entries",
                           "vouchers"))
-    R1 = sa.report(c)
+    # بيوم التقرير نفسه: الشاشة في سنةٍ لم يأتِ يومها تحسب حتى أولها (5.12.95)
+    R1 = sa.report(c, datetime.date.today().isoformat())
     P1 = by(mp.by_stock(c))
     L1 = {m["model"]: m for m in mc.list_models(c)}
     F1 = mc.full_catalog(c)

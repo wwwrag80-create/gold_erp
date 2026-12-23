@@ -190,7 +190,7 @@ class KhazinaReportScreen(QtWidgets.QWidget):
         self.d_to.setEnabled(custom)
         if not custom:
             from models import dash_panels as dp
-            a, b = dp.period_range(k)
+            a, b = dp.period_range(k, _wy.ref_date())
             self._set_dates(a, b)
             self.year.blockSignals(True)
             self.year.setCurrentIndex(0)

@@ -52,6 +52,13 @@ KINDS = ("open", "sales", "returns", "paid", "other")
 #  الحسابات المضافة من الشجرة
 # ══════════════════════════════════════════════════════════════════
 
+def _today():
+    """«اليوم» داخل السنة التي تُقرأ — لا يوم التقويم في سنةٍ لم يأتِ يومها
+    بعد: أرصدتها الافتتاحية بتاريخ أولها فكان التقرير يخرج صفراً (5.12.95)."""
+    from services import year_db
+    return year_db.ref_today()
+
+
 def extra_accounts(conn):
     """معرّفات الحسابات التي أضافها المستخدم — مرتّبةً كما أُضيفت."""
     try:
@@ -240,7 +247,7 @@ def board(conn, date_from=None, date_to=None):
     "date_from", "date_to"}. كل صف فيه جانبا "gold" و"cash" بالأرقام
     الخمسة والباقي والنسبتين، ومعها آخر بيعٍ وآخر سدادٍ وعدد الفواتير.
     """
-    date_to = date_to or date.today().isoformat()
+    date_to = date_to or _today().isoformat()
     date_from = date_from or ""
     members = _members(conn)
     if not members:
@@ -401,7 +408,7 @@ def board(conn, date_from=None, date_to=None):
     try:
         end = date.fromisoformat(date_to)
     except Exception:
-        end = date.today()
+        end = _today()
 
     rows = []
     tot = {"gold": {k: 0.0 for k in KINDS}, "cash": {k: 0.0 for k in KINDS}}
@@ -455,7 +462,7 @@ def detail(conn, account_id, date_from=None, date_to=None):
     يُرجع {"rows": [...], "totals": {cat: {"gold", "cash"}}}.
     """
     from models import journal
-    date_to = date_to or date.today().isoformat()
+    date_to = date_to or _today().isoformat()
     rows = journal.statement(conn, [int(account_id)], date_from or None,
                              date_to)
     kinds = _ek.Kinds(conn)
@@ -591,11 +598,11 @@ def late_payers(conn, days=None, today=None):
     """[{name, account_id, code, gold, cash, last_paid, last_sale, days, never}]
     — الأطول تأخراً أولاً. `gold`/`cash` ما على العميل الآن (موجب)."""
     days = int(days or late_days(conn))
-    to = today or date.today().isoformat()
+    to = today or _today().isoformat()
     try:
         end = date.fromisoformat(to)
     except Exception:
-        end = date.today()
+        end = _today()
     out = []
     for r in board(conn, None, to)["rows"]:
         g, c = r["gold"]["remaining"], r["cash"]["remaining"]
