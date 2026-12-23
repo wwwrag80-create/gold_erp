@@ -284,7 +284,7 @@ def _webengine_args():
     if not ok:
         print("  [!] PyQtWebEngine غير مثبّتة — مشهد الدخول ثلاثي الأبعاد لن "
               "يُضمّ (يظهر المقطع المصوَّر بدلاً منه).\n      لضمّه: "
-              "python -m pip install PyQtWebEngine")
+              "python -m pip install PyQtWebEngine==5.15.7")
         return []
     out = []
     for mod in WEBENGINE:

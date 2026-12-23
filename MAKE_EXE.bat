@@ -25,7 +25,7 @@ echo.
 
 echo  [2/4] Installing tools...
 python -m pip install --upgrade pip
-python -m pip install PyQt5 PyQtWebEngine qrcode pillow python-barcode pyinstaller "PyQt-Fluent-Widgets==1.11.3"
+python -m pip install "PyQt5==5.15.11" "PyQtWebEngine==5.15.7" qrcode pillow python-barcode pyinstaller "PyQt-Fluent-Widgets==1.11.3"
 echo.
 
 echo  [3/4] Checking PyInstaller...

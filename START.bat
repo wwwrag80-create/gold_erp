@@ -12,7 +12,7 @@ if errorlevel 1 goto NOPY
 if exist ".setup_done" goto FLUENT
 echo  First time setup... please wait
 python -m pip install --upgrade pip --quiet
-python -m pip install PyQt5 qrcode pillow python-barcode --quiet
+python -m pip install "PyQt5==5.15.11" qrcode pillow python-barcode --quiet
 if errorlevel 1 goto NONET
 echo done > .setup_done
 :FLUENT
