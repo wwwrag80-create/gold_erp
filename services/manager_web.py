@@ -29,6 +29,7 @@
 import hmac
 import json
 import re
+import sqlite3
 import threading
 from collections import OrderedDict
 from urllib.parse import parse_qs, quote
@@ -698,8 +699,14 @@ def offline_list(conn, base, unlocked=False):
     # وصفحات تعديل آخر المستندات
     if ok("ops") and ops_enabled(conn):
         agg(base + "/ops", 3600)
+        # 5.12.94: بصمتها حسابات الشجرة — صندوقٌ أو بنكٌ أو حساب ذهبٍ جديد
+        # يظهر في نموذج الجوال فور إضافته، لا بعد ساعة
+        a = conn.execute("SELECT COUNT(*), COALESCE(MAX(id),0),"
+                         " COALESCE(SUM(id*LENGTH(name)),0) FROM accounts"
+                         " WHERE is_active=1").fetchone()
         for k, _t, _s in OPS:
-            agg(base + "/ops/" + k, 3600)
+            out.append({"u": base + "/ops/" + k, "r": 600,
+                        "f": f"a{a[0]}.{a[1]}.{a[2]}"})
         out.append({"u": base + "/offline/wo", "f": "", "r": 30})
         try:
             recent = [dict(r) for r in conn.execute(
@@ -716,7 +723,8 @@ def offline_list(conn, base, unlocked=False):
                         and not info["reversed"]:
                     out.append({"u": _link(base, "/ops/" + info["kind"],
                                            edit=r["eid"]),
-                                "f": str(r["m"] or ""), "r": 86400})
+                                # 5.12.94: «.2» = نموذج التعديل بحساب الذهب
+                                "f": f'{r["m"] or ""}.2', "r": 86400})
         except Exception:                        # noqa: BLE001
             pass
     # 5.12.4: المبيعات والمشتريات الضريبية — سجلّاهما (مفتوحان دائماً)، وكل
@@ -1302,8 +1310,9 @@ _BASE_JS = r"""
   "'":'&#39;'}[c];});};
  MW.fmt=function(x){x=+x||0;return x.toLocaleString('en-US',
   {minimumFractionDigits:2,maximumFractionDigits:2});};
- MW.num=function(el){var v=String(el.value||'').replace(/[٠-٩]/g,function(d){
-  return '٠١٢٣٤٥٦٧٨٩'.indexOf(d);}).replace(/[,،\s]/g,'').replace('٫','.');
+ MW.dig=function(v){return String(v||'').replace(/[٠-٩۰-۹]/g,function(d){
+  var c=d.charCodeAt(0);return c-(c>1770?1776:1632);});};
+ MW.num=function(el){var v=MW.dig(el.value).replace(/[,،٬\s]/g,'').replace('٫','.');
   var n=parseFloat(v);return isNaN(n)?0:n;};
  MW.toast=function(t,ok){var b=document.getElementById('toast');if(!b)return;
   b.className='toast '+(ok?'ok':'bad');b.textContent=t;b.style.display='block';
@@ -1503,6 +1512,14 @@ LIVE_JS = r"""
    g=t.objectStore('q').getAll();g.onsuccess=function(){ok(g.result||[]);};g.onerror=function(){ok([]);};}catch(_){ok([]);}};});}
  function drop(k){var q=indexedDB.open('mw-out',1);q.onsuccess=function(){var t=q.result.transaction('q','readwrite');
   t.objectStore('q')['delete'](k);t.oncomplete=bar;};}
+ // 5.12.94: عمليةٌ رفضها الجهاز لا تضيع — «أعد الإرسال» بعد زوال السبب
+ // (برمز الصفحة الجديد وبالرقم الفريد نفسه، فلا تُسجَّل مرتين)
+ function again(k){var q=indexedDB.open('mw-out',1);q.onsuccess=function(){
+  var t=q.result.transaction('q','readwrite'),s=t.objectStore('q'),g=s.get(k);
+  g.onsuccess=function(){var x=g.result;if(!x)return;try{var j=JSON.parse(x.b);
+    j.csrf=de.getAttribute('data-csrf')||j.csrf;x.b=JSON.stringify(j);}catch(_){}
+   x.st='wait';x.e='';s.put(x);};
+  t.oncomplete=function(){bar();kick();};};}
  function bar(){outbox().then(function(L){var b=document.getElementById('mwq');
   var w=L.filter(function(x){return x.st==='wait';}),bad=L.filter(function(x){return x.st==='bad';});
   if(!w.length&&!bad.length){if(b)b.remove();return;}
@@ -1512,9 +1529,12 @@ LIVE_JS = r"""
   var h='';if(w.length)h+='<div>⏳ '+w.length+' عملية محفوظة على الجوال — تُسجَّل وحدها حين يعود جهاز المصنع'+
    (w[0].e?' · '+esc(w[0].e):'')+'</div>';
   bad.forEach(function(x){h+='<div style="color:#ffd7d2">⚠ لم تُسجَّل «'+esc(x.lb)+'»: '+esc(x.e||'')+
+   ' <button data-r="'+esc(x.k)+'" style="margin-inline-start:6px;border:0;border-radius:7px;padding:2px 8px">أعد الإرسال</button>'+
    ' <button data-k="'+esc(x.k)+'" style="margin-inline-start:6px;border:0;border-radius:7px;padding:2px 8px">إزالة</button></div>';});
   b.innerHTML=h;[].forEach.call(b.querySelectorAll('button[data-k]'),function(x){
-   x.onclick=function(){drop(x.getAttribute('data-k'));};});});}
+   x.onclick=function(){drop(x.getAttribute('data-k'));};});
+  [].forEach.call(b.querySelectorAll('button[data-r]'),function(x){
+   x.onclick=function(){again(x.getAttribute('data-r'));};});});}
  function esc(t){return String(t).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
  function kick(){try{var c=navigator.serviceWorker&&navigator.serviceWorker.controller;if(c)c.postMessage('mw-flush');}catch(_){}}
  if(ok){navigator.serviceWorker.addEventListener('message',function(e){var d=e.data||{};
@@ -4254,6 +4274,53 @@ def _gold_accounts(conn):
             for r in gold_accounts(conn)]
 
 
+def _voucher_gold(conn, keep=None):
+    """حسابات ذهب السند (5.12.94) — قائمة شاشة السندات في البرنامج نفسها:
+    صندوق الكسر أولاً (الافتراضي) ثم كل مخزن ذهبٍ في الشجرة (الأمانات…)،
+    ومع كلٍّ رصيده بعياراته كما تعرضه الشاشة.
+    `keep`: حساب السند الذي يُعدَّل — يبقى في القائمة ولو أُوقف."""
+    from models import vouchers
+    from services import karat_view as kv
+    from services.accounting_engine import account_balance
+    rows = [(int(r["id"]), r["name"], r["code"])
+            for r in vouchers.gold_accounts(conn)]
+    if keep and int(keep) not in {r[0] for r in rows}:
+        r = conn.execute("SELECT id, name, code FROM accounts WHERE id=?",
+                         (keep,)).fetchone()
+        if r:
+            rows.append((int(r["id"]), r["name"], r["code"]))
+    out = []
+    for aid, name, code in rows:
+        bal = ""
+        try:
+            g, _c = account_balance(conn, aid)
+            # أوزان العيارات فعليةٌ بعيارها — لا تُحوَّل
+            ks = [f"عيار {k}: {_nf.f2(w)}" for k, w in sorted(
+                vouchers.karat_balances(conn, aid).items())
+                if abs(w) >= 0.005]
+            bal = (f"رصيده: {_nf.f2(kv.g(g))} {_unit()}"
+                   + (" — " + " · ".join(ks) if ks else ""))
+        except Exception:                        # noqa: BLE001
+            pass
+        out.append({"id": aid, "label": f"{name} ({code})", "bal": bal})
+    return out
+
+
+def _voucher_boxes(conn, keep=None):
+    """[(الكود، الاسم)] — كل الصناديق والبنوك كخانة شاشة السندات (آخرها
+    إضافةً أولاً)، لا الصندوق الرئيسي والبنك وحدهما (5.12.94)."""
+    from models.accounts import pay_accounts, pay_kind
+    rows = [(r["code"], r["name"]) for r in sorted(
+        pay_accounts(conn), key=lambda r: -int(r["id"]))]
+    if keep and str(keep) not in {c for c, _n in rows}:
+        r = conn.execute("SELECT code, name FROM accounts WHERE code=?",
+                         (str(keep),)).fetchone()
+        if r:
+            rows.append((r["code"], r["name"]))
+    return [(c, f"{n} ({'صندوق' if pay_kind(c) == 'cash' else 'بنك'})")
+            for c, n in rows]
+
+
 def _lock_page(base, csrf, why):
     return frame(base, "ops", "تسجيل عمليات", (
         f'<div class="ptitle"><h2>{icon("lock", 22)}تسجيل العمليات</h2></div>'
@@ -4482,19 +4549,26 @@ def _op_form(conn, base, kind, edit=None):
               '</section>')
         btn = f'✔ ترحيل {"فاتورة المبيعات" if sale else "فاتورة المرتجع"}'
     elif kind in ("receipt", "payment"):
+        # 5.12.94: «إلى حساب / من حساب» للذهب — كخانة «حساب الذهب» في البرنامج
+        rec = kind == "receipt"
+        vg = _voucher_gold(conn, (edit or {}).get("gacc"))
+        data["vgold"] = vg
         h1 = (f'<section class="panel"><h3>① السند</h3><div class="fg">'
               f'<label>نوع الطرف{_sel("tmode", [("party", "جهة"), ("account", "حساب من الدليل")], "party")}'
               f'</label>{party_f}<label class="ac w2" id="accw" style="display:'
               f'none">الحساب — اكتب أول الحروف<input id="acc" autocomplete='
               f'"off" placeholder="اسم الحساب أو رقمه…"></label>'
-              f'<label>{"إلى" if kind == "receipt" else "من"} الصندوق'
-              f'{_sel("box", [("1400", "الصندوق النقدي"), ("1500", "البنك")], "1400")}'
+              f'<label>{"إلى" if rec else "من"} الصندوق / البنك'
+              f'{_sel("box", _voucher_boxes(conn, (edit or {}).get("box")), "1400")}'
               f'</label>{date_f}{notes_f}</div></section>')
         h2 = (f'<section class="panel"><h3>② السطر</h3><div class="fg">'
               f'<label>النوع{_sel("lk", [("gold", "ذهب"), ("cash", "نقد")], "gold")}'
               f'</label><label class="gw">الوزن الفعلي (جم)<input id="lw" '
               f'class="num" inputmode="decimal"></label><label class="gw">'
-              f'العيار{_sel("lkar", karats, k)}</label><label class="cw" '
+              f'العيار{_sel("lkar", karats, k)}</label><label class="gw w2">'
+              f'{"إلى" if rec else "من"} حساب (الذهب)'
+              f'{_sel("gacc", [(a["id"], a["label"]) for a in vg], vg[0]["id"] if vg else "")}'
+              f'<small id="gbal" style="color:var(--muted)"></small></label><label class="cw" '
               f'style="display:none">المبلغ (ريال)<input id="la" class="num" '
               f'inputmode="decimal"></label><label class="w2">ملاحظة<input '
               f'id="ln" maxlength="120"></label><label style="justify-content:'
@@ -4607,10 +4681,14 @@ _OPS_JS = r"""
  var X='<button class="btn sm red" data-x="1">✕</button>';
  var render=function(){};var build=function(){return null;};
  var summary=function(){return '';};var reset=function(){};
+ // 5.12.94: ما كُتب في خانات السطر ولم يُضَف — كان يُهمَل بصمتٍ عند الترحيل
+ // فيُسجَّل المستند ناقصاً. الآن يُضاف سطراً أولاً (كزرّ «إضافة سطر»)، وإن
+ // نقصه شيءٌ يقف الترحيل عنده
+ var pend=function(){return false;},take=function(){};
  // ═══ مبيعات · مرتجع ═══
  if(K==='sale'||K==='sale_return'){
   var cur=null,curK=D.k;
-  function look(){var no=$('eno').value.trim();if(!no)return;
+  function look(){var no=MW.dig($('eno').value).trim();if(!no)return;
    if(cur&&cur.no===no){goNext();return;}cur=null;photo(null);$('einfo').textContent='…';
    MW.get('/api/wo',{no:no,mode:K==='sale'?'sale':'return',d:$('date').value,
     inv:(D.edit&&D.edit.inv)||''})
@@ -4663,6 +4741,10 @@ _OPS_JS = r"""
   ['ewage','edia'].forEach(function(i){$(i).addEventListener('keydown',
    function(e){if(e.key==='Enter'){e.preventDefault();add();}});});
   $('ewage').addEventListener('focus',function(){try{$('ewage').select();}catch(_){}});
+  pend=function(){return !!($('eno').value.trim()||MW.num($('woamt'))>0);};
+  take=function(){if(MW.num($('woamt'))>0)$('woadd').onclick();if(cur)add();
+   else if($('eno').value.trim()){look();
+    MW.toast('رقمٌ في خانة الإدخال لم يُضَف — أضِفه أو امسحه ثم رحّل',false);}};
   $('woadd').onclick=function(){var a=MW.num($('woamt'));if(a<=0){
    MW.toast('اكتب مبلغ الأجر',false);return;}lines.push({wage_only:true,
    amount:a,note:$('wonote').value.trim()});$('woamt').value='';
@@ -4729,12 +4811,18 @@ _OPS_JS = r"""
    document.querySelectorAll('.gw').forEach(function(e){e.style.display=g?'':'none';});
    document.querySelectorAll('.cw').forEach(function(e){e.style.display=g?'none':'';});}
   $('lk').onchange=lk;lk();
+  // 5.12.94: حساب الذهب — رصيده بعياراته تحته، واسمه في الإجمالي والتأكيد
+  function ga(){return D.vgold.filter(function(a){return String(a.id)===$('gacc').value;})[0]||
+   {label:'',bal:''};}
+  function gname(){return ga().label.replace(/ \([^)]*\)$/,'');}
+  $('gacc').onchange=function(){$('gbal').textContent=ga().bal;render();};
   function add(){var g=$('lk').value==='gold';
    if(g){var w=MW.num($('lw'));if(w<=0){MW.toast('اكتب الوزن',false);return;}
     lines.push({kind:'gold',weight:w,karat:+$('lkar').value,notes:$('ln').value.trim()});}
    else{var a=MW.num($('la'));if(a<=0){MW.toast('اكتب المبلغ',false);return;}
     lines.push({kind:'cash',amount:a,notes:$('ln').value.trim()});}
-   ['lw','la','ln'].forEach(function(i){$(i).value='';});render();
+   // خانة النوع المضاف وحدها — ما كُتب في الأخرى (وهي مخفية) لا يُمسح
+   [g?'lw':'la','ln'].forEach(function(i){$(i).value='';});render();
    (g?$('lw'):$('la')).focus();}
   $('ladd').onclick=add;
   ['lw','la','ln'].forEach(function(i){$(i).addEventListener('keydown',
@@ -4747,24 +4835,33 @@ _OPS_JS = r"""
     c+=l.amount;return '<td>'+(i+1)+'</td><td>نقد</td><td></td><td></td><td></td>'+
      '<td class="n">'+MW.fmt(l.amount)+'</td><td>'+MW.esc(l.notes)+
      '</td><td class="acts">'+X+'</td>';}));
-   kpis([['الذهب (مكافئ '+U+')',MW.fmt(wk(eq,D.k)),1],['النقد (ريال)',MW.fmt(c),1]]);};
+   kpis([['الذهب (مكافئ '+U+')'+(eq?(K==='receipt'?' ← إلى ':' ← من ')+gname():''),
+    MW.fmt(wk(eq,D.k)),1],['النقد (ريال)',MW.fmt(c),1]]);};
+  pend=function(){return MW.num($('lw'))>0||MW.num($('la'))>0;};
+  take=function(){var on=$('lk').value,go=function(t){$('lk').value=t;lk();add();};
+   if(MW.num($('lw'))>0)go('gold');if(MW.num($('la'))>0)go('cash');$('lk').value=on;lk();};
   build=function(){var a=$('tmode').value==='account';
    if(a?!acc:!party){MW.toast(a?'اختر الحساب من الاقتراحات':
     'اختر الجهة من الاقتراحات',false);return null;}
    if(!lines.length){MW.toast('أضف سطراً واحداً على الأقل',false);return null;}
    return {party:a?null:party.id,account:a?acc.id:null,box:$('box').value,
-    date:$('date').value,notes:$('notes').value,rows:lines};};
-  summary=function(){var a=$('tmode').value==='account';
-   return 'الطرف: '+(a?acc.label+' ('+acc.sub+')':party.label)+'\nالأسطر: '+
-    lines.length+'\n'+($('box').selectedOptions[0]||{}).text+'\nالتاريخ: '+
-    $('date').value;};
+    gacc:+$('gacc').value||null,date:$('date').value,notes:$('notes').value,
+    rows:lines};};
+  summary=function(){var a=$('tmode').value==='account',way=K==='receipt'?'إلى ':'من ',g='',c=0;
+   lines.forEach(function(l){if(l.kind==='gold')g+=(g?' + ':'')+MW.fmt(l.weight)+' عيار '+l.karat;
+    else c+=l.amount;});
+   return 'الطرف: '+(a?acc.label+' ('+acc.sub+')':party.label)+
+    (g?'\nالذهب: '+g+' — '+way+'«'+gname()+'»':'')+
+    (c?'\nالنقد: '+MW.fmt(c)+' ريال — '+way+'«'+($('box').selectedOptions[0]||{}).text+'»':'')+
+    '\nالتاريخ: '+$('date').value;};
   reset=function(){lines=[];render();$('notes').value='';};
   if(D.edit){var E=D.edit;
    if(E.party){party=E.party;$('party').value=party.label;$('tmode').value='party';}
    else if(E.acc){acc=E.acc;$('acc').value=acc.label;$('tmode').value='account';}
    mode();$('box').value=E.box||'1400';$('date').value=E.date;
+   if(E.gacc)$('gacc').value=E.gacc;
    $('notes').value=E.notes||'';lines=E.rows.slice();}
-  render();}
+  $('gbal').textContent=ga().bal;render();}
  // ═══ قيد يومي ═══
  else if(K==='journal'){
   var jac=null;MW.ac($('jacc'),'/api/acc',function(r){jac=r;},function(){return {p:1};});
@@ -4776,7 +4873,9 @@ _OPS_JS = r"""
     cd:v[2],cc:v[3],note:$('jn').value.trim()});jac=null;
    ['jacc','jgd','jgc','jcd','jcc','jn'].forEach(function(i){$(i).value='';});
    render();$('jacc').focus();}
-  $('jadd').onclick=add;
+  $('jadd').onclick=add;take=add;
+  pend=function(){return !!jac||['jgd','jgc','jcd','jcc'].some(function(i){
+   return MW.num($(i))>0;});};
   ['jgd','jgc','jcd','jcc','jn'].forEach(function(i){$(i).addEventListener('keydown',
    function(e){if(e.key==='Enter'){e.preventDefault();add();}});});
   // 5.12.61: عيار الذهب المُدخل — العناوين والإجمالي بعياره، ومكافئه بعيار المصنع
@@ -4811,7 +4910,7 @@ _OPS_JS = r"""
  // ═══ توريد ═══
  else if(K==='supply'){
   MW.ac($('smodel'),'/api/models',null);
-  function chk(){var no=$('sno').value.trim();if(!no)return Promise.resolve(false);
+  function chk(){var no=MW.dig($('sno').value).trim();if(!no)return Promise.resolve(false);
    if(lines.some(function(l){return l.no===no&&!l.bulk;})){
     MW.toast('رقم التشغيل مكرّر في الدفعة',false);return Promise.resolve(false);}
    return MW.get('/api/wo',{no:no,mode:'supply'}).then(function(r){
@@ -4823,12 +4922,15 @@ _OPS_JS = r"""
   function add(){chk().then(function(r){if(!r)return;
    var g=MW.num($('sg')),s=MW.num($('ss')),b=MW.num($('sb'));
    if(g+s+b<=0){MW.toast('اكتب وزن الذهب',false);$('sg').focus();return;}
-   lines.push({no:r.no||$('sno').value.trim(),bulk:!!r.bulk,model:$('smodel').value.trim(),
+   lines.push({no:r.no||MW.dig($('sno').value).trim(),bulk:!!r.bulk,model:$('smodel').value.trim(),
     gold:g,small:s,big:b,karat:+$('sk').value,diamond:MW.num($('sd')),
     note:$('sn').value.trim()});
    ['sno','smodel','sg','ss','sb','sd','sn'].forEach(function(i){$(i).value='';});
    render();$('sno').focus();});}
   $('sadd').onclick=add;
+  pend=function(){return !!($('sno').value.trim()||MW.num($('sg'))>0);};
+  take=function(){MW.toast('طقمٌ في خانات الإدخال لم يُضَف — اضغط «إضافة سطر» '+
+   'أو امسحه ثم رحّل',false);};
   ['sg','ss','sb','sd','sn'].forEach(function(i){$(i).addEventListener('keydown',
    function(e){if(e.key==='Enter'){e.preventDefault();add();}});});
   render=function(){var reg=0;tbl(lines.map(function(l,i){
@@ -4851,7 +4953,8 @@ _OPS_JS = r"""
   reset();};
  var busy=false,EDIT=D.edit||null,
   PURL=EDIT?('/api/edit/'+K+'/'+EDIT.eid):('/api/post/'+K);
- $('post').onclick=function(){if(busy)return;var p=build();if(!p)return;
+ $('post').onclick=function(){if(busy)return;if(pend()){take();if(pend())return;}
+  var p=build();if(!p)return;
   MW.confirm(EDIT?'تأكيد التعديل':'تأكيد الترحيل',summary()+(EDIT?
    '\n\nيُحفظ في مكانه برقمه '+EDIT.no+' — وينعكس في دفاتر المصنع الآن.':
    '\n\nتُرحَّل في دفاتر المصنع الآن.'))
@@ -4952,7 +5055,7 @@ def _lines_of(data, key="lines"):
     return [r for r in rows if isinstance(r, dict)]
 
 
-def _invoice_input(conn, kind, data, orig=None):
+def _invoice_input(conn, kind, data, orig=None, items=()):
     """(الطرف، الحساب، العيار، التاريخ، الضريبة، البيان، السلة) من خانات
     النموذج — مُتحقَّقاً. `orig` في التعديل: {طقم: (الوزن المخزَّن، الأجر
     المخزَّن)} فيبقى ما لم يُغيَّر كما هو بلا تقريبٍ ذهاباً وإياباً."""
@@ -4968,10 +5071,17 @@ def _invoice_input(conn, kind, data, orig=None):
     vat = bool(data.get("vat")) and not internal
     desc = _txt(data.get("notes"), 300)
     wk = wm.SALE if kind == "sale" else wm.RETURN
+
+    def _item(li):
+        # 5.12.94: سطرٌ من الفاتورة المعدَّلة يحمل رقمه (كما في الشاشة) —
+        # فسطرا رقمٍ تجميعي واحد لا يختلطان؛ والمُضاف حديثاً بلا رقم
+        v = str(li.get("item") or "")
+        return int(v) if v.isdigit() and int(v) in items else None
     cart = []
     for li in _lines_of(data):
         if li.get("wage_only"):
             cart.append({"wage_only": True, "weight": 0.0,
+                         "item_id": _item(li),
                          "amount": _f(li.get("amount"), "مبلغ الأجر", 0.01),
                          "note": _txt(li.get("note"), 120)})
             continue
@@ -4996,6 +5106,7 @@ def _invoice_input(conn, kind, data, orig=None):
         if o and o[1] is not None and abs(kv.rate(o[1], k) - rate) <= 0.0051:
             r18 = o[1]
         cart.append({"work_order_id": wo["id"], "weight": w18, "karat": k,
+                     "item_id": _item(li),
                      "diamond": _f(li.get("diamond"), "الماس", 0.0, 1e5),
                      "wage_override": None if internal else r18})
     return pid, ent, src, karat, date, vat, desc, cart
@@ -5026,9 +5137,19 @@ def _post_invoice(conn, kind, data):
             "msg": f"رُحّلت {label} {nos} — «{ent['name']}»"}
 
 
-def _voucher_input(conn, data):
+def _voucher_input(conn, data, old=None):
+    """خانات السند من النموذج مُتحقَّقةً ← معاملات `create_voucher` كما
+    ترسلها شاشة السندات. `old`: السند الذي يُعدَّل."""
     pid = data.get("party")
     aid = data.get("account")
+    if not pid and aid:
+        # 5.12.94: حساب جهةٍ اختير من الدليل ← سندُ الجهة نفسها، كما في شاشة
+        # السندات (رصيدها وتحليلها ومصروف العامل) — كان يُسجَّل بلا جهة
+        r = conn.execute("SELECT id FROM entities WHERE is_deleted=0 AND"
+                         " account_id=? ORDER BY id DESC LIMIT 1",
+                         (_id(aid, "الحساب"),)).fetchone()
+        if r:
+            pid = r["id"]
     if pid:
         pid = _id(pid, "الجهة")
         ent = _entity(conn, pid)
@@ -5042,9 +5163,12 @@ def _voucher_input(conn, data):
             raise ValueError("الحساب غير صالح — اختر حساباً قابلاً للترحيل")
         target = f"{a['code']} — {a['name']}"
         pid = None
-    box = str(data.get("box") or "1400")
-    if box not in ("1400", "1500"):
-        raise ValueError("الصندوق غير معروف")
+    was = str((old["cash_account_code"] if old else "") or "")
+    # 5.12.94: كل صناديق البرنامج وبنوكه. وتعديلٌ بلا صندوقٍ مُرسَل (صفحةٌ
+    # قديمة على الجوال) يُبقي صندوق السند — كان ينقله إلى الرئيسي بصمت
+    box = str(data.get("box") or was or "1400")
+    if box != was and box not in {c for c, _n in _voucher_boxes(conn)}:
+        raise ValueError("الصندوق أو البنك غير معروف — اختره من القائمة")
     rows = []
     for r in _lines_of(data, "rows"):
         if r.get("kind") == "gold":
@@ -5058,16 +5182,20 @@ def _voucher_input(conn, data):
                          "notes": _txt(r.get("notes"), 120)})
     if not rows:
         raise ValueError("أضف سطراً واحداً على الأقل")
-    return pid, aid, target, box, rows
+    kw = {"entity_id": pid, "account_id": aid, "rows": rows,
+          "cash_account_code": box, "notes": _txt(data.get("notes"), 300)}
+    # 5.12.94: حساب الذهب «إلى/من حساب» — والتحقق منه في `create_voucher`
+    # نفسها. وما لم يُرسَل: صندوق الكسر، وفي التعديل حسابُ السند كما هو
+    if data.get("gacc"):
+        kw["gold_account_id"] = _id(data["gacc"], "حساب الذهب")
+    return target, kw
 
 
 def _post_voucher(conn, kind, data):
     from models import vouchers
-    pid, aid, target, box, rows = _voucher_input(conn, data)
+    target, kw = _voucher_input(conn, data)
     res = vouchers.create_voucher(
-        conn, kind, _post_date(data.get("date")), WEB_USER, entity_id=pid,
-        account_id=aid, rows=rows, cash_account_code=box,
-        notes=_txt(data.get("notes"), 300))
+        conn, kind, _post_date(data.get("date")), WEB_USER, **kw)
     label = "سند القبض" if kind == "receipt" else "سند الصرف"
     return {"ok": True, "no": res["voucher_no"], "id": res["id"],
             "links": [(f"📄 {label} {res['voucher_no']}",
@@ -5196,10 +5324,21 @@ def _nonce_put(conn, nonce, res):
                  " datetime('now','localtime','-365 days')")
 
 
+def _failed(where, e):
+    """عطلٌ غير متوقّع في الحفظ: يُسجَّل، ويُقال للمستخدم إن شيئاً لم يُحفظ."""
+    try:
+        from services.health import log_error
+        log_error(f"manager_web/{where}", e)
+    except Exception:
+        pass
+    return {"ok": False, "error": "تعذّر الحفظ — خطأٌ في البرنامج "
+                                  f"على جهاز المصنع ({type(e).__name__})"}
+
+
 def _guarded(data, fn, kind, action="web_post", where="post_op"):
     """كل كتابةٍ من الرابط: nonce واحد = ترحيلٌ واحد، وقفلٌ يُرتّبها،
     ومعاملةٌ ذرّية، والتسجيل مسموحٌ من البرنامج — وإلا سببٌ مفهوم."""
-    from database.database import db
+    from database.database import db, is_busy
     nonce = _txt(data.get("nonce"), 40)
     if len(nonce) < 8:
         return {"ok": False, "error": "حدّث الصفحة ثم أعد المحاولة"}
@@ -5228,14 +5367,16 @@ def _guarded(data, fn, kind, action="web_post", where="post_op"):
                 _nonce_put(conn, nonce, res)
         except ValueError as e:
             return {"ok": False, "error": str(e)}
+        except sqlite3.OperationalError as e:
+            if not is_busy(e):
+                return _failed(where, e)
+            # 5.12.94: القاعدة مشغولةٌ لحظة (نسخٌ أو حفظٌ طويل): لم يُحفظ شيء.
+            # «retry» يُبقي العملية على الجوال فتُرسل وحدها، ولا تُعدّ مرفوضة
+            return {"ok": False, "retry": True, "error":
+                    "جهاز المصنع مشغولٌ الآن — لم يُحفظ شيء، أعد المحاولة"
+                    " بعد لحظات"}
         except Exception as e:                   # noqa: BLE001
-            try:
-                from services.health import log_error
-                log_error(f"manager_web/{where}", e)
-            except Exception:
-                pass
-            return {"ok": False, "error": "تعذّر الحفظ — خطأٌ في البرنامج "
-                                          f"على جهاز المصنع ({type(e).__name__})"}
+            return _failed(where, e)
         _nonces[nonce] = res
         while len(_nonces) > _NONCE_CAP:
             _nonces.popitem(last=False)
@@ -5316,13 +5457,14 @@ def edit_payload(conn, kind, eid):
                 " ON w.id=it.work_order_id WHERE it.invoice_id=?"
                 " ORDER BY it.id", (inv["id"],)):
             if it["svc"]:
-                lines.append({"wage_only": True,
+                lines.append({"wage_only": True, "item": it["id"],
                               "amount": float(it["wages"] or 0),
                               "note": it["line_note"] or ""})
                 continue
             lk = int(it["karat"] or k) or k
             r18 = float(it["wage_per_gram"] or 0)
             lines.append({"no": it["no"], "id": it["work_order_id"],
+                          "item": it["id"],
                           # 5.12.53: سطر الذهب بالوزن يُعرض «بالوزن»
                           "shown": _inv_shown(it["no"]),
                           "model": (it["model"] or "").strip()
@@ -5365,6 +5507,7 @@ def edit_payload(conn, kind, eid):
         out.update(party=party(v["customer_id"]) if v["customer_id"]
                    else None, acc=acc,
                    box=v["cash_account_code"] or "1400",
+                   gacc=vouchers.voucher_gold_account(conn, v)[0],
                    date=v["voucher_date"], notes=v["notes"] or "", rows=rows)
     else:
         from models import journal as _jr
@@ -5402,12 +5545,18 @@ def _edit_invoice(conn, kind, eid, data):
             for r in conn.execute(
                 "SELECT work_order_id, registered_weight, wage_per_gram"
                 " FROM invoice_items WHERE invoice_id=?", (d["rec_id"],))}
+    items = {r[0] for r in conn.execute(
+        "SELECT id FROM invoice_items WHERE invoice_id=?", (d["rec_id"],))}
     pid, ent, src, karat, date, vat, desc, cart = _invoice_input(
-        conn, kind, data, orig)
+        conn, kind, data, orig, items)
     res = invoices.update_invoice(
         conn, d["rec_id"], cart, WEB_USER, apply_vat=vat, description=desc,
         invoice_date=date, source_account_id=src, scrap_karat=karat,
         entity_id=pid)
+    # 5.12.94: سطرٌ بالوزن حُذف من الفاتورة — بطاقته الداخلية تُطوى كما في
+    # شاشة المبيعات، فلا يبقى في المخزون ذهبٌ مخفيٌّ بلا رقم
+    from models import inventory
+    inventory.retire_weight_stubs(conn, list(orig), WEB_USER)
     label = _KIND_LABEL[kind]
     return {"ok": True, "no": res["invoice_no"], "id": res["id"],
             "links": _inv_links([res]), "edited": True,
@@ -5424,12 +5573,10 @@ def _edit_voucher(conn, kind, eid, data):
             float(v["disc_cash"] or 0)) > 1e-9 or abs(
             float(v["disc_gold"] or 0)) > 1e-9:
         raise ValueError("في هذا السند خصمٌ أو فرق — عدّله من البرنامج")
-    pid, aid, target, box, rows = _voucher_input(conn, data)
+    target, kw = _voucher_input(conn, data, v)
     res = vouchers.update_voucher(
-        conn, d["rec_id"], WEB_USER, kind=kind, entity_id=pid,
-        account_id=aid, rows=rows, cash_account_code=box,
-        notes=_txt(data.get("notes"), 300),
-        voucher_date=_post_date(data.get("date")))
+        conn, d["rec_id"], WEB_USER, kind=kind,
+        voucher_date=_post_date(data.get("date")), **kw)
     label = _KIND_LABEL[kind]
     return {"ok": True, "no": res["voucher_no"], "id": res["id"],
             "edited": True,

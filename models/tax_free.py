@@ -94,9 +94,12 @@ def ensure_accounts(conn):
     يُؤسَّس دليلها كاملاً — وحسابٌ يسبقه يجعل التأسيس يظنّ أنه تمّ."""
     # 5.12.82: «مخزون الذهب الضريبي» صار «مخزون الذهب» — ما لم يُسمِّه
     # المستخدم باسمٍ من عنده
-    conn.execute("UPDATE accounts SET name=? WHERE code=? AND name IN (?,?)",
-                 ("مخزون الذهب", TAX_STOCK,
-                  "مخزون الذهب الضريبي (متاجرة بالوزن)", "مخزون الذهب الضريبي"))
+    # (والسؤال قبل التعديل: يُستدعى من صفحات العرض، والتعديل يحجز الحفظ)
+    old = ("مخزون الذهب الضريبي (متاجرة بالوزن)", "مخزون الذهب الضريبي")
+    if conn.execute("SELECT 1 FROM accounts WHERE code=? AND name IN (?,?)",
+                    (TAX_STOCK, *old)).fetchone():
+        conn.execute("UPDATE accounts SET name=? WHERE code=?",
+                     ("مخزون الذهب", TAX_STOCK))
     for code, name, typ, parent, bal, nature in _ACCOUNTS:
         if conn.execute("SELECT 1 FROM accounts WHERE code=?",
                         (code,)).fetchone():

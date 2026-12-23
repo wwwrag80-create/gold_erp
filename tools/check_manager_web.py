@@ -509,6 +509,83 @@ with db(readonly=True) as c:
                      " id=?", (r0["id"],)).fetchone()
 check("تعديل سند القبض في مكانه برقمه", ve["ok"] and vamt["voucher_no"]
       == r0["no"] and abs(vamt["cash_amount"] - 45) < 0.01, (ve, dict(vamt)))
+# 5.12.94: «إلى حساب / من حساب» للذهب — وكل الصناديق — كشاشة السندات
+from models import accounts as _ac, coa as _coa  # noqa: E402
+with db() as c:
+    AMANA = _coa.add_sub_account(c, _ac.acc_id(c, _ac.GOLD_GROUP),
+                                 "أمانات الرابط", "t",
+                                 measurement="gold")["id"]
+    want = [r["id"] for r in vouchers.gold_accounts(c)]
+    scrap = want[0]
+for kind, cap in (("receipt", "إلى حساب (الذهب)"), ("payment",
+                                                  "من حساب (الذهب)")):
+    code, h = call("GET", f"ops/{kind}")
+    sel = h.split('id="gacc"')[1].split("</select>")[0]
+    check(f"خانة «{cap}» بحسابات البرنامج نفسها وأولها صندوق الكسر",
+          cap in h and [int(x.split('"')[0]) for x in
+                        sel.split('value="')[1:]] == want, sel[:300])
+rg = post("receipt", {"nonce": "n-rc-ga-001", "party": A, "box": "1400",
+                      "gacc": AMANA, "date": D0, "rows": [
+                          {"kind": "gold", "weight": 3, "karat": 21}]})
+
+
+def _gold(vid):
+    with db(readonly=True) as c:
+        return (c.execute("SELECT entry_id, gold_account_id FROM vouchers"
+                          " WHERE id=?", (vid,)).fetchone(),
+                [r[0] for r in c.execute(
+                    "SELECT l.account_id FROM journal_lines l JOIN vouchers v"
+                    " ON v.entry_id=l.entry_id WHERE v.id=? AND"
+                    " l.gold_debit>0", (vid,))])
+
+
+v0, ls = _gold(rg["id"])
+check("ذهب السند يدخل الحساب المختار", ls == [AMANA]
+      and v0["gold_account_id"] == AMANA, (rg, ls))
+with db(readonly=True) as c:
+    gp = mweb.edit_payload(c, "receipt", v0["entry_id"])
+check("ونموذج التعديل يفتح به", gp["gacc"] == AMANA, gp)
+old = {"party": A, "date": D0, "rows": gp["rows"]}
+api(f"api/edit/receipt/{v0['entry_id']}", dict(old, nonce="n-rc-ga-002"))
+v1, ls = _gold(rg["id"])
+check("وتعديلٌ من صفحةٍ قديمة على الجوال لا ينقله إلى صندوق الكسر",
+      ls == [AMANA], ls)
+api(f"api/edit/receipt/{v1['entry_id']}", dict(old, nonce="n-rc-ga-003",
+                                               gacc=scrap))
+v2, ls = _gold(rg["id"])
+check("وتغييره إلى صندوق الكسر يصل القيد", ls == [scrap], ls)
+api("api/delete", {"nonce": "n-rc-ga-004", "eid": v2["entry_id"]})
+bx = post("receipt", {"nonce": "n-rc-ga-005", "party": A, "box": "9999",
+                      "date": D0, "rows": [{"kind": "cash", "amount": 1}]})
+bg = post("receipt", {"nonce": "n-rc-ga-006", "party": A, "gacc": 999999,
+                      "date": D0, "rows": [
+                          {"kind": "gold", "weight": 1, "karat": 18}]})
+check("وصندوقٌ أو حساب ذهبٍ غير معروف يُرفض برسالة", not bx["ok"]
+      and not bg["ok"], (bx, bg))
+# الجهاز مشغولٌ لحظة: «أعد» لا «مرفوضة» — ثم تُسجَّل مرةً واحدة بالرقم نفسه
+import sqlite3 as _sq  # noqa: E402
+_real = mweb._post_voucher
+
+
+def _busy(*a, **k):
+    raise _sq.OperationalError("database is locked")
+
+
+mweb._post_voucher = _busy
+one = {"nonce": "n-rc-bz-001", "party": A, "box": "1400", "date": D0,
+       "rows": [{"kind": "cash", "amount": 6}]}
+b1 = post("receipt", one)
+mweb._post_voucher = _real
+b2, b3 = post("receipt", one), post("receipt", one)
+with db(readonly=True) as c:
+    n6 = c.execute("SELECT COUNT(*) FROM vouchers WHERE is_deleted=0 AND"
+                   " cash_amount=6").fetchone()[0]
+    e6 = c.execute("SELECT entry_id FROM vouchers WHERE id=?",
+                   (b2["id"],)).fetchone()[0]
+check("القاعدة مشغولة لحظة: تبقى العملية وتُسجَّل مرةً واحدة",
+      not b1["ok"] and b1.get("retry") and b2["ok"] and b3.get("again")
+      and n6 == 1, (b1, b2, b3, n6))
+api("api/delete", {"nonce": "n-rc-bz-002", "eid": e6})
 # الحذف: الرقم يتحرّر للمستند التالي
 dl = api("api/delete", {"nonce": "n-del-0001", "eid": e_b})
 with db(readonly=True) as c:

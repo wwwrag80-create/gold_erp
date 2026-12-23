@@ -104,7 +104,7 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   check('والصفحة حيّة: «● مباشر»', /● مباشر/.test(await page.locator('.live').textContent()));
   await page.goto(base + '/moves?g=all');
   const mt = await page.evaluate(() => { const t = document.querySelector('table.tbl'); const r = t && t.rows[t.rows.length - 1];
-    return r ? { cls: r.className, first: r.cells[0].textContent, w: r.cells[4] && r.cells[4].textContent } : null; });
+    return r ? { cls: r.className, first: r.cells[0].textContent, w: [].slice.call(r.cells, 1).map(c => c.textContent).join(' ') } : null; });
   check('«فواتير / حركة المصنع»: صفٌّ أخير بالإجمالي (مجموع الأوزان) في كل قسم', mt && /mwtot/.test(mt.cls) && mt.first === 'الإجمالي' && /\d/.test(mt.w || ''), mt);
   await page.goto(stmtUrl);
   const tot = await page.evaluate(() => { const t = document.querySelector('#stmtbox table'); const r = t && t.rows[t.rows.length - 1];

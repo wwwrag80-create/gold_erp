@@ -712,6 +712,31 @@ def _guard_begin(st, conn):
         pass
 
 
+def read_first(fn):
+    """`fn(conn)` في معاملة **قراءة** لا تحجز قفل الحفظ — وإن احتاجت الكتابة
+    (جدولٌ يُنشأ عند أول استعمال) أُعيدت في معاملةٍ كاملة.
+
+    5.12.94: عرض المستندات كان في معاملة كتابة: كل فاتورةٍ تُعرض أو تُنزَّل
+    إلى الجوال تُوقف حفظ البرنامج حتى تُبنى، ولا تُعرض والبرنامج يحفظ."""
+    try:
+        with db(readonly=True) as conn:
+            return fn(conn)
+    except RuntimeError as e:
+        if "داخل معاملة قراءة" not in str(e):
+            raise
+    except sqlite3.OperationalError as e:
+        if not is_busy(e):
+            raise
+    with db() as conn:
+        return fn(conn)
+
+
+def is_busy(e):
+    """قفلٌ عابر على القاعدة (غيرنا يكتب الآن) — لا عطلٌ فيها."""
+    return isinstance(e, sqlite3.OperationalError) and any(
+        w in str(e).lower() for w in ("locked", "busy"))
+
+
 def db_read():
     """معاملة قراءة فقط — لا تحجز قفل الكتابة."""
     return db(readonly=True)

@@ -134,6 +134,37 @@ while True:
                 _mweb._set(c, _mweb.K_LOCKED, json.dumps(["ops", "tax"]))
                 _mweb.set_ops_enabled(c, True)
             print("panel", flush=True)
+        elif what.startswith("acc "):
+            # 5.12.94: حسابٌ جديد من البرنامج — «acc gold الأمانات» · «acc cash …»
+            from models import coa
+            _c, kind, name = what.split(" ", 2)
+            with db() as c:
+                parent = acc_id(c, "1020") if kind == "gold" else c.execute(
+                    "SELECT parent_id FROM accounts WHERE code='1500'"
+                ).fetchone()[0]
+                coa.add_sub_account(c, parent, name, "t", measurement=kind)
+            print("acc", flush=True)
+        elif what in ("ops on", "ops off"):
+            from services import manager_web as _mweb
+            with db() as c:
+                _mweb.set_ops_enabled(c, what == "ops on")
+            print(what, flush=True)
+        elif what == "last":
+            # آخر سندٍ كما هو في دفاتر المصنع: السند وأسطر قيده بأسماء الحسابات
+            with db(readonly=True) as c:
+                v = dict(c.execute("SELECT * FROM vouchers ORDER BY id DESC"
+                                   " LIMIT 1").fetchone())
+                ls = [list(r) for r in c.execute(
+                    "SELECT a.name, l.gold_debit, l.gold_credit, l.cash_debit,"
+                    " l.cash_credit FROM journal_lines l JOIN accounts a ON"
+                    " a.id=l.account_id WHERE l.entry_id=? ORDER BY l.id",
+                    (v["entry_id"],))]
+                n = c.execute("SELECT COUNT(*) FROM vouchers WHERE"
+                              " is_deleted=0").fetchone()[0]
+            tmp = pathlib.Path(str(OUT) + ".tmp")
+            tmp.write_text(json.dumps({"v": v, "lines": ls, "n": n},
+                                      default=str), encoding="utf-8")
+            tmp.replace(str(OUT) + ".last")
         elif what == "pin":
             with db() as c:
                 if hasattr(mw, "set_pin"):

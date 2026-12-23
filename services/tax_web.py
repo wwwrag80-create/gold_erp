@@ -1032,7 +1032,7 @@ _TAX_JS = r"""
  function radio(n){var r=document.querySelector('input[name="'+n+'"]:checked');return r?r.value:'';}
  var build=function(){return null;},summary=function(){return '';},
   reset=function(){},URL='',dirty=function(){return lines.length>0;},
-  render=function(){};
+  render=function(){},pend=function(){return false;},take=function(){};
  // ── الصافي الذي يبلغ الشامل بالهللة (كـ tax_invoices.incl_nets) ──
  function docNet(t){t=R2(t);if(t<=0)return 0;var n0=R2(t/(1+D.vat)),best=null;
   [0,-1,1,-2,2].forEach(function(d){var n=R2(n0+d/100);if(n<0)return;
@@ -1111,7 +1111,7 @@ _TAX_JS = r"""
     $('pinfo').textContent='اكتب اسم المشتري وجواله — ويدفع في الحال';stdNow();};
    $('party').parentNode.appendChild(wb);stdNow();}
   // من أطقم الخزنة (البيع): الرقم يُسأل عنه — وزنه الباقي وأجره
-  function look(){if(free()||!sale)return Promise.resolve(true);var no=$('eno').value.trim();
+  function look(){if(free()||!sale)return Promise.resolve(true);var no=MW.dig($('eno').value).trim();
    if(!no)return Promise.resolve(false);if(cur&&cur.no===no)return Promise.resolve(true);
    return MW.get('/tax/api/wo',{no:no,d:$('date').value}).then(function(r){
     if(!r.ok){MW.toast(r.error,false);$('eno').select();cur=null;return false;}
@@ -1124,8 +1124,12 @@ _TAX_JS = r"""
   $('ek').onchange=function(){var nk=+$('ek').value,w=MW.num($('ew')),g=MW.num($('erate'));
    if(w)$('ew').value=wk(w18(w,curK),nk).toFixed(2);
    if(g&&!piece())$('erate').value=(g*curK/nk).toFixed(2);curK=nk;lineNow();};
-  function add(){look().then(function(ok){if(!ok)return;
-   var no=$('eno').value.trim().replace(/\s+/g,' '),w=MW.num($('ew')),k=+$('ek').value,
+  // 5.12.94: صنفٌ كُتب ولم يُضَف — يُضاف أولاً، وإن نقصه شيءٌ يقف الترحيل
+  pend=function(){return !!($('eno').value.trim()||MW.num($('ew'))>0);};
+  take=function(){if($('eno').value.trim())return add();
+   MW.toast('اكتب رقم الباركود/الصنف لما كتبته، أو امسحه',false);$('eno').focus();};
+  function add(){return look().then(function(ok){if(!ok)return;
+   var no=(!free()&&cur?cur.no:$('eno').value).trim().replace(/\s+/g,' '),w=MW.num($('ew')),k=+$('ek').value,
     r=MW.num($('erate')),gp=MW.num($('egp'));
    if(!no){MW.toast('اكتب رقم الباركود/الصنف',false);$('eno').focus();return;}
    if(w<=0){MW.toast('اكتب الوزن',false);$('ew').focus();return;}
@@ -1252,6 +1256,7 @@ _TAX_JS = r"""
    if(R2(q*p-d)<=0){MW.toast('المبلغ بعد الخصم يجب أن يكون أكبر من صفر',false);$('cp').focus();return;}
    lines.push({acc:$('acc').value,label:$('acc').selectedOptions[0].text,qty:q,price:p,disc:d});
    $('cp').value='';$('cd').value='';$('cq').value='1';render();$('cp').focus();}
+  pend=function(){return MW.num($('cp'))>0;};take=add;
   $('cadd').onclick=add;['cq','cp','cd'].forEach(function(i){$(i).addEventListener('keydown',
    function(e){if(e.key==='Enter'){e.preventDefault();add();}});});
   $('treat').onchange=function(){render();};
@@ -1278,7 +1283,9 @@ _TAX_JS = r"""
   URL='/tax/post/cash_pur';render();}
  $('clear').onclick=function(){if(dirty()&&!confirm('تفريغ الأسطر؟'))return;reset();};
  var busy=false;
- $('post').onclick=function(){if(busy)return;var p=build();if(!p)return;
+ $('post').onclick=function(){if(busy)return;if(!pend())return go();
+  Promise.resolve(take()).then(function(){if(!pend())go();});};
+ function go(){if(busy)return;var p=build();if(!p)return;
   MW.confirm('تأكيد الترحيل',summary()+'\n\nتُرحَّل في دفاتر المصنع الآن.').then(function(y){
    if(!y)return;busy=true;var b=$('post'),t=b.textContent;b.disabled=true;b.textContent='… جارٍ الترحيل';
    p.nonce=NONCE;MW.post(URL,p).then(function(r){busy=false;b.disabled=false;b.textContent=t;
@@ -1288,7 +1295,7 @@ _TAX_JS = r"""
     NONCE=nn();reset();var ok=$('okbox');ok.style.display='block';
     ok.innerHTML='✔ '+MW.esc(r.msg)+(r.links||[]).map(function(l){return ' <a class="btn sm gh" '+
      'target="_blank" rel="noopener" href="'+MW.esc(MW.base+l[1])+'">'+MW.esc(l[0])+'</a>';}).join('');
-    ok.scrollIntoView({behavior:'smooth',block:'center'});MW.toast('تم الترحيل: '+(r.no||''),true);});});};
+    ok.scrollIntoView({behavior:'smooth',block:'center'});MW.toast('تم الترحيل: '+(r.no||''),true);});});}
  window.addEventListener('beforeunload',function(e){if(dirty()){e.preventDefault();e.returnValue='';}});
 })();
 """

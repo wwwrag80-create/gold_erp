@@ -23,7 +23,7 @@ from PyQt5 import QtCore, QtGui, QtPrintSupport, QtWidgets
 
 import config
 from models.inventory import is_bulk_no, shown_no
-from database.database import db
+from database.database import read_first
 from models import melting
 from services import numfmt as _nf
 
@@ -2998,179 +2998,182 @@ def build_body(doc_type, doc_id, **kw):
     يستخدمه محرك الطباعة عبر المتصفح (`services.browser_print`) الذي
     يوفّر أنماطه الكاملة بنفسه.
     """
-    with db() as conn:
-        if doc_type == "screen_view":
-            return _tpl_screen_view(conn, 0, kw.get("view"),
-                                    kw.get("title") or "",
-                                    kw.get("note") or "")
-        if doc_type == "statement":
-            return en(_tpl_statement(conn, doc_id, kw.get("date_from"),
+    return read_first(lambda conn: _body(conn, doc_type, doc_id, **kw))
+
+
+def _body(conn, doc_type, doc_id, **kw):
+    if doc_type == "screen_view":
+        return _tpl_screen_view(conn, 0, kw.get("view"),
+                                kw.get("title") or "",
+                                kw.get("note") or "")
+    if doc_type == "statement":
+        return en(_tpl_statement(conn, doc_id, kw.get("date_from"),
+                                 kw.get("date_to"),
+                                 _karat_kw(kw), kw.get("rows"),
+                                 kw.get("op_label") or "",
+                                 kw.get("diamonds")))
+    if doc_type == "balances":
+        return en(_tpl_balances(conn, doc_id, kw.get("rows") or [],
+                                kw.get("show") or "both"))
+    if doc_type == "customer_analytics":
+        return en(_tpl_customer_analytics(
+            conn, doc_id, kw.get("date_from"), kw.get("date_to"),
+            kw.get("visible"), kw.get("expanded"),
+            _karat_kw(kw), kw.get("mode") or "detail",
+            kw.get("merged")))
+    if doc_type in ("mfg_target", "mfg_salary", "mfg_summary"):
+        return en(_tpl_mfg(conn, doc_id, kw.get("period"),
+                           kw.get("targets"), kw.get("salaries"),
+                           doc_type))
+    if doc_type == "turnover":
+        return en(_tpl_turnover(conn, doc_id, kw.get("date_from"),
+                                kw.get("date_to")))
+    if doc_type == "khazina_summary":
+        return en(_tpl_khazina_summary(conn, doc_id, kw.get("date_from"),
+                                       kw.get("date_to")))
+    if doc_type == "tax_sales_register":
+        return en(_tpl_tax_sales_register(
+            conn, doc_id, kw.get("date_from"), kw.get("date_to"),
+            kw.get("q") or "", kw.get("kind")))
+    if doc_type == "purchases_register":
+        return en(_tpl_purchases_register(
+            conn, doc_id, kw.get("date_from"), kw.get("date_to")))
+    if doc_type == "workshop_losses" and doc_id:
+        return en(_tpl_workshop_loss_doc(conn, doc_id))
+    if doc_type in ("workshop_losses", "workshop_losses_log"):
+        return en(_tpl_workshop_losses(conn, doc_id,
+                                       kw.get("date_from"),
+                                       kw.get("date_to")))
+    if doc_type == "models_catalog":
+        return en(_tpl_models_catalog(conn, doc_id,
+                                      kw.get("mode", "all"),
+                                      kw.get("sort", "az"),
+                                      kw.get("expanded")))
+    if doc_type == "models_received":
+        return en(_tpl_models_received(conn, doc_id,
+                                       kw.get("date_from"),
+                                       kw.get("date_to"),
+                                       kw.get("mode", "all"),
+                                       kw.get("sort", "az")))
+    if doc_type == "dossier_models":
+        return en(_tpl_dossier_models(
+            conn, doc_id, kw.get("date_from"), kw.get("date_to"),
+            kw.get("per_page", 4), kw.get("with_bg", False),
+            kw.get("min_count", 1)))
+    if doc_type == "models_received_photos":
+        return en(_tpl_models_received_photos(
+            conn, doc_id, kw.get("date_from"), kw.get("date_to"),
+            kw.get("mode", "all"), kw.get("sort", "az"),
+            kw.get("per_page", 4), kw.get("with_bg", False),
+            kw.get("only"), kw.get("min_count", 1),
+            stones=bool(kw.get("stones"))))
+    if doc_type == "panel_photos":
+        return en(_tpl_panel_photos(
+            conn, doc_id, kw.get("panel", "sales"), kw.get("date_from"),
+            kw.get("date_to"), kw.get("merged", False),
+            kw.get("karat", 18), kw.get("title", ""),
+            kw.get("total", ""), kw.get("per_page", 4),
+            kw.get("with_bg", False), kw.get("min_count", 1)))
+    if doc_type == "model_photos":
+        return en(_tpl_model_photos(conn, doc_id,
+                                    kw.get("min_count", 3),
+                                    kw.get("mode", "all"),
+                                    kw.get("sort", "az"),
+                                    kw.get("per_page", 4),
+                                    kw.get("with_bg", False),
+                                    kw.get("only"),
+                                    stones=bool(kw.get("stones")),
+                                    date_from=kw.get("date_from"),
+                                    date_to=kw.get("date_to"),
+                                    nostones=bool(kw.get("nostones"))))
+    if doc_type == "italian_statement":
+        return en(_tpl_italian(conn, 0, kw.get("date_from"),
+                               kw.get("date_to")))
+    if doc_type == "dash_panel":
+        return en(_tpl_dash_panel(
+            conn, doc_id, kw.get("title", ""),
+            kw.get("kind", "accounts"), kw.get("codes"),
+            kw.get("ratios"), kw.get("date_from"),
+            kw.get("date_to"), kw.get("search", ""),
+            kw.get("unit"), kw.get("mode") or "detail"))
+    if doc_type == "aging":
+        return en(_tpl_aging(conn, doc_id,
+                             kw.get("entity_type", "customer"),
+                             kw.get("as_of"), kw.get("dim", "both"),
+                             kw.get("only")))
+    if doc_type == "day_close":
+        return en(_tpl_day_close(conn, doc_id, kw.get("date")))
+    if doc_type == "model_profit":
+        return _tpl_model_profit(conn, doc_id, kw.get("rows"),
+                                 kw.get("date_to"), kw.get("photo"),
+                                 kw.get("per_page"),
+                                 kw.get("with_bg", False))
+    if doc_type == "stock_aging":
+        return en(_tpl_stock_aging(conn, doc_id, kw.get("as_of"),
+                                   kw.get("model"),
+                                   kw.get("detail", False)))
+    if doc_type == "dossier":
+        return en(_tpl_dossier(conn, doc_id, kw.get("date_from"),
+                               kw.get("date_to")))
+    if doc_type == "doc_edits":
+        return en(_tpl_doc_edits(conn, doc_id, kw.get("date_from"),
+                                 kw.get("date_to"),
+                                 kw.get("source_table"),
+                                 kw.get("min_lag", 0)))
+    if doc_type == "balance_tree":
+        return en(_tpl_balance_tree(conn, doc_id, kw.get("date_to"),
+                                    kw.get("max_level", 3),
+                                    kw.get("hide_zero", True)))
+    if doc_type == "trial_balance":
+        return en(_tpl_trial_balance(conn, doc_id, kw.get("date_from"),
                                      kw.get("date_to"),
-                                     _karat_kw(kw), kw.get("rows"),
-                                     kw.get("op_label") or "",
-                                     kw.get("diamonds")))
-        if doc_type == "balances":
-            return en(_tpl_balances(conn, doc_id, kw.get("rows") or [],
-                                    kw.get("show") or "both"))
-        if doc_type == "customer_analytics":
-            return en(_tpl_customer_analytics(
-                conn, doc_id, kw.get("date_from"), kw.get("date_to"),
-                kw.get("visible"), kw.get("expanded"),
-                _karat_kw(kw), kw.get("mode") or "detail",
-                kw.get("merged")))
-        if doc_type in ("mfg_target", "mfg_salary", "mfg_summary"):
-            return en(_tpl_mfg(conn, doc_id, kw.get("period"),
-                               kw.get("targets"), kw.get("salaries"),
-                               doc_type))
-        if doc_type == "turnover":
-            return en(_tpl_turnover(conn, doc_id, kw.get("date_from"),
-                                    kw.get("date_to")))
-        if doc_type == "khazina_summary":
-            return en(_tpl_khazina_summary(conn, doc_id, kw.get("date_from"),
-                                           kw.get("date_to")))
-        if doc_type == "tax_sales_register":
-            return en(_tpl_tax_sales_register(
-                conn, doc_id, kw.get("date_from"), kw.get("date_to"),
-                kw.get("q") or "", kw.get("kind")))
-        if doc_type == "purchases_register":
-            return en(_tpl_purchases_register(
-                conn, doc_id, kw.get("date_from"), kw.get("date_to")))
-        if doc_type == "workshop_losses" and doc_id:
-            return en(_tpl_workshop_loss_doc(conn, doc_id))
-        if doc_type in ("workshop_losses", "workshop_losses_log"):
-            return en(_tpl_workshop_losses(conn, doc_id,
-                                           kw.get("date_from"),
-                                           kw.get("date_to")))
-        if doc_type == "models_catalog":
-            return en(_tpl_models_catalog(conn, doc_id,
-                                          kw.get("mode", "all"),
-                                          kw.get("sort", "az"),
-                                          kw.get("expanded")))
-        if doc_type == "models_received":
-            return en(_tpl_models_received(conn, doc_id,
-                                           kw.get("date_from"),
-                                           kw.get("date_to"),
-                                           kw.get("mode", "all"),
-                                           kw.get("sort", "az")))
-        if doc_type == "dossier_models":
-            return en(_tpl_dossier_models(
-                conn, doc_id, kw.get("date_from"), kw.get("date_to"),
-                kw.get("per_page", 4), kw.get("with_bg", False),
-                kw.get("min_count", 1)))
-        if doc_type == "models_received_photos":
-            return en(_tpl_models_received_photos(
-                conn, doc_id, kw.get("date_from"), kw.get("date_to"),
-                kw.get("mode", "all"), kw.get("sort", "az"),
-                kw.get("per_page", 4), kw.get("with_bg", False),
-                kw.get("only"), kw.get("min_count", 1),
-                stones=bool(kw.get("stones"))))
-        if doc_type == "panel_photos":
-            return en(_tpl_panel_photos(
-                conn, doc_id, kw.get("panel", "sales"), kw.get("date_from"),
-                kw.get("date_to"), kw.get("merged", False),
-                kw.get("karat", 18), kw.get("title", ""),
-                kw.get("total", ""), kw.get("per_page", 4),
-                kw.get("with_bg", False), kw.get("min_count", 1)))
-        if doc_type == "model_photos":
-            return en(_tpl_model_photos(conn, doc_id,
-                                        kw.get("min_count", 3),
-                                        kw.get("mode", "all"),
-                                        kw.get("sort", "az"),
-                                        kw.get("per_page", 4),
-                                        kw.get("with_bg", False),
-                                        kw.get("only"),
-                                        stones=bool(kw.get("stones")),
-                                        date_from=kw.get("date_from"),
-                                        date_to=kw.get("date_to"),
-                                        nostones=bool(kw.get("nostones"))))
-        if doc_type == "italian_statement":
-            return en(_tpl_italian(conn, 0, kw.get("date_from"),
-                                   kw.get("date_to")))
-        if doc_type == "dash_panel":
-            return en(_tpl_dash_panel(
-                conn, doc_id, kw.get("title", ""),
-                kw.get("kind", "accounts"), kw.get("codes"),
-                kw.get("ratios"), kw.get("date_from"),
-                kw.get("date_to"), kw.get("search", ""),
-                kw.get("unit"), kw.get("mode") or "detail"))
-        if doc_type == "aging":
-            return en(_tpl_aging(conn, doc_id,
-                                 kw.get("entity_type", "customer"),
-                                 kw.get("as_of"), kw.get("dim", "both"),
-                                 kw.get("only")))
-        if doc_type == "day_close":
-            return en(_tpl_day_close(conn, doc_id, kw.get("date")))
-        if doc_type == "model_profit":
-            return _tpl_model_profit(conn, doc_id, kw.get("rows"),
-                                     kw.get("date_to"), kw.get("photo"),
-                                     kw.get("per_page"),
-                                     kw.get("with_bg", False))
-        if doc_type == "stock_aging":
-            return en(_tpl_stock_aging(conn, doc_id, kw.get("as_of"),
-                                       kw.get("model"),
-                                       kw.get("detail", False)))
-        if doc_type == "dossier":
-            return en(_tpl_dossier(conn, doc_id, kw.get("date_from"),
-                                   kw.get("date_to")))
-        if doc_type == "doc_edits":
-            return en(_tpl_doc_edits(conn, doc_id, kw.get("date_from"),
-                                     kw.get("date_to"),
-                                     kw.get("source_table"),
-                                     kw.get("min_lag", 0)))
-        if doc_type == "balance_tree":
-            return en(_tpl_balance_tree(conn, doc_id, kw.get("date_to"),
-                                        kw.get("max_level", 3),
-                                        kw.get("hide_zero", True)))
-        if doc_type == "trial_balance":
-            return en(_tpl_trial_balance(conn, doc_id, kw.get("date_from"),
-                                         kw.get("date_to"),
-                                         kw.get("include_zero", False),
-                                         kw.get("dim", "cash"),
-                                         kw.get("max_level", 9)))
-        if doc_type == "financial_position":
-            return en(_tpl_financial_position(conn, doc_id, kw.get("as_of"),
-                                              kw.get("compare_to")))
-        if doc_type == "fs_notes":
-            return en(_tpl_fs_notes(conn, doc_id, kw.get("date_from"),
-                                    kw.get("date_to"),
-                                    kw.get("compare", True)))
-        if doc_type == "fs_full":
-            return en(_tpl_fs_full(conn, doc_id, kw.get("date_from"),
-                                   kw.get("date_to"), kw.get("compare", True),
-                                   kw.get("method", "indirect")))
-        if doc_type == "zakat_calc":
-            return en(_tpl_zakat_calc(conn, doc_id, kw.get("date_from"),
-                                      kw.get("date_to"),
-                                      kw.get("extra_add", 0.0),
-                                      kw.get("extra_ded", 0.0)))
-        if doc_type == "equity_changes":
-            return en(_tpl_equity_changes(
-                conn, doc_id, kw.get("date_from"), kw.get("date_to"),
-                kw.get("compare", True), kw.get("dim", "cash")))
-        if doc_type == "cash_flow":
-            return en(_tpl_cash_flow(
-                conn, doc_id, kw.get("date_from"), kw.get("date_to"),
-                kw.get("compare", True), kw.get("method", "indirect")))
-        if doc_type == "income_statement":
-            return en(_tpl_income_statement(
-                conn, doc_id, kw.get("date_from"), kw.get("date_to"),
-                kw.get("compare", True), kw.get("show_accounts", False)))
-        if doc_type == "workshop_accounts":
-            return en(_tpl_workshop_accounts(conn, doc_id,
-                                             kw.get("rows") or [],
-                                             kw.get("date_from"),
-                                             kw.get("date_to")))
-        fn = BUILDERS.get(doc_type)
-        if not fn:
-            raise ValueError(f"لا يوجد قالب طباعة للنوع: {doc_type}")
-        # القوالب التي تقبل معطيات إضافية تستقبلها، وغيرها بالمعرّف فقط
-        try:
-            import inspect
-            params = set(inspect.signature(fn).parameters)
-            extra = {k: v for k, v in kw.items() if k in params}
-        except Exception:
-            extra = {}
-        return en(fn(conn, doc_id, **extra) if extra else fn(conn, doc_id))
+                                     kw.get("include_zero", False),
+                                     kw.get("dim", "cash"),
+                                     kw.get("max_level", 9)))
+    if doc_type == "financial_position":
+        return en(_tpl_financial_position(conn, doc_id, kw.get("as_of"),
+                                          kw.get("compare_to")))
+    if doc_type == "fs_notes":
+        return en(_tpl_fs_notes(conn, doc_id, kw.get("date_from"),
+                                kw.get("date_to"),
+                                kw.get("compare", True)))
+    if doc_type == "fs_full":
+        return en(_tpl_fs_full(conn, doc_id, kw.get("date_from"),
+                               kw.get("date_to"), kw.get("compare", True),
+                               kw.get("method", "indirect")))
+    if doc_type == "zakat_calc":
+        return en(_tpl_zakat_calc(conn, doc_id, kw.get("date_from"),
+                                  kw.get("date_to"),
+                                  kw.get("extra_add", 0.0),
+                                  kw.get("extra_ded", 0.0)))
+    if doc_type == "equity_changes":
+        return en(_tpl_equity_changes(
+            conn, doc_id, kw.get("date_from"), kw.get("date_to"),
+            kw.get("compare", True), kw.get("dim", "cash")))
+    if doc_type == "cash_flow":
+        return en(_tpl_cash_flow(
+            conn, doc_id, kw.get("date_from"), kw.get("date_to"),
+            kw.get("compare", True), kw.get("method", "indirect")))
+    if doc_type == "income_statement":
+        return en(_tpl_income_statement(
+            conn, doc_id, kw.get("date_from"), kw.get("date_to"),
+            kw.get("compare", True), kw.get("show_accounts", False)))
+    if doc_type == "workshop_accounts":
+        return en(_tpl_workshop_accounts(conn, doc_id,
+                                         kw.get("rows") or [],
+                                         kw.get("date_from"),
+                                         kw.get("date_to")))
+    fn = BUILDERS.get(doc_type)
+    if not fn:
+        raise ValueError(f"لا يوجد قالب طباعة للنوع: {doc_type}")
+    # القوالب التي تقبل معطيات إضافية تستقبلها، وغيرها بالمعرّف فقط
+    try:
+        import inspect
+        params = set(inspect.signature(fn).parameters)
+        extra = {k: v for k, v in kw.items() if k in params}
+    except Exception:
+        extra = {}
+    return en(fn(conn, doc_id, **extra) if extra else fn(conn, doc_id))
 
 
 # ══ 5.12.90: قالب الأرصدة الافتتاحية — لكل عملية ولكل حساب ══
@@ -7774,111 +7777,114 @@ DOC_LABELS = {
 
 def build_html(doc_type, doc_id, **kw):
     """يبني مستند HTML كاملاً من قاعدة البيانات (لمحرك Qt)."""
-    with db() as conn:
-        if doc_type == "screen_view":
-            return _tpl_screen_view(conn, 0, kw.get("view"),
-                                    kw.get("title") or "",
-                                    kw.get("note") or "")
-        if doc_type == "statement":
-            html = _tpl_statement(conn, doc_id, kw.get("date_from"),
-                                  kw.get("date_to"), _karat_kw(kw),
-                                  kw.get("rows"), kw.get("op_label") or "",
-                                  kw.get("diamonds"))
-        elif doc_type == "balances":
-            html = _tpl_balances(conn, doc_id, kw.get("rows") or [],
-                                 kw.get("show") or "both")
-        elif doc_type == "customer_analytics":
-            html = _tpl_customer_analytics(
+    return read_first(lambda conn: _html(conn, doc_type, doc_id, **kw))
+
+
+def _html(conn, doc_type, doc_id, **kw):
+    if doc_type == "screen_view":
+        return _tpl_screen_view(conn, 0, kw.get("view"),
+                                kw.get("title") or "",
+                                kw.get("note") or "")
+    if doc_type == "statement":
+        html = _tpl_statement(conn, doc_id, kw.get("date_from"),
+                              kw.get("date_to"), _karat_kw(kw),
+                              kw.get("rows"), kw.get("op_label") or "",
+                              kw.get("diamonds"))
+    elif doc_type == "balances":
+        html = _tpl_balances(conn, doc_id, kw.get("rows") or [],
+                             kw.get("show") or "both")
+    elif doc_type == "customer_analytics":
+        html = _tpl_customer_analytics(
+            conn, doc_id, kw.get("date_from"), kw.get("date_to"),
+            kw.get("visible"), kw.get("expanded"),
+            _karat_kw(kw), kw.get("mode") or "detail",
+            kw.get("merged"))
+    elif doc_type in ("mfg_target", "mfg_salary", "mfg_summary"):
+        html = _tpl_mfg(conn, doc_id, kw.get("period"),
+                        kw.get("targets"), kw.get("salaries"),
+                        doc_type)
+    elif doc_type == "turnover":
+        html = _tpl_turnover(conn, doc_id, kw.get("date_from"),
+                             kw.get("date_to"))
+    elif doc_type == "khazina_summary":
+        html = _tpl_khazina_summary(conn, doc_id, kw.get("date_from"),
+                                    kw.get("date_to"))
+    elif doc_type == "aging":
+        html = _tpl_aging(conn, doc_id,
+                          kw.get("entity_type", "customer"),
+                          kw.get("as_of"), kw.get("dim", "both"),
+                          kw.get("only"))
+    elif doc_type in ("tax_sales_register", "purchases_register"):
+        if doc_type == "tax_sales_register":
+            html = _tpl_tax_sales_register(
                 conn, doc_id, kw.get("date_from"), kw.get("date_to"),
-                kw.get("visible"), kw.get("expanded"),
-                _karat_kw(kw), kw.get("mode") or "detail",
-                kw.get("merged"))
-        elif doc_type in ("mfg_target", "mfg_salary", "mfg_summary"):
-            html = _tpl_mfg(conn, doc_id, kw.get("period"),
-                            kw.get("targets"), kw.get("salaries"),
-                            doc_type)
-        elif doc_type == "turnover":
-            html = _tpl_turnover(conn, doc_id, kw.get("date_from"),
-                                 kw.get("date_to"))
-        elif doc_type == "khazina_summary":
-            html = _tpl_khazina_summary(conn, doc_id, kw.get("date_from"),
-                                        kw.get("date_to"))
-        elif doc_type == "aging":
-            html = _tpl_aging(conn, doc_id,
-                              kw.get("entity_type", "customer"),
-                              kw.get("as_of"), kw.get("dim", "both"),
-                              kw.get("only"))
-        elif doc_type in ("tax_sales_register", "purchases_register"):
-            if doc_type == "tax_sales_register":
-                html = _tpl_tax_sales_register(
-                    conn, doc_id, kw.get("date_from"), kw.get("date_to"),
-                    kw.get("q") or "", kw.get("kind"))
-            else:
-                html = _tpl_purchases_register(
-                    conn, doc_id, kw.get("date_from"), kw.get("date_to"))
-        elif doc_type == "day_close":
-            html = _tpl_day_close(conn, doc_id, kw.get("date"))
-        elif doc_type == "model_profit":
-            html = _tpl_model_profit(conn, doc_id, kw.get("rows"),
-                                     kw.get("date_to"), None,
-                                     kw.get("per_page"),
-                                     kw.get("with_bg", False))
-        elif doc_type == "dossier_models":
-            html = _tpl_dossier_models(conn, doc_id, kw.get("date_from"),
-                                       kw.get("date_to"),
-                                       kw.get("per_page", 4),
-                                       kw.get("with_bg", False),
-                                       kw.get("min_count", 1))
-        elif doc_type == "trial_balance":
-            html = _tpl_trial_balance(conn, doc_id, kw.get("date_from"),
-                                      kw.get("date_to"),
-                                      kw.get("include_zero", False),
-                                      kw.get("dim", "cash"),
-                                      kw.get("max_level", 9))
-        elif doc_type == "financial_position":
-            html = _tpl_financial_position(conn, doc_id, kw.get("as_of"),
-                                           kw.get("compare_to"))
-        elif doc_type == "fs_notes":
-            html = _tpl_fs_notes(conn, doc_id, kw.get("date_from"),
-                                 kw.get("date_to"), kw.get("compare", True))
-        elif doc_type == "fs_full":
-            html = _tpl_fs_full(conn, doc_id, kw.get("date_from"),
-                                kw.get("date_to"), kw.get("compare", True),
-                                kw.get("method", "indirect"))
-        elif doc_type == "zakat_calc":
-            html = _tpl_zakat_calc(conn, doc_id, kw.get("date_from"),
-                                   kw.get("date_to"),
-                                   kw.get("extra_add", 0.0),
-                                   kw.get("extra_ded", 0.0))
-        elif doc_type == "equity_changes":
-            html = _tpl_equity_changes(
-                conn, doc_id, kw.get("date_from"), kw.get("date_to"),
-                kw.get("compare", True), kw.get("dim", "cash"))
-        elif doc_type == "cash_flow":
-            html = _tpl_cash_flow(
-                conn, doc_id, kw.get("date_from"), kw.get("date_to"),
-                kw.get("compare", True), kw.get("method", "indirect"))
-        elif doc_type == "income_statement":
-            html = _tpl_income_statement(
-                conn, doc_id, kw.get("date_from"), kw.get("date_to"),
-                kw.get("compare", True), kw.get("show_accounts", False))
-        elif doc_type == "customer_board":
-            html = _tpl_customer_board(conn, doc_id, kw.get("date_from"),
-                                       kw.get("date_to"),
-                                       kw.get("side", "gold"),
-                                       kw.get("account_ids"))
+                kw.get("q") or "", kw.get("kind"))
         else:
-            fn = BUILDERS.get(doc_type)
-            if not fn:
-                raise ValueError(f"لا يوجد قالب طباعة للنوع: {doc_type}")
-            # كما في مسار المتصفح: القالب يأخذ ما يقبله من المعطيات
-            try:
-                import inspect
-                params = set(inspect.signature(fn).parameters)
-                extra = {k: v for k, v in kw.items() if k in params}
-            except Exception:
-                extra = {}
-            html = fn(conn, doc_id, **extra) if extra else fn(conn, doc_id)
+            html = _tpl_purchases_register(
+                conn, doc_id, kw.get("date_from"), kw.get("date_to"))
+    elif doc_type == "day_close":
+        html = _tpl_day_close(conn, doc_id, kw.get("date"))
+    elif doc_type == "model_profit":
+        html = _tpl_model_profit(conn, doc_id, kw.get("rows"),
+                                 kw.get("date_to"), None,
+                                 kw.get("per_page"),
+                                 kw.get("with_bg", False))
+    elif doc_type == "dossier_models":
+        html = _tpl_dossier_models(conn, doc_id, kw.get("date_from"),
+                                   kw.get("date_to"),
+                                   kw.get("per_page", 4),
+                                   kw.get("with_bg", False),
+                                   kw.get("min_count", 1))
+    elif doc_type == "trial_balance":
+        html = _tpl_trial_balance(conn, doc_id, kw.get("date_from"),
+                                  kw.get("date_to"),
+                                  kw.get("include_zero", False),
+                                  kw.get("dim", "cash"),
+                                  kw.get("max_level", 9))
+    elif doc_type == "financial_position":
+        html = _tpl_financial_position(conn, doc_id, kw.get("as_of"),
+                                       kw.get("compare_to"))
+    elif doc_type == "fs_notes":
+        html = _tpl_fs_notes(conn, doc_id, kw.get("date_from"),
+                             kw.get("date_to"), kw.get("compare", True))
+    elif doc_type == "fs_full":
+        html = _tpl_fs_full(conn, doc_id, kw.get("date_from"),
+                            kw.get("date_to"), kw.get("compare", True),
+                            kw.get("method", "indirect"))
+    elif doc_type == "zakat_calc":
+        html = _tpl_zakat_calc(conn, doc_id, kw.get("date_from"),
+                               kw.get("date_to"),
+                               kw.get("extra_add", 0.0),
+                               kw.get("extra_ded", 0.0))
+    elif doc_type == "equity_changes":
+        html = _tpl_equity_changes(
+            conn, doc_id, kw.get("date_from"), kw.get("date_to"),
+            kw.get("compare", True), kw.get("dim", "cash"))
+    elif doc_type == "cash_flow":
+        html = _tpl_cash_flow(
+            conn, doc_id, kw.get("date_from"), kw.get("date_to"),
+            kw.get("compare", True), kw.get("method", "indirect"))
+    elif doc_type == "income_statement":
+        html = _tpl_income_statement(
+            conn, doc_id, kw.get("date_from"), kw.get("date_to"),
+            kw.get("compare", True), kw.get("show_accounts", False))
+    elif doc_type == "customer_board":
+        html = _tpl_customer_board(conn, doc_id, kw.get("date_from"),
+                                   kw.get("date_to"),
+                                   kw.get("side", "gold"),
+                                   kw.get("account_ids"))
+    else:
+        fn = BUILDERS.get(doc_type)
+        if not fn:
+            raise ValueError(f"لا يوجد قالب طباعة للنوع: {doc_type}")
+        # كما في مسار المتصفح: القالب يأخذ ما يقبله من المعطيات
+        try:
+            import inspect
+            params = set(inspect.signature(fn).parameters)
+            extra = {k: v for k, v in kw.items() if k in params}
+        except Exception:
+            extra = {}
+        html = fn(conn, doc_id, **extra) if extra else fn(conn, doc_id)
     # إطار خارجي كامل يحيط بالمستند ويمتد بعرض ورقة A4
     framed = (
         '<table class="frame" width="100%" height="100%" cellspacing="0"'

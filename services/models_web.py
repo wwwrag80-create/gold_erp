@@ -974,6 +974,7 @@ function flush(){if(flushing)return Promise.resolve();flushing=true;var sent=0,b
      return res.json().catch(function(){return {ok:false,error:'ردٌّ غير مفهوم ('+res.status+')'};}).then(function(j){
       if(j.ok){sent++;return qdel(x.k);}
       if(j.locked){stop=true;x.e='افتح «تسجيل عمليات» برمزه لتُرسل';return qput(x);}
+      if(j.retry){stop=true;x.e='جهاز المصنع مشغول — تُرسل بعد لحظات';return qput(x);}
       bad++;x.st='bad';x.e=j.error||'تعذّر';return qput(x);});})
     .catch(function(){stop=true;});});},Promise.resolve());})
  .then(function(){flushing=false;if(sent){LV='';down=0;}if(sent||bad)tell({flushed:sent,bad:bad});},function(){flushing=false;});}
@@ -1041,6 +1042,7 @@ function doSync(){var b=self.registration.scope.replace(/\/$/,''),due=Date.now()
     .then(function(pk){bad=0;var got={};(pk.p||[]).forEach(function(x){got[abs(x.u)]=x;});var back=[];
      return part.reduce(function(pr,it){return pr.then(function(){var x=got[it.u];
       if(!x){back.push(it);return;}if(x.s===0)return single(it);
+      if(x.s>=500&&!it.re){it.re=1;back.push(it);return;}   // تعثّرت لحظة: مرةً أخرى
       return save(it,x,pk.v).then(step);});},Promise.resolve()).then(function(){
       if(back.length){q.splice.apply(q,[qi,0].concat(back));}});},
      function(){bad++;q.splice.apply(q,[qi,0].concat(part));})
@@ -1556,6 +1558,20 @@ def _handle_v(method, parts, query, headers, body):
 
 
 def _handle(method, parts, query, headers, body):
+    """صفحةٌ تُطلب والبرنامج يحفظ في اللحظة نفسها تُعاد وحدها (5.12.94) —
+    والإرسال (POST) لا يُعاد هنا: له رقمه الفريد وردّه في `_guarded`."""
+    import sqlite3
+    from database.database import is_busy
+    for n in range(4):
+        try:
+            return _handle_once(method, parts, query, headers, body)
+        except sqlite3.OperationalError as e:
+            if method != "GET" or n == 3 or not is_busy(e):
+                raise
+            time.sleep(0.15 * (n + 1))
+
+
+def _handle_once(method, parts, query, headers, body):
     from database.database import db
     if not parts:
         return _resp(404, _GONE)
