@@ -29,6 +29,7 @@
 مستخدم — يُقرأ قبل فتح أي قاعدة.
 """
 import json
+import os
 import pathlib
 import sqlite3
 import threading
@@ -75,25 +76,79 @@ def _reg_path():
     return tenant_root() / REG_NAME
 
 
-def registry():
+_LAST = {}                       # مسار السجلّ ← آخر ما قُرئ أو حُفظ سليماً
+
+
+def _read_reg(p):
+    """محتوى ملف سجلّ، أو None إن لم يوجد أو تلف أو كان مشغولاً الآن."""
     try:
-        d = json.loads(_reg_path().read_text(encoding="utf-8"))
-        if isinstance(d, dict):
-            d.setdefault("fresh", [])
-            d.setdefault("work", {})
-            return d
-    except Exception:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _bak_path():
+    return _reg_path().with_suffix(".bak")
+
+
+def registry():
+    """سجلّ السنوات. وإن تلف ملفه أو كان مشغولاً: آخر ما قُرئ منه، ثم نسخته،
+    ثم قواعد السنوات نفسها.
+
+    5.12.91: كان الملف التالف (انقطاع كهرباء) أو المشغول لحظةً (برنامج حماية
+    على ويندوز) يُقرأ «لا سنوات»، وأول حفظٍ بعده يكتب ذلك — فتختفي السنة من
+    القائمة ولا تُبدأ من جديد. ولا انتظار هنا: يُقرأ من خيط الواجهة."""
+    d = None
+    try:
+        p = _reg_path()
+        d = _read_reg(p)
+        if d is not None:
+            _LAST[str(p)] = json.dumps(d)
+        elif p.exists():
+            d = (json.loads(_LAST[str(p)]) if str(p) in _LAST
+                 else _read_reg(_bak_path()))
+            if d is None:
+                d = {"fresh": [int(x.name) for x in
+                               (tenant_root() / YEARS_DIR).iterdir()
+                               if x.name.isdigit() and (x / DB_NAME).exists()]}
+    except Exception:                            # noqa: BLE001
         pass
-    return {"fresh": [], "work": {}}
+    d = d or {}
+    d.setdefault("fresh", [])
+    d.setdefault("work", {})
+    return d
+
+
+def _write(dst, data):
+    tmp = dst.with_name(dst.name + ".tmp")
+    with open(tmp, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    try:
+        os.replace(tmp, dst)
+    except PermissionError:
+        # ويندوز يرفض تبديل ملفٍّ يقرؤه غيرنا الآن، ويقبل الكتابة فيه
+        with open(dst, "r+b") as f:
+            f.write(data)
+            f.truncate()
+            f.flush()
+            os.fsync(f.fileno())
+        tmp.unlink(missing_ok=True)
 
 
 def _save(reg):
+    """النسخة أولاً ثم الأصل: فانقطاعٌ أثناء كتابة أحدهما يبقي الآخر."""
     p = _reg_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(reg, ensure_ascii=False, indent=1),
-                   encoding="utf-8")
-    tmp.replace(p)
+    text = json.dumps(reg, ensure_ascii=False, indent=1)
+    try:
+        _write(_bak_path(), text.encode("utf-8"))
+    except OSError:
+        pass
+    _write(p, text.encode("utf-8"))
+    _LAST[str(p)] = text
 
 
 def fresh_years():
@@ -336,6 +391,42 @@ def activate_for_user(username):
 
 # ══════════════════════════ بدء سنةٍ مستقلة ══════════════════════════
 
+def _has_moves(path):
+    """هل في قاعدة السنة حركة؟ (وما تعذّرت قراءته يُعدّ فيه — لا يُمسّ)"""
+    try:
+        c = _ro(path)
+        try:
+            return any(c.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone()
+                       for t in ("journal_entries", "work_orders"))
+        finally:
+            c.close()
+    except Exception:                            # noqa: BLE001
+        return True
+
+
+def _unlisted(y, dst):
+    """قاعدة السنة موجودةٌ وليست في السجلّ: انقطع البرنامج بين إنشائها
+    وتسجيلها. الفارغة تُجنَّب ويُعاد بناؤها بأحدث التعريفات، وما فيها عملٌ
+    يعود إلى القائمة كما هو — ولا يُحذف شيء."""
+    if _has_moves(dst):
+        reg = registry()
+        reg["fresh"] = sorted({int(x) for x in reg.get("fresh") or []} | {y})
+        _save(reg)
+        raise ValueError(f"سنة {y} موجودةٌ ببياناتها — أُعيدت إلى القائمة."
+                         " انتقل إليها من زرّ «📅»")
+    n = 0
+    while True:
+        n += 1
+        aside = dst.with_name(f"{dst.name}.unfinished{n}")
+        if not aside.exists():
+            break
+    for e in ("-wal", "-shm"):
+        side = pathlib.Path(str(dst) + e)
+        if side.exists():
+            side.replace(str(aside) + e)
+    dst.replace(aside)
+
+
 def start_fresh_year(year, username, start=None):
     """ينشئ قاعدة سنة `year` ببيانات التعريف وحدها — بلا حركةٍ ولا أرصدة.
 
@@ -349,7 +440,10 @@ def start_fresh_year(year, username, start=None):
     dst = year_db_path(y)
     with _lock:
         if dst.exists():
-            raise ValueError(f"سنة {y} مستقلةٌ من قبل — انتقل إليها من زرّ «📅»")
+            if y in fresh_years():
+                raise ValueError(
+                    f"سنة {y} مستقلةٌ من قبل — انتقل إليها من زرّ «📅»")
+            _unlisted(y, dst)
         fr = [f for f in fresh_years() if f < y]
         src_path = year_db_path(fr[-1]) if fr else main_db_path()
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -370,12 +464,15 @@ def start_fresh_year(year, username, start=None):
         except Exception:
             tmp.unlink(missing_ok=True)
             raise
-        tmp.replace(dst)
         reg = registry()
+        tmp.replace(dst)
         reg["fresh"] = sorted({int(x) for x in (reg.get("fresh") or [])} | {y})
+        # بدايتها معها في الحفظ نفسه: لا سنةٌ مسجّلة بلا بدايتها (5.12.91)
+        starts = reg.setdefault("starts", {})
+        starts.pop(str(y), None)
+        if start is not None:
+            starts[str(y)] = _d.isoformat()
         _save(reg)
-    if start:
-        set_year_start(y, start)
     return dst
 
 
@@ -494,7 +591,8 @@ def lookup_prev_wo(wo_no):
     5.12.90: وإن لم يكن قائماً في أي سنة — أُخرج من خزنتها قبل الانتقال
     (حُذف) — فبياناته كما كانت يومها، و`is_deleted` = 1: «إن لم تكن الأطقم
     موجودةً أسجّل أرقامها فتظهر بياناتها المعروفة وأوزانها وموديلاتها»."""
-    no = str(wo_no or "").strip()
+    from models.inventory import clean_no
+    no = clean_no(wo_no)
     if not no:
         return None
     gone = None
@@ -573,6 +671,25 @@ def prev_years_history(wo_no):
         finally:
             c.close()
     return out
+
+
+def prev_bulk():
+    """[(الرقم التجميعي، رصيده)] في السنة السابقة مباشرةً — رصيدٌ بالوزن لا
+    أطقم، فلا يدخل الاستيراد ويُذكَّر به (5.12.91)."""
+    p = prev_db_path()
+    if p is None:
+        return []
+    try:
+        c = _ro(p)
+        try:
+            return [(r[0], round(float(r[1] or 0), 3)) for r in c.execute(
+                "SELECT work_order_no, registered_weight FROM work_orders"
+                " WHERE is_deleted=0 AND COALESCE(is_bulk,0)=1"
+                " ORDER BY id") if abs(float(r[1] or 0)) >= 0.005]
+        finally:
+            c.close()
+    except Exception:                            # noqa: BLE001
+        return []
 
 
 def prev_in_stock():

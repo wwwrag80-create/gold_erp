@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 """رابط المدير: لوحة «أعمار وربحية الموديل» — كشاشتي البرنامج (5.12.90).
 
+5.12.91: «فقط الجدول أبغاه ظاهراً» — بلا بطاقات ولا خلاصة ولا نصوص تحته، وبلا
+«ما لم يُبَع بعد».
+
     python3 tools/check_ages_web.py
 
 طلب صاحب النظام: «أظهر لوحة باسم أعمار وربحية الموديل في رابط المدير وعند
@@ -95,7 +98,7 @@ def table(h, pane):
     """[[خلية…]…] — صفوف جدول القسم بنصوصها كما تظهر."""
     i = h.index(f'class="panel pane" data-pane="{pane}"')
     j = h.find('class="panel pane"', i + 20)
-    seg = h[i:j if j > 0 else h.index('class="note"', i)]
+    seg = h[i:j if j > 0 else h.index("</table>", i)]
     return [[text(td) for td in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", tr,
                                            re.S)]
             for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", seg, re.S)]
@@ -103,6 +106,16 @@ def table(h, pane):
 
 def w(v):
     return nf.f2(kv.g(v))
+
+
+def only_table(h):
+    """ما يظهر في القسم: لا بطاقات ولا خلاصة ولا نصّ بعد آخر جدول."""
+    b = h[h.index('class="seg2"'):]
+    b = b[:b.index('id="adata"')]
+    tail = b[b.rindex("</table>"):].split('<div id="ages"')[0]
+    return ('class="kpi' not in b and 'class="note"' not in b
+            and "say" not in re.findall(r'class="([^"]*)"', b)
+            and text(tail.split("<script")[0]) == "")
 
 
 print("── 1) اللوحة ومكانها")
@@ -140,10 +153,12 @@ check("وصف الإجمالي", t[-1][1] == "الإجمالي"
 to = table(h, "out")
 check("في الخارج: 702 عند العميل من آخر خروج", to[1][1:4] == ["MX7", "1", "30"],
       to[1:])
-check("والبطاقات الأربع والخلاصة", all(k in h for k in (
-      "في المخزن", "فوق ٩٠ يوماً", "متوسط المكث", "أقدم قطعة"))
-      and all(text(_html.escape(x)) in text(h)
-              for x in sa.verdict(R, w, nf.f2)))
+check("الجدول وحده: لا بطاقات ولا خلاصة ولا نصوص تحته", only_table(h)
+      and not any(k in h[:h.index('id="adata"')] for k in (
+          "فوق ٩٠ يوماً", "متوسط المكث", "أقدم قطعة"))
+      and not any(text(_html.escape(x)) in text(h[:h.index('id="adata"')])
+                  for x in sa.verdict(R, w, nf.f2)))
+check("ولا نصّ أسفل جدول «التفاصيل»", "اضغط رقم التشغيل" not in h)
 D = data(h)
 mx = next(m for m in D["in"] if m["m"] == "MX7")
 check("«التفاصيل»: أرقام تشغيل الموديل بأعمارها ومن أين دخلت وتاريخها ووزنها",
@@ -179,7 +194,7 @@ print("── 3) قسم الربحية = شاشة البرنامج")
 code, h = get("ages", {"s": "profit"})
 with db(readonly=True) as c:
     d1 = my.first_day(c)
-    P, U = mp.by_stock(c, d1, day(0)), mp.unsold(c)
+    P = mp.by_stock(c, d1, day(0))
 TT = mp.totals(P)
 t = table(h, "in")
 
@@ -197,18 +212,15 @@ check("العدد · المباع (في الخارج) · المخزون · ال�
 mx = next(r for r in t if r[1] == "MX7")
 check("MX7: العدد 3 = 1 مباع + 2 في المخزون", mx[2:5] == ["3", "1", "2"], mx)
 check("والإجمالي", t[-1][2:] == prow(TT), (t[-1], prow(TT)))
-tu = table(h, "out")
-check("ما لم يُبَع بعد: بأوزانه وأجرته", [r for r in tu[1:-1]] == [
-    [x["model"], f'{x["count"]:,}', w(x["weight"]), nf.f2(x["wage_per_gram"]),
-     nf.f2(x["potential"])] for x in U] and tu[-1][-1] == nf.f2(
-    sum(x["potential"] for x in U)), (tu, U))
-check("والبطاقات: الموديلات · القطع · صافي الأجور · متوسط أجرة الجرام ·"
-      " الأكثر مبيعاً", all(k in h for k in (
-          "موديلات بِيع منها", "عدد القطع", "صافي الأجور",
-          "متوسط أجرة الجرام", "الأكثر مبيعاً"))
-      and nf.f2(TT["wages"]) in h and nf.f2(TT["avg_wage"]) in h)
+check("الجدول وحده: لا بطاقات ولا نصوص ولا «ما لم يُبَع بعد»",
+      only_table(h) and h.count('class="panel pane"') == 1
+      and not any(k in h for k in (
+          "يُبَع بعد", "موديلات بِيع منها", "صافي الأجور",
+          "متوسط أجرة الجرام", "الأكثر مبيعاً")))
+check("وبحث الموديل باقٍ فوقه بلا تبويبات", 'id="mq"' in h
+      and 'data-pane="out"' not in h and "sub .chip').length" in h)
 check("يفتح على كل الفترات من أول حركة", f'name="d1" value="{d1}"' in h
-      and "في كل الفترات" in h)
+      and f'value="{day(0)}"' in h)
 cp = data(h)["copy"].split("\n")
 check("نسخ الجدول: أعمدته وصفٌّ لكل موديل", cp[0].split("\t")[:4] == [
     "رقم الموديل", "العدد", "المباع (في الخارج)", "المخزون (الموجود حالياً)"]
@@ -216,9 +228,8 @@ check("نسخ الجدول: أعمدته وصفٌّ لكل موديل", cp[0].sp
 code, h3 = get("ages", {"s": "profit", "d1": day(10), "d2": day(0)})
 with db(readonly=True) as c:
     P3 = mp.by_stock(c, day(10), day(0))
-check("من/إلى: أجور الفترة وحدها", code == 200
-      and nf.f2(mp.totals(P3)["wages"]) in h3 and "خلال الفترة" in h3
-      and [r[1:] for r in table(h3, "in")[1:-1]]
+check("من/إلى: جدول الفترة وحدها", code == 200
+      and f'value="{day(10)}"' in h3 and [r[1:] for r in table(h3, "in")[1:-1]]
       == [[r["model"], *prow(r)] for r in P3])
 
 print("── 4) القفل والحفظ على الجوال")

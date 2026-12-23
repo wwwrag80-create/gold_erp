@@ -35,6 +35,12 @@ def normalize_digits(text):
     return "".join(_DIGITS.get(ch, _SEPS.get(ch, ch)) for ch in str(text))
 
 
+def ascii_digits(text):
+    """الأرقام العربية والفارسية إلى إنجليزية — وما سواها كما هو (بلا مساسٍ
+    بالفواصل: لأرقام المستندات والتشغيل)."""
+    return "".join(_DIGITS.get(ch, ch) for ch in str(text or ""))
+
+
 def has_non_ascii_digits(text):
     """هل في النص أرقام غير إنجليزية؟"""
     return any(ch in _DIGITS for ch in str(text or ""))

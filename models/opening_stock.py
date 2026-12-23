@@ -30,7 +30,7 @@ def wo_info(conn, wo_no):
     * prev — محفوظٌ في سنةٍ سابقة: بياناته جاهزة، وموديله باسمه الحالي
       (فتظهر صورته) ولو أُعيدت تسميته في هذه السنة.
     * new — رقمٌ جديد: تُكتب بياناته."""
-    no = str(wo_no or "").strip()
+    no = inventory.clean_no(wo_no)
     if not no:
         return {"state": "new", "row": None, "year": None}
     if inventory.is_bulk_no(no):
@@ -40,7 +40,7 @@ def wo_info(conn, wo_no):
                      (no,)).fetchone()
     if r:
         return {"state": "used", "row": dict(r), "year": None}
-    prev = prev_row(conn, no)
+    prev = left(prev_row(conn, no))
     if prev:
         return {"state": "prev", "row": prev, "year": prev.get("db_year")}
     return {"state": "new", "row": None, "year": None}
@@ -59,6 +59,151 @@ def prev_row(conn, wo_no):
         return r
     except Exception:                            # noqa: BLE001
         return None
+
+
+def left(row):
+    """الطقم بما **بقي منه**: بِيع جزءٌ منه في سنته السابقة (12 جم بِيع منها
+    4) فالذي في الخزنة 8 لا 12 — والجزء المباع عند صاحبه في رصيده. أوزانه
+    بنسبة الباقي، ومقيدُها هو الباقي نفسه؛ و`part` = وزنه الأصلي (5.12.91)."""
+    if not row or row.get("status") != "in_stock" or row.get("is_deleted") \
+            or row.get("remaining_weight") is None:
+        return row
+    reg, rem = (float(row.get(k) or 0) for k in ("registered_weight",
+                                                 "remaining_weight"))
+    if not 0 < rem < reg:
+        return row
+    try:
+        rate = float(row.get("discount_rate"))
+    except (TypeError, ValueError):
+        rate = 0.5
+    small = round(float(row.get("small_stones") or 0) * rem / reg, 3)
+    big = round(float(row.get("big_stones") or 0) * rem / reg, 3)
+    gold = round(rem - gold_math.registered_weight(0, small, big, rate), 3)
+    if gold < 0:
+        gold, small, big = round(rem, 3), 0.0, 0.0
+    return dict(row, gold_weight=gold, small_stones=small, big_stones=big,
+                registered_weight=rem, part=reg)
+
+
+def prev_stock(conn, skip=()):
+    """أطقم خزنة السنة السابقة التي لم تُدخل هذه السنة بعد — جاهزةً للدفعة:
+    رقمها وموديلها باسمه الحالي، وما بقي من وزنها، وحسابها (5.12.91: باستعلامٍ
+    واحد لا باستعلامين لكل طقم — آلاف الأطقم بلا انتظار)."""
+    from models import model_years as my
+    from services import year_db
+    have = {r[0] for r in conn.execute(
+        "SELECT work_order_no FROM work_orders WHERE is_deleted=0")}
+    have |= {str(n) for n in skip}
+    names, homes, out = {}, {}, []
+    for r in year_db.prev_in_stock():
+        no = inventory.clean_no(r.get("work_order_no"))
+        if not no or no in have:
+            continue
+        have.add(no)
+        k = (r.get("model_no"), r.get("db_year"))
+        if k not in names:
+            names[k] = str(my.current_name(conn, *k) or "") if k[0] else ""
+        h = r.get("home_code")
+        if h not in homes:
+            homes[h] = home_for(conn, h)
+        out.append(dict(left(r), work_order_no=no,
+                        model_no=names[k] or my.saved_model(conn, no) or "",
+                        home_code=homes[h][0], home_name=homes[h][1]))
+    return out
+
+
+def first_day():
+    """يوم الأرصدة الافتتاحية: بداية السنة المستقلة المفتوحة — أو None في
+    القاعدة الرئيسية (تاريخ القطع يختاره صاحبه)."""
+    from services import tenant_db, year_db
+    try:
+        y = tenant_db.active_year()
+        return year_db.year_start(y) if y else None
+    except Exception:                            # noqa: BLE001
+        return None
+
+
+def already(conn, party_lines=(), wo_rows=()):
+    """ما سيتكرّر لو رُحّلت هذه الدفعة — أسطرٌ تُقال في سؤال الترحيل نفسه.
+
+    5.12.91: الرصيد الافتتاحي يُدخل مرةً واحدة. الترحيل مرةً ثانية للحساب
+    نفسه (من هذه الشاشة أو من شاشة أول المدة أو من بطاقة الجهة) يُضاف إلى
+    الأول فيتضاعف. لا يُمنع — قد يكون إكمالاً مقصوداً — لكنه لا يمرّ صامتاً:
+
+    * حسابٌ له رصيدٌ افتتاحي مرحّل، أو سطرٌ مكرّر بأرقامه نفسها في الدفعة.
+    * حسابٌ أُدخل وزنُه مباشرةً ثم أُدخلت أطقمه (أو العكس): الوزن نفسه مرتين.
+    * رقمٌ تجميعي (0010 · 00010) له رصيدٌ افتتاحي من قبل.
+    """
+    from models import opening_docs as od
+    from services import karat_view as kv, numfmt as nf
+    acc = {r["code"]: r["name"] for r in conn.execute(
+        "SELECT code, name FROM accounts")}
+    done = od.operations(conn)
+    have, direct, sets, bulk = {}, {}, {}, {}
+    for o in done:
+        for x in o["lines"]:
+            t = have.setdefault(x["code"], [0.0, 0.0])
+            g = x["gold_debit"] - x["gold_credit"]
+            t[0] += g
+            t[1] += x["cash_debit"] - x["cash_credit"]
+            if o["kind"] == od.SETS:
+                sets[x["code"]] = sets.get(x["code"], 0.0) + g
+            else:
+                direct[x["code"]] = direct.get(x["code"], 0.0) + g
+        for s in o["sets"]:
+            if s["bulk"]:
+                bulk[s["wo_no"]] = bulk.get(s["wo_no"], 0.0) + s["weight"]
+
+    def w(v):
+        return f"{nf.f2(kv.g(abs(v)))} {kv.unit()}"
+
+    def state(g, c):
+        return " · ".join(
+            [("مدين " if g > 0 else "دائن ") + w(g)] * (abs(g) >= 0.005)
+            + [("مدين " if c > 0 else "دائن ") + f"{nf.f2(abs(c))} ريال"]
+            * (abs(c) >= 0.005)) or "صفر"
+
+    out, seen, batch = [], set(), {}
+    for x in party_lines or ():
+        code = str(x.get("code") or "")
+        g, c = float(x.get("gold") or 0), float(x.get("cash") or 0)
+        batch[code] = batch.get(code, 0.0) + g
+        name = acc.get(code, code)
+        if code in have and ("old", code) not in seen:
+            seen.add(("old", code))
+            out.append(f"«{name}» له رصيد افتتاحي مرحّل من قبل: "
+                       f"{state(*have[code])}")
+        if (code, round(g, 3), round(c, 2)) in seen:
+            out.append(f"«{name}» مكرّر في هذه الدفعة بالرصيد نفسه: "
+                       f"{state(g, c)}")
+        seen.add((code, round(g, 3), round(c, 2)))
+    into = {}
+    for r in wo_rows or ():
+        no = inventory.clean_no(r.get("wo_no"))
+        if inventory.is_bulk_no(no):
+            if no in bulk and ("bulk", no) not in seen:
+                seen.add(("bulk", no))
+                out.append(f"{no} له رصيد افتتاحي مرحّل من قبل: "
+                           f"{w(bulk[no])}")
+            continue
+        code = str(r.get("code") or STOCK_CODE)
+        into[code] = into.get(code, 0) + 1
+    for code in into:
+        g = direct.get(code, 0.0) + batch.get(code, 0.0)
+        if abs(g) >= 0.005:
+            out.append(f"«{acc.get(code, code)}» أُدخل وزنه مباشرةً "
+                       f"({w(g)}) — وأرقام التشغيل تُضيف وزنها إليه")
+    return out
+
+
+def warn_text(lines):
+    """تتمّة سؤال الترحيل: «تنبيه — سيُضاف إلى …»، أو ''."""
+    if not lines:
+        return ""
+    more = len(lines) - 8
+    return ("\n\n⚠ تنبيه تكرار — سيُضاف إلى ما رُحّل من قبل:\n• "
+            + "\n• ".join(lines[:8])
+            + (f"\n• و{more} غيرها" if more > 0 else ""))
 
 
 def home_for(conn, code):
@@ -98,12 +243,12 @@ def post(conn, party_lines, wo_rows, entry_date, username, notes=""):
     groups = {}
     for r in wo_rows or []:
         code = str(r.get("code") or STOCK_CODE)
-        if inventory.is_bulk_no(str(r.get("wo_no") or "").strip()):
+        if inventory.is_bulk_no(r.get("wo_no")):
             code = STOCK_CODE            # التجميعي حسابه النواعم دائماً
         groups.setdefault(code, []).append(r)
     seen = set()
     for r in wo_rows or []:
-        no = str(r.get("wo_no") or "").strip()
+        no = inventory.clean_no(r.get("wo_no"))
         if no in seen and not inventory.is_bulk_no(no):
             raise ValueError(f"رقم التشغيل {no} مكرر داخل نفس الدفعة")
         seen.add(no)

@@ -33,9 +33,18 @@ LEGACY_BULK_WO_NO = "0001"      # الرقم القديم: محجوزٌ كي ل�
 BULK_LABEL = f"{BULK_WO_NO} أو {BULK_WO_NO_2}"
 
 
+def clean_no(no):
+    """رقم التشغيل كما يُحفظ: بلا مسافاتٍ حوله وبأرقامٍ إنجليزية.
+
+    5.12.91: «١٠٠١» المكتوبة بلوحةٍ عربية كانت تُعدّ طقماً جديداً غير 1001 —
+    فيدخل الطقم نفسه مرتين، وتُطبعان رقماً واحداً."""
+    from services.dates import ascii_digits
+    return ascii_digits(no).strip()
+
+
 def is_bulk_no(no):
     """هل الرقم أحد الأرقام التجميعية؟"""
-    return str(no or "").strip() in BULK_WO_NOS
+    return clean_no(no) in BULK_WO_NOS
 
 
 # موديل الرقمين التجميعيين (5.1.8): «ايطاليات» لهما وحدهما ولا يقبلان
@@ -156,9 +165,14 @@ def next_wo_no(conn) -> str:
 
 
 def get_wo_by_no(conn, no: str):
-    return conn.execute(
-        "SELECT * FROM work_orders WHERE work_order_no=? AND is_deleted=0",
-        (no.strip(),)).fetchone()
+    """بالرقم كما كُتب، وإلا بأرقامه الإنجليزية (`clean_no`)."""
+    for n in dict.fromkeys((no.strip(), clean_no(no))):
+        r = conn.execute(
+            "SELECT * FROM work_orders WHERE work_order_no=? AND is_deleted=0",
+            (n,)).fetchone()
+        if r:
+            return r
+    return None
 
 
 def create_work_order(conn, wo_no, gold, small_stones, big_stones,
@@ -282,6 +296,9 @@ def sync_diamonds(conn, entry_id, rows):
         if not no or is_bulk_no(no):
             continue
         d = diamond_of(r)
+        if not conn.execute("SELECT 1 FROM wo_batch_lines WHERE entry_id=?"
+                            " AND wo_no=?", (entry_id, no)).fetchone():
+            no = clean_no(no)
         conn.execute("UPDATE wo_batch_lines SET diamond=?"
                      " WHERE entry_id=? AND wo_no=?", (d, entry_id, no))
         conn.execute(
@@ -581,7 +598,7 @@ def create_work_orders_batch(conn, rows, entry_date, username,
         raise ValueError("أضف طقماً واحداً على الأقل قبل الترحيل")
     prepared = []
     for r in rows:
-        wo_no = (r.get("wo_no") or "").strip()
+        wo_no = clean_no(r.get("wo_no"))
         gold = float(r.get("gold", 0) or 0)
         small = float(r.get("small_stones", 0) or 0)
         big = float(r.get("big_stones", 0) or 0)
@@ -993,9 +1010,9 @@ def opening_stock_batch(conn, rows, entry_date, username,
     from models import stock_home as _sh
     dest_id = (_sh.check_wo_account(conn, dest_account_id)
                if dest_account_id else acc_id(conn, "1200"))
-    prepared = []
+    prepared, here = [], set()
     for r in rows:
-        wo_no = (r.get("wo_no") or "").strip()
+        wo_no = clean_no(r.get("wo_no"))
         gold = float(r.get("gold", 0) or 0)
         small = float(r.get("small_stones", 0) or 0)
         big = float(r.get("big_stones", 0) or 0)
@@ -1018,12 +1035,13 @@ def opening_stock_batch(conn, rows, entry_date, username,
             raise ValueError(f"أدخل وزناً صحيحاً للطقم {wo_no}")
         if not is_bulk_no(wo_no):
             assert_not_legacy(wo_no)
-        if any(p["wo_no"] == wo_no for p in prepared):
+        if wo_no in here:
             # الرقم التجميعي يقبل التكرار: رصيد وزني مجمّع لا
             # قطعة مفردة، فتعدد سطوره في الدفعة الواحدة طبيعي.
             if not is_bulk_no(wo_no):
                 raise ValueError(
                     f"رقم التشغيل {wo_no} مكرر داخل نفس الدفعة")
+        here.add(wo_no)
         if not is_bulk_no(wo_no) and conn.execute(
                 "SELECT 1 FROM work_orders WHERE work_order_no=?"
                 " AND is_deleted=0", (wo_no,)).fetchone():
@@ -1781,7 +1799,7 @@ def rename_work_order(conn, wo_id, new_no, username, reason=""):
     # 5.9: رمز المدير — التعديل والحذف في البرنامج مقفلان به
     from services import desk_guard
     desk_guard.require(conn, "تعديل رقم التشغيل")
-    new_no = str(new_no or "").strip()
+    new_no = clean_no(new_no)
     if not new_no:
         raise ValueError("أدخل رقم التشغيل الجديد")
     wo = conn.execute("SELECT * FROM work_orders WHERE id=? AND is_deleted=0",
@@ -2268,6 +2286,8 @@ def update_supply_batch(conn, entry_id, rows, entry_date, username,
 
     for i, r in enumerate(rows):
         no = str(r.get("wo_no") or "").strip()
+        if no not in by_no and no not in gone and no not in bulk_old:
+            no = clean_no(no)            # رقمٌ يُضاف الآن (5.12.91)
         if not no:
             continue
         seen.add(no)

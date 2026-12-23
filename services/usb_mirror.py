@@ -568,6 +568,30 @@ def _same_written(rec, now_sig):
     return abs(d - round(d / 3600) * 3600) <= 2.5     # فرق توقيتٍ صيفي فقط
 
 
+def _ours(state, rel, rec_sig, dst):
+    """ما على الفلاشة في `rel` نحن كتبناه: بصمته المسجّلة، أو ما أُعلن قبل
+    كتابته ثم انقطع المرور قبل تسجيله (`next`).
+
+    5.12.91: كُتبت القاعدة ثم انشغل سجلّ الفلاشة (برنامج حماية) أو نُزعت،
+    فبقيت البصمة القديمة وتوقف النسخ: «تغيّرت قاعدة على الفلاشة» — ونحن
+    الذين غيّرناها."""
+    now_sig = _sig(dst)
+    return _same_written(rec_sig, now_sig) or any(
+        _same_written(x, now_sig) for x in (state.get("next") or {}).get(rel)
+        or [])
+
+
+def _announce(state, rel, dst, new_sig):
+    """يُعلن في السجلّ ما سيُكتب في `rel` — قبل كتابته. يُعيد True إن تغيّر
+    الإعلان (فيُحفظ السجلّ). والحاليّ على الفلاشة مذكورٌ معه: إن انقطع قبل
+    التبديل بقي هو، وبعده صار الجديد — وكلاهما لنا."""
+    nxt = state.setdefault("next", {})
+    if any(_same_written(x, new_sig) for x in nxt.get(rel) or []):
+        return False
+    nxt[rel] = [x for x in (_sig(dst), list(new_sig)) if x]
+    return True
+
+
 def _free_ok(target, need):
     try:
         free = shutil.disk_usage(str(target)).free
@@ -591,8 +615,10 @@ def _replace(tmp, dst):
             time.sleep(0.15 * (i + 1))
 
 
-def _put(src, dst, keep_time=True, data=None):
-    """يكتب ملفاً على الفلاشة: اسمٌ مؤقت ثم fsync ثم تبديلٌ دفعةً واحدة."""
+def _put(src, dst, keep_time=True, data=None, before=None):
+    """يكتب ملفاً على الفلاشة: اسمٌ مؤقت ثم fsync ثم تبديلٌ دفعةً واحدة.
+
+    `before(بصمة المكتوب)`: يُنادى قبل التبديل (`_announce`)."""
     dst = Path(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.name + ".mirror-tmp")
@@ -610,6 +636,8 @@ def _put(src, dst, keep_time=True, data=None):
                 shutil.copystat(src, tmp)
             except Exception:
                 pass
+        if before is not None:
+            before(_sig(tmp))
         _replace(tmp, dst)
     except BaseException:
         try:
@@ -770,7 +798,7 @@ def check_diverged(target, state=None):
             if Path(str(data / rel) + ext).exists():
                 return ("قاعدة على الفلاشة مفتوحة أو فُتحت خارج هذا الجهاز "
                         f"({Path(rel).name}{ext})")
-        if not _same_written(rec[-1], _sig(data / rel)):
+        if not _ours(state, rel, rec[-1], data / rel):
             return f"تغيّرت قاعدة على الفلاشة بعد آخر نسخ ({rel})"
     return ""
 
@@ -1182,6 +1210,7 @@ def _adopt(target, t):
         elif not _same_written(rec[1] if len(rec) > 1 else None, s):
             files[rel] = [None, s]
     state["files"] = files
+    state.pop("next", None)
     _save_state(target, state, files=True)
     tid = _rename_mirror(target, {"last": {}} if t.get("cut") else None)
     with _CFG_LOCK:
@@ -1256,6 +1285,25 @@ def _sync_locked(target, cfg):
     if fresh:
         _set(state="syncing", msg="النسخة الأولى على الفلاشة جارية")
     budget = {"done": 0, "total": total}
+
+    def announced(rel, dst):
+        """قبل تبديل ما كتبناه من قبل: يُعلن الجديد في السجلّ أولاً."""
+        def go(sig):
+            if _announce(state, rel, dst, sig):
+                _save_state(target, state)
+        return go
+
+    # الملفات المستبدَلة تُعلن دفعةً واحدة (تحديث البرنامج يبدّل مئات)
+    fix = False
+    for kind, rel, _p, key in todo:
+        rec = files.get(rel) if kind == "file" else None
+        if not rec:
+            continue
+        if len(rec) > 1 and not _ours(state, rel, rec[1], data / rel):
+            _stopped(target, f"تغيّر ملفٌّ على الفلاشة بعد آخر نسخ ({rel})")
+        fix = _announce(state, rel, data / rel, key) or fix
+    if fix:
+        _save_state(target, state)
     n_db = n_file = 0
     saved = [time.monotonic()]
     tmpdir = Path(tempfile.mkdtemp(prefix="gold_mirror_"))
@@ -1264,26 +1312,29 @@ def _sync_locked(target, cfg):
             dst = data / rel
             if kind == "db":
                 rec = dbs.get(rel)
-                if rec and not _same_written(rec[-1], _sig(dst)):
+                if rec and not _ours(state, rel, rec[-1], dst):
                     _stopped(target, f"تغيّرت قاعدة على الفلاشة بعد آخر نسخ ({rel})")
                 local = tmpdir / f"snap_{n_db}.db"
                 snapshot_db(p, local)
                 _free_ok(target, local.stat().st_size)
-                _put(local, dst, keep_time=False)
+                _put(local, dst, keep_time=False,
+                     before=announced(rel, dst) if rec else None)
                 local.unlink()
                 dbs[rel] = [key[0], key[1], _sig(dst)]
                 n_db += 1
-                _save_state(target, state)      # كل قاعدة تُسجَّل فور كتابتها
+                if not rec:                     # وما قبلها أُعلن قبل كتابته
+                    _save_state(target, state)
             else:
                 rec = files.get(rel)
-                if rec and len(rec) > 1 and not _same_written(rec[1], _sig(dst)):
+                if rec and len(rec) > 1 and not _ours(state, rel, rec[1], dst):
                     _save_state(target, state, files=True)
                     _stopped(target, f"تغيّر ملفٌّ على الفلاشة بعد آخر نسخ ({rel})")
                 _free_ok(target, key[0])
                 if p.name == ".env":
-                    _put(None, dst, keep_time=False, data=_env_filtered(p))
+                    _put(None, dst, keep_time=False, data=_env_filtered(p),
+                         before=announced(rel, dst) if rec else None)
                 else:
-                    _put(p, dst)
+                    _put(p, dst, before=announced(rel, dst) if rec else None)
                 files[rel] = [key, _sig(dst)]
                 n_file += 1
                 if time.monotonic() - saved[0] > 5.0:   # لا يضيع سجلّ ما كُتب
@@ -1328,6 +1379,7 @@ def _sync_locked(target, cfg):
             if not (base / rel).exists():
                 files.pop(rel, None)
                 n_gone += 1
+        state.pop("next", None)          # سُجّل كل شيءٍ ببصمته
         _save_state(target, state, files=bool(n_file or n_gone or fresh))
     except NoSpace as e:
         _set(state="error", msg=str(e), progress=None)

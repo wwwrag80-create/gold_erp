@@ -88,6 +88,13 @@ jobs:
           python tools/check_manager_web.py
           python tools/check_day_feed.py
 
+      - name: 4.62) السنة الجديدة وأرصدتها الافتتاحية — بلا تكرار ولا فشل (5.12.91)
+        run: |
+          python tools/check_new_year_opening.py
+          python tools/check_opening_stock.py
+          python tools/check_opening_docs.py
+          python tools/check_year_db.py
+
       - name: 4.65) التحديث عبر الإنترنت — النشر والمساحة والتنبيه (5.12.33)
         run: python tools/check_update_publish.py
 

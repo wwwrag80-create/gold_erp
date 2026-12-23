@@ -3162,196 +3162,161 @@ def build_body(doc_type, doc_id, **kw):
         return en(fn(conn, doc_id, **extra) if extra else fn(conn, doc_id))
 
 
-# ══ 5.12.90: قالب الأرصدة الافتتاحية المخزنية — لكل عملية ولكل حساب ══
+# ══ 5.12.90: قالب الأرصدة الافتتاحية — لكل عملية ولكل حساب ══
 # كانت أرقام التشغيل الافتتاحية تُطبع «سند توريد»، وأرصدة الجهات «قيد
-# يومية». هنا ورقةٌ واحدة لهما: الحساب، وما دخله، وبأي وزن (`opening_docs`).
-
-def _opening_gold(v):
-    return _gw(v) if abs(v or 0) >= 0.0005 else "—"
-
-
-def _opening_cash(v):
-    return _w(v) if abs(v or 0) >= 0.005 else "—"
+# يومية». هنا ورقةٌ واحدة لهما (`opening_docs`).
+# 5.12.91 (بطلب صاحب النظام): «طابعٌ بسيط بلا تفاصيل كثيرة ولا نصوص ولا
+# توضيحات»: العنوان «أرصدة افتتاحية»، ثم الحساب والعملية، ثم جدول ما أُدخل —
+# والعمود الذي لا شيء فيه لا يظهر.
+_OPENING_TITLE = "أرصدة افتتاحية"
 
 
-def _opening_state(t):
-    """«مدين كذا جم · دائن كذا ريال» — رصيد الحساب بالكلمات."""
-    out = []
-    if abs(t["gold"]) >= 0.0005:
-        out.append(("مدين " if t["gold"] > 0 else "دائن ")
-                   + f'{_gw(abs(t["gold"]))} {_kunit()}')
-    if abs(t["cash"]) >= 0.005:
-        out.append(("مدين " if t["cash"] > 0 else "دائن ")
-                   + f'{_w(abs(t["cash"]))} ريال')
-    return " · ".join(out) or "—"
+def _opening_table(cols, rows):
+    """جدولٌ بأعمدته المستعملة وحدها، وصف «الإجمالي» إن زادت أسطره على واحد.
+
+    `cols`: [(العنوان، قيمة الصف، الإجمالي أو None، محاذاةٌ أو None)]."""
+    cells_of = [[c[1](i, r) for i, r in enumerate(rows, 1)] for c in cols]
+    keep = [k for k, vals in enumerate(cells_of) if any(vals)]
+    html = "<tr>" + cells(*[thw(cols[k][0]) for k in keep]) + "</tr>"
+    for i in range(len(rows)):
+        html += "<tr>" + cells(*[
+            tdw(cells_of[k][i] or "—", **({"align": cols[k][3]}
+                                          if cols[k][3] else {}))
+            for k in keep]) + "</tr>"
+    if len(rows) > 1:
+        foot = [cols[k][2] or "" for k in keep]
+        # الكلمة في أول عمودٍ بلا مجموع بعد «م» — وإلا فتحت «م» نفسها
+        foot[next((i for i, k in enumerate(keep) if i and cols[k][2] is None
+                   and not any(foot[:i])), 0)] = "الإجمالي"
+        html += ('<tr class="total">' + cells(*[thw(x) for x in foot])
+                 + "</tr>")
+    return f"{TBL}{html}</table>"
 
 
 def _opening_sets(sets, no_of=None):
-    """جدول أطقم الرصيد الافتتاحي: بصورها وموديلاتها وأوزانها وأجرها.
-
-    `no_of` {القيد: رقمه}: عمود «العملية» — في ورقة الحساب التي تجمع
-    عملياتٍ كثيرة. وعمود الصورة لا يظهر إن لم تكن لأي موديلٍ صورة."""
+    """جدول أطقم الرصيد الافتتاحي كما أُدخلت. `no_of` {القيد: رقمه}: عمود
+    «العملية» في ورقة الحساب التي تجمع أكثر من عملية."""
     from html import escape as _x
-    pics = {m: _model_thumb(m, 40) for m in {s["model"] for s in sets} if m}
-    has_pic = any(pics.values())
-    head = ([thw("م")] + ([thw("العملية")] if no_of else [])
-            + ([thw("الصورة")] if has_pic else [])
-            + [thw("رقم التشغيل"), thw("الموديل"), thw("الذهب"),
-               thw("الفصوص"), thw("الأحجار"), thw("الوزن المقيد"),
-               thw("الأجر/جم")])
-    body = ""
-    for i, s in enumerate(sets, 1):
-        body += "<tr>" + cells(*(
-            [tdw(en(str(i)))]
-            + ([tdw(en(_x(str(no_of.get(s["eid"], "")))))] if no_of else [])
-            + ([tdw(pics.get(s["model"]) or "")] if has_pic else [])
-            + [tdw(f'<b>{en(_x(s["wo_no"]))}</b>'),
-               tdw("بالوزن — النواعم" if s["bulk"]
-                   else _x(s["model"]) or "—"),
-               tdw(_gw(s["gold"])), tdw(_opening_gold(s["small"])),
-               tdw(_opening_gold(s["big"])),
-               tdw(f'<b>{_gw(s["weight"])}</b>'),
-               tdw(_w(_krate(s["wage"])) if s["wage"] else "—")])) + "</tr>"
-    skip = 1 + bool(no_of) + has_pic
-    n = sum(1 for s in sets if not s["bulk"])
-    foot = cells(*([thw("")] * (skip - 1) + [
-        thw("الإجمالي"), thw(f"{en(str(n))} طقم" if n else ""),
-        thw(""), thw(_gw(sum(s["gold"] for s in sets))),
-        thw(_opening_gold(sum(s["small"] for s in sets))),
-        thw(_opening_gold(sum(s["big"] for s in sets))),
-        thw(_gw(sum(s["weight"] for s in sets))), thw("")]))
-    return (f'{TBL}<tr>{cells(*head)}</tr>{body}'
-            f'<tr class="total">{foot}</tr></table>')
+
+    def g(k):
+        return lambda _i, s: _gw(s[k]) if abs(s[k]) >= 0.0005 else ""
+
+    def total(k):
+        return _gw(sum(s[k] for s in sets))
+
+    stones = any(abs(s["small"]) + abs(s["big"]) >= 0.0005 for s in sets)
+    cols = [("م", lambda i, _s: en(str(i)), None, None)]
+    if no_of:
+        cols.append(("العملية", lambda _i, s: en(_x(str(
+            no_of.get(s["eid"], "")))), None, None))
+    cols += [("رقم التشغيل", lambda _i, s: f'<b>{en(_x(s["wo_no"]))}</b>',
+              None, None),
+             ("الموديل", lambda _i, s: "" if s["bulk"] else _x(s["model"]),
+              None, None)]
+    if stones:                       # بلا أحجار: الذهب هو الوزن نفسه
+        cols += [("الذهب", g("gold"), total("gold"), None),
+                 ("الفصوص", g("small"), total("small"), None),
+                 ("الأحجار", g("big"), total("big"), None)]
+    cols += [(f"الوزن ({_kunit()})", lambda _i, s: f'<b>{_gw(s["weight"])}</b>',
+              total("weight"), None),
+             ("الأجر/جم", lambda _i, s: _w(_krate(s["wage"])) if s["wage"]
+              else "", None, None)]
+    return _opening_table(cols, sets)
 
 
-def _opening_lines(rows, first="الحساب"):
-    """جدول أسطرٍ بأرصدتها: (العنوان، البيان، {ذهب ونقد مدين ودائن})."""
+def _opening_lines(rows, *first):
+    """جدول الأرصدة: أعمدة التعريف (`first`: [(العنوان، المفتاح)]) ثم الذهب
+    والنقد مديناً ودائناً، والبيان إن كتبه المستخدم."""
     from html import escape as _x
-    head = cells(thw(first), thw("البيان"),
-                 thw(f"ذهب مدين ({_kunit()})"), thw(f"ذهب دائن ({_kunit()})"),
-                 thw("أجور/نقد مدين"), thw("أجور/نقد دائن"))
-    body = "".join("<tr>" + cells(
-        tdw(_x(a), align="right"), tdw(_x(b) or "—", align="right"),
-        tdw(_opening_gold(x["gold_debit"])),
-        tdw(_opening_gold(x["gold_credit"])),
-        tdw(_opening_cash(x["cash_debit"])),
-        tdw(_opening_cash(x["cash_credit"]))) + "</tr>" for a, b, x in rows)
-    t = {k: sum(x[k] for _a, _b, x in rows) for k in (
-        "gold_debit", "gold_credit", "cash_debit", "cash_credit")}
-    foot = cells(thw("الإجمالي"), thw(""), thw(_opening_gold(t["gold_debit"])),
-                 thw(_opening_gold(t["gold_credit"])),
-                 thw(_opening_cash(t["cash_debit"])),
-                 thw(_opening_cash(t["cash_credit"])))
-    return (f'{TBL}<tr>{head}</tr>{body}'
-            f'<tr class="total">{foot}</tr></table>')
+
+    def money(k, f, least):
+        return ((lambda _i, r: f(r[k]) if abs(r[k]) >= least else ""),
+                f(sum(r[k] for r in rows)))
+
+    cols = [("م", lambda i, _r: en(str(i)) if len(rows) > 1 else "", None,
+             None)]
+    cols += [(t, lambda _i, r, k=k: en(_x(str(r.get(k) or "")))
+              if k != "name" else _x(str(r.get(k) or "")), None,
+              "right" if k == "name" else None) for t, k in first]
+    for t, k, f, least in (
+            (f"ذهب مدين ({_kunit()})", "gold_debit", _gw, 0.0005),
+            (f"ذهب دائن ({_kunit()})", "gold_credit", _gw, 0.0005),
+            ("أجور/نقد مدين", "cash_debit", _w, 0.005),
+            ("أجور/نقد دائن", "cash_credit", _w, 0.005)):
+        one, tot = money(k, f, least)
+        cols.append((t, one, tot, None))
+    cols.append(("البيان", lambda _i, r: _x(_opening_desc(r)), None, None))
+    return _opening_table(cols, rows)
 
 
-def _opening_meta(rows):
-    """مربع البيانات أعلى الورقة: أزواجٌ (العنوان، القيمة)، زوجان في السطر."""
-    html = ""
-    for i in range(0, len(rows), 2):
-        pair = list(rows[i:i + 2])
-        if len(pair) == 1:
-            pair.append(("", ""))
-        html += "<tr>" + cells(*[c for k, v in pair for c in (
-            thw(k), f'<td class="r">{v}</td>')]) + "</tr>"
-    return f"{TBL}{html}</table><br/>"
+def _opening_desc(r):
+    """ما كتبه المستخدم بياناً — لا العبارة التي يضعها البرنامج."""
+    t = str(r.get("desc") or "").strip()
+    for lead in ("رصيد افتتاحي بالعيارات", "رصيد افتتاحي",
+                 "رأس المال التأسيسي"):
+        if t.startswith(lead):
+            t = t[len(lead):].strip(" —-")
+            break
+    name = str(r.get("name") or "").strip()
+    return "" if t == name or name.endswith(t) else t
+
+
+def _opening_head(name="", op=None):
+    """سطرٌ واحد فوق الجدول: الحساب · العملية · التاريخ."""
+    from html import escape as _x
+    pairs = [("الحساب", _x(name))] if name else []
+    if op:
+        pairs += [("العملية", f'{en(_x(op["no"]))} — {_x(op["label"])}'),
+                  ("التاريخ", en(_x(op["date"])))]
+    if not pairs:
+        return ""
+    return (f"{TBL}<tr>" + cells(*[c for k, v in pairs for c in (
+        thw(k), tdw(f"<b>{v}</b>"))]) + "</tr></table>")
 
 
 def _opening_op(o):
-    """جسم عمليةٍ واحدة: أطقم كل حسابٍ تحت اسمه، أو أرصدة الحسابات."""
-    from html import escape as _x
+    """عمليةٌ واحدة: أطقم كل حسابٍ تحت اسمه، أو أرصدة الحسابات في جدول."""
     from models import opening_docs as od
-    if o["kind"] != od.SETS:
-        return _opening_lines([(f"{x['code']} — {x['name']}", x["desc"], x)
-                               for x in o["lines"]])
-    html = ""
     accs = list({x["account_id"]: x for x in o["lines"]}.values())
-    for a in accs:
-        st = [s for s in o["sets"] if s["account_id"] == a["account_id"]]
-        if not st:
-            continue
-        if len(accs) > 1:
-            html += (f'<div class="note"><b>{_x(a["code"])} — '
-                     f'{_x(a["name"])}</b></div>')
-        html += _opening_sets(st)
-    return html
+    if o["kind"] != od.SETS:
+        one = len(accs) == 1
+        return (_opening_head(accs[0]["name"] if one else "", o)
+                + _opening_lines(o["lines"],
+                                 *(() if one else (("الحساب", "name"),))))
+    return "<br/>".join(
+        _opening_head(a["name"], o) + _opening_sets(st) for a, st in
+        ((a, [s for s in o["sets"] if s["account_id"] == a["account_id"]])
+         for a in accs) if st)
 
 
-def _opening_years(ops):
-    return en(" · ".join(sorted({o["date"][:4] for o in ops})))
-
-
-_OPENING_NOTE = ("الطرف الموازن: «الأرصدة الافتتاحية للتسوية» (3900)")
+def _opening_page(body):
+    return _header(_OPENING_TITLE, "", "", show_meta=False) + body
 
 
 def _tpl_opening_entry(conn, entry_id, entries=None):
     """**ورقة العملية**: ما رُحّل في عملية افتتاحٍ واحدة.
 
     `entries`: قيود الدفعة نفسها حين تُرحَّل معاً (أرصدة جهاتٍ وأرقام تشغيل
-    لأكثر من حساب) — في ورقةٍ واحدة، كلٌّ برقمه."""
-    from html import escape as _x
+    لأكثر من حساب) — في ورقةٍ واحدة، كلٌّ باسم حسابه وعمليته."""
     from models import opening_docs as od
     ids = list(dict.fromkeys(int(i) for i in (entries or [entry_id]) if i))
     ops = [o for i in ids for o in od.operations(conn, entry_id=i)]
     if not ops:
         raise ValueError("ليست عملية رصيدٍ افتتاحي، أو حُذفت")
-    one = ops[0]
-    t = od.totals([x for o in ops for x in o["lines"]])
-    names = list(dict.fromkeys(x["name"] for o in ops for x in o["lines"]))
-    sets = [s for o in ops for s in o["sets"]]
-    n = sum(1 for s in sets if not s["bulk"])
-    meta = _opening_meta([
-        ("الحساب" if len(names) == 1 else "الحسابات",
-         _x("، ".join(names[:6]))
-         + (f" و{en(str(len(names) - 6))} غيرها" if len(names) > 6 else "")),
-        ("النوع", " · ".join(dict.fromkeys(_x(o["label"]) for o in ops))),
-        ("عدد الأطقم", en(str(n)) if sets else "—"),
-        ("الرصيد", f"<b>{_opening_state(t)}</b>"),
-        ("سجّلها", _x(one["by"]) or "—"),
-        ("تاريخ الطباعة", en(_qd(QtCore.QDate.currentDate())))])
-    body = ""
-    for o in ops:
-        if len(ops) > 1:
-            body += (f'<div class="note"><b>العملية {en(_x(o["no"]))} — '
-                     f'{_x(o["label"])}</b></div>')
-        body += _opening_op(o)
-        if o["note"]:
-            body += f'<div class="note">{_x(o["note"])}</div>'
-    nos = " · ".join(o["no"] for o in ops)
-    return (_header("الأرصدة الافتتاحية المخزنية" if sets
-                    else "الأرصدة الافتتاحية", _x(nos), one["date"])
-            + meta + body + f'<div class="note">{_OPENING_NOTE}</div>'
-            + _footer(""))
+    return _opening_page("<br/>".join(_opening_op(o) for o in ops))
 
 
 def _tpl_opening_account(conn, account_id=0):
-    """**ورقة الحساب**: كل ما افتُتح به حسابٌ واحد في هذه السنة — عملياته
-    ثم أطقمه كلها. و0: كل الحسابات، سطرٌ لكل حساب بمجموعه."""
-    from html import escape as _x
+    """**ورقة الحساب**: كل ما افتُتح به حسابٌ واحد في هذه السنة. و0: كل
+    الحسابات، سطرٌ لكل حساب بمجموعه."""
     from models import opening_docs as od
-    today = en(_qd(QtCore.QDate.currentDate()))
     if not int(account_id or 0):
-        ops = od.operations(conn)
-        rows = od.accounts_summary(conn, ops)
+        rows = od.accounts_summary(conn)
         if not rows:
             raise ValueError("لا أرصدة افتتاحية مرحّلة في هذه السنة")
-        t = od.totals([x for o in ops for x in o["lines"]])
-        body = _opening_lines([
-            (f"{a['code']} — {a['name']}",
-             f"{a['ops']} عملية" + (f" · {a['sets']} طقم" if a["sets"]
-                                    else ""), a) for a in rows])
-        return (_header("الأرصدة الافتتاحية — كل الحسابات", "—",
-                        today, show_meta=False)
-                + _opening_meta([
-                    ("عدد الحسابات", en(str(len(rows)))),
-                    ("عدد العمليات", en(str(len(ops)))),
-                    ("عدد الأطقم", en(str(sum(a["sets"] for a in rows)))),
-                    ("الصافي", f"<b>{_opening_state(t)}</b>"),
-                    ("السنة", _opening_years(ops)),
-                    ("تاريخ الطباعة", today)])
-                + body + f'<div class="note">{_OPENING_NOTE}</div>'
-                + _footer(""))
+        return _opening_page(_opening_lines(
+            [dict(a, sets=a["sets"] or "") for a in rows],
+            ("الحساب", "name"), ("الأطقم", "sets")))
     a = conn.execute("SELECT code, name FROM accounts WHERE id=?",
                      (int(account_id),)).fetchone()
     if not a:
@@ -3359,29 +3324,18 @@ def _tpl_opening_account(conn, account_id=0):
     ops = od.operations(conn, account_id=int(account_id))
     if not ops:
         raise ValueError(f"لا رصيد افتتاحي مرحّل لحساب «{a['name']}»")
-    t = od.totals([x for o in ops for x in o["lines"]])
+    if len(ops) == 1:
+        return _opening_page(_opening_op(ops[0]))
+    parts = []
+    rows = [dict(x, no=o["no"], date=o["date"]) for o in ops
+            if o["kind"] != od.SETS for x in o["lines"]]
+    if rows:
+        parts.append(_opening_lines(rows, ("العملية", "no"),
+                                    ("التاريخ", "date")))
     sets = [dict(s, eid=o["eid"]) for o in ops for s in o["sets"]]
-    n = sum(1 for s in sets if not s["bulk"])
-    rows = []
-    for o in ops:
-        for x in o["lines"]:
-            rows.append((o["no"], f"{o['date']} · {x['desc'] or o['label']}",
-                         x))
-    body = _opening_lines(rows, "العملية")
     if sets:
-        body += ('<div class="note"><b>أطقم الحساب</b></div>'
-                 + _opening_sets(sets, {o["eid"]: o["no"] for o in ops}
-                                 if len(ops) > 1 else None))
-    return (_header(f"الأرصدة الافتتاحية — {_x(a['name'])}", "—", today,
-                    show_meta=False)
-            + _opening_meta([
-                ("الحساب", f"{en(_x(a['code']))} — {_x(a['name'])}"),
-                ("عدد العمليات", en(str(len(ops)))),
-                ("عدد الأطقم", en(str(n)) if sets else "—"),
-                ("الرصيد الافتتاحي", f"<b>{_opening_state(t)}</b>"),
-                ("السنة", _opening_years(ops)),
-                ("تاريخ الطباعة", today)])
-            + body + f'<div class="note">{_OPENING_NOTE}</div>' + _footer(""))
+        parts.append(_opening_sets(sets, {o["eid"]: o["no"] for o in ops}))
+    return _opening_page(_opening_head(a["name"]) + "<br/>".join(parts))
 
 
 def _tpl_work_order(conn, wo_id, entry_id=None):

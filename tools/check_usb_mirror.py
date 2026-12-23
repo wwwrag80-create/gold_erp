@@ -485,6 +485,100 @@ if WAL.exists():
     check("والقراءة وحدها ليست تغييراً", um._db_sig(DBP) == k0)
 um.sync_once()
 
+print("── 13.7) انقطاعٌ بين كتابة الملف وتسجيل بصمته: ما كتبناه ليس «جهازاً آخر»")
+# 5.12.91: كشفه فحص ويندوز — كُتبت القاعدة على الفلاشة ثم انشغل سجلّها (أو
+# نُزعت الفلاشة) فبقيت بصمتها القديمة، فتوقف النسخ: «تغيّرت قاعدة على الفلاشة»
+NOTE, NEWF = BASE / "data" / "note_137.json", []
+NOTE.write_text('{"n": 0}', encoding="utf-8")
+um.sync_once()
+_rep0, CUT, tries0 = um.os.replace, [-1, 0], um.BUSY_TRIES
+um.BUSY_TRIES = 1
+
+
+def _cut_replace(a, b):
+    """ينقطع عند التبديل رقم CUT[0] على الفلاشة — وما بعده في المرور نفسه."""
+    if str(b).startswith(str(USB)):
+        CUT[1] += 1
+        if 0 <= CUT[0] < CUT[1]:
+            raise PermissionError(13, "in use")
+    return _rep0(a, b)
+
+
+def _aged(sec=600):
+    """كأن آخر نسخٍ كان قبل عشر دقائق (لا قبل لحظة: فرقُ ثانيتين يُتسامح به)."""
+    p = M / um.STATE_NAME
+    st = json.loads(p.read_text(encoding="utf-8"))
+    for rel, rec in st["dbs"].items():
+        t = um.os.stat(M / "Data" / rel)
+        um.os.utime(M / "Data" / rel,
+                    ns=(t.st_atime_ns, t.st_mtime_ns - sec * 10 ** 9))
+        rec[-1] = um._sig(M / "Data" / rel)
+    p.write_text(json.dumps(st), encoding="utf-8")
+
+
+um.os.replace = _cut_replace
+wrong, most, done = [], 0, 0
+for twice in (False, True):              # انقطاعٌ واحد · ثم اثنان متتاليان
+    for k in range(12):
+        _aged()
+        write_rows(1, f"cut{k}")
+        NOTE.write_text(json.dumps({"n": k, "t": twice, "x": "z" * (k + 9 * twice)}),
+                        encoding="utf-8")
+        (BASE / "data" / f"new_{twice}_{k}.json").write_text("{}", encoding="utf-8")
+        for again in range(1 + twice):
+            CUT[:] = [k, 0]
+            try:
+                um.sync_once()
+            except um.Diverged as e:
+                wrong.append((twice, k, again, str(e)))
+            except PermissionError:
+                pass
+            most = max(most, CUT[1])
+            write_rows(1, f"cut{k}b")
+            NOTE.write_text(json.dumps({"n": k, "x": "w" * (40 + k + again)}),
+                            encoding="utf-8")
+        CUT[:] = [-1, 0]
+        try:
+            um.sync_once()
+        except um.MirrorError as e:
+            wrong.append((twice, k, "after", str(e)))
+            um.resume_after_use_elsewhere()
+            um.sync_once()
+        done += (probe_count(UDB) == probe_count(DBP)
+                 and (M / "Data/data/note_137.json").read_bytes()
+                 == NOTE.read_bytes())
+um.os.replace, um.BUSY_TRIES = _rep0, tries0
+check("انقطاعٌ عند كل خطوة كتابة، مرةً ومرتين: يُكمل وحده ولا يُظنّ جهازاً آخر",
+      not wrong and done == 24 and most >= 4, (most, done, wrong[:4], len(wrong)))
+with open(M / "Data/data/note_137.json", "ab") as f:
+    f.write(b"  edited elsewhere")
+NOTE.write_text('{"n": "last"}', encoding="utf-8")
+try:
+    um.sync_once()
+    got = ""
+except um.Diverged as e:
+    got = str(e)
+check("وملفٌّ عدّله غيرنا فعلاً: يتوقف كما كان", "note_137" in got, got)
+um.resume_after_use_elsewhere()
+um.sync_once()
+CUT_DB = sqlite3.connect(str(UDB))
+CUT_DB.execute("INSERT INTO mirror_probe (tag, blob) VALUES ('other-pc', ?)",
+               ("q" * 9000,))
+CUT_DB.commit()
+CUT_DB.close()
+for x in ("-wal", "-shm"):
+    pathlib.Path(str(UDB) + x).unlink(missing_ok=True)
+write_rows(1, "mine")
+try:
+    um.sync_once()
+    got = ""
+except um.Diverged as e:
+    got = str(e)
+check("وقاعدةٌ أُدخل فيها على جهازٍ آخر: يتوقف ولا يكتب فوقها", "قاعدة" in got
+      and probe_count(UDB), got)
+um.resume_after_use_elsewhere()
+um.sync_once()
+
 print("── 14) الخيط الخلفي: يصل الحفظ خلال ثوانٍ")
 um.CHECK_EVERY = 0.5
 w = um.start_worker()

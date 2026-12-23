@@ -9,8 +9,11 @@
 
 * **أعمار الموديلات** — حتى تاريخٍ · موديلاتٌ مختارة · في الخزنة وفي الخارج،
   صفٌّ لكل موديل بصورته، و«التفاصيل» أرقام تشغيله بأعمارها · طباعة · نسخ.
-* **ربحية الموديلات** — كل الفترات أو من/إلى · العدد والمباع والمخزون · ما لم
-  يُبَع بعد · نسخ الجدول.
+* **ربحية الموديلات** — كل الفترات أو من/إلى · العدد والمباع والمخزون · نسخ
+  الجدول.
+
+5.12.91 (بطلب صاحب النظام): «فقط الجدول أبغاه ظاهراً» — لا بطاقات أرقامٍ ولا
+خلاصة فوقه، ولا نصوص تحته، ولا قسم «ما لم يُبَع بعد». وهي باقيةٌ في البرنامج.
 
 والتواريخ هنا `d`/`d1`/`d2` لا `from`/`to`: تلك تفتح قاعدة سنتها وحدها
 (`manager_web._pick_year`)، وهذان التقريران يمتدّان عبر السنوات.
@@ -105,14 +108,8 @@ def _tabs(base, cur):
         f'{w.icon(ic, 22)}<b>{t}</b></a>' for k, t, ic in SECTIONS) + "</div>"
 
 
-def _card(k, v, s, cls=""):
-    e = _mweb()._e
-    return (f'<div class="kpi {cls}"><div class="k">{e(k)}</div>'
-            f'<div class="v">{e(v)}</div><div class="s">{e(s)}</div></div>')
-
-
 def _sub(items):
-    """تبويبا القسم (في الخزنة · في الخارج) — يُبدَّلان في الصفحة نفسها."""
+    """تبويبا القسم (في الخزنة · في الخارج) وبحث الموديل — في الصفحة نفسها."""
     e = _mweb()._e
     return '<div class="chips sub">' + "".join(
         f'<button type="button" class="chip{" on" if i == 0 else ""}" '
@@ -181,8 +178,7 @@ def _age_data(models, out, pics):
     for m in models:
         u = pics.urls(m["model"])
         res.append({
-            "m": m["model"], "c": _n(m["count"]), "o": _n(m["oldest"]),
-            "n": _n(m["newest"]), "w": w._w(m["weight"]),
+            "m": m["model"], "c": _n(m["count"]), "w": w._w(m["weight"]),
             "p": list(u) if u else None,
             "r": [[x["wo_no"], _n(x["days"]),
                    x["holder"] if out else x["how"],
@@ -205,7 +201,6 @@ def _ages(conn, base, query):
     u, t = w._unit(), r["total"]
     ot = r["outside_total"]
     pics = _Pics(base)
-    o = r["oldest"]
     label = ("الكل" if not sel else sel[0] if len(sel) == 1
              else f"{_n(len(sel))} موديلات")
     mj = json.dumps(sel, ensure_ascii=False) if sel else None
@@ -224,17 +219,6 @@ def _ages(conn, base, query):
         f'{w.icon("doc", 16)}معاينة وطباعة</a>'
         '<button type="button" class="btn gh" id="cp">📋 نسخ الخلاصة</button>'
         '</form></div>')
-    cards = '<div class="kpis">' + "".join((
-        _card("في المخزن", _n(t["count"]), f"قطعة · {w._w(t['weight'])} {u}"),
-        _card("فوق ٩٠ يوماً", w._w(r["old_weight"]),
-              f"{u} · {r['old_pct']:,.1f}% من المخزون", "gold"),
-        _card("متوسط المكث", f"{r['avg_days']:,.1f}",
-              "يوماً — مرجّحاً بالوزن"),
-        _card("أقدم قطعة", o["wo_no"] if o else "—",
-              f"منذ {_n(o['days'])} يوماً · {o['in_date']}" if o
-              else "لا قطعَ مفردة"))) + "</div>"
-    say = '<div class="panel say">' + "".join(
-        f"<p>{e(x)}</p>" for x in sa.verdict(r, w._w, _f)) + "</div>"
     sub = _sub((
         ("in", f"في الخزنة ({_n(len(r['in_models']))} موديل · "
                f"{_n(t['count'])} طقم)"),
@@ -245,19 +229,13 @@ def _ages(conn, base, query):
         + _age_rows(r["in_models"], t, r["bulk_rows"], pics, "in")
         + '</div><div class="panel pane" data-pane="out" hidden>'
         + _age_rows(r["out_models"], ot, [], pics, "out") + "</div>")
-    note = ('<p class="note">العمر من آخر حركةٍ للطقم وحدها: ما في الخزنة من '
-            'آخر دخول (التوريد أو آخر مرتجع)، وما في الخارج من آخر خروج — '
-            'وكلما دخل أو خرج بدأ عمره من جديد. والرصيد الافتتاحي للسنة '
-            'الجديدة ليس حركة: يبقى عمر الطقم من آخر دخولٍ فعليّ له. '
-            'والرقمان التجميعيان 00010 و0010 رصيدُ وزنٍ لا قطع فلا عمر '
-            'لهما.</p>')
     data = _json_tag("adata", {
         "u": u, "sets": base + "/sets", "path": base + PATH, "d": day,
         "in": _age_data(r["in_models"], False, pics),
         "out": _age_data(r["out_models"], True, pics),
         "names": [[n, c] for n, c in names], "sel": sel,
         "copy": sa.summary_text(r, w._w, _f, u)})
-    return form + cards + say + sub + tables + note + _DLGS + data
+    return form + sub + tables + _DLGS + data
 
 
 # ══════════════════════════ قسم الربحية ══════════════════════════
@@ -280,11 +258,9 @@ def _profit(conn, base, query):
     every, d2 = not d1, d2 or today
     if every:
         d1 = min(my.first_day(conn) or d2, d2)
-    rows, unsold = mp.by_stock(conn, d1, d2), mp.unsold(conn)
+    rows = mp.by_stock(conn, d1, d2)
     t = mp.totals(rows)
     pics = _Pics(base)
-    best = next((r for r in rows if r["outside"] > 0), None)
-    idle = sum(x["potential"] for x in unsold)
     form = (
         '<div class="panel"><form class="fl af" method="get" action="'
         f'{e(base + PATH)}"><input type="hidden" name="s" value="profit">'
@@ -295,32 +271,9 @@ def _profit(conn, base, query):
         f'{e(w._link(base, PATH, s="profit"))}">كل الفترات</a>'
         '<button type="button" class="btn gh" id="cp">📋 نسخ الجدول</button>'
         '</form></div>')
-    top = ""
-    if best:
-        top = (f'<div class="kpi gold best">{pics.html(best["model"])}<div>'
-               f'<div class="k">الأكثر مبيعاً</div><div class="v">'
-               f'{e(best["model"])}</div><div class="s">في الخارج '
-               f'{_n(best["outside"])} · في المخزون {_n(best["count"])} · '
-               f'{w._w(best["net_weight"])} {u} · أجوره {_f(best["wages"])}'
-               ' ريال</div></div></div>')
-    cards = '<div class="kpis pk">' + "".join((
-        _card("موديلات بِيع منها", _n(t["sold_models"]),
-              f"من {_n(t['models'])} موديلاً"),
-        _card("عدد القطع", _n(t["pieces"]),
-              f"في الخارج {_n(t['outside'])} + في المخزون {_n(t['count'])}"),
-        _card("صافي الأجور", _f(t["wages"]), "ريال — بعد طرح المرتجع"),
-        _card("متوسط أجرة الجرام", _f(t["avg_wage"]), f"ريال لكل {u}"),
-        top)) + "</div>"
-    say = (f'<div class="panel say"><p>{_n(t["sold_models"])} موديلاً بِيع منه '
-           f'{"في كل الفترات" if every else "خلال الفترة"} · صافي أجوره '
-           f'{_f(t["wages"])} ريال</p>' + (
-               f'<p>وفي المخزن أجرةٌ لم تُحصَّل بعد: {_f(idle)} ريال</p>'
-               if idle else "") + "</div>")
-    sub = _sub((("in", "الموديلات: العدد · المباع · المخزون"),
-                ("out", "ما لم يُبَع بعد (من المخزن)")))
     cols = (("الصورة", "pc", ""), ("رقم الموديل", "", "t"),
-            ("العدد", "n", "x"), ("المباع (في الخارج)", "n", "x"),
-            ("المخزون (الموجود حالياً)", "n", "x"),
+            ("العدد", "n", "x"), ("المباع<i> (في الخارج)</i>", "n", "x"),
+            ("المخزون<i> (الموجود حالياً)</i>", "n", "x"),
             (f"وزن المباع ({u})", "n", "x"), ("فصوص", "n", "x"),
             ("أحجار", "n", "x"))
     body = ""
@@ -344,45 +297,14 @@ def _profit(conn, base, query):
              '</table></div>'
     else:
         t1 = '<div class="empty">لا موديلات في هذه الفترة</div>'
-    b2 = "".join(
-        f'<tr class="mr0" data-m="{e(x["model"])}"><td class="mo"><b>'
-        f'{e(x["model"])}</b></td>' + "".join(
-            f'<td class="n" data-x="{v}">{s}</td>' for s, v in (
-                (_n(x["count"]), x["count"]), (w._w(x["weight"]), x["weight"]),
-                (_f(x["wage_per_gram"]), x["wage_per_gram"]),
-                (_f(x["potential"]), x["potential"]))) + "</tr>"
-        for x in unsold)
-    if unsold:
-        wt = sum(x["weight"] for x in unsold)
-        b2 += (f'<tr class="tot"><td>الإجمالي</td>'
-               f'<td class="n">{_n(sum(x["count"] for x in unsold))}</td>'
-               f'<td class="n">{w._w(wt)}</td>'
-               f'<td class="n">{_f(idle / wt if wt else 0)}</td>'
-               f'<td class="n">{_f(idle)}</td></tr>')
-        t2 = ('<div class="scroll"><table class="tbl pt">' + _th((
-            ("الموديل", "", "t"), ("أطقم في المخزن", "n", "x"),
-            (f"الوزن ({u})", "n", "x"), ("متوسط أجرة الجرام", "n", "x"),
-            ("أجرة لم تُحصَّل بعد (ريال)", "n", "x"))) + b2 + "</table></div>")
-    else:
-        t2 = '<div class="empty">لا أطقم في المخزن</div>'
-    tables = (f'<div class="panel pane" data-pane="in">{t1}</div>'
-              f'<div class="panel pane" data-pane="out" hidden>{t2}</div>')
-    note = ('<p class="note">«العدد» قطع الموديل كلها بلا تكرار: الطقم الذي '
-            'خرج ورجع مراتٍ يُعدّ مرةً واحدة. و«المباع» كم منها في الخارج '
-            'الآن، و«المخزون» الموجود في الخزنة حالياً — العدد = المباع + '
-            'المخزون في كل صف، حتى تاريخ «إلى». والطقم الذي تُدخله رصيداً '
-            'افتتاحياً في سنةٍ جديدة هو نفسه فلا يُعدّ مرتين.<br>'
-            'والأجرة مقروءةٌ من بنود الفواتير المباعة فعلاً والمرتجع مطروح. '
-            '«ما لم يُبَع بعد» أجرةٌ متوقَّعة لا محقَّقة: ما كان المصنع '
-            'سيكسبه لو بِيع ما في المخزن بأجرته المسجّلة.</p>')
-    names = [re.sub(r"\s+", " ", c[0]) for c in cols[1:]]
+    table = f'<div class="panel pane" data-pane="in">{t1}</div>'
+    names = [re.sub(r"<[^>]+>", "", c[0]) for c in cols[1:]]
     copy = "\n".join(["\t".join(names)] + ["\t".join(str(x) for x in (
         r["model"], *(("بالوزن", "—", "—") if r.get("by_weight") else
                       (r["pieces"], r["outside"], r["count"])),
         round(kv.g(r["net_weight"]), 3), round(kv.g(r["small_stones"]), 2),
         round(kv.g(r["big_stones"]), 2))) for r in rows])
-    return (form + cards + say + sub + tables + note
-            + _json_tag("adata", {"copy": copy}))
+    return form + _sub(()) + table + _json_tag("adata", {"copy": copy})
 
 
 # ══════════════════════════ الصفحة ══════════════════════════
@@ -408,10 +330,6 @@ padding:14px 10px;border-radius:16px;background:#fff;border:1px solid
 .seg2 a.on{background:var(--brown);border-color:var(--brown);color:#fff}
 .seg2 a.on .ic{color:#f0d78f}
 .af{margin:0}.af .btn{min-height:42px}.mw .af a.btn.gold{color:#fff}
-.kpis.pk{grid-template-columns:repeat(auto-fit,minmax(185px,1fr))}
-.say p{margin:0 0 4px;font-weight:600;line-height:1.8}.say p:last-child{margin:0}
-.kpi.best{display:flex;gap:12px;align-items:center;grid-column:span 2}
-.kpi.best .mp{flex:0 0 74px;height:74px}
 .sub{align-items:center}.sub .chip{font:inherit;font-size:14px;cursor:pointer;
 font-weight:700}.sub input{flex:1 1 170px;max-width:300px}
 .mp{display:inline-flex;width:52px;height:52px;border:1px solid var(--line);
@@ -423,6 +341,7 @@ justify-content:center;vertical-align:middle}
 white-space:nowrap}
 .tbl.at tr.mr{cursor:pointer}.tbl.at tr.mr:hover td{background:#FFF6E0}
 .tbl .mo{min-width:74px;overflow-wrap:anywhere}
+.tbl th i{font-style:normal}
 .tbl th[data-so]{cursor:pointer;-webkit-user-select:none;user-select:none}
 .tbl th.up::after{content:' ▲';font-size:10px}
 .tbl th.dn::after{content:' ▼';font-size:10px}
@@ -432,10 +351,8 @@ flex-direction:column;box-sizing:border-box}
 .dlg .wide .body{overflow:auto;flex:1 1 auto;min-height:0}
 .ah{display:flex;align-items:center;gap:10px;margin:0 0 10px}
 .ah h4{margin:0;flex:1 1 auto}
-.dtop{display:flex;gap:12px;align-items:stretch;margin:0 0 12px;flex-wrap:wrap}
-.dtop .mp{flex:0 0 150px;width:150px;height:150px}
-.dtop .kpis{flex:1 1 260px;margin:0;grid-template-columns:repeat(2,1fr);gap:8px}
-.dtop .kpi{padding:9px 12px}.dtop .kpi .v{font-size:18px;margin-top:2px}
+.dtop{text-align:center;margin:0 0 12px}
+.dtop .mp{width:150px;height:150px}
 .dlg .list label{display:flex;gap:10px;align-items:center;padding:9px 6px;
 border-bottom:1px solid #F0EADF;cursor:pointer;font-size:15px}
 .dlg .list input{width:19px;height:19px}.dlg .list small{color:var(--muted)}
@@ -444,15 +361,13 @@ border-bottom:1px solid #F0EADF;cursor:pointer;font-size:15px}
 .dlg{padding:8px}.dlg .box{padding:14px 12px}.dlg .box.wide{max-height:96vh}
 .tbl .dt .lbl{display:none}.mp{width:44px;height:44px}.tbl .pc{width:48px}
 .tbl.at th,.tbl.pt th,.dlg .tbl th{white-space:normal;line-height:1.35}
-.kpis.pk{grid-template-columns:repeat(2,minmax(0,1fr))}
 .dlg .tbl{font-size:12px}.dlg .tbl td,.dlg .tbl th{padding:7px 3px}
 .tbl.at td,.tbl.at th,.tbl.pt td,.tbl.pt th{padding:7px 3px}
 .tbl.at th,.tbl.pt th{font-size:12px}.tbl.at th.dt{font-size:0}
 .tbl.pt .mp{width:36px;height:36px}.tbl.pt .pc{width:38px}
-.tbl.pt td{font-size:12.5px}.tbl .mo{min-width:52px}.sub .chip{padding:8px 11px;font-size:13px}
-.dtop .mp{flex-basis:110px;width:110px;height:auto;min-height:110px}
-.dtop .kpis{flex-basis:180px}.sub input{max-width:none;flex-basis:100%}
-.kpi.best .mp{flex:0 0 60px;height:60px}}
+.tbl.pt td{font-size:12.5px}.tbl.pt th i{display:none}.tbl .mo{min-width:52px}.sub .chip{padding:8px 11px;font-size:13px}
+.dtop .mp{width:120px;height:120px}
+.sub input{max-width:none;flex-basis:100%}}
 """
 
 JS = r"""
@@ -463,7 +378,7 @@ JS = r"""
   qa('.pane').forEach(function(p){p.hidden=p.dataset.pane!==k;});
   try{sessionStorage.setItem(KEY,k);}catch(_){}}
  qa('.sub .chip').forEach(function(b){b.addEventListener('click',function(){pane(b.dataset.pane);});});
- try{var k0=sessionStorage.getItem(KEY);if(k0==='out')pane(k0);}catch(_){}
+ try{var k0=sessionStorage.getItem(KEY);if(k0==='out'&&qa('.sub .chip').length)pane(k0);}catch(_){}
  // بحث الموديل: يخفي ما لا يطابق في الجدولين (كبحث الجدول في البرنامج)
  var q=document.getElementById('mq');
  if(q)q.addEventListener('input',function(){var t=q.value.trim().toLowerCase();
@@ -492,16 +407,13 @@ JS = r"""
  var E=MW.esc,ag=document.getElementById('ages');
  function details(where,m){var out=where==='out',yr=m.r.some(function(x){return x[6];});
   ag.querySelector('h4').textContent='الموديل '+m.m+' — '+(out?'في الخارج':'في الخزنة');
-  function card(k,v,s){return '<div class="kpi"><div class="k">'+k+'</div><div class="v">'+E(v)+'</div><div class="s">'+E(s)+'</div></div>';}
-  var h='<div class="dtop">'+(m.p?'<a class="mp" target="_blank" rel="noopener" href="'+E(m.p[1])+'"><img src="'+E(m.p[0])+'" alt=""></a>':'')+
-   '<div class="kpis">'+card('العدد',m.c,'طقم')+card('أكثر عمر',m.o,'يوماً')+card('أقل عمر',m.n,'يوماً')+card('الوزن',m.w,D.u)+'</div></div>'+
+  var h=(m.p?'<div class="dtop"><a class="mp" target="_blank" rel="noopener" href="'+E(m.p[1])+'"><img src="'+E(m.p[0])+'" alt=""></a></div>':'')+
    '<div class="scroll"><table class="tbl"><tr><th>رقم التشغيل</th><th class="n">العمر (يوم)</th><th>'+(out?'عند':'كيف دخل')+
    '</th><th>'+(out?'آخر خروج':'آخر دخول للخزنة')+'</th><th>الفئة</th><th class="n">الوزن ('+E(D.u)+')</th>'+(yr?'<th>محفوظ من</th>':'')+'</tr>';
   m.r.forEach(function(x){h+='<tr><td><a href="'+E(D.sets+'?by=no&q='+encodeURIComponent(x[0]))+'"><b>'+E(x[0])+'</b></a></td><td class="n">'+E(x[1])+
    '</td><td>'+E(x[2])+'</td><td class="nw">'+E(x[3])+'</td><td class="nw">'+E(x[4])+'</td><td class="n">'+E(x[5])+'</td>'+
    (yr?'<td>'+(x[6]?'سنة '+E(x[6]):'')+'</td>':'')+'</tr>';});
-  h+='<tr class="tot"><td>'+E(m.c)+' طقم</td><td></td><td></td><td></td><td></td><td class="n">'+E(m.w)+'</td>'+(yr?'<td></td>':'')+'</tr></table></div>'+
-   '<p class="note">اضغط رقم التشغيل لفتحه في «حركة الطقم».'+(yr&&!out?' «محفوظ من سنة…»: بقي في الخزنة من تلك السنة ولم يُدخل رصيده الافتتاحي في هذه السنة بعد.':'')+'</p>';
+  h+='<tr class="tot"><td>'+E(m.c)+' طقم</td><td></td><td></td><td></td><td></td><td class="n">'+E(m.w)+'</td>'+(yr?'<td></td>':'')+'</tr></table></div>';
   var b=ag.querySelector('.body');b.innerHTML=h;b.scrollTop=0;show(ag,true);}
  qa('table.at').forEach(function(tb){tb.addEventListener('click',function(e){
   if(e.target.closest('a'))return;var r=e.target.closest('tr.mr');if(!r)return;
@@ -534,7 +446,6 @@ def page(conn, base, csrf, query):
     w = _mweb()
     cur = "profit" if query.get("s") == "profit" else "ages"
     body = (_profit if cur == "profit" else _ages)(conn, base, query)
-    inner = (f'<div class="ptitle"><h2>{w.icon("ages", 22)}{TITLE}</h2>'
-             '<span class="hint">كشاشة البرنامج — بأرقامها نفسها</span></div>'
+    inner = (f'<div class="ptitle"><h2>{w.icon("ages", 22)}{TITLE}</h2></div>'
              + _tabs(base, cur) + body)
     return w.frame(base, "ages", TITLE, inner, csrf, css=CSS, js=JS)

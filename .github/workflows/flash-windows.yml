@@ -16,6 +16,10 @@ on:
       - "ui/usb_restore_dialog.py"
       - "tools/check_usb_mirror.py"
       - "tools/check_usb_restore.py"
+      # 5.12.91: بدء السنة الجديدة وأرصدتها — ملفاتٌ يمسكها ويندوز كذلك
+      - "services/year_db.py"
+      - "models/opening_stock.py"
+      - "tools/check_new_year_opening.py"
 
 concurrency:
   group: flash-windows-${{ github.ref }}
@@ -30,6 +34,8 @@ jobs:
       matrix:
         check: [check_usb_mirror, check_usb_restore]
         copy: [1, 2, 3]                 # أجهزةٌ مستقلة معاً: 9 مرات لكل فحص
+        include:
+          - {check: check_new_year_opening, copy: 1}
     env:
       PYTHONUTF8: "1"
       PYTHONIOENCODING: utf-8

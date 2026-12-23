@@ -221,22 +221,31 @@ sets_eid = next(o["eid"] for o in O if len(o["sets"]) == 4)
 bulk_eid = next(o["eid"] for o in O if len(o["sets"]) == 1)
 acc_eid = next(o["eid"] for o in O if not o["sets"])
 p1 = page("opening_entry", sets_eid)
-check("ورقة العملية: «الأرصدة الافتتاحية المخزنية» بأطقمها وموديلاتها",
-      "الأرصدة الافتتاحية المخزنية" in p1
-      and all(x in p1 for x in ("101", "102", "103", "K7", "Z9", "0010"))
-      and "3900 —" not in p1, p1[:400])
+check("ورقة العملية: «أرصدة افتتاحية» واسم الحساب وجدول أطقمها",
+      "أرصدة افتتاحية" in p1 and "الذهب المشغول" in p1
+      and all(x in p1 for x in ("101", "102", "103", "K7", "Z9", "0010")),
+      p1[:400])
+TXT = ("ملاحظات", "التوقيع", "الطرف الموازن", "3900", "سجّلها",
+       "تاريخ الطباعة", "عدد الأطقم", "عدد العمليات", "عدد الحسابات",
+       "الرصيد", "الصافي", "السنة")
+
+
+def simple(p):
+    """5.12.91: «بدون نصوص أو توضيحات» — العنوان مرةً، ولا شيء من هذه."""
+    return p.count("أرصدة افتتاحية") >= 1 and not [x for x in TXT if x in p]
 p2 = page("opening_entry", acc_eid)
 check("وعملية الحسابات: الحساب ورصيده ذهباً ونقداً", "محل النور" in p2
       and "25.00" in p2 and "300.00" in p2 and "101" not in p2, p2[:400])
 p3 = page("opening_entry", IDS[0], entries=IDS)
-check("والدفعة المرحّلة معاً في ورقةٍ واحدة", "محل النور" in p3
-      and "101" in p3 and p3.count("العملية ") >= 2, p3[:300])
+check("والدفعة المرحّلة معاً في ورقةٍ واحدة: كل حسابٍ باسمه وعمليته",
+      "محل النور" in p3 and "101" in p3 and p3.count("العملية ") >= 2
+      and p3.count("الحساب ") >= 2, p3[:300])
 p4 = page("opening_account", ST)
 check("وورقة الحساب: كل عملياته وأطقمه", "101" in p4 and "103" in p4
       and "محل النور" not in p4, p4[:400])
 p5 = page("opening_account", 0)
 check("وكل الحسابات: سطرٌ لكل حساب", all(
-    a["name"] in p5 for a in ACC.values()) and "عدد العمليات" in p5, p5[:400])
+    a["name"] in p5 for a in ACC.values()), p5[:400])
 p6 = page("opening_entry", bulk_eid)
 check("ودفعة 0010 وحدها بوزن دفعتها هي", "15.00" in p6 and "40.00" not in p6,
       p6[:400])
@@ -245,11 +254,16 @@ with db(readonly=True) as c:
                     ).fetchone()[0]
 p7 = page("work_orders", w10, entry_id=bulk_eid)
 check("وفتحها من الكشوف بقيدها يعطي ورقتها لا دفعةً أخرى", "15.00" in p7
-      and "40.00" not in p7 and "الأرصدة الافتتاحية" in p7, p7[:300])
+      and "40.00" not in p7 and "أرصدة افتتاحية" in p7, p7[:300])
 with db(readonly=True) as c:
     w301 = wid(c, "301")
 p8 = page("work_orders", w301)
-check("والتوريد العادي يبقى بقالب سند التوريد", "الأرصدة الافتتاحية" not in p8
+check("وكلها بسيطة: لا ملاحظات ولا توقيع ولا توضيحات ولا مربع بيانات",
+      all(simple(p) for p in (p1, p2, p3, p4, p5, p6, p7)),
+      [[x for x in TXT if x in p] for p in (p1, p2, p3, p4, p5, p6, p7)])
+check("والعمود الذي لا شيء فيه لا يظهر", "دائن" not in p2 and "البيان" not in p2
+      and "الأحجار" not in p6 and "الأحجار" in p1, (p2[-200:], p6[-200:]))
+check("والتوريد العادي يبقى بقالب سند التوريد", "أرصدة افتتاحية" not in p8
       and "301" in p8, p8[:200])
 from services import print_manager as pm  # noqa: E402
 check("ونسخة الطباعة بلا متصفح تُبنى كذلك",
@@ -314,7 +328,7 @@ def get(path, q=None):
 
 code, h = get(f"doc/opening_entry/{sets_eid}")
 check("المستند يُفتح بقالبه من الرابط", code == 200
-      and "الأرصدة الافتتاحية المخزنية" in h and "103" in h, code)
+      and "أرصدة افتتاحية" in h and "103" in h, code)
 code, h = get(f"doc/work_orders/{w10}", {"e": str(bulk_eid)})
 check("ودفعة 0010 بقيدها", code == 200 and "15.00" in h and "40.00" not in h,
       code)

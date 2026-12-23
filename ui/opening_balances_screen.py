@@ -12,7 +12,7 @@ from ui import kit
 from database.database import db
 from services import karat_view as kv
 import config
-from models import closing, inventory, stock_home
+from models import closing, inventory, opening_stock as ops, stock_home
 from models.accounts import list_postable
 from ui.widgets.common import (ask, big_label, date_edit, dstr, err, fill,
                                make_table, mspin, posted, reload_combo,
@@ -61,6 +61,10 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
         entry.addWidget(btn_del, 1, 5)
 
         self.date = date_edit()
+        day = ops.first_day()            # 5.12.91: أول السنة لا يوم الإدخال
+        if day:
+            self.date.setDate(QtCore.QDate.fromString(day, "yyyy-MM-dd"))
+            self.date._auto_today = False
         self.notes = kit.LineEdit()
         self.notes.setPlaceholderText("ملاحظة على القيد الافتتاحي")
         btn_save = kit.PushButton("💾 ترحيل القيد الافتتاحي")
@@ -149,7 +153,7 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
 
     def add_wo_row(self):
         try:
-            no = self.wo_no.text().strip()
+            no = inventory.clean_no(self.wo_no.text())
             reg = round(self.wo_reg.value(), 2)
             if not no:
                 raise ValueError("أدخل رقم التشغيل")
@@ -192,8 +196,9 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
                 raise ValueError("اختر الحساب")
             if not ask(self, f"ترحيل {len(self.wo_rows)} طقماً بإجمالي "
                              f"{_nf.f2(tot)} {kv.unit()} إلى «{a['name']}» "
-                             f"بتاريخ "
-                             f"{dstr(self.date)}؟"):
+                             f"بتاريخ {dstr(self.date)}؟"
+                             + self._twice((), [dict(r, code=a["code"])
+                                                for r in self.wo_rows])):
                 return
             # الوزن المقيد يُدخل كذهب صافٍ بلا أحجار، فيتطابق المقيد معه
             rows = [{"wo_no": r["wo_no"], "gold": kv.store(r["reg"]),
@@ -257,7 +262,7 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
             if not self.rows:
                 raise ValueError("أضف سطراً واحداً على الأقل")
             if not ask(self, f"ترحيل القيد الافتتاحي بتاريخ "
-                             f"{dstr(self.date)}؟"):
+                             f"{dstr(self.date)}؟" + self._twice(self.rows)):
                 return
             with db() as conn:
                 res = closing.create_opening_entry(
@@ -272,6 +277,15 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
                    "opening_entry", res["entry_id"])
         except Exception as e:
             err(self, e)
+
+    @staticmethod
+    def _twice(party, wos=()):
+        """ما رُحّل من قبل لهذه الحسابات — في سؤال الترحيل نفسه (5.12.91)."""
+        try:
+            with db(readonly=True) as conn:
+                return ops.warn_text(ops.already(conn, party, wos))
+        except Exception:                        # noqa: BLE001
+            return ""
 
     def open_docs(self):
         try:

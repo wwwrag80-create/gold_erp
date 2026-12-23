@@ -148,6 +148,10 @@ class OpeningStockScreen(QtWidgets.QWidget):
         r.addStretch(1)
         r.addWidget(QtWidgets.QLabel("تاريخ الرصيد الافتتاحي:"))
         self.date = date_edit()
+        day = ops.first_day()            # 5.12.91: أول السنة لا يوم الإدخال
+        if day:
+            self.date.setDate(QtCore.QDate.fromString(day, "yyyy-MM-dd"))
+            self.date._auto_today = False
         r.addWidget(self.date)
         self.btn_post = kit.PushButton("💾 ترحيل الأرصدة الافتتاحية")
         self.btn_post.setObjectName("homeBtn")
@@ -381,7 +385,9 @@ class OpeningStockScreen(QtWidgets.QWidget):
         self.rate = config.STONE_DISCOUNT_RATE
 
     def lookup_wo(self):
-        no = self.o_no.text().strip()
+        no = inventory.clean_no(self.o_no.text())
+        if no != self.o_no.text():
+            self.o_no.setText(no)        # «١٠٠١» هو 1001 نفسه
         if not no or no == getattr(self, "_last_no", None):
             return                 # الرقم نفسه: لا تُمسّ بياناتٌ عدّلها المستخدم
         self._last_no = no
@@ -409,10 +415,10 @@ class OpeningStockScreen(QtWidgets.QWidget):
                 self.rate = config.STONE_DISCOUNT_RATE
             sold = (" (أُخرج من الخزنة)" if row.get("is_deleted") else
                     " (كان مباعاً)" if row.get("status") == "sold" else "")
-            if not sold and row.get("remaining_weight") is not None:
-                sold = (" (بقي منه "
-                        f"{_nf.f2(kv.g(float(row['remaining_weight'])))}"
-                        f" {kv.unit()} — صحّح الوزن)")
+            if row.get("part"):          # بِيع جزءٌ منه: الوزن هو الباقي
+                sold = (f" (بِيع جزءٌ منه — وزنه كان "
+                        f"{_nf.f2(kv.g(row['part']))} {kv.unit()} وهذا "
+                        "الباقي)")
             yr = f" من سنة {r['year']}" if r.get("year") else ""
             self.o_state.setText(f"✔ بياناته المحفوظة{yr}{sold}: الموديل "
                                  f"{row.get('model_no') or '—'} — راجعها ثم أضِف.")
@@ -427,7 +433,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
 
     def add_wo(self):
         try:
-            no = self.o_no.text().strip()
+            no = inventory.clean_no(self.o_no.text())
             if not no:
                 raise ValueError("أدخل رقم التشغيل")
             bulk = inventory.is_bulk_no(no)
@@ -462,45 +468,43 @@ class OpeningStockScreen(QtWidgets.QWidget):
     def import_prev_stock(self):
         """أطقم الخزنة في السنة السابقة ← أسطر الدفعة (5.11.18)."""
         try:
-            from models import model_years as my
             from services import year_db
-            prev = year_db.prev_in_stock()
-            if not prev:
+            if not year_db.prev_in_stock():
                 info(self, "لا أطقم في خزنة السنة السابقة — أو هذه أول سنة"
                            " (لا سنة سابقة مستقلة).\n\nاكتب أرقامها في «رقم"
                            " التشغيل»: تظهر بياناتها المحفوظة وأوزانها"
                            " وموديلاتها ولو بِيعت أو أُخرجت من الخزنة.")
                 return
-            have = {w["wo_no"] for w in self.wos}
-            added = 0
             with db(readonly=True) as c:
-                for r in prev:
-                    no = str(r.get("work_order_no") or "").strip()
-                    if not no or no in have:
-                        continue
-                    if ops.wo_info(c, no)["state"] == "used":
-                        continue
-                    try:
-                        rate = float(r.get("discount_rate"))
-                    except (TypeError, ValueError):
-                        rate = config.STONE_DISCOUNT_RATE
-                    # كل طقمٍ يعود إلى حسابه نفسه في السنة السابقة (5.12.86)
-                    h_code, h_name = ops.home_for(c, r.get("home_code"))
-                    self.wos.append({
-                        "wo_no": no, "model_no": str(my.current_name(
-                            c, r.get("model_no"), r.get("db_year"))
-                            or my.saved_model(c, no) or ""),
-                        "gold": kv.g(float(r.get("gold_weight") or 0)),
-                        "small_stones": kv.g(float(r.get("small_stones") or 0)),
-                        "big_stones": kv.g(float(r.get("big_stones") or 0)),
-                        "discount_rate": rate,
-                        "wage_per_gram": kv.rate(float(r.get("wage_per_gram") or 0)),
-                        "bulk": False, "code": h_code, "name": h_name})
-                    have.add(no)
-                    added += 1
+                new = ops.prev_stock(c, {w["wo_no"] for w in self.wos})
+            for r in new:
+                try:
+                    rate = float(r.get("discount_rate"))
+                except (TypeError, ValueError):
+                    rate = config.STONE_DISCOUNT_RATE
+                # كل طقمٍ يعود إلى حسابه نفسه في السنة السابقة (5.12.86)
+                self.wos.append({
+                    "wo_no": r["work_order_no"], "model_no": r["model_no"],
+                    "gold": kv.g(float(r.get("gold_weight") or 0)),
+                    "small_stones": kv.g(float(r.get("small_stones") or 0)),
+                    "big_stones": kv.g(float(r.get("big_stones") or 0)),
+                    "discount_rate": rate,
+                    "wage_per_gram": kv.rate(float(r.get("wage_per_gram") or 0)),
+                    "bulk": False, "code": r["home_code"],
+                    "name": r["home_name"]})
             self.render()
-            info(self, f"أُضيف {added} طقماً من خزنة السنة السابقة ببياناتها —"
-                       " راجعها ثم «💾 ترحيل الأرصدة الافتتاحية».")
+            part = sum(1 for r in new if r.get("part"))
+            bulk = " · ".join(f"{no}: {_nf.f2(kv.g(w))} {kv.unit()}"
+                              for no, w in year_db.prev_bulk())
+            info(self, (f"أُضيف {len(new)} طقماً من خزنة السنة السابقة"
+                        " ببياناتها — راجعها ثم «💾 ترحيل الأرصدة"
+                        " الافتتاحية»." if new else
+                        "كل أطقم خزنة السنة السابقة أُدخلت من قبل — لا جديد"
+                        " يُضاف.")
+                 + (f"\n\n• منها {part} بِيع جزءٌ منه: دخل بوزنه الباقي."
+                    if part else "")
+                 + (f"\n\n• رصيد النواعم كان {bulk} — اكتبه بيدك إن لم"
+                    " تكن أدخلته." if bulk else ""))
         except Exception as e:
             err(self, e)
 
@@ -560,9 +564,6 @@ class OpeningStockScreen(QtWidgets.QWidget):
         if not (self.lines or self.wos):
             err(self, "أضف رصيداً واحداً على الأقل")
             return
-        if not ask(self, f"ترحيل {len(self.lines)} رصيد جهة و{len(self.wos)} "
-                         f"رقم تشغيل بتاريخ {dstr(self.date)}؟"):
-            return
         party = [{"code": x["code"], "gold": x["gold"], "cash": x["cash"],
                   "desc": x["desc"]} for x in self.lines]
         wos = [{"wo_no": w["wo_no"], "model_no": w["model_no"] or None,
@@ -573,6 +574,14 @@ class OpeningStockScreen(QtWidgets.QWidget):
                 "discount_rate": w["discount_rate"],
                 "wage_per_gram": kv.rate_store(w["wage_per_gram"]),
                 "notes": "رصيد افتتاحي"} for w in self.wos]
+        try:
+            with db(readonly=True) as conn:
+                twice = ops.warn_text(ops.already(conn, party, wos))
+        except Exception:                        # noqa: BLE001
+            twice = ""
+        if not ask(self, f"ترحيل {len(self.lines)} رصيد جهة و{len(self.wos)} "
+                         f"رقم تشغيل بتاريخ {dstr(self.date)}؟{twice}"):
+            return
         try:
             with db() as conn:
                 res = ops.post(conn, party, wos, dstr(self.date),
