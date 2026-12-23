@@ -107,7 +107,7 @@ VIEWER_CSS = """
 <style>
   @media screen {
     html, body { background: #E7E3DA; }
-    body { padding-top: 64px; }
+    body { padding-top: var(--jvb, 64px); }
     .sheet { background: #fff; margin: 14px auto 28px;
              box-shadow: 0 3px 16px rgba(0,0,0,.18); }
   }
@@ -215,6 +215,13 @@ def toolbar(title, landscape=False, extra=""):
         "for(var i=0;i<bs.length;i++){bs[i].classList.toggle('on',bs[i]===b);}};"
         "function ink(c){return c==='#9BE89B'?'#1B7A2E':c==='#FFB3C7'?"
         "'#B0124A':c==='#9CC9FF'?'#1F5FB4':'#C62828';}"
+        # 5.12.93: الشريط سطران في النافذة الأضيق — كان ثانيهما يغطي أعلى
+        # الورقة
+        "function bar(){var b=document.querySelector('.jv-bar');"
+        "if(b){document.documentElement.style.setProperty('--jvb',"
+        "Math.max(64,b.offsetHeight+4)+'px');}}"
+        "window.addEventListener('load',bar);"
+        "window.addEventListener('resize',bar);"
         "window.jvUndo=function(){var el=stack.pop();"
         "if(el&&el.parentNode){el.parentNode.removeChild(el);}};"
         "window.jvClear=function(){var a=document.querySelectorAll('.jv-ann');"

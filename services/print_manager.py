@@ -433,8 +433,14 @@ def _header(doc_type, doc_no, date, extra="", show_meta=True):
     </tr></table>'''
     return f"""
     {letterhead()}
-    <table class="titlebar" width="100%" cellspacing="0" cellpadding="6"><tr><td width="100%">{doc_type}</td></tr></table>{meta}
+    {_title_bar(doc_type)}{meta}
     """
+
+
+def _title_bar(title):
+    """شريط عنوان المستند وحده — بلا ترويسة المصنع."""
+    return ('<table class="titlebar" width="100%" cellspacing="0"'
+            f' cellpadding="6"><tr><td width="100%">{title}</td></tr></table>')
 
 
 # 5.12.56: «البيان» داخل مربع بيانات المستند تحت «الوقت» — يلتفّ مع طوله
@@ -3096,7 +3102,9 @@ def build_body(doc_type, doc_id, **kw):
             return en(_tpl_day_close(conn, doc_id, kw.get("date")))
         if doc_type == "model_profit":
             return _tpl_model_profit(conn, doc_id, kw.get("rows"),
-                                     kw.get("date_to"), kw.get("photo"))
+                                     kw.get("date_to"), kw.get("photo"),
+                                     kw.get("per_page"),
+                                     kw.get("with_bg", False))
         if doc_type == "stock_aging":
             return en(_tpl_stock_aging(conn, doc_id, kw.get("as_of"),
                                        kw.get("model"),
@@ -6631,27 +6639,71 @@ def _tpl_day_close(conn, _id=0, date=None):
             + html)
 
 
+MODEL_PROFIT_PER = 6             # صور الصفحة أول مرة
+MODEL_PROFIT_MAX = 25            # وأكثر من ذلك لا تُرى الصورة
+
+# --n صور الصفحة · --h ارتفاع صفوفها بالملم (طولي 234 · عرضي 149: ما يبقى من
+# الورقة بعد العنوان والرؤوس والإجمالي) · --p عرض خانة الصورة ٪ — يتبع ارتفاعها
 MODEL_PROFIT_CSS = """
 <style>
-  table.mprofit { table-layout: fixed; }
-  table.mprofit td { font-size: 14pt; padding: 2mm 1mm; }
-  table.mprofit th { font-size: 12pt; }
-  table.mprofit td b { overflow-wrap: anywhere; }
+  table.mprofit { table-layout: fixed;
+    --r: calc(var(--h) / var(--n));
+    --p: min(60, max(20, (var(--h) / var(--n) - 3) * .745)); }
+  table.mprofit th { font-size: 11pt; white-space: normal;
+                     padding: 5px 1px; }
+  table.mprofit th:nth-child(1) { width: calc(var(--p) * 1%); }
+  table.mprofit th:nth-child(2) { width: calc((100 - var(--p)) * .34%); }
+  table.mprofit td { padding: 1mm; line-height: 1.15;
+    font-size: min(16pt, max(9pt, calc(var(--r) * .42mm))); }
+  table.mprofit tr.m td { height: calc(var(--r) * 1mm); }
   table.items.mprofit tr:not(.total) td { background: #FFFFFF; }
-  table.mprofit th:nth-child(1) { width: 36%; }
-  table.mprofit th:nth-child(2) { width: 22%; }
-  table.mprofit img { height: 36mm; width: auto; max-width: 100%;
-                      object-fit: contain; vertical-align: middle; }
+  table.mprofit tr.total td { font-size: 13pt; }
+  table.mprofit td b { display: block; overflow: hidden;
+    overflow-wrap: anywhere; max-height: calc((var(--r) - 2) * 1mm); }
+  table.mprofit img { display: block; margin: 0 auto; width: auto;
+    height: calc((var(--r) - 3) * 1mm); max-width: 100%;
+    max-height: none; object-fit: contain; }
   @media screen and (max-width: 640px) {
-    table.mprofit th { font-size: 9.5pt; white-space: normal; padding: 5px 1px; }
+    table.mprofit th { font-size: 9.5pt; }
+    table.mprofit tr.m td { height: auto; font-size: 11.5pt; }
+    table.mprofit img { height: auto;
+                        max-height: calc((var(--r) - 3) * 1mm); }
   }
 </style>
 """
 
 
-def _tpl_model_profit(conn, _id=0, rows=None, date_to=None, photo=None):
+def model_profit_page(n, land=False):
+    """أنماط العدد المختار: مقاساته، وفاصلُ صفحةٍ بعد كل `n` موديل — وسطر
+    الإجمالي يبقى مع آخر موديل. ويبدّلها الشريط فوق الورقة (`mp_bar`)."""
+    return _MP_PAGE.replace("@n", str(n)).replace("@h", "149" if land
+                                                  else "234")
+
+
+_MP_PAGE = ("table.mprofit{--n:@n;--h:@h}table.mprofit tr.m:nth-child(@nn)"
+            ":not(:nth-last-child(-n+2)){break-after:page;"
+            "page-break-after:always}")
+
+
+def model_profit_per(n):
+    """عدد الصور في الصفحة ضمن حدّيه."""
+    try:
+        return max(1, min(int(n or MODEL_PROFIT_PER), MODEL_PROFIT_MAX))
+    except (TypeError, ValueError):
+        return MODEL_PROFIT_PER
+
+
+def model_profit_photo_mm(n):
+    """ارتفاع الصورة على الورق بالملم لهذا العدد."""
+    return 234.0 / model_profit_per(n) - 3
+
+
+def _tpl_model_profit(conn, _id=0, rows=None, date_to=None, photo=None,
+                      per_page=None, with_bg=False):
     """**ربحية الموديلات** (5.12.92 بطلب صاحب النظام): خمسة أعمدةٍ فقط —
     الصورة كبيرةً · الموديل · العدد · المباع · في الخزنة — كجدول الشاشة.
+    5.12.93: تبدأ الورقة من شريط العنوان (بلا شعارٍ ولا ترويسة)، و`per_page`
+    صور الصفحة: في كل صفحةٍ هذا العدد تماماً، والصورة تكبر وتصغر معه.
 
     `rows`: صفوف الشاشة كما تُعرض (بعد بحثها وفرزها)؛ وبلاها الكل من
     `model_profit.by_stock`. و`photo(الموديل)` رابط الصورة — يمرّره رابط
@@ -6664,9 +6716,11 @@ def _tpl_model_profit(conn, _id=0, rows=None, date_to=None, photo=None):
     if rows is None:
         d2 = date_to or today
         rows = mp.by_stock(conn, min(my.first_day(conn) or d2, d2), d2)
+    n = model_profit_per(per_page)
+    mm = model_profit_photo_mm(n)
     if photo is None:
-        def photo(m):
-            return _img_uri(mc.image_for(m) or "", 60)
+        def photo(m):                       # بدقّةٍ على قدر مقاسها المطبوع
+            return _img_uri(mc.image_for(m, with_bg) or "", min(mm, 90) * 1.3)
 
     def nums(r):
         if r.get("by_weight"):              # الرقم التجميعي رصيدٌ لا قطع
@@ -6676,8 +6730,9 @@ def _tpl_model_profit(conn, _id=0, rows=None, date_to=None, photo=None):
     body = ""
     for r in rows:
         uri = photo(r["model"])
-        body += "<tr>" + cells(
-            tdw(f'<img src="{_x(uri)}" height="136">' if uri else "—"),
+        body += '<tr class="m">' + cells(
+            tdw(f'<img src="{_x(uri)}" height="{mm * 3.78:.0f}">' if uri
+                else "—"),
             tdw(f"<b>{_x(str(r['model']))}</b>"),
             *[tdw(v) for v in nums(r)]) + "</tr>"
     if len(rows) > 1:
@@ -6689,7 +6744,9 @@ def _tpl_model_profit(conn, _id=0, rows=None, date_to=None, photo=None):
     # الأعداد حالُ الموديل في يومٍ بعينه: إن لم يكن اليومَ ذُكر في العنوان
     title = "ربحية الموديلات" + (
         f" — حتى {en(date_to)}" if date_to and date_to != today else "")
-    return (MODEL_PROFIT_CSS + _header(title, "", "", show_meta=False)
+    return (MODEL_PROFIT_CSS
+            + f'<style id="mpn">{model_profit_page(n)}</style>'
+            + _title_bar(title)
             + TBL.replace('class="items"', 'class="items mprofit"')
             + "<tr>" + cells(*[thw(t) for t in (
                 "الصورة", "الموديل", "العدد", "المباع", "في الخزنة")])
@@ -7763,7 +7820,9 @@ def build_html(doc_type, doc_id, **kw):
             html = _tpl_day_close(conn, doc_id, kw.get("date"))
         elif doc_type == "model_profit":
             html = _tpl_model_profit(conn, doc_id, kw.get("rows"),
-                                     kw.get("date_to"))
+                                     kw.get("date_to"), None,
+                                     kw.get("per_page"),
+                                     kw.get("with_bg", False))
         elif doc_type == "dossier_models":
             html = _tpl_dossier_models(conn, doc_id, kw.get("date_from"),
                                        kw.get("date_to"),

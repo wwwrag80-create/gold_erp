@@ -6,6 +6,8 @@
 طلب صاحب النظام: «أبغا طباعة كشف ربح الموديل: يظهر القالب ربحية الموديلات
 وجدول من 5 أعمدة مثل الواجهة بصورة لكن كبّر الصورة — الأعمدة: الصورة،
 الموديل، العدد، المباع، وفي الخزنة. فقط كذا».
+5.12.93: «ألغِ الشعار والذي بالأعلى كله، خلّه يبدأ من شريط ربحية … وعند الطباعة
+يظهر عدد الصور في الصفحة لأحدده، وتكبر وتصغر الصورة حسب العدد كالعادة».
 
 ومعه: رقم التشغيل بأرقامٍ عربية في كل شاشة تُدخله — هو نفسه لا طقمٌ ثانٍ.
 """
@@ -123,14 +125,32 @@ def want(rows):
 print("── 1) من شاشة «ربحية الموديل»")
 from ui.reports.model_profit_screen import ModelProfitScreen  # noqa: E402
 
-SEEN = {}
+from ui.widgets import common as uc  # noqa: E402
+
+SEEN, DLG = {}, {"n": 0, "per": None, "ok": True}
 pm.preview_document = lambda parent, t, i, **kw: SEEN.update(t=t, kw=kw)
+
+
+def _dialog(d):
+    """نافذة «عدد الصور في الصفحة» بلا انتظار: يختار ما في DLG."""
+    DLG.update(n=DLG["n"] + 1, was=d._per.value(), text=d._grid.text(),
+               top=d._per.maximum())
+    if DLG["per"]:
+        d._per.setValue(DLG["per"])
+        DLG["text"] = d._grid.text()
+    return QtWidgets.QDialog.Accepted if DLG["ok"] \
+        else QtWidgets.QDialog.Rejected
+
+
+uc._exec_photo_dialog = _dialog
 scr = ModelProfitScreen({"username": "t", "role": "admin"})
 scr.resize(1300, 800)
 scr.show()
 btn = [b for b in scr.findChildren(QtWidgets.QAbstractButton)
        if "معاينة وطباعة" in b.text()]
 check("زرّ «معاينة وطباعة» في الشاشة", len(btn) == 1)
+Image.new("RGB", (60, 60), "#a33").save(T + "/logo.png")
+config.COMPANY_NAME, config.LOGO_PATH = "مصنع التجربة", T + "/logo.png"
 btn[0].click()                       # بلا «إعداد التقرير» قبله
 check("يُعدّ التقرير وحده ثم يُطبع", SEEN.get("t") == "model_profit"
       and len(SEEN["kw"]["rows"]) == len(scr.rows) == 4, SEEN)
@@ -141,18 +161,68 @@ check("العنوان «ربحية الموديلات» وحده", title == "ر�
 check("خمسة أعمدة فقط: الصورة · الموديل · العدد · المباع · في الخزنة",
       head == HEAD and all(len(r) == 5 for r in rows), head)
 check("بأرقام الشاشة وترتيبها، والإجمالي", rows == want(scr.rows), rows)
+body = H[H.index("<div class='sheet-body'>"):]
+body = re.sub(r"<style.*?</style>", "", body, flags=re.S)
+check("والورقة تبدأ من شريط العنوان — بلا شعارٍ ولا ترويسة",
+      re.match(r"<div class='sheet-body'>\s*<table class=\"titlebar\"", body)
+      and 'class="lh"' not in body
+      and "مصنع التجربة" not in body.split("<script")[0]
+      and "logo.png" not in body
+      # وبقية المستندات بترويستها كما كانت
+      and "مصنع التجربة" in pm._header("س", "1", "") and "logo.png" in
+      pm._header("س", "1", ""), body[:120])
 mx = next(r for r in rows if r[1] == "MX7")
 check("ما خرج ورجع قطعةٌ واحدة: 5 = 2 مباع + 3 في الخزنة",
       mx[2:] == ["5", "2", "3"], mx)
 check("ولا نصّ تحت الجدول", after == "", after[:80])
 imgs = re.findall(r"<img src=\"(data:image/[^\"]+)\"",
                   H[H.index("items mprofit"):])
-mm = re.search(r"table\.mprofit img \{ height: (\d+)mm", H)
-check("الصورة كبيرة على الورق (36 مم) لكل موديلٍ له صورة", len(imgs) == 2
-      and mm and int(mm.group(1)) >= 30, (len(imgs), mm and mm.group(1)))
+check("وصورةٌ لكل موديلٍ له صورة", len(imgs) == 2, len(imgs))
 check("ورأس الجدول يتكرّر في كل صفحة", "<thead>" in H)
 check("واسمٌ فيه رموزٌ يُطبع كما هو", XSS in [r[1] for r in rows]
       and XSS not in H)
+
+print("── 1.5) عدد الصور في الصفحة")
+check("قبل المعاينة نافذةُ «عدد الصور في الصفحة» — وأول مرة 6",
+      DLG["n"] == 1 and DLG["was"] == 6 == SEEN["kw"]["per_page"]
+      and "36 ملم" in DLG["text"] and DLG["top"] == pm.MODEL_PROFIT_MAX, DLG)
+
+
+def per(h):
+    """(صور الصفحة، ارتفاع صفوفها، فاصل الصفحة) كما في الورقة."""
+    m = re.search(r'<style id="mpn">table\.mprofit\{--n:(\d+);--h:(\d+)\}'
+                  r'table\.mprofit tr\.m:nth-child\((\d+)n\)', h)
+    return tuple(map(int, m.groups())) if m else None
+
+
+DLG["per"] = 3
+btn[0].click()
+H3 = bp.build_page("model_profit", 0, auto_print=False, viewer=True,
+                   **SEEN["kw"])
+check("اختيار 3: ثلاثةٌ في كل صفحة، والصورة أكبر (75 ملم)",
+      per(H) == (6, 234, 6) and per(H3) == (3, 234, 3)
+      and "75 ملم" in DLG["text"], (per(H), per(H3), DLG["text"]))
+DLG["per"] = None
+btn[0].click()
+check("ويُتذكَّر العدد في المرة التالية", DLG["was"] == 3, DLG["was"])
+SEEN.clear()
+DLG["ok"] = False
+btn[0].click()
+check("و«إلغاء» لا يطبع شيئاً", not SEEN)
+DLG["ok"] = True
+mms = [pm.model_profit_photo_mm(n) for n in range(1, 26)]
+css = H3[H3.index("table.mprofit { table-layout"):]
+css = css[:css.index("</style>")]
+check("كلما قلّ العدد كبرت الصورة، بلا حدٍّ أعلى لها",
+      mms == sorted(mms, reverse=True)
+      and "height: calc((var(--r) - 3) * 1mm)" in css
+      and "max-height: none" in css)
+check("والعدد خارج الحدّين يُضبط", [pm.model_profit_per(x) for x in
+                                    (None, 0, -4, 99, "س")]
+      == [6, 6, 1, 25, 6])
+check("وفوق الورقة «الصور في الصفحة − 3 +» لتغييره أمامك، ولا يُطبع",
+      re.search(r'jv-bar noprint.*?الصور في الصفحة:.*?jvMp\(-1\).*?'
+                r'id="mpnv"[^>]*>3<.*?jvMp\(1\)', H3, re.S))
 
 print("── 2) كما يُرى: بحث الجدول وفرزه وتاريخه")
 from ui.widgets import table_search, table_tools  # noqa: E402
@@ -223,6 +293,10 @@ ok = [mw.handle("GET", [x for x in p.split("?")[0].split("/") if x][1:],
 check("وصوره بروابطها (صفحةٌ خفيفة) وتُفتح", len(pics) == 2
       and all(p.startswith(BASE + "/img/") for p in pics) and ok == [200, 200],
       (pics, ok))
+check("وبلا ترويسة، وعدد الصور في الصفحة يُختار فوقه ويُتذكَّر",
+      'class="lh"' not in D and per(D) == (6, 234, 6)
+      and "الصور في الصفحة:" in D and "keep=true" in D
+      and "keep=false" in H3)
 _c, D2 = get("doc/model_profit/0", {"q": "mx"})
 check("ببحث الصفحة", [r[1] for r in sheet(D2)[2]] == ["MX7"])
 _c, D3 = get("doc/model_profit/0", {"so": "4u"})

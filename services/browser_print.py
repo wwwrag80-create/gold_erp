@@ -255,6 +255,36 @@ INV_LAYOUT_BAR = (
     "})();</script>")
 
 
+def mp_bar(n, keep=False):
+    """«الصور في الصفحة: − 6 +» فوق كشف ربحية الموديلات (5.12.93): تكبر
+    الصور وتصغر أمامك قبل الطباعة. `keep` يتذكّر العدد (رابط المدير)؛ وفي
+    البرنامج تتذكّره نافذة الخيارات."""
+    import json
+    from services import print_manager as pm
+    btn = ('<button onclick="jvMp(%s)" title="%s" style="padding:6px 14px;'
+           'border-radius:8px;cursor:pointer">%s</button>')
+    return (
+        '<span style="display:inline-flex;align-items:center;gap:8px;'
+        'white-space:nowrap;color:#fff">الصور في الصفحة:'
+        + btn % ("-1", "صورٌ أقل — أكبر", "−")
+        + f'<b id="mpnv" style="min-width:20px;text-align:center">{n}</b>'
+        + btn % ("1", "صورٌ أكثر — أصغر", "+") + '</span>'
+        "<script>(function(){"
+        f"var n={int(n)},keep={'true' if keep else 'false'},K='jv_mp_n',"
+        f"P={json.dumps([pm.model_profit_page('@', x) for x in (False, True)])};"
+        "function draw(){var o=document.getElementById('jvo'),"
+        "s=document.getElementById('mpn');if(!s){return;}"
+        "s.textContent=P[o&&o.textContent==='أفقي'?1:0].replace(/@/g,n);"
+        "document.getElementById('mpnv').textContent=n;"
+        "if(window.jvFit){window.jvFit();}}"
+        f"function ok(v){{return Math.max(1,Math.min({pm.MODEL_PROFIT_MAX},v));}}"
+        "window.jvMp=function(d){n=ok(n+d);draw();"
+        "if(keep){try{localStorage.setItem(K,n);}catch(e){}}};"
+        "if(keep){try{n=ok(parseInt(localStorage.getItem(K),10)||n);}"
+        "catch(e){}}"
+        "window.addEventListener('load',draw);})();</script>")
+
+
 _TITLES = {"panel_photos": "صور اللوحة",
            "opening_entry": "الأرصدة الافتتاحية",
            "model_profit": "ربحية الموديلات",
@@ -316,7 +346,9 @@ def build_page(doc_type, doc_id, auto_print=True, viewer=False, **kw):
         toolbar = print_viewer.toolbar(
             (kw.get("title") if doc_type == "screen_view" else None)
             or _title(doc_type), landscape="landscape" in setup["size"],
-            extra=INV_LAYOUT_BAR if inv_pick else "")
+            extra=INV_LAYOUT_BAR if inv_pick else
+            mp_bar(print_manager.model_profit_per(kw.get("per_page")))
+            if doc_type == "model_profit" else "")
         if auto_print:
             script = ("<script>window.addEventListener('load',function(){"
                       "setTimeout(function(){window.print();},450);});"

@@ -4187,6 +4187,7 @@ def doc_page(rest, base, query=None):
     if len(rest) != 2 or rest[0] not in DOC_TYPES or not rest[1].isdigit():
         return _resp(404, _mw()._GONE)
     from services import browser_print
+    from services.print_manager import MODEL_PROFIT_PER
     kw = (_an_print_kw(query or {}) if rest[0] == "customer_analytics"
           else _an_photo_kw(query) if rest[0] == "panel_photos" else {})
     e = str((query or {}).get("e") or "")
@@ -4205,11 +4206,14 @@ def doc_page(rest, base, query=None):
         return _resp(404, frame(base, "", "المستند", f'<div class="msg bad">'
                                 f'تعذّر عرض المستند: {_e(e)}</div>'))
     bar = ('<div class="noprint" style="position:sticky;top:0;z-index:9;'
-           'display:flex;gap:8px;justify-content:center;padding:10px;'
+           'display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:10px;'
            'background:#43301a;font-family:system-ui,Tahoma">'
            '<button onclick="window.print()" style="padding:8px 18px;border:0;'
            'border-radius:9px;background:#c9a24a;font-weight:700;cursor:'
-           'pointer">🖨 طباعة / PDF</button><button onclick="history.length>1'
+           'pointer">🖨 طباعة / PDF</button>'
+           + (browser_print.mp_bar(MODEL_PROFIT_PER, keep=True)
+              if rest[0] == "model_profit" else "") +
+           '<button onclick="history.length>1'
            '?history.back():window.close()" style="padding:8px 18px;border:0;'
            'border-radius:9px;background:#fff;cursor:pointer">رجوع</button>'
            '</div>')

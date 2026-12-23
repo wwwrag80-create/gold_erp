@@ -274,10 +274,20 @@ class ModelProfitScreen(QtWidgets.QWidget):
         if not rows:
             err(self, "لا موديلات في الجدول لطباعتها")
             return
-        from services import print_manager
+        from services import print_manager as pm
+        from ui.widgets.common import ask_photo_print
         try:
-            print_manager.preview_document(self, "model_profit", 0, rows=rows,
-                                           date_to=self.to)
+            # 5.12.93: عدد الصور في الصفحة أولاً — كطباعة صور الموديلات
+            o = ask_photo_print(
+                self, self.user, key="photos.model_profit",
+                sheet="كشف ربحية الموديلات", show_min=False,
+                per_default=pm.MODEL_PROFIT_PER, per_max=pm.MODEL_PROFIT_MAX,
+                describe=lambda v: "ارتفاع كل صورة نحو "
+                                   f"{pm.model_profit_photo_mm(v):.0f} ملم")
+            if o:
+                pm.preview_document(self, "model_profit", 0, rows=rows,
+                                    date_to=self.to, per_page=o["per_page"],
+                                    with_bg=o["with_bg"])
         except Exception as e:                   # noqa: BLE001
             err(self, e)
 

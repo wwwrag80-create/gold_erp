@@ -2037,12 +2037,14 @@ def ask_photo_print(parent, user=None, *, key="photos",
                     title="طباعة صور الموديلات", sheet="",
                     min_default=1, per_default=4,
                     caption="اسم الموديل وعدد قطعه", header_mm=None,
-                    min_pref=None, per_pref=None, show_min=True):
+                    min_pref=None, per_pref=None, show_min=True,
+                    per_max=60, describe=None):
     """نافذة خيارات طباعة الصور (5.12.7) — تعيد
     {"min_count", "per_page", "with_bg"} أو None إن أُلغيت.
 
     `header_mm=None` شبكة ورقة الدليل (صورة وتعليقٌ قصير)؛ وغيرها ورقةٌ
-    ببطاقات فيها جدول — فتُعرض الخانة بعرضها وارتفاعها.
+    ببطاقات فيها جدول — فتُعرض الخانة بعرضها وارتفاعها. و`describe(العدد)`
+    نصّ مقاس الصورة لورقةٍ ليست شبكة (كشف ربحية الموديلات).
     """
     from services.print_manager import photo_grid
     uname = (user or {}).get("username") if isinstance(user, dict) else None
@@ -2055,7 +2057,7 @@ def ask_photo_print(parent, user=None, *, key="photos",
     mn = kit.SpinBox()
     mn.setRange(1, 999)
     per = kit.SpinBox()
-    per.setRange(1, 60)
+    per.setRange(1, per_max)
     try:
         mn.setValue(int(load_pref(min_pref, str(min_default)) or min_default))
     except Exception:
@@ -2070,7 +2072,9 @@ def ask_photo_print(parent, user=None, *, key="photos",
     grid.setWordWrap(True)
 
     def _grid(v):
-        if header_mm is None:
+        if describe is not None:
+            grid.setText(describe(v))
+        elif header_mm is None:
             c, r, cw, ch = photo_grid(v)
             grid.setText(f"الصفحة: {c} × {r} — كل صورة نحو "
                          f"{min(cw, ch - 14):.0f} ملم، وتحتها {caption}")
