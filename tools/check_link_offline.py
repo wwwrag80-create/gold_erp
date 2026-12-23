@@ -365,10 +365,15 @@ check("كل صفحةٍ تحمل بصمة البيانات التي رُسمت ع
       r["headers"].get("X-MW-V") == json.loads(get("ver")[1])["v"])
 with db(readonly=True) as c:
     L = mweb.offline_list(c, BASE)
-docs = [p["u"] for p in L if "/doc/" in p["u"]]
+# 5.12.90: ورقة أعمار الموديلات تقريرٌ لا مستند — بصمته بيانات المصنع كلها
+_REP = "/doc/stock_aging/"
+docs = [p["u"] for p in L if "/doc/" in p["u"] and _REP not in p["u"]]
 check("مستندات آخر العمليات (فاتورة · سند · قيد) تُحفظ على الجوال",
       len(docs) >= 2 and any("/doc/invoices/" in u for u in docs)
-      and all(p["f"] for p in L if "/doc/" in p["u"]), len(docs))
+      and all(p["f"] for p in L if p["u"] in docs), len(docs))
+check("ولوحة «أعمار وربحية الموديل» بقسميها وورقتها تُحفظ كذلك (5.12.90)",
+      {BASE + "/ages", BASE + "/ages?s=profit", BASE + _REP + "0"}
+      <= {p["u"] for p in L if not p["f"] and p["r"] >= 600})
 with db(readonly=True) as c:
     check("وتُعلَّم صالحةً للحفظ (إلا تقارير التحليل خلف قفلها)",
           mweb.offline_ok(c, ["doc", "invoices", "1"])

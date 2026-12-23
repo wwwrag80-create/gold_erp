@@ -87,6 +87,9 @@ app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 import ui.opening_stock_screen as S  # noqa: E402
 S.ask = lambda *a, **k: True
 S.info = lambda *a, **k: None
+# 5.12.90: بعد الترحيل تُعرض المعاينة والطباعة بقالب العملية
+POSTED = []
+S.posted = lambda _p, m, t=None, i=None, **k: POSTED.append((t, i, k))
 ERRS = []
 S.err = lambda _p, e: ERRS.append(str(e))
 w = S.OpeningStockScreen({"username": "t"})
@@ -181,6 +184,9 @@ with db(readonly=True) as c:
     je0 = c.execute("SELECT COUNT(*) FROM journal_entries").fetchone()[0]
 w.post()
 check("رُحّلت بلا خطأ", not w.lines and not w.wos, ERRS[-1:])
+check("وتُعرض طباعة العملية بقيودها كلها", len(POSTED) == 1
+      and POSTED[0][0] == "opening_entry" and POSTED[0][1]
+      and len(POSTED[0][2]["entries"]) == 2, POSTED)
 
 
 def bal(c, code):

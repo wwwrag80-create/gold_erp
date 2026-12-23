@@ -343,3 +343,30 @@ def verdict(r, fmt=None, money=None):
             f"وخارج الفئات رصيدٌ تجميعي وزنه {fmt(r['bulk']['weight'])} "
             "— رصيد وزنٍ لا قطعة، فلا عمر له.")
     return out
+
+
+def summary_text(r, fmt, money, unit):
+    """خلاصة التقرير نصّاً يُلصق في أي رسالة — زرّ «نسخ الخلاصة» في
+    البرنامج وفي رابط المدير معاً (5.12.90)."""
+    out = [f"أعمار الموديلات — حتى {r['as_of']}"]
+    if r.get("filter_models"):
+        out.append("الموديلات: " + "، ".join(r["filter_models"]))
+    out += ["", *verdict(r, fmt, money), ""]
+    for b in r["buckets"]:
+        out.append(f"  {b['label']:<14} {b['count']:>6,} قطعة   "
+                   f"{fmt(b['weight']):>12} {unit}")
+    if r["bulk"]["count"]:
+        out.append(f"  {'تجميعي (بلا عمر)':<14} "
+                   f"{r['bulk']['count']:>6,} قطعة   "
+                   f"{fmt(r['bulk']['weight']):>12} {unit}")
+    out += ["", f"  الإجمالي: {r['total']['count']:,} قطعة · "
+                f"{fmt(r['total']['weight'])} {unit}"]
+    # 5.12.88: صفٌّ لكل موديل كما في الشاشة
+    for title, ms in (("في الخزنة", r["in_models"]),
+                      ("في الخارج", r["out_models"])):
+        if ms:
+            out += ["", f"{title}:"]
+            out += [f"  {m['model']}: {m['count']:,} طقم · أكثر عمر "
+                    f"{m['oldest']:,} يوماً · أقل عمر {m['newest']:,}"
+                    for m in ms]
+    return "\n".join(out)

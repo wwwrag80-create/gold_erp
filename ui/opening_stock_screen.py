@@ -5,10 +5,12 @@
 ② **الطريقة**:
    * ⚖ وزن وأجور — الذهب والأجور مباشرة، وحالها: مدين (عليه لنا) أو دائن (له علينا).
    * 🏷 أرقام التشغيل — يُكتب الرقم فتظهر بياناته المحفوظة تلقائياً (من السنة
-     السابقة)، والطقم يدخل حساب الجهة المختارة — الذهب المشغول أو أي حسابٍ
+     السابقة — ولو بِيع فيها أو أُخرج من خزنتها)، والطقم يدخل حساب الجهة المختارة — الذهب المشغول أو أي حسابٍ
      يقبل الذهب (5.12.86)؛ و0010 · 00010 تتكرّر وتدخل النواعم.
    * ◈ عيارات — أوزانٌ بعياراتها (24 · 22 · 21 · 18) تُحوَّل إلى المكافئ.
 ③ ثم الدفعة كلها أمامك، وتُرحَّل مرةً واحدة (`models.opening_stock.post`).
+
+5.12.90: وتُطبع بقالبها — كل عمليةٍ وكل حساب («🖨 العمليات المرحّلة»).
 """
 from PyQt5 import QtCore, QtWidgets
 
@@ -21,7 +23,7 @@ from models.accounts import list_postable
 from services import gold_math, karat_view as kv
 from services import numfmt as _nf
 from ui.widgets.common import (ask, big_label, date_edit, dstr, enter_chain,
-                               err, fill, info, make_table, mspin,
+                               err, fill, info, make_table, mspin, posted,
                                reload_combo, search_combo, title_label, wspin)
 from ui.widgets.model_pic import ModelPic
 
@@ -138,6 +140,11 @@ class OpeningStockScreen(QtWidgets.QWidget):
         rm.setObjectName("ghost")
         rm.clicked.connect(self.remove_row)
         r.addWidget(rm)
+        # 5.12.90: ما رُحّل من قبل — وطباعة العملية أو الحساب بقالبه
+        self.btn_docs = kit.PushButton("🖨 العمليات المرحّلة والطباعة")
+        self.btn_docs.setObjectName("ghost")
+        self.btn_docs.clicked.connect(self.open_docs)
+        r.addWidget(self.btn_docs)
         r.addStretch(1)
         r.addWidget(QtWidgets.QLabel("تاريخ الرصيد الافتتاحي:"))
         self.date = date_edit()
@@ -400,7 +407,8 @@ class OpeningStockScreen(QtWidgets.QWidget):
                 self.rate = float(row.get("discount_rate"))
             except (TypeError, ValueError):
                 self.rate = config.STONE_DISCOUNT_RATE
-            sold = " (كان مباعاً)" if row.get("status") == "sold" else ""
+            sold = (" (أُخرج من الخزنة)" if row.get("is_deleted") else
+                    " (كان مباعاً)" if row.get("status") == "sold" else "")
             if not sold and row.get("remaining_weight") is not None:
                 sold = (" (بقي منه "
                         f"{_nf.f2(kv.g(float(row['remaining_weight'])))}"
@@ -459,7 +467,9 @@ class OpeningStockScreen(QtWidgets.QWidget):
             prev = year_db.prev_in_stock()
             if not prev:
                 info(self, "لا أطقم في خزنة السنة السابقة — أو هذه أول سنة"
-                           " (لا سنة سابقة مستقلة).")
+                           " (لا سنة سابقة مستقلة).\n\nاكتب أرقامها في «رقم"
+                           " التشغيل»: تظهر بياناتها المحفوظة وأوزانها"
+                           " وموديلاتها ولو بِيعت أو أُخرجت من الخزنة.")
                 return
             have = {w["wo_no"] for w in self.wos}
             added = 0
@@ -580,9 +590,20 @@ class OpeningStockScreen(QtWidgets.QWidget):
             if len(res["wo_entries"]) > 1:
                 msg += [f"   – {nm}: {n} رقم (القيد {eid})"
                         for nm, eid, n in res["wo_entries"]]
-        info(self, "\n".join(msg))
+        # 5.12.90: الدفعة كلها في ورقةٍ واحدة — أرصدة الجهات وأرقام التشغيل
+        ids = [i for i in [res["entry_id"]]
+               + [eid for _nm, eid, _n in res["wo_entries"]] if i]
         self.lines, self.wos = [], []
         self.refresh()
+        posted(self, "\n".join(msg), "opening_entry", ids[0], entries=ids)
+
+    def open_docs(self):
+        """العمليات المرحّلة في هذه السنة — وطباعة كل عمليةٍ وكل حساب."""
+        try:
+            from ui.opening_docs_dialog import OpeningDocsDialog
+            OpeningDocsDialog(self).exec_()
+        except Exception as e:
+            err(self, e)
 
     def refresh(self):
         with db(readonly=True) as conn:

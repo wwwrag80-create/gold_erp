@@ -15,7 +15,7 @@ import config
 from models import closing, inventory, stock_home
 from models.accounts import list_postable
 from ui.widgets.common import (ask, big_label, date_edit, dstr, err, fill,
-                               info, make_table, mspin, reload_combo,
+                               make_table, mspin, posted, reload_combo,
                                search_combo, title_label, wspin)
 from services import numfmt as _nf
 
@@ -72,6 +72,11 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
         foot.addWidget(self.date)
         foot.addWidget(QtWidgets.QLabel("ملاحظة:"))
         foot.addWidget(self.notes, 1)
+        # 5.12.90: ما رُحّل — وطباعة العملية أو الحساب بقالب الافتتاحي
+        btn_docs = kit.PushButton("🖨 العمليات المرحّلة والطباعة")
+        btn_docs.setObjectName("ghost")
+        btn_docs.clicked.connect(self.open_docs)
+        foot.addWidget(btn_docs)
         foot.addWidget(btn_save)
 
         self.table = make_table()
@@ -200,11 +205,12 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
                 res = inventory.opening_stock_batch(
                     conn, rows, dstr(self.date), self.user["username"],
                     dest_account_id=a["id"])
-            info(self, f"تم ترحيل {len(res['items'])} طقماً بإجمالي "
-                       f"{_nf.f2(tot)} {kv.unit()}.\n"
-                       f"الأطقم متاحة الآن للبيع من «{a['name']}».")
             self.wo_rows = []
             self.render_wo()
+            posted(self, f"تم ترحيل {len(res['items'])} طقماً بإجمالي "
+                         f"{_nf.f2(tot)} {kv.unit()}.\n"
+                         f"الأطقم متاحة الآن للبيع من «{a['name']}».",
+                   "opening_entry", res["entry_id"])
         except Exception as e:
             err(self, e)
 
@@ -257,12 +263,20 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
                 res = closing.create_opening_entry(
                     conn, self.rows, dstr(self.date),
                     self.user["username"], self.notes.text().strip())
-            info(self, f"تم ترحيل القيد الافتتاحي #{res['entry_id']} "
-                       f"بتاريخ {res['date']}\n"
-                       f"عدد الأسطر: {res['lines']}")
             self.rows = []
             self.notes.clear()
             self.render()
+            posted(self, f"تم ترحيل القيد الافتتاحي #{res['entry_id']} "
+                         f"بتاريخ {res['date']}\n"
+                         f"عدد الأسطر: {res['lines']}",
+                   "opening_entry", res["entry_id"])
+        except Exception as e:
+            err(self, e)
+
+    def open_docs(self):
+        try:
+            from ui.opening_docs_dialog import OpeningDocsDialog
+            OpeningDocsDialog(self).exec_()
         except Exception as e:
             err(self, e)
 

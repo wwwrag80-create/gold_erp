@@ -303,7 +303,11 @@ class DailyMovesScreen(QtWidgets.QWidget):
         d = self.shown[r]
         try:
             src, sid = d.get("src"), d.get("sid")
-            if src and sid and src in pm.BUILDERS and src != "manual":
+            if src == "opening_entry":       # 5.12.90: قالب الافتتاحي
+                pm.preview_document(self, src, d["eid"])
+            elif src == "work_orders" and sid:
+                pm.preview_document(self, src, sid, entry_id=d["eid"])
+            elif src and sid and src in pm.BUILDERS and src != "manual":
                 pm.preview_document(self, src, sid)
             else:
                 pm.preview_document(self, "manual", d["eid"])

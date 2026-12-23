@@ -488,37 +488,8 @@ class StockAgingScreen(QtWidgets.QWidget):
     def copy_summary(self):
         if not self.res:
             return
-        r = self.res
-        u = kv.unit()
-
-        def w(v):
-            return _nf.f2(kv.g(v))
-
-        def m(v):
-            return _nf.f2(v)
-
-        out = [f"أعمار الموديلات — حتى {r['as_of']}"]
-        if r.get("filter_models"):
-            out.append("الموديلات: " + "، ".join(r["filter_models"]))
-        out += ["", *sa.verdict(r, w, m), ""]
-        for b in r["buckets"]:
-            out.append(f"  {b['label']:<14} {b['count']:>6,} قطعة   "
-                       f"{w(b['weight']):>12} {u}")
-        if r["bulk"]["count"]:
-            out.append(f"  {'تجميعي (بلا عمر)':<14} "
-                       f"{r['bulk']['count']:>6,} قطعة   "
-                       f"{w(r['bulk']['weight']):>12} {u}")
-        out += ["", f"  الإجمالي: {r['total']['count']:,} قطعة · "
-                    f"{w(r['total']['weight'])} {u}"]
-        # 5.12.88: صفٌّ لكل موديل كما في الشاشة
-        for title, ms in (("في الخزنة", r["in_models"]),
-                          ("في الخارج", r["out_models"])):
-            if ms:
-                out += ["", f"{title}:"]
-                out += [f"  {m['model']}: {m['count']:,} طقم · أكثر عمر "
-                        f"{m['oldest']:,} يوماً · أقل عمر {m['newest']:,}"
-                        for m in ms]
-        QtWidgets.QApplication.clipboard().setText("\n".join(out))
+        QtWidgets.QApplication.clipboard().setText(sa.summary_text(
+            self.res, lambda v: _nf.f2(kv.g(v)), _nf.f2, kv.unit()))
         self.verdict.setText("نُسخت الخلاصة — الصقها في أي رسالة.")
 
     def refresh(self):

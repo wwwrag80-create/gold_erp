@@ -490,28 +490,35 @@ def lookup_prev_wo(wo_no):
     """بيانات رقم تشغيلٍ من السنوات السابقة (للأرصدة الافتتاحية) — أو None.
 
     5.12.88: من كل السنوات لا السابقة وحدها، الأحدث أولاً: طقمٌ بِيع قبل
-    سنتين ورجع الآن بياناته محفوظةٌ كلها. و`db_year` سنةُ ما وُجد فيها."""
+    سنتين ورجع الآن بياناته محفوظةٌ كلها. و`db_year` سنةُ ما وُجد فيها.
+    5.12.90: وإن لم يكن قائماً في أي سنة — أُخرج من خزنتها قبل الانتقال
+    (حُذف) — فبياناته كما كانت يومها، و`is_deleted` = 1: «إن لم تكن الأطقم
+    موجودةً أسجّل أرقامها فتظهر بياناتها المعروفة وأوزانها وموديلاتها»."""
     no = str(wo_no or "").strip()
     if not no:
         return None
-    early = earlier_db_paths()
-    for y, p in early:
+    gone = None
+    for y, p in earlier_db_paths():
         try:
             c = _ro(p)
         except Exception:
             continue
         try:
             r = c.execute(
-                "SELECT * FROM work_orders WHERE work_order_no=? AND"
-                " is_deleted=0 ORDER BY id DESC LIMIT 1", (no,)).fetchone()
+                "SELECT * FROM work_orders WHERE work_order_no=?"
+                " ORDER BY is_deleted, id DESC LIMIT 1", (no,)).fetchone()
         except Exception:
             r = None
         finally:
             c.close()
-        if r:
-            first = min(fresh_years() or [0])
-            return dict(r, db_year=y or ((first - 1) if first else None))
-    return None
+        if r is None:
+            continue
+        first = min(fresh_years() or [0])
+        row = dict(r, db_year=y or ((first - 1) if first else None))
+        if not row["is_deleted"]:
+            return row
+        gone = gone or row
+    return gone
 
 
 # ══════════════════ 5.11.18: الطقم عبر السنوات ══════════════════

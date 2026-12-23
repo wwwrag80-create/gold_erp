@@ -31,9 +31,11 @@ def _doc_target(r, builders):
     وإلا قيدها نفسه بقالب «قيد يومية» — فلا تبقى حركةٌ بلا معاينة.
     """
     src, sid = r.get("src"), r.get("sid")
+    eid = r.get("eid")
+    if src == "opening_entry" and eid:       # 5.12.90: قالب الأرصدة الافتتاحية
+        return src, eid
     if src and sid and src in builders and src != "manual":
         return src, sid
-    eid = r.get("eid")
     if eid:
         return "manual", eid
     return None
@@ -338,12 +340,15 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         b.setObjectName("ghost")
         b.setToolTip("فتح المستند في المتصفح للمعاينة والطباعة")
         b.setMaximumWidth(40)
-        b.clicked.connect(lambda _, s=src, i=sid: self._preview(s, i))
+        b.clicked.connect(lambda _, s=src, i=sid, e=r.get("eid"):
+                          self._preview(s, i, e))
         return b
 
-    def _preview(self, src, sid):
+    def _preview(self, src, sid, eid=None):
         """معاينة الحركة. حركة فاتورة: قائمةٌ صغيرة — الفاتورة نفسها أو
-        صور موديلاتها (صورةٌ لكل رقم موديل وتحتها أرقام تشغيله بوزنها)."""
+        صور موديلاتها (صورةٌ لكل رقم موديل وتحتها أرقام تشغيله بوزنها).
+
+        `eid` قيد الحركة: به تُفتح دفعة الرقم التجميعي نفسها (5.12.90)."""
         from services import print_manager
         try:
             if src in ("invoices", "invoice"):
@@ -381,7 +386,9 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                 elif picked is a_doc:
                     print_manager.preview_document(self, src, sid)
                 return
-            print_manager.preview_document(self, src, sid)
+            print_manager.preview_document(
+                self, src, sid,
+                **({"entry_id": eid} if src == "work_orders" and eid else {}))
         except Exception as e:
             err(self, e)
 

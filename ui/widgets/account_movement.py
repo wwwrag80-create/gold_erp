@@ -221,7 +221,9 @@ class AccountMovementDialog(QtWidgets.QDialog):
             target = _doc_target(r, print_manager.BUILDERS)
             if target is None:
                 raise ValueError("لا مستند مرتبط بهذا السطر")
-            print_manager.preview_document(self, *target)
+            print_manager.preview_document(
+                self, *target, **({"entry_id": r["eid"]} if target[0]
+                                  == "work_orders" and r.get("eid") else {}))
         except Exception as e:
             err(self, e)
 

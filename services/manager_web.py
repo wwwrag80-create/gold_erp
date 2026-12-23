@@ -521,7 +521,8 @@ def lockable():
     return (("ops", "تسجيل عمليات — ومعه التعديل والحذف والدمج"),
             ("tax", "عمليات المبيعات والمشتريات الضريبية (سجلّاهما مفتوحان)"),
             ("boxes", "الصناديق"), ("stmt", "كشف حساب"),
-            ("moves", MOVES_TITLE), ("sets", "حركة الطقم"),
+            ("moves", MOVES_TITLE), ("ages", AGES_TITLE),
+            ("sets", "حركة الطقم"),
             ("guide", "دليل الموديلات"), ("received", "الوارد بتاريخ"),
             ("customers", "العملاء — المبيعات والسداد"),
             ("analytics", AN_TITLE), ("pnl", "الأرباح والخسائر"))
@@ -590,6 +591,8 @@ def offline_rule(conn, rest, query=None, unlocked=False):
                           or not ops_enabled(conn)):
         return False, ""
     key = head
+    if head == "doc" and rest[1:2] == ["stock_aging"]:
+        key = "ages"                 # ورقة الأعمار بقفل لوحتها (5.12.90)
     if head in ("taxs", "taxp"):
         if str(query.get("tab") or "") == "reg":
             return True, ""          # السجلّ مفتوحٌ دائماً
@@ -640,6 +643,10 @@ def offline_list(conn, base, unlocked=False):
                             ("pnl", _link(base, tab="pnl"), 120),
                             # 5.12.61: «تفصيلي» لوحة الأرباح على الجوال أيضاً
                             ("pnl", _link(base, tab="pnl", pv="det"), 120),
+                            # 5.12.90: الأعمار · الربحية · وورقة الأعمار
+                            ("ages", _link(base, "/ages"), 600),
+                            ("ages", _link(base, "/ages", s="profit"), 600),
+                            ("ages", _link(base, "/doc/stock_aging/0"), 3600),
                             ("sets", _link(base, "/sets"), 600),
                             ("analytics", _link(base, "/analytics"), 600),
                             ("stmt", _link(base, "/stmt"), 600)):
@@ -733,18 +740,13 @@ def offline_list(conn, base, unlocked=False):
     # 5.11.13: مستند كل عمليةٍ من آخر DOC_OFFLINE (زرّ «الفاتورة/عرض» في
     # الكشوف) — بالرابط نفسه، وبصمته آخر سطرٍ في قيده (يتغيّر إن عُدّل)
     try:
-        from services import print_manager as _pm
         for r in conn.execute(
                 "SELECT e.id eid, e.source_table src, e.source_id sid,"
                 " (SELECT MAX(l.id) FROM journal_lines l"
                 "  WHERE l.entry_id=e.id) m FROM journal_entries e"
                 " WHERE e.is_deleted=0 ORDER BY e.id DESC LIMIT ?",
                 (DOC_OFFLINE,)):
-            src, sid = r["src"], r["sid"]
-            if src and sid and src in _pm.BUILDERS and src != "manual":
-                u = _link(base, f"/doc/{src}/{sid}")
-            else:
-                u = _link(base, f"/doc/manual/{r['eid']}")
+            u = _doc_href(base, r["src"], r["sid"], r["eid"])
             out.append({"u": u, "f": str(r["m"] or ""), "r": 86400})
     except Exception:                            # noqa: BLE001
         pass
@@ -903,6 +905,10 @@ _ICON = {
     "sets": '<path d="M6 3h12l4 6-10 13L2 9Z"/><path d="M11 3 8 9l4 13 4-13'
             '-3-6"/><path d="M2 9h20"/>',
     "search": '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    "ages": '<path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2'
+            ' 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/>'
+            '<path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0'
+            ' 0 0 17 6.172V2"/>',
     "day": '<rect x="3" y="4" width="18" height="18" rx="2"/>'
            '<path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/>',
     "orders": '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2'
@@ -976,6 +982,7 @@ def nav_items(base):
         ("moves", MOVES_TITLE, _link(base, "/moves"), "moves"),
         ("stmt", "كشف حساب", _link(base, "/stmt"), "stmt"),
         ("ops", "تسجيل عمليات", _link(base, "/ops"), "ops"),
+        ("ages", AGES_TITLE, _link(base, "/ages"), "ages"),
         ("sets", "حركة الطقم", _link(base, "/sets"), "sets"),
         ("received", "الوارد بتاريخ", _link(base, tab="received"),
          "received"),
@@ -1073,6 +1080,8 @@ body.mw{margin:0;background:var(--bg);color:var(--ink);
 font-family:system-ui,"Segoe UI",Tahoma,sans-serif;font-size:15px;
 -webkit-text-size-adjust:100%}
 .mw a{color:inherit}
+/* 5.12.90: زرٌّ بنيّ هو رابط — نصّه أبيض (كان يرث لون الصفحة فلا يُقرأ) */
+.mw a.btn:not(.gh):not(.gold):not(.red){color:#fff}
 .mhead{background:linear-gradient(180deg,#523a1c,#43301a);color:#fff}
 .mhead .in{max-width:1400px;margin:auto;padding:14px 20px 10px;display:flex;
 align-items:center;gap:14px;flex-wrap:wrap}
@@ -1669,7 +1678,7 @@ _LOCK_JS = r"""
 #  التوجيه
 # ══════════════════════════════════════════════════════════════════
 
-ROUTES = ("home", "sets", "boxes", "moves", "stmt", "analytics", "ops",
+ROUTES = ("home", "ages", "sets", "boxes", "moves", "stmt", "analytics", "ops",
           "doc", "api", "taxs", "taxp", "tax", "sec")
 
 
@@ -1786,6 +1795,12 @@ def route(method, rest, query, headers, body, base, csrf, pin_set=False):
                         conn, "analytics", headers, csrf):
                     return _resp(200, unlock_page(base, csrf, _safe_next(
                         base, _link(base, "/analytics"))))
+        # 5.12.90: وورقة أعمار الموديلات خلف قفل لوحتها
+        if rest[1:2] == ["stock_aging"]:
+            with db(readonly=True) as conn:
+                if not panel_open(conn, "ages", headers, csrf):
+                    return _resp(200, unlock_page(base, csrf, _safe_next(
+                        base, _link(base, "/ages"))))
         return doc_page(rest[1:], base, query)
     if head == "tax":
         from services import tax_web
@@ -1826,6 +1841,9 @@ def route(method, rest, query, headers, body, base, csrf, pin_set=False):
             return _resp(200, sec_page(conn, base, csrf, pin_set))
         if head == "home":
             return _resp(200, home(conn, base, csrf))
+        if head == "ages":
+            from services import ages_web
+            return _resp(200, ages_web.page(conn, base, csrf, query))
         if head == "sets":
             return _resp(200, sets_page(conn, base, csrf, query))
         if head == "boxes":
@@ -2289,8 +2307,10 @@ def home(conn, base, csrf):
         pnl = _mw()._pnl_title()
     except Exception:
         pnl = "الأرباح والخسائر"
-    # 5.6.4: «حركة الطقم» في «المزيد»
+    # 5.6.4: «حركة الطقم» في «المزيد» — وقبلها 5.12.90 «أعمار وربحية الموديل»
     more = "".join((
+        tile("ages", AGES_TITLE, "أعمار الموديلات في الخزنة والخارج · المباع"
+             " والمخزون والأجور — كشاشة البرنامج", _link(base, "/ages")),
         tile("sets", "حركة الطقم", "ابحث برقم التشغيل أو بالوزن — تفصيل "
              "وزنه ودفعته وحركاته", _link(base, "/sets")),
         tile("received", "الوارد بتاريخ", "البضاعة الواردة بموديلاتها",
@@ -3091,6 +3111,21 @@ def _span(d1, d2):
     return f"{d1 or 'البداية'} ← {d2 or 'اليوم'}"
 
 
+def _doc_href(base, src, sid, eid):
+    """رابط مستند الحركة بقالبه — أو قيدها — أو None.
+
+    5.12.90: الرصيد الافتتاحي بقالبه، ودفعة الأطقم بقيد حركتها (`e`): الرقم
+    التجميعي بطاقةٌ واحدة لكل دفعاته فلا تُعرف دفعته من بطاقته."""
+    from services import print_manager as pm
+    if src == "opening_entry" and eid:
+        return _link(base, f"/doc/opening_entry/{eid}")
+    if src and sid and src in pm.BUILDERS and src != "manual":
+        if src == "work_orders" and eid:
+            return _link(base, f"/doc/{src}/{sid}", e=eid)
+        return _link(base, f"/doc/{src}/{sid}")
+    return _link(base, f"/doc/manual/{eid}") if eid else None
+
+
 def _doc_links(base, src, sid, eid):
     """أزرار «الصور» و«الفاتورة/عرض» لمستند — بقوالب البرنامج نفسها."""
     from services import print_manager as pm
@@ -3100,14 +3135,11 @@ def _doc_links(base, src, sid, eid):
         out += (f'<a class="btn sm gold" target="_blank" rel="noopener" '
                 f'href="{_e(_link(base, f"/doc/{t[0]}/{t[1]}"))}">'
                 f'{icon("photo", 15)}الصور</a> ')
-    if src and sid and src in pm.BUILDERS and src != "manual":
-        label = ("الفاتورة" if src in ("invoices", "set_purchases",
-                                       "purchases") else "عرض")
-        href = _link(base, f"/doc/{src}/{sid}")
-    elif eid:
-        label, href = "عرض", _link(base, f"/doc/manual/{eid}")
-    else:
+    href = _doc_href(base, src, sid, eid)
+    if not href:
         return out
+    label = ("الفاتورة" if sid and src in ("invoices", "set_purchases",
+                                           "purchases") else "عرض")
     return out + (f'<a class="btn sm gh" target="_blank" rel="noopener" '
                   f'href="{_e(href)}">{icon("doc", 15)}{label}</a>')
 
@@ -3821,6 +3853,7 @@ def stmt_page(conn, base, csrf, query):
 # ══════════════════════════════════════════════════════════════════
 
 AN_TITLE = "تحليل مبيعات العملاء"
+AGES_TITLE = "أعمار وربحية الموديل"          # 5.12.90 (services/ages_web.py)
 AN_PANELS = (("sales", "إجمالي المبيعات"), ("returns", "إجمالي المرتجعات"),
              ("net_sold", "إجمالي المباع الفعلي"),
              ("collection", "إجمالي التحصيل"))
@@ -4100,7 +4133,7 @@ def analytics_page(conn, base, csrf, query):
 DOC_TYPES = ("invoices", "vouchers", "manual", "work_orders", "set_purchases",
              "purchases", "fixing_ops", "melting_ops", "invoice_models",
              "set_purchase_models", "supply_models", "customer_analytics",
-             "panel_photos")
+             "panel_photos", "opening_entry", "stock_aging")
 _DOC_CSP = ("default-src 'none'; img-src 'self' data:; style-src "
             "'unsafe-inline'; font-src 'self' data:; script-src "
             "'unsafe-inline'; base-uri 'none'; form-action 'none'")
@@ -4153,6 +4186,12 @@ def doc_page(rest, base, query=None):
     from services import browser_print
     kw = (_an_print_kw(query or {}) if rest[0] == "customer_analytics"
           else _an_photo_kw(query) if rest[0] == "panel_photos" else {})
+    e = str((query or {}).get("e") or "")
+    if rest[0] == "stock_aging":
+        from services import ages_web
+        kw = ages_web.print_kw(query)
+    if rest[0] == "work_orders" and e.isdigit():
+        kw = {"entry_id": int(e)}
     try:
         html = browser_print.build_page(rest[0], int(rest[1]),
                                         auto_print=False, viewer=False, **kw)
