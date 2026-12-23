@@ -3094,6 +3094,9 @@ def build_body(doc_type, doc_id, **kw):
                                  kw.get("only")))
         if doc_type == "day_close":
             return en(_tpl_day_close(conn, doc_id, kw.get("date")))
+        if doc_type == "model_profit":
+            return _tpl_model_profit(conn, doc_id, kw.get("rows"),
+                                     kw.get("date_to"), kw.get("photo"))
         if doc_type == "stock_aging":
             return en(_tpl_stock_aging(conn, doc_id, kw.get("as_of"),
                                        kw.get("model"),
@@ -6628,6 +6631,71 @@ def _tpl_day_close(conn, _id=0, date=None):
             + html)
 
 
+MODEL_PROFIT_CSS = """
+<style>
+  table.mprofit { table-layout: fixed; }
+  table.mprofit td { font-size: 14pt; padding: 2mm 1mm; }
+  table.mprofit th { font-size: 12pt; }
+  table.mprofit td b { overflow-wrap: anywhere; }
+  table.items.mprofit tr:not(.total) td { background: #FFFFFF; }
+  table.mprofit th:nth-child(1) { width: 36%; }
+  table.mprofit th:nth-child(2) { width: 22%; }
+  table.mprofit img { height: 36mm; width: auto; max-width: 100%;
+                      object-fit: contain; vertical-align: middle; }
+  @media screen and (max-width: 640px) {
+    table.mprofit th { font-size: 9.5pt; white-space: normal; padding: 5px 1px; }
+  }
+</style>
+"""
+
+
+def _tpl_model_profit(conn, _id=0, rows=None, date_to=None, photo=None):
+    """**ربحية الموديلات** (5.12.92 بطلب صاحب النظام): خمسة أعمدةٍ فقط —
+    الصورة كبيرةً · الموديل · العدد · المباع · في الخزنة — كجدول الشاشة.
+
+    `rows`: صفوف الشاشة كما تُعرض (بعد بحثها وفرزها)؛ وبلاها الكل من
+    `model_profit.by_stock`. و`photo(الموديل)` رابط الصورة — يمرّره رابط
+    المدير فلا تُضمَّن مئات الصور في الصفحة."""
+    from html import escape as _x
+    from models import model_profit as mp
+    from models import model_years as my
+    from models import models_catalog as mc
+    today = _qd(QtCore.QDate.currentDate())
+    if rows is None:
+        d2 = date_to or today
+        rows = mp.by_stock(conn, min(my.first_day(conn) or d2, d2), d2)
+    if photo is None:
+        def photo(m):
+            return _img_uri(mc.image_for(m) or "", 60)
+
+    def nums(r):
+        if r.get("by_weight"):              # الرقم التجميعي رصيدٌ لا قطع
+            return "بالوزن", "—", "—"
+        return [en(f"{r[k]:,}") for k in ("pieces", "outside", "count")]
+
+    body = ""
+    for r in rows:
+        uri = photo(r["model"])
+        body += "<tr>" + cells(
+            tdw(f'<img src="{_x(uri)}" height="136">' if uri else "—"),
+            tdw(f"<b>{_x(str(r['model']))}</b>"),
+            *[tdw(v) for v in nums(r)]) + "</tr>"
+    if len(rows) > 1:
+        body += ('<tr class="total">' + cells(
+            tdw(""), tdw("الإجمالي"), *[tdw(v) for v in nums(mp.totals(rows))])
+            + "</tr>")
+    if not rows:
+        body = '<tr><td colspan="5">لا موديلات</td></tr>'
+    # الأعداد حالُ الموديل في يومٍ بعينه: إن لم يكن اليومَ ذُكر في العنوان
+    title = "ربحية الموديلات" + (
+        f" — حتى {en(date_to)}" if date_to and date_to != today else "")
+    return (MODEL_PROFIT_CSS + _header(title, "", "", show_meta=False)
+            + TBL.replace('class="items"', 'class="items mprofit"')
+            + "<tr>" + cells(*[thw(t) for t in (
+                "الصورة", "الموديل", "العدد", "المباع", "في الخزنة")])
+            + f"</tr>{body}</table>")
+
+
 def _tpl_stock_aging(conn, _id=0, as_of=None, model=None, detail=False):
     """أعمار الموديلات — ورقةٌ تُرفق بالجرد أو تُسلَّم للإدارة.
 
@@ -7614,6 +7682,7 @@ BUILDERS = {
     "aging": _tpl_aging,
     "day_close": _tpl_day_close,
     "stock_aging": _tpl_stock_aging,
+    "model_profit": _tpl_model_profit,
     "dossier": _tpl_dossier,
     "doc_edits": _tpl_doc_edits,
     "customer_board": _tpl_customer_board,
@@ -7692,6 +7761,9 @@ def build_html(doc_type, doc_id, **kw):
                     conn, doc_id, kw.get("date_from"), kw.get("date_to"))
         elif doc_type == "day_close":
             html = _tpl_day_close(conn, doc_id, kw.get("date"))
+        elif doc_type == "model_profit":
+            html = _tpl_model_profit(conn, doc_id, kw.get("rows"),
+                                     kw.get("date_to"))
         elif doc_type == "dossier_models":
             html = _tpl_dossier_models(conn, doc_id, kw.get("date_from"),
                                        kw.get("date_to"),
@@ -7804,7 +7876,7 @@ def _printer(landscape=False):
 
 
 _BG_DOCS = {"model_photos", "models_received_photos", "panel_photos",
-            "dossier_models", "model_order"}
+            "dossier_models", "model_order", "model_profit"}
 
 
 def preview_document(parent, doc_type, doc_id, landscape=None, **kw):

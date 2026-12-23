@@ -94,6 +94,7 @@ jobs:
           python tools/check_opening_stock.py
           python tools/check_opening_docs.py
           python tools/check_year_db.py
+          python tools/check_model_profit_print.py
 
       - name: 4.65) التحديث عبر الإنترنت — النشر والمساحة والتنبيه (5.12.33)
         run: python tools/check_update_publish.py

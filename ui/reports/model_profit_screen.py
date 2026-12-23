@@ -59,6 +59,7 @@ class ModelProfitScreen(QtWidgets.QWidget):
         super().__init__()
         self.user = user
         self.rows = []
+        self.to = None                   # آخر الفترة المعروضة في الجدول
 
         self.d_from = date_edit()
         self.d_from.setDate(QtCore.QDate(QtCore.QDate.currentDate().year(),
@@ -78,6 +79,11 @@ class ModelProfitScreen(QtWidgets.QWidget):
         btn_copy.setObjectName("ghost")
         btn_copy.clicked.connect(self.copy_table)
 
+        # 5.12.92: كشف ربحية الموديلات — بصورٍ كبيرة وخمسة أعمدة
+        btn_print = kit.PushButton("👁 معاينة وطباعة")
+        btn_print.setToolTip("كشف «ربحية الموديلات» كما يظهر في الجدول الآن")
+        btn_print.clicked.connect(self.print_report)
+
         top = QtWidgets.QHBoxLayout()
         top.addWidget(QtWidgets.QLabel("من:"))
         top.addWidget(self.d_from)
@@ -85,6 +91,7 @@ class ModelProfitScreen(QtWidgets.QWidget):
         top.addWidget(self.d_to)
         top.addWidget(self.btn_all)
         top.addWidget(btn)
+        top.addWidget(btn_print)
         top.addWidget(btn_copy)
         top.addStretch(1)
 
@@ -170,6 +177,7 @@ class ModelProfitScreen(QtWidgets.QWidget):
                 "تأخّر الحساب أكثر من دقيقتين — ضيّق الفترة وأعد المحاولة.")
             return
         self.rows, unsold, a = out
+        self.to = d2
         if every:
             self.d_from.blockSignals(True)
             self.d_from.setDate(QtCore.QDate.fromString(a, "yyyy-MM-dd"))
@@ -244,6 +252,34 @@ class ModelProfitScreen(QtWidgets.QWidget):
                 __import__("ui.widgets.common", fromlist=["x"]).style_total_item(it)
             except Exception:
                 pass
+
+    def shown_rows(self):
+        """صفوف الجدول كما تُرى الآن: ما أبقاه البحث، وبالترتيب المعروض."""
+        by = {str(r["model"]): r for r in self.rows}
+        out, t = [], self.table
+        for v in range(t.rowCount()):
+            i = t.verticalHeader().logicalIndex(v)
+            it = t.item(i, 1)
+            r = by.pop(it.text(), None) if it is not None \
+                and not t.isRowHidden(i) else None
+            if r is not None:
+                out.append(r)
+        return out
+
+    def print_report(self):
+        """كشف «ربحية الموديلات» — بلا إعدادٍ قبله: يُعدّ أولاً ثم يُطبع."""
+        if not self.rows:
+            self.load()
+        rows = self.shown_rows()
+        if not rows:
+            err(self, "لا موديلات في الجدول لطباعتها")
+            return
+        from services import print_manager
+        try:
+            print_manager.preview_document(self, "model_profit", 0, rows=rows,
+                                           date_to=self.to)
+        except Exception as e:                   # noqa: BLE001
+            err(self, e)
 
     def copy_table(self):
         """ينسخ الجدول نصّاً مفصولاً بجدولات — يُلصق في أي جدول بيانات."""

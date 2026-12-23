@@ -591,8 +591,8 @@ def offline_rule(conn, rest, query=None, unlocked=False):
                           or not ops_enabled(conn)):
         return False, ""
     key = head
-    if head == "doc" and rest[1:2] == ["stock_aging"]:
-        key = "ages"                 # ورقة الأعمار بقفل لوحتها (5.12.90)
+    if head == "doc" and rest[1:2] and rest[1] in AGES_DOCS:
+        key = "ages"                 # ورقتاها بقفل لوحتها (5.12.90)
     if head in ("taxs", "taxp"):
         if str(query.get("tab") or "") == "reg":
             return True, ""          # السجلّ مفتوحٌ دائماً
@@ -647,6 +647,7 @@ def offline_list(conn, base, unlocked=False):
                             ("ages", _link(base, "/ages"), 600),
                             ("ages", _link(base, "/ages", s="profit"), 600),
                             ("ages", _link(base, "/doc/stock_aging/0"), 3600),
+                            ("ages", _link(base, "/doc/model_profit/0"), 3600),
                             ("sets", _link(base, "/sets"), 600),
                             ("analytics", _link(base, "/analytics"), 600),
                             ("stmt", _link(base, "/stmt"), 600)):
@@ -1795,8 +1796,8 @@ def route(method, rest, query, headers, body, base, csrf, pin_set=False):
                         conn, "analytics", headers, csrf):
                     return _resp(200, unlock_page(base, csrf, _safe_next(
                         base, _link(base, "/analytics"))))
-        # 5.12.90: وورقة أعمار الموديلات خلف قفل لوحتها
-        if rest[1:2] == ["stock_aging"]:
+        # 5.12.90: وورقتا الأعمار والربحية خلف قفل لوحتهما
+        if rest[1:2] and rest[1] in AGES_DOCS:
             with db(readonly=True) as conn:
                 if not panel_open(conn, "ages", headers, csrf):
                     return _resp(200, unlock_page(base, csrf, _safe_next(
@@ -4133,7 +4134,9 @@ def analytics_page(conn, base, csrf, query):
 DOC_TYPES = ("invoices", "vouchers", "manual", "work_orders", "set_purchases",
              "purchases", "fixing_ops", "melting_ops", "invoice_models",
              "set_purchase_models", "supply_models", "customer_analytics",
-             "panel_photos", "opening_entry", "stock_aging")
+             "panel_photos", "opening_entry", "stock_aging", "model_profit")
+# ورقتا لوحة «أعمار وربحية الموديل»
+AGES_DOCS = ("stock_aging", "model_profit")
 _DOC_CSP = ("default-src 'none'; img-src 'self' data:; style-src "
             "'unsafe-inline'; font-src 'self' data:; script-src "
             "'unsafe-inline'; base-uri 'none'; form-action 'none'")
@@ -4190,6 +4193,9 @@ def doc_page(rest, base, query=None):
     if rest[0] == "stock_aging":
         from services import ages_web
         kw = ages_web.print_kw(query)
+    if rest[0] == "model_profit":
+        from services import ages_web
+        kw = ages_web.profit_kw(query, base)
     if rest[0] == "work_orders" and e.isdigit():
         kw = {"entry_id": int(e)}
     try:

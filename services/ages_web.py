@@ -62,6 +62,48 @@ def print_kw(query):
             "model": picked(q.get("m")) or None, "detail": True}
 
 
+# ترتيب الربحية من الرابط: رقم العمود في الجدول ← حقله في الصف
+_SO = {2: "pieces", 3: "outside", 4: "count", 5: "net_weight",
+       6: "small_stones", 7: "big_stones"}
+
+
+def profit_rows(conn, query):
+    """(صفوف الربحية، أول الفترة، آخرها، أهي كل الفترات) — للجدول والكشف.
+
+    و`q` بحث الموديل في الصفحة و`so` فرزها («3d» · «1u»): يضيفهما زرّ الطباعة
+    فيخرج الكشف كما يُرى الجدول (5.12.92)."""
+    from models import model_profit as mp
+    from models import model_years as my
+    from models.models_catalog import model_key
+    w = _mweb()
+    d1, d2 = w._date(query.get("d1")), w._date(query.get("d2"))
+    every, d2 = not d1, d2 or w._today().isoformat()
+    if every:
+        d1 = min(my.first_day(conn) or d2, d2)
+    rows = mp.by_stock(conn, d1, d2)
+    q = str(query.get("q") or "").strip().lower()
+    if q:
+        rows = [r for r in rows if q in str(r["model"]).lower()]
+    m = re.match(r"([1-7])([ud])$", str(query.get("so") or ""))
+    if m:
+        k = _SO.get(int(m[1]))
+        rows.sort(key=(lambda r: r[k]) if k
+                  else (lambda r: model_key(r["model"])),
+                  reverse=m[2] == "d")
+    return rows, d1, d2, every
+
+
+def profit_kw(query, base):
+    """معطيات كشف «ربحية الموديلات» من الرابط — والصور بروابطها المحفوظة
+    على الجوال لا مضمَّنةً في الصفحة."""
+    from database.database import db
+    with db(readonly=True) as conn:
+        rows, _d1, d2, _every = profit_rows(conn, query or {})
+    pics = _Pics(base)
+    return {"rows": rows, "date_to": d2,
+            "photo": lambda m: (pics.urls(m) or ("",))[0]}
+
+
 def _json_tag(tag, data):
     """بياناتٌ داخل الصفحة — «<» مهرَّبةٌ فلا يُغلق نصٌّ وسمَ البيانات."""
     s = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
@@ -249,18 +291,15 @@ def _counts(r):
 
 def _profit(conn, base, query):
     from models import model_profit as mp
-    from models import model_years as my
     from services import karat_view as kv
     w = _mweb()
     e, u = w._e, w._unit()
-    today = w._today().isoformat()
-    d1, d2 = w._date(query.get("d1")), w._date(query.get("d2"))
-    every, d2 = not d1, d2 or today
-    if every:
-        d1 = min(my.first_day(conn) or d2, d2)
-    rows = mp.by_stock(conn, d1, d2)
+    rows, d1, d2, every = profit_rows(conn, {
+        k: query.get(k) for k in ("d1", "d2")})
     t = mp.totals(rows)
     pics = _Pics(base)
+    pr = w._link(base, "/doc/model_profit/0", d1="" if every else d1,
+                 d2="" if d2 == w._today().isoformat() else d2)
     form = (
         '<div class="panel"><form class="fl af" method="get" action="'
         f'{e(base + PATH)}"><input type="hidden" name="s" value="profit">'
@@ -269,6 +308,8 @@ def _profit(conn, base, query):
         f'<button class="btn">{w.icon("search", 16)}إعداد التقرير</button>'
         f'<a class="btn {"" if every else "gh"}" href="'
         f'{e(w._link(base, PATH, s="profit"))}">كل الفترات</a>'
+        f'<a class="btn gold" id="pr" target="_blank" rel="noopener" href="'
+        f'{e(pr)}">{w.icon("doc", 16)}معاينة وطباعة</a>'
         '<button type="button" class="btn gh" id="cp">📋 نسخ الجدول</button>'
         '</form></div>')
     cols = (("الصورة", "pc", ""), ("رقم الموديل", "", "t"),
@@ -397,6 +438,11 @@ JS = r"""
   function say(ok){MW.toast(ok?'نُسخ — الصقه في أي رسالة أو جدول':'تعذّر النسخ من هذا المتصفح',ok);}
   if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(t).then(function(){say(true);},function(){say(old());});
   else say(old());}
+ // كشف الربحية كما يُرى: ببحث الجدول وفرزه
+ var pr=document.getElementById('pr');if(pr){var h0=pr.getAttribute('href');pr.addEventListener('click',function(){
+  var p=[],t=q?q.value.trim():'',s=document.querySelector('.pt th.up,.pt th.dn');
+  if(t)p.push('q='+encodeURIComponent(t));if(s)p.push('so='+s.cellIndex+(s.classList.contains('up')?'u':'d'));
+  pr.setAttribute('href',h0+(p.length?(h0.indexOf('?')<0?'?':'&')+p.join('&'):''));});}
  var cp=document.getElementById('cp');if(cp)cp.addEventListener('click',function(){copy(D.copy||'');});
  function show(d,on){if(!d)return;d.classList.toggle('on',on);d.style.display=on?'flex':'none';
   document.documentElement.style.overflow=on?'hidden':'';}

@@ -91,9 +91,9 @@ def prev_stock(conn, skip=()):
     واحد لا باستعلامين لكل طقم — آلاف الأطقم بلا انتظار)."""
     from models import model_years as my
     from services import year_db
-    have = {r[0] for r in conn.execute(
+    have = {inventory.clean_no(r[0]) for r in conn.execute(
         "SELECT work_order_no FROM work_orders WHERE is_deleted=0")}
-    have |= {str(n) for n in skip}
+    have |= {inventory.clean_no(n) for n in skip}
     names, homes, out = {}, {}, []
     for r in year_db.prev_in_stock():
         no = inventory.clean_no(r.get("work_order_no"))

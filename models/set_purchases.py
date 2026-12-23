@@ -136,7 +136,7 @@ def _vat_ok(conn):
 
 # ══════════════════════════ الشراء ══════════════════════════
 def _prepare_line(conn, i, x, tx, seen, free=False):
-    from models.inventory import (assert_not_legacy, is_bulk_no,
+    from models.inventory import (assert_not_legacy, clean_no, is_bulk_no,
                                   model_for)
     from models import tax_free as _tf
     wo_no = " ".join(str(x.get("wo_no") or "").split())[:40]
@@ -164,6 +164,8 @@ def _prepare_line(conn, i, x, tx, seen, free=False):
                              " حر» فيدخل الوزن «مخزون الذهب»")
         wo_no = _tf.auto_name(w0)
     # 5.8.0: الإدخال الحر — الرقم وصفٌ للسطر (ولو تكرّر أو وُجد في الخزنة)
+    if not free:
+        wo_no = clean_no(wo_no)          # «١٠٠١» هو 1001 نفسه (5.12.92)
     bulk = False if free else is_bulk_no(wo_no)
     if not bulk and not free:
         assert_not_legacy(wo_no)

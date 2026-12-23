@@ -805,9 +805,7 @@ def check_item_addable(conn, wo_no, invoice_kind, current_ids=()):
 
     تُعيد سجل الطقم عند القبول، وترفع خطأ مفصّلاً عند الرفض.
     """
-    wo = conn.execute(
-        "SELECT * FROM work_orders WHERE work_order_no=? AND is_deleted=0",
-        (str(wo_no).strip(),)).fetchone()
+    wo = inventory.get_wo_by_no(conn, str(wo_no or ""))
     if not wo:
         raise ValueError(f"لا يوجد طقم برقم التشغيل {wo_no}")
     if wo["id"] in set(current_ids):

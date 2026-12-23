@@ -257,6 +257,7 @@ INV_LAYOUT_BAR = (
 
 _TITLES = {"panel_photos": "صور اللوحة",
            "opening_entry": "الأرصدة الافتتاحية",
+           "model_profit": "ربحية الموديلات",
            "opening_account": "الأرصدة الافتتاحية — الحساب",
            "worker_production": "إنتاج العمال",
            "mfg_dept_summary": "ملخص قسم التصنيع",

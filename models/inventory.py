@@ -72,7 +72,7 @@ def assert_not_legacy(no):
     مفردٌ اسمه 0001 بوزنٍ كان يجب أن يذهب إلى الرصيد التجميعي — خطأٌ
     صامتٌ لا يظهر إلا في الجرد. فيُردّ برسالةٍ تدلّه على الرقم الجديد.
     """
-    if str(no or "").strip() == LEGACY_BULK_WO_NO:
+    if clean_no(no) == LEGACY_BULK_WO_NO:
         raise ValueError(
             f"الرقم التجميعي {LEGACY_BULK_WO_NO} صار {BULK_WO_NO}.\n"
             f"اكتب {BULK_WO_NO} أو {BULK_WO_NO_2} للرصيد التجميعي.")
@@ -98,7 +98,7 @@ def classify_item(wo_no, gold, small_stones, big_stones):
 def get_or_create_bulk_wo(conn, username, wo_no=BULK_WO_NO):
     """يضمن وجود الرقم التجميعي `wo_no` كسجلٍّ واحدٍ ثابت — لا يُنشأ من
     جديد أبداً، بل يزيد وينقص رصيده الوزني عبر التوريد/البيع/المرتجع."""
-    wo_no = str(wo_no or BULK_WO_NO).strip()
+    wo_no = clean_no(wo_no or BULK_WO_NO)    # «٠٠١٠» هو 0010 لا رصيدٌ ثالث
     if not is_bulk_no(wo_no):
         raise ValueError(f"{wo_no} ليس رقماً تجميعياً")
     wo = get_wo_by_no(conn, wo_no)

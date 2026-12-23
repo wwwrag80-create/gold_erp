@@ -367,12 +367,14 @@ with db(readonly=True) as c:
     L = mweb.offline_list(c, BASE)
 # 5.12.90: ورقة أعمار الموديلات تقريرٌ لا مستند — بصمته بيانات المصنع كلها
 _REP = "/doc/stock_aging/"
-docs = [p["u"] for p in L if "/doc/" in p["u"] and _REP not in p["u"]]
+docs = [p["u"] for p in L if "/doc/" in p["u"] and _REP not in p["u"]
+        and "/doc/model_profit/" not in p["u"]]
 check("مستندات آخر العمليات (فاتورة · سند · قيد) تُحفظ على الجوال",
       len(docs) >= 2 and any("/doc/invoices/" in u for u in docs)
       and all(p["f"] for p in L if p["u"] in docs), len(docs))
 check("ولوحة «أعمار وربحية الموديل» بقسميها وورقتها تُحفظ كذلك (5.12.90)",
-      {BASE + "/ages", BASE + "/ages?s=profit", BASE + _REP + "0"}
+      {BASE + "/ages", BASE + "/ages?s=profit", BASE + _REP + "0",
+       BASE + "/doc/model_profit/0"}
       <= {p["u"] for p in L if not p["f"] and p["r"] >= 600})
 with db(readonly=True) as c:
     check("وتُعلَّم صالحةً للحفظ (إلا تقارير التحليل خلف قفلها)",

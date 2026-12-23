@@ -402,12 +402,12 @@ def rep_items(conn, rep_id):
 
 def find_rep_item(conn, rep_id, wo_no, exclude=()):
     """سطر بيع رقم التشغيل للمندوب — أو رسالةٌ تقول لماذا لا يصلح."""
+    from models.inventory import get_wo_by_no
     ensure_tables(conn)
     wo_no = str(wo_no or "").strip()
     if not wo_no:
         raise ValueError("اكتب رقم التشغيل")
-    wo = conn.execute("SELECT id FROM work_orders WHERE work_order_no=?"
-                      " AND is_deleted=0", (wo_no,)).fetchone()
+    wo = get_wo_by_no(conn, wo_no)
     if not wo:
         raise ValueError(f"رقم التشغيل {wo_no} غير مسجّل")
     rows = conn.execute(_ITEMS_SQL + " AND ii.work_order_id=?"
