@@ -411,7 +411,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         # 5.0.5: الشاشة كاملةً بلا سحبٍ أفقي — أدنى عرضٍ يكفي رقمه (كان
         # 86 لكل خانة فزاد السطر عن الشاشة بعد خانة الماس)، والفائض من
         # عرض الشاشة يتوزّع على الخانات بنسبها
-        self.model_no.setMinimumWidth(70)
+        self.model_no.setMinimumWidth(76)
         self.after.setMinimumWidth(58)
         _min = {self.wo_no: 96, self.karat: 84, self.notes: 64}
         for c, (label, widget, stretch) in enumerate(fields):
