@@ -535,6 +535,8 @@ def _about_cli():
             import app_config
             info["cloud"] = {"url": bool(app_config.supabase_url()),
                              "key": bool(app_config.supabase_key())}
+            from services import update_sign
+            info["updates_signed"] = bool(update_sign.trusted())
         except Exception as e:                   # noqa: BLE001
             info["cloud"] = f"{type(e).__name__}: {e}"
     except Exception as e:                       # noqa: BLE001

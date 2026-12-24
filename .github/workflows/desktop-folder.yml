@@ -263,13 +263,38 @@ jobs:
           python tools/ci_setup_parts.py got/x64 got/x86 parts
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+      # 5.12.98: الشهادة يشتريها صاحب البرنامج ويضعها بنفسه في أسرار المستودع.
+      # بلا أسرار: يُبنى كل شيء كما كان، بلا توقيع
+      - name: شهادة التوقيع (إن وُجدت)
+        shell: pwsh
+        env:
+          SIGN_PFX_B64: ${{ secrets.SIGN_PFX_B64 }}
+          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+        run: |
+          if (-not $env:SIGN_PFX_B64) { Write-Host "signing: no certificate configured"; exit 0 }
+          $pfx = Join-Path $env:RUNNER_TEMP "owner.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_B64))
+          $pw = ConvertTo-SecureString $env:SIGN_PFX_PASSWORD -AsPlainText -Force
+          $c = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pw
+          Remove-Item $pfx -Force
+          "SIGN_THUMB=$($c.Thumbprint)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          Write-Host "signing: $($c.Subject) until $($c.NotAfter.ToString('yyyy-MM-dd'))"
+
+      - name: توقيع البرنامج نفسه
+        shell: pwsh
+        run: ./tools/folder_pack/sign.ps1 parts\x64\gold_erp.exe parts\x86\gold_erp.exe
+
       - name: ملف التثبيت الواحد (Inno Setup)
         shell: pwsh
         run: |
           choco upgrade innosetup -y --no-progress | Select-Object -Last 3
           $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source }
-          & $iscc "/DMyVersion=$env:VER" "/DParts=$PWD\parts" "/DOutDir=$PWD\setup_out" tools\folder_pack\setup.iss
+          $extra = @()
+          if ($env:SIGN_THUMB) {
+            $extra = @("/DSign=1", "/Sowner=pwsh -NoProfile -File `$q$PWD\tools\folder_pack\sign.ps1`$q `$f")
+          }
+          & $iscc "/DMyVersion=$env:VER" "/DParts=$PWD\parts" "/DOutDir=$PWD\setup_out" @extra tools\folder_pack\setup.iss
           if ($LASTEXITCODE -ne 0) { Write-Host "✘ ISCC failed"; exit 1 }
           $name = "Gold_ERP_Setup_$env:VER.exe"
           $f = Get-Item "setup_out\$name"
@@ -284,13 +309,26 @@ jobs:
           Get-Process gold_erp, QtWebEngineProcess -ErrorAction SilentlyContinue | Stop-Process -Force
           $seed = Join-Path $env:APPDATA "JadeiteERP"
           $envf = Join-Path $seed "cloud_public.env"; $srcf = Join-Path $seed "update_source.json"
-          Remove-Item $envf, $srcf -ErrorAction SilentlyContinue
-          # الختم كما يفعله زرّ المدير — بقيمٍ وهمية للفحص وحده
-          python -c "from services import customer_setup as cs; cs.stamp(r'setup_out\$env:SETUP_NAME', r'setup_out\stamped.exe', 'https://ci-placeholder.example', 'sb_publishable_ci_placeholder', 'https://ci-updates.example')"
+          $keyf = Join-Path $seed "update_keys.json"
+          Remove-Item $envf, $srcf, $keyf -ErrorAction SilentlyContinue
+          $ok = $true
+          # بشهادة فحصٍ مؤقتة: هل يبقى توقيع ويندوز صالحاً بعد ختم المدير؟
+          Copy-Item "setup_out\$env:SETUP_NAME" out\tosign.exe
+          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=gold-erp-ci-test" -CertStoreLocation Cert:\CurrentUser\My
+          $cer = Join-Path $env:RUNNER_TEMP "t.cer"
+          Export-Certificate -Cert $c -FilePath $cer | Out-Null
+          $root = Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root
+          ./tools/folder_pack/sign.ps1 -Thumb $c.Thumbprint -NoTime out\tosign.exe
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          # الختم كما يفعله زرّ المدير — بقيمٍ وهمية للفحص وحده
+          python -c "from services import customer_setup as cs, update_sign as us, p256; cs.stamp(r'out\tosign.exe', r'setup_out\stamped.exe', 'https://ci-placeholder.example', 'sb_publishable_ci_placeholder', 'https://ci-updates.example', us._b64(p256.public_bytes(20261224)))"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $st = (Get-AuthenticodeSignature setup_out\stamped.exe).Status
+          if ($st -eq "Valid") { Write-Host "✔ signed installer stays valid after the owner's stamp" }
+          else { Write-Host "✘ signature after the stamp: $st"; $ok = $false }
+          Remove-Item "Cert:\LocalMachine\Root\$($root.Thumbprint)", "Cert:\CurrentUser\My\$($c.Thumbprint)", out\tosign.exe -Force -ErrorAction SilentlyContinue
           $app = if (Test-Path "D:\TreeSoft_System") { "D:\TreeSoft_System\Program" } else { "$env:LOCALAPPDATA\JadeiteERP\Program" }
           $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) "نظام محاسبة الذهب.lnk"
-          $ok = $true
           $p = Start-Process "$PWD\setup_out\stamped.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$PWD\out\setup.log`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Write-Host "✘ setup exit $($p.ExitCode)"; Get-Content out\setup.log -Tail 40; exit 1 }
           if (-not (Test-Path "$app\gold_erp.exe")) { Write-Host "✘ not installed in $app"; $ok = $false }
@@ -301,6 +339,7 @@ jobs:
           $j = Get-Content out\about_setup.json -Encoding UTF8 -Raw | ConvertFrom-Json
           Write-Host ($j | ConvertTo-Json -Depth 4)
           if ($j.version -ne $env:VER) { Write-Host "✘ version $($j.version)"; $ok = $false }
+          if ($j.updates_signed -ne $true) { Write-Host "✘ stamp: owner's update key not installed"; $ok = $false }
           if (-not ($j.cloud.url -and $j.cloud.key)) { Write-Host "✘ installed program does not see the stamped settings"; $ok = $false }
           if ($j.data_dir -notmatch "TreeSoft_System\\Data") { Write-Host "✘ data dir $($j.data_dir)"; $ok = $false }
           # ترقية بملف غير مختوم: لا تكتب فوق الإعداد الموجود
@@ -315,7 +354,7 @@ jobs:
           if (Test-Path "$app\gold_erp.exe") { Write-Host "✘ uninstall left the program"; $ok = $false }
           if (Test-Path $lnk) { Write-Host "✘ uninstall left the shortcut"; $ok = $false }
           if (-not (Test-Path $j.data_dir)) { Write-Host "✘ uninstall touched the data folder"; $ok = $false }
-          Remove-Item $envf, $srcf -ErrorAction SilentlyContinue
+          Remove-Item $envf, $srcf, $keyf -ErrorAction SilentlyContinue
           if (-not $ok) { exit 1 }
           Write-Host "✔ setup: one file installs, opens, keeps settings on upgrade, uninstalls without touching data"
 

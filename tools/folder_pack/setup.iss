@@ -57,6 +57,11 @@ UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
 OutputDir={#OutDir}
 OutputBaseFilename=Gold_ERP_Setup_{#MyVersion}
+#ifdef Sign
+; بشهادة صاحب البرنامج إن وُجدت (tools/folder_pack/sign.ps1) — والمزيل معه
+SignTool=owner
+SignedUninstaller=yes
+#endif
 Compression=lzma2/ultra64
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
