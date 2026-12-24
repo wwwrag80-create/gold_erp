@@ -176,10 +176,50 @@ def spin(ms):
         time.sleep(0.003)
 
 
+
+
+class Probe(QtCore.QObject):
+    """ما يصل النافذة فعلاً: لمسٌ أم فأرة — لتشخيص ما لا يعمل."""
+    n = {}
+
+    def eventFilter(self, o, e):
+        if e.type() in (194, 195, 196, 209, 2, 3, 5) and o.isWindowType():
+            self.n[int(e.type())] = self.n.get(int(e.type()), 0) + 1
+        return False
+
+
+probe = Probe()
+app.installEventFilter(probe)
+user32.WindowFromPoint.argtypes = [W.POINT]
+user32.WindowFromPoint.restype = W.HWND
+user32.GetAncestor.argtypes = [W.HWND, C.c_uint]
+user32.GetAncestor.restype = W.HWND
+user32.GetWindowTextW.argtypes = [W.HWND, W.LPWSTR, C.c_int]
+user32.GetClassNameW.argtypes = [W.HWND, W.LPWSTR, C.c_int]
+user32.PostMessageW.argtypes = [W.HWND, C.c_uint, C.c_size_t, C.c_ssize_t]
+
+
+def top_at(px, py):
+    h = user32.GetAncestor(user32.WindowFromPoint(W.POINT(px, py)), 2)
+    t, c = C.create_unicode_buffer(200), C.create_unicode_buffer(200)
+    user32.GetWindowTextW(h, t, 200)
+    user32.GetClassNameW(h, c, 200)
+    return h, c.value, t.value
+
+
 spin(600)
 k = w.devicePixelRatioF()
 p = w.viewport().mapToGlobal(QtCore.QPoint(150, 300))
 x, y = int(p.x() * k), int(p.y() * k)
+for _i in range(6):                       # نافذةٌ لغيرنا فوق نافذتنا؟ تُبعد
+    h, c_, t_ = top_at(x, y)
+    if h == int(w.winId()):
+        break
+    note(f"نافذةٌ أخرى فوق مكان اللمس: {c_} «{t_}»")
+    user32.ShowWindow(W.HWND(h), 6)
+    w.raise_()
+    w.activateWindow()
+    spin(500)
 sent = touch(x, y, 0x10000 | 0x2 | 0x4)              # نزول
 for i in range(1, 16):
     spin(12)
@@ -188,6 +228,7 @@ spin(12)
 touch(x, y - 210, 0x40000)
 spin(900)
 v = w.verticalScrollBar().value()
+note(f"وصل النافذةَ: {probe.n} · فوق المكان: {top_at(x, y)[1:]}")
 note(f"أُرسل={sent} · خطأ={C.get_last_error()} · موضع التمرير={v}")
 if sent and tm.active():
     check("السحب بالإصبع يمرّر الجدول", v > 0, v)

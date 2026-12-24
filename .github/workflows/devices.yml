@@ -64,7 +64,7 @@ jobs:
           python tools/ci_run_many.py -j 3
           tools/verify_all.py tools/smoke_flow.py tools/check_any_device.py
           tools/check_model_orders.py tools/check_phone_capture.py
-          tools/check_manager_web.py
+          tools/check_manager_web.py tools/check_security.py
       - name: الضريبة ومعيار الهيئة
         if: always()
         env:

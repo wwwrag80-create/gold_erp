@@ -190,6 +190,9 @@ jobs:
           python tools/check_any_device.py
           python tools/check_touch.py
 
+      - name: 4.935) الحماية — الحسابات الافتراضية · لا أسرار · مصدر التحديث (5.12.97)
+        run: python tools/check_security.py
+
       - name: 4.94) إشعار الطلب باسم صاحبه في الوارد والمبيعات والمرتجع — والتسليم وحده (5.12.97)
         run: python tools/check_model_orders.py
 
