@@ -322,6 +322,22 @@ check("ورابطٌ غير مشفّر: مرفوض قبل الاتصال", ok)
 vs.download("https://example.invalid/p.zip", sha, p.stat().st_size)
 vs.PACK_SHA = sha
 check("وتنزيلٌ بالبصمة الصحيحة: يُعتمد", vs.pack_ready())
+import urllib.error  # noqa: E402
+asked = []
+
+
+def _two(req, timeout=0):
+    asked.append(req.full_url)
+    if len(asked) == 1:
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+    return _Resp(p.read_bytes())
+
+
+urllib.request.urlopen = _two
+vs.download(size=p.stat().st_size)
+check("مكان التنزيلات الجديد ثم الحالي (قبل إخفاء الكود وبعده)",
+      len(asked) == 2 and "/gold_erp_downloads/" in asked[0]
+      and "/gold_erp/" in asked[1], asked)
 urllib.request.urlopen = _orig
 
 print("── 6) الخادم يرسل الملف الكبير قطعاً")

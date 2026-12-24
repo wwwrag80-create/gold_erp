@@ -41,8 +41,11 @@ PACK_FILE = "vision-pack-1.zip"
 # ONNX Runtime Web 1.31.1 (MIT) — تُبنى في GitHub Actions من tools/vision/pack.json
 PACK_SHA = "1ec97e4c689c02485d8cacdee8d2a0bc7bde8e6cd8a877e4ccd57ecd00f82cc8"
 PACK_SIZE = 62139726
-PACK_URL = ("https://github.com/wwwrag80-create/gold_erp/releases/download/"
-            f"{PACK_TAG}/{PACK_FILE}")
+# 5.12.98: مستودع التنزيلات العام أولاً (حين يُنشئه المدير)، ثم مستودع البرنامج
+# ما دام مفتوحاً — والبصمة أعلاه واحدةٌ في الحالين
+PACK_URLS = tuple(f"https://github.com/wwwrag80-create/{r}/releases/download/"
+                  f"{PACK_TAG}/{PACK_FILE}"
+                  for r in ("gold_erp_downloads", "gold_erp"))
 # تجاوزٌ للتجربة: مجلّد حزمةٍ جاهز (بلا تنزيل)
 ENV_DIR = "JADEITE_VISION_PACK_DIR"
 # ما يُقبل من الحزمة — أسماءٌ مسطّحة لا مسارات
@@ -184,8 +187,16 @@ def download(url=None, sha=None, size=None, progress=None):
 
     لا تُعتمد إلا بعد تطابق SHA-256 كاملاً؛ والملف التالف يُحذف. والأسماء
     في الملف المضغوط تُقبل من قائمةٍ ثابتة وحدها (لا مسارات)."""
+    import urllib.error
     import urllib.request
-    url = url or PACK_URL
+    if not url:
+        for url in PACK_URLS[:-1]:
+            try:
+                return download(url, sha, size, progress)
+            except urllib.error.HTTPError as e:
+                if e.code not in (403, 404):     # ليست هناك: المكان التالي
+                    raise
+        url = PACK_URLS[-1]
     sha = (sha or PACK_SHA).lower()
     size = int(size or PACK_SIZE or 0)
     if not url.lower().startswith("https://"):

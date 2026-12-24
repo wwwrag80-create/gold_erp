@@ -33,9 +33,11 @@ from pathlib import Path
 MAGIC = b"GOLDERPSTAMPv001"          # يطابق StampMagic في setup.iss
 TAIL = 8 + len(MAGIC)
 MAX_PAYLOAD = 4096
-REPO = "wwwrag80-create/gold_erp"
 RELEASE_TAG = "desktop-folder"
-API = f"https://api.github.com/repos/{REPO}/releases/tags/{RELEASE_TAG}"
+# 5.12.98: مستودع التنزيلات العام أولاً (حين يُنشئه المدير)، ثم مستودع البرنامج
+# ما دام مفتوحاً — فيُخفى الكود متى شاء ولا ينقطع التحميل
+APIS = tuple(f"https://api.github.com/repos/wwwrag80-create/{r}/releases/tags/"
+             f"{RELEASE_TAG}" for r in ("gold_erp_downloads", "gold_erp"))
 ASSET_RE = re.compile(r"^Gold_ERP_Setup_(\d+(?:\.\d+)*)\.exe$")
 OUT_NAME = "نظام محاسبة الذهب - تثبيت {v}.exe"
 UA = "gold-erp-desktop"
@@ -237,9 +239,21 @@ def _get(url, timeout=30):
 
 
 def find_setup(api=None):
-    """أحدث ملف تثبيت منشور: {"version","name","url","size","sha_url"}."""
+    """أحدث ملف تثبيت منشور: {"version","name","url","size","sha_url"}.
+
+    من أول مكانٍ فيه ملف تثبيت (`APIS`)."""
+    places = (api,) if api else APIS
+    for i, place in enumerate(places):
+        try:
+            return _find_setup(place)
+        except SetupError:
+            if i == len(places) - 1:
+                raise
+
+
+def _find_setup(api):
     try:
-        rel = json.loads(_get(api or API).decode("utf-8"))
+        rel = json.loads(_get(api).decode("utf-8"))
     except Exception as e:
         raise SetupError(f"تعذّر الوصول إلى صفحة النسخ على GitHub: {e}")
     best = None

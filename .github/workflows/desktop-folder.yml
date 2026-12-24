@@ -413,9 +413,13 @@ jobs:
       - name: النشر في إصدار desktop-folder
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          # 5.12.98: مستودع التنزيلات العام إن ضُبط (DOWNLOADS_REPO ورمزه)،
+          # وإلا هذا المستودع نفسه
+          GH_TOKEN: ${{ secrets.DOWNLOADS_TOKEN || github.token }}
+          GH_REPO: ${{ vars.DOWNLOADS_REPO || github.repository }}
+          HERE: ${{ github.repository }}
         run: |
+          TARGET=(); [ "$GH_REPO" = "$HERE" ] && TARGET=(--target "$GITHUB_SHA")
           T=$(cat out/timing.txt | tr '\n' ' ')
           SETUP_NAME=$(basename "$(ls setup_out/*.exe)")
           VER=$(echo "$SETUP_NAME" | sed -E 's/.*_([0-9.]+)\.exe$/\1/')
@@ -425,6 +429,6 @@ jobs:
           gh release delete desktop-folder --yes --cleanup-tag || true
           gh release create desktop-folder "$ZIP" "$ZIP.sha256" \
             "setup_out/$SETUP_NAME" "setup_out/$SETUP_NAME.sha256" \
-            --prerelease --target "$GITHUB_SHA" \
+            --prerelease "${TARGET[@]}" \
             --title "نظام محاسبة الذهب $VER — ويندوز" \
             --notes "ملف التثبيت الواحد لأي جهاز ويندوز (64-بت · 32-بت · ARM): $SETUP_NAME (لعميلٍ جديد يُجهَّز من برنامج المدير: سهم «📤 نشر» ← «📦 ملف تثبيت لعميل جديد» فيحمل إعدادات الاتصال). ونسخة المجلد: فكّ الضغط ثم INSTALL.bat. قياس زمن ظهور البوابة على خادم البناء: $T"

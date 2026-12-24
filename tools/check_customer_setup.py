@@ -180,6 +180,15 @@ info = cs.find_setup(API)
 check("يختار أحدث ملف تثبيت (لا ملف المجلد ولا الأقدم)",
       info["version"] == "9.1.0" and info["name"] == "Gold_ERP_Setup_9.1.0.exe",
       info)
+old_apis, cs.APIS = cs.APIS, (f"{BASE}/no-such-repo", API)
+check("مكان التنزيلات الجديد غير موجودٍ بعد: يحمّل من المكان الحالي",
+      cs.find_setup()["version"] == "9.1.0")
+cs.APIS = (API, f"{BASE}/no-such-repo")
+check("والكود مخفيّ: يحمّل من مكان التنزيلات", cs.find_setup()["version"]
+      == "9.1.0")
+cs.APIS = old_apis
+check("ومكان التنزيلات أولاً ثم الحالي", ["gold_erp_downloads/" in a
+      for a in cs.APIS] == [True, False], cs.APIS)
 cache = T / "cache"
 p1 = cs.download(info, cache)
 check("التحميل يطابق البصمة", p1.read_bytes() == body)
@@ -244,7 +253,7 @@ except Exception:
 acts = [a.text() for a in win.btn_publish.menu().actions()]
 check("سهم «📤 نشر»: «📦 ملف تثبيت لعميل جديد…»",
       any("ملف تثبيت لعميل جديد" in t for t in acts), acts)
-cs.API = API
+cs.APIS = (API,)
 publish("9.3.0", body)
 MSG.clear()
 r = win.do_customer_setup()
