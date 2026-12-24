@@ -273,9 +273,9 @@ class MainWindow(QtWidgets.QMainWindow):
                                             "الحركة اليومية")),
                     ("الوارد من التصنيع", self.production_screen),
                     ("مبيعات/مرتجعات", self.sales_screen),
-                    # 5.12.82: «المشتريات/مرتجع المشتريات» أُزيلت من القائمة
-                    # بطلب المستخدم — وتبقى شاشةً خفية (`_add_sub_screens`)
-                    # تُفتح منها فاتورة مشترياتٍ سابقة من كشفها فقط
+                    # 5.12.96: شاشة المبيعات نفسها للمشتريات ومرتجعها —
+                    # عادت إلى القائمة بطلب المستخدم
+                    ("المشتريات/مرتجع المشتريات", self.purchase_inv_screen),
                     # 5.2.4: أطقم فواتير بيعٍ مختارة — معه أم رجعت، وإلى
                     # أين ذهبت (الخزنة أو مندوبٌ آخر)، وطباعتها بالصور
                     ("المبيعات", Lazy(lambda: SalesSetsScreen(user),
@@ -1229,10 +1229,6 @@ class MainWindow(QtWidgets.QMainWindow):
         defs = (("الوارد من التصنيع", "ملخص قسم التصنيع",
                  Lazy(lambda: MfgDeptSummaryScreen(user),
                       "ملخص قسم التصنيع")),)
-        if getattr(self, "purchase_inv_screen", None) is not None:
-            # 5.12.82: خارج القائمة — لتعديل فاتورة مشترياتٍ سابقة وحده
-            defs += (("مبيعات/مرتجعات", "المشتريات/مرتجع المشتريات",
-                      self.purchase_inv_screen),)
         for parent_name, name, w in defs:
             idx = len(self.screens)
             head = QtWidgets.QTreeWidgetItem([parent_name])

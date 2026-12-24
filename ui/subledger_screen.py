@@ -331,14 +331,18 @@ class SubLedgerScreen(QtWidgets.QWidget):
         sg, sc = self._show()
         self._show_counts(vis)
         # 5.12.23: أعمدة الذهب قبل النقد
-        if cat == "partner":
-            cols = ([("جاري — ذهب", lambda d: _nf.f2(kv.g(d["gold"]))),
-                     ("رأس المال — ذهب", lambda d: _nf.f2(kv.g(d["cap_gold"])))]
+        if cat in entities.DUAL_LABELS:
+            # 5.12.96: الموظفون والعمال كالشركاء بحسابيهم — كانت «المستحقات»
+            # في إجمالي البطاقة ولا عمودَ لها في الجدول
+            a, b = entities.DUAL_LABELS[cat]
+            cols = ([(f"{a} — ذهب", lambda d: _nf.f2(kv.g(d["gold"]))),
+                     (f"{b} — ذهب", lambda d: _nf.f2(kv.g(d["cap_gold"])))]
                     if sg else []) + \
-                   ([("جاري — نقد", lambda d: _nf.f2(d["cash"])),
-                     ("رأس المال — نقد", lambda d: _nf.f2(d["cap_cash"]))]
+                   ([(f"{a} — نقد", lambda d: _nf.f2(d["cash"])),
+                     (f"{b} — نقد", lambda d: _nf.f2(d["cap_cash"]))]
                     if sc else [])
-            headers = ["الشريك", "الجوال"] + [c[0] for c in cols] + ["إجراءات"]
+            headers = ([entities.TYPE_LABELS.get(cat, "الاسم"), "الجوال"]
+                       + [c[0] for c in cols] + ["إجراءات"])
             data = [tuple([d["name"], d["phone"] or "—"]
                           + [f(d) for _h, f in cols]) for d in vis]
         else:

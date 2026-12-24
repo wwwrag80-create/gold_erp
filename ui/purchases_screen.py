@@ -871,6 +871,10 @@ class PurchasesScreen(EditModeMixin, QtWidgets.QWidget):
             self.desc.setText(p["description"] or "")
             self.inv_no.setText((p["supplier_invoice_no"] or "")
                                 if "supplier_invoice_no" in keys else "")
+            # 5.12.96: بتاريخها — كانت خانة التاريخ تبقى على اليوم فينتقل
+            # المستند المعدَّل إليه بلا قصد
+            self.p_date.setDate(QtCore.QDate.fromString(
+                str(p["purchase_date"])[:10], "yyyy-MM-dd"))
             tr = (p["tax_treatment"] if "tax_treatment" in keys else "") \
                 or "standard"
             self.treat.blockSignals(True)

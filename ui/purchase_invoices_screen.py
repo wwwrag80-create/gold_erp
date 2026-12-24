@@ -52,6 +52,14 @@ class PurchaseInvoicesScreen(SalesScreen):
             "البيان — رقم فاتورة المورد (يلزم لخصم ضريبة المدخلات) أو ملاحظة")
         self.internal_note.setVisible(False)
 
+    def toolbar_widgets(self):
+        """5.12.96: اختصاراتها في الشريط العلوي — «سند صرف» لسداد المورد
+        (لا «سند قبض» كشاشة المبيعات)."""
+        if getattr(self, "_sc_btns", None) is None:
+            from ui.widgets import shortcuts as _sc
+            self._sc_btns = _sc.buttons(self, _sc.PURCHASES)
+        return list(self._sc_btns)
+
     # ══ ما يفرق عن البيع ══
     def _is_purchase_return(self):
         return self.kind.currentData() == "sale"
@@ -79,6 +87,10 @@ class PurchaseInvoicesScreen(SalesScreen):
     def customer_changed(self):
         super().customer_changed()
         self.internal_note.setVisible(False)
+
+    def _load_open_orders(self, cid):
+        """طلبات الموديلات يطلبها عميلٌ منا — لا شأن لها بالشراء."""
+        super()._load_open_orders(None)
 
     def open_tax_note(self):          # لا إشعار مدين ضريبي من المشتري
         return None

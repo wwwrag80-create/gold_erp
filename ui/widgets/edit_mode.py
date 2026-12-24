@@ -14,9 +14,9 @@ class EditModeMixin:
         self._save_btn = save_button
         self._save_text = save_button.text()
         self.edit_banner = QtWidgets.QLabel(
-            f"✎ وضع تعديل {label}: عند الحفظ يُعكس أثر القيد القديم بالكامل "
-            "ويُرحَّل قيد جديد داخل معاملة واحدة، ويُسجَّل التعديل في سجل "
-            "العمليات.")
+            f"✎ وضع تعديل {label}: يبقى برقمه ووقته وتاريخه — ولا يتغيّر إلا "
+            "ما تعدّله. يُستبدل أثره في الحسابات في معاملة واحدة، ويُسجَّل "
+            "التعديل في سجل العمليات.")
         self.edit_banner.setObjectName("warn")
         self.edit_banner.setWordWrap(True)
         self.edit_banner.setVisible(False)
@@ -35,6 +35,10 @@ class EditModeMixin:
         self._sync_edit_ui()
 
     def cancel_edit(self):
+        if self.editing_entry_id is not None:
+            from ui.widgets.common import date_after_edit
+            for name in ("date", "p_date"):
+                date_after_edit(getattr(self, name, None))
         self.editing_entry_id = None
         self.editing_source_id = None
         self._sync_edit_ui()
@@ -114,5 +118,5 @@ class EditModeMixin:
         self.edit_banner.setVisible(on)
         self.btn_cancel_edit.setVisible(on)
         self._save_btn.setText(
-            f"حفظ تعديل {self._edit_label} (عكس القيد القديم وترحيل جديد)"
+            f"حفظ تعديل {self._edit_label} (بنفس الرقم والوقت)"
             if on else self._save_text)

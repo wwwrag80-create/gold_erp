@@ -28,7 +28,8 @@ from models import entities, inventory
 from models import tax_invoices as tx
 from services import karat_view as kv
 from ui import tax_trade_kit as tk
-from ui.widgets.common import (confirm_post, date_edit, dstr, enter_chain,
+from ui.widgets.common import (confirm_post, date_after_edit, date_edit,
+                               dstr, enter_chain,
                                err, guard_click, make_table, mspin, num_item,
                                posted, reload_combo, row_action_buttons,
                                search_combo, text_item)
@@ -188,6 +189,8 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         self.edit_bar.setVisible(bool(ed))
         if was and not ed and not self.ret:
             self.vat_kind.restore()     # يعود الاختيار المحفوظ
+        if was and not ed:
+            date_after_edit(self.date)
         self.vat_kind.setEnabled(not ed)
         self.src_mode.setEnabled(not ed)
         if ed:
@@ -1185,18 +1188,11 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
                      "pieces": it["pieces"], "karat": it["karat"],
                      "gold_price": it.get("gold_price") or 0}
                     for it in self.items]
-            with db() as conn:
-                if ed:
-                    # التعديل: تُحذف الأصل (فيتحرّر رقمها وتعود أطقمها)
-                    # وتصدر المعدّلة برقمها — في المعاملة نفسها
-                    from models import doc_delete
-                    if not tx.is_plain(conn, ed["id"]):
-                        raise ValueError("الفاتورة لم تعد عادية — لا تُعدَّل")
-                    doc_delete.delete(conn, ed["entry_id"],
-                                      self.user["username"], "تعديل")
+
+            def make(conn):
                 if free:
                     from models import tax_free
-                    res = tax_free.create_sale(
+                    return tax_free.create_sale(
                         conn, None if walk else cid,
                         [{"wo_no": it["wo_no"], "model_no": it["model"],
                           "amount": it.get("amount") or 0,
@@ -1214,17 +1210,28 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
                         pay_mode=pay, account_id=self.acc.currentData(),
                         discount=disc, pay_account_id=pay_acc,
                         vat=not plain, ret=ret)
+                return tx.create_invoice(
+                    conn, None if walk else cid, cart, dstr(self.date),
+                    self.user["username"], v["pricing"], v["gold_price"],
+                    v["price_karat"], self.notes.text().strip(),
+                    subtype=self._subtype(),
+                    buyer_name=self.w_name.text().strip() if walk else "",
+                    buyer_phone=(self.w_phone.text().strip() if walk
+                                 else ""),
+                    pay_mode=pay, discount=disc,
+                    pay_account_id=pay_acc, vat=not plain)
+
+            with db() as conn:
+                if ed:
+                    # التعديل: تُلغى الأصل (فتعود أطقمها) وتصدر المعدّلة
+                    # برقمها ووقتها (5.12.96) — في المعاملة نفسها
+                    from models import editing
+                    if not tx.is_plain(conn, ed["id"]):
+                        raise ValueError("الفاتورة لم تعد عادية — لا تُعدَّل")
+                    res = editing.repost_plain(conn, ed["entry_id"],
+                                               self.user["username"], make)
                 else:
-                    res = tx.create_invoice(
-                        conn, None if walk else cid, cart, dstr(self.date),
-                        self.user["username"], v["pricing"], v["gold_price"],
-                        v["price_karat"], self.notes.text().strip(),
-                        subtype=self._subtype(),
-                        buyer_name=self.w_name.text().strip() if walk else "",
-                        buyer_phone=(self.w_phone.text().strip() if walk
-                                     else ""),
-                        pay_mode=pay, discount=disc,
-                        pay_account_id=pay_acc, vat=not plain)
+                    res = make(conn)
             pics = [(n, it) for n, it in enumerate(self.items, 1)
                     if it.get("photo")]
             label = self._doc_label()

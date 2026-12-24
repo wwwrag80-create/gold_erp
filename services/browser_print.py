@@ -228,31 +228,48 @@ if(window.matchMedia){var m=window.matchMedia('print');
 })();</script>"""
 
 
-# 5.12.74: قالبا الفاتورة — المفصّلة ظاهرة افتراضاً، والمختصرة بزرّها
+# 5.12.74: قالبا الفاتورة — زرّان يبدّلان بينهما. و5.12.96: تُفتح الصفحة على
+# «نوع الفاتورة» المختار في شاشة المبيعات أو المشتريات (آخر اختيار)؛ ورابط
+# المدير كذلك ما لم يختر الجوالُ لنفسه
 INV_LAYOUT_CSS = (
     "<style>.inv-simple{display:none}"
     "body.jv-simple .inv-simple{display:block}"
     "body.jv-simple .inv-full{display:none}"
     ".jv-lay.on{outline:2px solid #B8860B;font-weight:bold}</style>")
-INV_LAYOUT_BAR = (
-    '<button id="jvlf" class="jv-lay on" onclick="jvLayout(\'f\')"'
+_INV_BAR = (
+    '<button id="jvlf" class="jv-lay on" @S@ onclick="jvLayout(\'f\')"'
     ' title="كل الأعمدة: الموديل والذهب والفصوص والأحجار">📋 مفصّلة</button>'
-    '<button id="jvls" class="jv-lay" onclick="jvLayout(\'s\')"'
+    '<button id="jvls" class="jv-lay" @S@ onclick="jvLayout(\'s\')"'
     ' title="رقم التشغيل والوزن المقيد والأجر والأجور فقط">📄 مختصرة'
     '</button>'
     "<script>(function(){"
-    "window.jvLayout=function(m){var s=(m==='s');"
+    "var own=@O@;"
+    "window.jvLayout=function(m,init){var s=(m==='s');"
     "document.body.classList.toggle('jv-simple',s);"
     "var a=document.getElementById('jvlf'),b=document.getElementById('jvls');"
     "if(a){a.classList.toggle('on',!s);}if(b){b.classList.toggle('on',s);}"
-    "try{localStorage.setItem('jv_inv_layout',s?'s':'f');}catch(e){}"
+    "if(own&&!init){try{localStorage.setItem('jv_inv_layout',s?'s':'f');}"
+    "catch(e){}}"
     "if(window.jvFit){window.jvFit();}};"
-    "function init(){var m='f';"
-    "try{m=localStorage.getItem('jv_inv_layout')||'f';}catch(e){}"
-    "if(m==='s'){window.jvLayout('s');}}"
+    "function init(){var m='@M@';"
+    "if(own){try{m=localStorage.getItem('jv_inv_layout')||m;}catch(e){}}"
+    "if(m==='s'){window.jvLayout('s',true);}}"
     "if(document.body){init();}"
     "else{document.addEventListener('DOMContentLoaded',init);}"
     "})();</script>")
+
+
+def inv_layout_bar(html, own=False, style=""):
+    """زرّا «مفصّلة · مختصرة» لصفحةٍ فيها النوعان — وإلا ''.
+
+    `html` متن الصفحة وفيه النوع المختار في البرنامج؛ و`own` (رابط المدير)
+    يتذكّر اختيار الجوال نفسه."""
+    if 'class="inv-simple"' not in html:
+        return ""
+    return (_INV_BAR.replace("@M@", "s" if "<!--inv-lay:s-->" in html
+                             else "f")
+            .replace("@O@", "true" if own else "false")
+            .replace("@S@", f'style="{style}"' if style else ""))
 
 
 def mp_bar(n, keep=False):
@@ -315,14 +332,8 @@ def build_page(doc_type, doc_id, auto_print=True, viewer=False, **kw):
     و`auto_print` يفتح نافذة الطباعة عند التحميل (الطباعة المباشرة)."""
     from services import print_manager
     # المتصفح يطبّق RTL صحيحاً، فتُكتب الأعمدة بترتيبها الطبيعي
-    prev = print_manager.RTL_ORDER_OVERRIDE
-    print_manager.RTL_ORDER_OVERRIDE = True
-    print_manager.INVOICE_LAYOUTS = True
-    try:
+    with print_manager.drawing(rtl=True, layouts="both"):
         inner = print_manager.build_body(doc_type, doc_id, **kw)
-    finally:
-        print_manager.RTL_ORDER_OVERRIDE = prev
-        print_manager.INVOICE_LAYOUTS = False
     # 5.1: عناوين أعمدة كل جدول تتكرّر أعلى كل صفحة مطبوعة
     inner = print_manager.mark_table_heads(inner)
     setup = _page_setup(doc_type)
@@ -336,9 +347,9 @@ def build_page(doc_type, doc_id, auto_print=True, viewer=False, **kw):
     script = ""
     extra_css = ""
     # 5.12.74: الفاتورة بقالبين — مفصّلة (كما كانت) ومختصرة (رقم التشغيل
-    # والوزن المقيد والأجر والأجور). والاختيار يبقى للفواتير التالية
-    inv_pick = 'class="inv-simple"' in inner
-    if inv_pick:
+    # والوزن المقيد والأجر والأجور). وتُفتح على نوعها المختار في شاشتها
+    inv_bar = inv_layout_bar(inner)
+    if inv_bar:
         extra_css += INV_LAYOUT_CSS
     if viewer:
         from services import print_viewer
@@ -346,9 +357,8 @@ def build_page(doc_type, doc_id, auto_print=True, viewer=False, **kw):
         toolbar = print_viewer.toolbar(
             (kw.get("title") if doc_type == "screen_view" else None)
             or _title(doc_type), landscape="landscape" in setup["size"],
-            extra=INV_LAYOUT_BAR if inv_pick else
-            mp_bar(print_manager.model_profit_per(kw.get("per_page")))
-            if doc_type == "model_profit" else "")
+            extra=mp_bar(print_manager.model_profit_per(kw.get("per_page")))
+            if doc_type == "model_profit" else inv_bar)
         if auto_print:
             script = ("<script>window.addEventListener('load',function(){"
                       "setTimeout(function(){window.print();},450);});"
@@ -358,7 +368,7 @@ def build_page(doc_type, doc_id, auto_print=True, viewer=False, **kw):
             '<div class="toolbar noprint">'
             '<button onclick="window.print()">🖨 طباعة</button>'
             '<button onclick="window.close()">إغلاق</button>'
-            + (INV_LAYOUT_BAR if inv_pick else "") +
+            + inv_bar +
             ' &nbsp; اضغط «طباعة» ثم اختر الطابعة أو «حفظ بصيغة PDF»'
             '</div>')
         script = ("<script>window.addEventListener('load',function(){"

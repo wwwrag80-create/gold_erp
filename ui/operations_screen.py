@@ -186,7 +186,8 @@ class OperationsScreen(QtWidgets.QWidget):
                         " FROM invoices i LEFT JOIN entities e"
                         " ON e.id=i.customer_id"
                         " WHERE i.is_deleted=0 AND i.invoice_date BETWEEN ? AND ?"
-                        " ORDER BY i.id DESC", (f, t)).fetchall()
+                        " ORDER BY i.created_at DESC, i.id DESC",
+                        (f, t)).fetchall()
                     lbl = {"sale": "مبيعات", "sale_return": "مرتجع"}
                 else:
                     rows = conn.execute(

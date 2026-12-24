@@ -85,7 +85,7 @@ def kind_of(row):
 
 def create_fixing(conn, entity_id, weight, price, op_date, username,
                   notes="", *, kind=None, karat=None, orig_weight=None,
-                  wage_rate=None, _number=None):
+                  wage_rate=None):
     """ينشئ عملية تسكير.
 
     `weight` بمكافئ عيار 18، و`price` لجرام عيار 18. `kind`:
@@ -155,7 +155,7 @@ def create_fixing(conn, entity_id, weight, price, op_date, username,
         (op_date, entity_id, weight, price, amount, username, kind, k, ow,
          notes or "", wr, wages))
     op_id = cur.lastrowid
-    op_no = _number or _numbering.next_no(conn, "F")
+    op_no = _numbering.next_no(conn, "F")
     entry_id = post_entry(conn, op_date,
                           f"{LABELS[kind]} {op_no} — {ent['name']}", lines,
                           source_table="fixing_ops", source_id=op_id,
@@ -220,28 +220,19 @@ def edit_fixing(conn, op_id, username, entity_id, weight, price, op_date,
     eid = editing.entry_of(conn, "fixing_ops", old["id"])
     if not eid:
         raise ValueError("قيد عملية التسكير غير موجود")
-    no = old["op_no"] or ""
-    keep = no if no and _numbering.RETIRED not in no else None
-
-    def _create(conn):
-        if keep:
-            conn.execute("UPDATE fixing_ops SET op_no=? WHERE id=?",
-                         (_numbering.retire_name(keep, old["id"]), old["id"]))
-            conn.execute("UPDATE journal_entries SET doc_no=? WHERE id=?",
-                         (_numbering.retire_name(keep, eid), eid))
-        return create_fixing(conn, entity_id, weight, price, op_date,
-                             username, notes, kind=kind, karat=karat,
-                             orig_weight=orig_weight, wage_rate=wage_rate,
-                             _number=keep)
-
-    return editing.repost(conn, eid, username, _create)
+    # 5.12.96: برقمها ووقتها وموضعها — كل ما يُعاد ترحيله (`editing.repost`)
+    return editing.repost(conn, eid, username, create_fixing, entity_id,
+                          weight, price, op_date, username, notes, kind=kind,
+                          karat=karat, orig_weight=orig_weight,
+                          wage_rate=wage_rate)
 
 
 def recent_fixing(conn, limit=20):
     return conn.execute(
         "SELECT f.*, e.name customer_name FROM fixing_ops f"
         " JOIN entities e ON e.id=f.customer_id"
-        " WHERE f.is_deleted=0 ORDER BY f.id DESC LIMIT ?", (limit,)).fetchall()
+        " WHERE f.is_deleted=0 ORDER BY f.created_at DESC, f.id DESC"
+        " LIMIT ?", (limit,)).fetchall()
 
 
 def search_fixing(conn, q="", date_from=None, date_to=None, limit=200):
@@ -255,5 +246,6 @@ def search_fixing(conn, q="", date_from=None, date_to=None, limit=200):
         sql += " AND f.op_date>=?"; params.append(date_from)
     if date_to:
         sql += " AND f.op_date<=?"; params.append(date_to)
-    sql += " ORDER BY f.id DESC LIMIT ?"; params.append(limit)
+    sql += " ORDER BY f.created_at DESC, f.id DESC LIMIT ?"
+    params.append(limit)
     return conn.execute(sql, params).fetchall()

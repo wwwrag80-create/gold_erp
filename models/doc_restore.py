@@ -26,7 +26,9 @@ KINDS = {"sale": "فاتورة المبيعات", "sale_return": "فاتورة �
          "purchase_return": "مرتجع المشتريات",
          "receipt": "سند القبض", "payment": "سند الصرف",
          "manual": "القيد اليومي", "fixing": "التسكير",
-         "workshop": "فواقد الورشة"}
+         "workshop": "فواقد الورشة",
+         "set_purchase": "فاتورة المشتريات العادية",
+         "set_purchase_return": "مرتجع المشتريات العادي"}
 # نوع المستند ← جدوله وعمود رقمه
 _TABLES = {"invoices": "invoice_no", "vouchers": "voucher_no",
            "fixing_ops": "op_no"}
@@ -120,6 +122,11 @@ def deleted_docs(conn, limit=1000):
         if not e or not e["is_deleted"] or e["id"] in seen:
             continue
         seen.add(e["id"])
+        # 5.12.96: نسخةٌ سابقة لفاتورةٍ عادية عُدّلت قبل هذا الإصدار — ليست
+        # محذوفة: بديلتُها قائمةٌ برقمها، واستعادتُها تُكرّرها
+        if t in ("invoices", "set_purchases") and \
+                str(a["details"] or "").endswith(" | تعديل"):
+            continue
         kind, party = "manual", ""
         if t == "invoices":
             r = conn.execute("SELECT * FROM invoices WHERE id=?",
@@ -133,6 +140,13 @@ def deleted_docs(conn, limit=1000):
                              " WHERE id=?", (rid,)).fetchone()
             if r:
                 kind, party = r["kind"], _party_name(conn, r["customer_id"])
+        elif t == "set_purchases":
+            r = conn.execute("SELECT kind, supplier_id FROM set_purchases"
+                             " WHERE id=?", (rid,)).fetchone()
+            if r:
+                kind = ("set_purchase_return"
+                        if r["kind"] == "purchase_return" else "set_purchase")
+                party = _party_name(conn, r["supplier_id"])
         elif t == "fixing_ops":
             r = conn.execute("SELECT customer_id FROM fixing_ops WHERE id=?",
                              (rid,)).fetchone()
@@ -186,6 +200,8 @@ def _take_number(conn, table, col, rec_id, eid, old):
     if table:
         conn.execute(f"UPDATE {table} SET {col}=? WHERE id=?", (new, rec_id))
     conn.execute("UPDATE journal_entries SET doc_no=? WHERE id=?", (new, eid))
+    from models import integrity
+    integrity.mark(conn, eid)
     return new
 
 
@@ -257,6 +273,10 @@ def restore(conn, entry_id, username):
         kind, rec_id = "workshop", sid
         conn.execute("UPDATE workshop_losses SET is_deleted=0 WHERE id=?"
                      " OR entry_id=?", (sid or 0, eid))
+    elif src == "set_purchases":
+        raise ValueError("فاتورة المشتريات العادية حُذفت أطقمها معها — لا"
+                         " تُستعاد؛ أدخلها من جديد من شاشة المشتريات"
+                         " الضريبية.")
     elif src not in (None, "", "manual"):
         raise ValueError("هذا النوع من العمليات لا يُستعاد من هنا")
 

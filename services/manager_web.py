@@ -681,6 +681,15 @@ def offline_rule(conn, rest, query=None, unlocked=False):
     key = head
     if head == "doc" and rest[1:2] and rest[1] in AGES_DOCS:
         key = "ages"                 # ورقتاها بقفل لوحتها (5.12.90)
+    if head == "doc" and rest[1:2] == ["balances"]:
+        # 5.12.96: ورقة أرصدة الحسابات بقفل «الصناديق» — والعملاء بقفل لوحتهم
+        from services import ledger_web
+        key = "boxes"
+        if not panel_locked(conn, key):
+            key = ledger_web.doc_lock(conn, "".join(rest[2:3])) or key
+    if head == "boxes" and query.get("l") and not panel_locked(conn, key):
+        from services import ledger_web
+        key = ledger_web.lock(conn, query.get("l")) or key
     if head in ("taxs", "taxp"):
         if str(query.get("tab") or "") == "reg":
             return True, ""          # السجلّ مفتوحٌ دائماً
@@ -768,6 +777,13 @@ def offline_list(conn, base, unlocked=False):
             " MAX(e.id) x FROM journal_lines l JOIN journal_entries e"
             " ON e.id=l.entry_id AND e.is_deleted=0 GROUP BY l.account_id"):
         fp[r["a"]] = f'{r["n"]}.{r["m"]}.{r["c"]}.{r["g"]}.{r["x"]}'
+    if ok("boxes"):
+        # 5.12.96: جدول حسابات كل حسابٍ رئيسي في الأقسام (العملاء · الشركاء…)
+        try:
+            from services import ledger_web
+            out += ledger_web.offline_urls(conn, base, load_boxes(conn), fp, ok)
+        except Exception:                        # noqa: BLE001
+            pass
     if ok("stmt"):
         for a in sorted(fp):
             out.append({"u": _link(base, "/stmt", acc=a), "f": fp[a],
@@ -1918,6 +1934,15 @@ def route(method, rest, query, headers, body, base, csrf, pin_set=False):
                 if not panel_open(conn, "ages", headers, csrf):
                     return _resp(200, unlock_page(base, csrf, _safe_next(
                         base, _link(base, "/ages"))))
+        # 5.12.96: وورقة أرصدة الحسابات خلف قفل «الصناديق» (ولوحة العملاء)
+        if rest[1:2] == ["balances"]:
+            from services import ledger_web
+            with db(readonly=True) as conn:
+                more = ledger_web.doc_lock(conn, "".join(rest[2:3]))
+                if not panel_open(conn, "boxes", headers, csrf) or (
+                        more and not panel_open(conn, more, headers, csrf)):
+                    return _resp(200, unlock_page(base, csrf, _safe_next(
+                        base, _link(base, "/boxes"))))
         return doc_page(rest[1:], base, query)
     if head == "tax":
         from services import tax_web
@@ -1947,6 +1972,12 @@ def route(method, rest, query, headers, body, base, csrf, pin_set=False):
         else:
             gate = key in dict(lockable()) and not panel_open(
                 conn, key, headers, csrf)
+            if head == "boxes" and query.get("l") and not gate:
+                # 5.12.96: جدول حسابات العملاء خلف قفل لوحتهم كذلك
+                from services import ledger_web
+                more = ledger_web.lock(conn, query.get("l"))
+                gate = bool(more) and not panel_open(conn, more, headers,
+                                                     csrf)
         if gate:
             return _resp(200, unlock_page(base, csrf, _safe_next(
                 base, _here(base, rest, query))))
@@ -2870,6 +2901,9 @@ _BOX_JS = r"""
  nb.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();
   document.getElementById('nbadd').click();}});
  var p=document.querySelector('[data-box]');if(!p)return;
+ p.addEventListener('click',function(e){
+  if(e.target.closest('a,button,input,label'))return;
+  var r=e.target.closest('tr'),a=r&&r.querySelector('a.acn');if(a)a.click();});
  var id=p.getAttribute('data-box'),inp=p.querySelector('.accin'),
   add=p.querySelector('.accadd'),picked=null;
  if(inp&&add){MW.ac(inp,'/api/acc',function(r){picked=r;add.disabled=!r;});
@@ -2908,6 +2942,8 @@ margin:14px 0 0}
 .bx td.bal{background:#FFF4D6;font-weight:700}
 .bx td.bal small{font-weight:400;color:#8a7a66}
 .bx td.lbl small{color:#8a7a66;font-weight:400}
+.bx a.acn{color:inherit;text-decoration:none}
+.bx tr.go,.bx tr.crow{cursor:pointer}.bx tr.go:hover td{background:#FFF6E0}
 .bx .cdm{display:none;color:var(--muted);font-size:12px;font-weight:400;
 direction:ltr;text-align:right}
 @media (max-width:640px){.newbox input{min-width:0;flex:1 1 auto}
@@ -2915,6 +2951,7 @@ direction:ltr;text-align:right}
 .btiles .tile{min-height:96px;padding:12px 6px}
 .btiles .tile .ic{width:28px;height:28px}
 .bx .cd{display:none}.bx .cdm{display:block}.bx .acts .lbl{display:none}
+.bx .acts .led{display:none}
 .bx .acts .btn{padding:5px 7px}.bx .acts{width:1%}
 .bx{font-size:12.5px}.bx th{white-space:normal}
 .bx td,.bx th{padding:7px 4px}}
@@ -2958,10 +2995,13 @@ def _box_vtog(base, sel, v, **keep):
             f'📑 تفصيلي</a></div>')
 
 
-def _acc_detail(rows, gfmt, cfmt, unit, cls="tbl bx", debit_red=False):
+def _acc_detail(rows, gfmt, cfmt, unit, cls="tbl bx", debit_red=False,
+                name=None):
     """«تفصيلي» (5.12.62): **حسابٌ في كل سطر** — لا عملياته. رصيد الحساب
     في عمود المدين أو الدائن، وبعده الرصيد الجاري للجدول: محمد مدين 100
-    ← الرصيد 100 مدين، ثم سالم دائن 50 ← الرصيد 50 مدين. ذهباً ونقداً."""
+    ← الرصيد 100 مدين، ثم سالم دائن 50 ← الرصيد 50 مدين. ذهباً ونقداً.
+
+    `name` (5.12.96): دالّةٌ تكتب اسم الحساب رابطاً (الصناديق) — وإلا نصّه."""
     def side(v, tol):
         return "مدين" if v > tol else "دائن" if v < -tol else ""
 
@@ -2984,8 +3024,9 @@ def _acc_detail(rows, gfmt, cfmt, unit, cls="tbl bx", debit_red=False):
         tgd, tgc, tcd, tcc = tgd + gd, tgc + gc, tcd + cd, tcc + cc
         s_ = _e(f'{r.get("code") or ""} {r.get("name") or ""}'.lower())
         trs.append(
-            f'<tr class="crow" data-s="{s_}"><td class="r lbl"><b>'
-            f'{_e(r.get("name") or "")}</b> <small>{_e(r.get("code") or "")}'
+            f'<tr class="crow" data-s="{s_}"><td class="r lbl">'
+            f'{name(r) if name else "<b>" + _e(r.get("name") or "") + "</b>"}'
+            f' <small>{_e(r.get("code") or "")}'
             f'</small></td>' + amt(gd, gfmt, 0.0005) + amt(gc, gfmt, 0.0005)
             + bal(gb, gfmt, 0.0005) + amt(cd, cfmt, 0.005)
             + amt(cc, cfmt, 0.005) + bal(cb, cfmt, 0.005) + "</tr>")
@@ -3117,6 +3158,10 @@ def boxes_page(conn, base, csrf, query=None):
             f'<b>{_e(b["name"])}</b><span class="n">'
             + ("الأعيرة" if b.get("kind") == "scrap"
                else f'{len(b["codes"])} حساب') + '</span></a>')
+    if query.get("l"):
+        # 5.12.96: حسابٌ رئيسي نُقر في قسمه — جدول أرصدة كل ما تحته
+        from services import ledger_web
+        return ledger_web.page(conn, base, csrf, query, sel)
     head = (f'<div class="ptitle"><h2>{icon("boxes", 22)}الصناديق</h2>'
             f'<span class="hint">اختر قسماً يظهر تحته جدول حساباته</span>'
             f'<span class="sp"></span><span class="newbox"><input id="nbname"'
@@ -3143,11 +3188,32 @@ def boxes_page(conn, base, csrf, query=None):
             return "—"
         return (f'<span class="{"neg" if v < 0 else ""}">'
                 f'{_m(v) if money else _w(v)}</span>')
+    from services import ledger_web
+    opens = {r["code"]: ledger_web.opens(conn, r["code"]) for r in rows}
+
+    def go(r):
+        """5.12.96: حسابٌ تحته حسابات (العملاء · الموردون · الشركاء · جهاتٌ
+        أخرى…) يفتح جدولها — وحساب الحركة كشفَه."""
+        return (_link(base, "/boxes", b=sel["id"], l=r["code"])
+                if opens.get(r["code"]) else
+                _link(base, "/stmt", code=r["code"]))
+
+    def nm(r):
+        return (f'<a class="acn" href="{_e(go(r))}"><b>'
+                f'{"📂 " if opens.get(r["code"]) else ""}{_e(r["name"])}</b>'
+                f'</a>')
+
+    def led(r):
+        return (f'<a class="btn sm gold led" href="{_e(go(r))}" title="أرصدة كل '
+                f'الحسابات التي تحته">{icon("customers", 15)}<span '
+                f'class="lbl">الحسابات</span></a> ' if opens.get(r["code"])
+                else "")
     trs = "".join(
-        f'<tr><td><b>{_e(r["name"])}</b><small class="cdm">{_e(r["code"])}'
+        f'<tr class="go"><td>{nm(r)}<small class="cdm">{_e(r["code"])}'
         f'</small></td><td class="n cd">{_e(r["code"])}'
         f'</td><td class="n">{num(r["gold_balance"])}</td><td class="n">'
-        f'{num(r["cash_balance"], True)}</td><td class="acts"><a class="btn sm'
+        f'{num(r["cash_balance"], True)}</td><td class="acts">{led(r)}'
+        f'<a class="btn sm'
         f' gh" href="{_e(_link(base, "/stmt", code=r["code"]))}" title="كشف '
         f'الحساب">{icon("stmt", 15)}<span class="lbl">كشف</span></a> '
         f'<button class="btn sm red" data-del="'
@@ -3169,7 +3235,7 @@ def boxes_page(conn, base, csrf, query=None):
                 f'data-name="{_e(sel["name"])}">'
                 f'{_box_head(sel, f"{len(rows)} حساب")}'
                 f'{_box_vtog(base, sel, v)}'
-                + _acc_detail(rows, _w, _m, _unit()) + '</section>')
+                + _acc_detail(rows, _w, _m, _unit(), name=nm) + '</section>')
         return frame(base, "boxes", f"الصناديق — {sel['name']}", head + body,
                      csrf, css=_BOX_CSS, js=_BOX_JS)
     body = (f'<section class="panel" data-box="{_e(sel["id"])}" data-name="'
@@ -4258,7 +4324,8 @@ def analytics_page(conn, base, csrf, query):
 DOC_TYPES = ("invoices", "vouchers", "manual", "work_orders", "set_purchases",
              "purchases", "fixing_ops", "melting_ops", "invoice_models",
              "set_purchase_models", "supply_models", "customer_analytics",
-             "panel_photos", "opening_entry", "stock_aging", "model_profit")
+             "panel_photos", "opening_entry", "stock_aging", "model_profit",
+             "balances")
 # ورقتا لوحة «أعمار وربحية الموديل»
 AGES_DOCS = ("stock_aging", "model_profit")
 _DOC_CSP = ("default-src 'none'; img-src 'self' data:; style-src "
@@ -4323,8 +4390,17 @@ def doc_page(rest, base, query=None):
         kw = ages_web.profit_kw(query, base)
     if rest[0] == "work_orders" and e.isdigit():
         kw = {"entry_id": int(e)}
+    doc_id = int(rest[1])
+    if rest[0] == "balances":
+        from database.database import db
+        from services import ledger_web
+        with db(readonly=True) as conn:
+            if not conn.execute("SELECT 1 FROM accounts WHERE id=?",
+                                (doc_id,)).fetchone():
+                return _resp(404, _mw()._GONE)
+            doc_id, kw = ledger_web.print_kw(conn, doc_id, query)
     try:
-        html = browser_print.build_page(rest[0], int(rest[1]),
+        html = browser_print.build_page(rest[0], doc_id,
                                         auto_print=False, viewer=False, **kw)
     except Exception as e:                       # noqa: BLE001
         return _resp(404, frame(base, "", "المستند", f'<div class="msg bad">'
@@ -4336,7 +4412,10 @@ def doc_page(rest, base, query=None):
            'border-radius:9px;background:#c9a24a;font-weight:700;cursor:'
            'pointer">🖨 طباعة / PDF</button>'
            + (browser_print.mp_bar(MODEL_PROFIT_PER, keep=True)
-              if rest[0] == "model_profit" else "") +
+              if rest[0] == "model_profit" else "")
+           + browser_print.inv_layout_bar(
+               html, own=True, style="padding:8px 14px;border:0;border-radius"
+               ":9px;background:#fff;cursor:pointer") +
            '<button onclick="history.length>1'
            '?history.back():window.close()" style="padding:8px 18px;border:0;'
            'border-radius:9px;background:#fff;cursor:pointer">رجوع</button>'

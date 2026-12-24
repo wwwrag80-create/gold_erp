@@ -17,6 +17,7 @@
 الميزانان (الوزني والنقدي) متوازنين، لأن القيد الجديد يمر من نفس
 `post_entry` الذي يرفض أي قيد غير متوازن.
 """
+from models import integrity
 from services.audit import log_action, reverse_entry
 
 # المستندات القابلة للتعديل ومسمياتها والشاشة التي تُفتح لتعديلها
@@ -61,8 +62,13 @@ def void_for_edit(conn, entry_id, username, note=""):
         raise ValueError("القيد الأصلي محذوف — لا يمكن تعديله")
     # قيمةُ المستند تُلتقط **قبل** العكس — بعده لا يبقى منها شيء
     from models import doc_edits
-    doc_edits.begin(conn, e["source_table"], e["source_id"], username,
-                    entry_id, doc_no=e["doc_no"] or "", kind="repost",
+    _manual = (e["source_table"] or "manual") == "manual"
+    # 5.12.96: القيد اليدوي لا مستند له غير قيده — فيُعرَّف به، وإلا لم
+    # يجده `finish` وبقيت قيمتُه «بعد التعديل» صفراً في «من عدّل ماذا»
+    doc_edits.begin(conn, e["source_table"] or "manual",
+                    e["source_id"] or (e["id"] if _manual else None),
+                    username, entry_id, doc_no=e["doc_no"] or "",
+                    kind="repost",
                     note=note)
     reverse_entry(conn, entry_id, username)
     log_action(conn, username, "edit_void", e["source_table"], e["source_id"],
@@ -82,33 +88,93 @@ def log_edit(conn, username, source_table, old_id, new_id, new_entry_id):
     doc_edits.finish(conn, source_table, old_id, new_entry_id, new_id)
 
 
+# ══════════════════════════════════════════════════════════════════
+#  5.12.96 — هويّة المستند تبقى بعد التعديل
+# ------------------------------------------------------------------
+#  الوقت واليوم ورقم السند هي هويّة العملية: التعديل يصحّح بياناتها ولا
+#  يجعلها عمليةً جديدة. فما يُعاد ترحيله (المشتريات النقدية · القيد اليومي
+#  · التسكير · الفاقد · الصب · الرواتب · الفواتير العادية) يرث من سلفه:
+#  رقمه، ووقت تسجيله ومن سجّله، وموضعه في الكشوف. ويومُه يتغيّر إن غيّره
+#  المستخدم وحده. ومن عدّل ومتى محفوظٌ في «من عدّل ماذا».
+# ══════════════════════════════════════════════════════════════════
+
+# جدول المستند ← عمود رقمه (ما ليس هنا رقمُه رقمُ قيده)
+NUMBERED = {"invoices": "invoice_no", "vouchers": "voucher_no",
+            "purchases": "purchase_no", "fixing_ops": "op_no",
+            "melting_ops": "op_no", "shrinkage_ops": "op_no",
+            "set_purchases": "doc_no"}
+
+
+def _free_number(conn, table, rec_id, entry_id):
+    """يُحرِّر رقم المستند الملغى ليأخذه بديله — ويعيده (أو "" إن لم يكن
+    من أرقام الدفاتر أو سبق تحريره)."""
+    from models import numbering
+    col = NUMBERED.get(table or "")
+    no = ""
+    if col and rec_id:
+        r = conn.execute(f"SELECT {col} v FROM {table} WHERE id=?",
+                         (rec_id,)).fetchone()
+        no = (r["v"] if r else "") or ""
+    if not no:
+        no = conn.execute("SELECT doc_no FROM journal_entries WHERE id=?",
+                          (entry_id,)).fetchone()["doc_no"] or ""
+    if not numbering.split_no(no):
+        return ""
+    if col and rec_id:
+        conn.execute(f"UPDATE {table} SET {col}=? WHERE id=?",
+                     (numbering.retire_name(no, rec_id), rec_id))
+    conn.execute("UPDATE journal_entries SET doc_no=? WHERE id=?",
+                 (numbering.retire_name(no, rec_id or entry_id), entry_id))
+    integrity.mark(conn, entry_id)
+    return no
+
+
+def inherit(conn, old_entry, new_entry, table=None, old_id=None, new_id=None):
+    """البديل يرث وقت تسجيل سلفه ومن سجّله وموضعه في كشوف يومه."""
+    if not (old_entry and new_entry):
+        return
+    o = conn.execute("SELECT COALESCE(sort_key, id) k, created_at c,"
+                     " created_by u FROM journal_entries WHERE id=?",
+                     (old_entry,)).fetchone()
+    if not o:
+        return
+    conn.execute(
+        "UPDATE journal_entries SET sort_key=?,"
+        " created_at=COALESCE(NULLIF(?,''), created_at),"
+        " created_by=COALESCE(NULLIF(?,''), created_by) WHERE id=?",
+        (o["k"], o["c"], o["u"], new_entry))
+    if table in NUMBERED and old_id and new_id:
+        d = conn.execute(f"SELECT created_at c, created_by u FROM {table}"
+                         " WHERE id=?", (old_id,)).fetchone()
+        if d:
+            conn.execute(
+                f"UPDATE {table} SET"
+                " created_at=COALESCE(NULLIF(?,''), created_at),"
+                " created_by=COALESCE(NULLIF(?,''), created_by) WHERE id=?",
+                (d["c"], d["u"], new_id))
+
+
 def repost(conn, entry_id, username, create_fn, *args, **kwargs):
-    """الغلاف العام: عكس القديم ثم ترحيل الجديد بدالة الإنشاء الأصلية.
+    """الغلاف العام: عكس القديم ثم ترحيل الجديد بدالة الإنشاء الأصلية —
+    برقمه ووقته وموضعه (5.12.96).
 
     مثال:
         repost(conn, eid, user, vouchers.create_voucher, "receipt", ...)
     """
+    from models import numbering
     info = void_for_edit(conn, entry_id, username)
-    res = create_fn(conn, *args, **kwargs)
+    table, old_id = info["source_table"], info["source_id"]
+    no = _free_number(conn, table, old_id, entry_id)
+    with numbering.keeping(no) as kept:
+        res = create_fn(conn, *args, **kwargs)
+    if no and not kept["used"]:
+        # تغيّر نوع المستند فأخذ رقمه من دفتر نوعه (مشتريات ← مرتجع):
+        # رقمه السابق للمستند التالي من نوعه، فلا تبقى فجوة
+        numbering.release(conn, no, username)
     new_id = res.get("id") if isinstance(res, dict) else None
     new_entry = res.get("entry_id") if isinstance(res, dict) else None
-
-    # ══ توريث مفتاح الترتيب وتاريخ القيد ══
-    # القيد الجديد يرث مفتاح سلفه، فيبقى في موضعه الزمني نفسه في
-    # كل الكشوف بدل النزول لآخر يومه لأن معرّفه أكبر.
-    if new_entry and info.get("old_entry_id"):
-        try:
-            old = conn.execute(
-                "SELECT COALESCE(sort_key, id) k FROM journal_entries"
-                " WHERE id=?", (info["old_entry_id"],)).fetchone()
-            if old:
-                conn.execute(
-                    "UPDATE journal_entries SET sort_key=? WHERE id=?",
-                    (old["k"], new_entry))
-        except Exception:
-            pass
-    log_edit(conn, username, info["source_table"], info["source_id"],
-             new_id, new_entry)
+    inherit(conn, entry_id, new_entry, table, old_id, new_id)
+    log_edit(conn, username, table, old_id, new_id, new_entry)
     if isinstance(res, dict):
         res["replaced_id"] = info["source_id"]
         res["replaced_entry_id"] = info["old_entry_id"]
@@ -137,24 +203,48 @@ def repost_manual(conn, entry_id, entry_date, description, lines, username,
     if no and numbering.RETIRED not in no:
         conn.execute("UPDATE journal_entries SET doc_no=? WHERE id=?",
                      (numbering.retire_name(no, old["id"]), old["id"]))
+        integrity.mark(conn, old["id"])
     else:
         no = None
     desc = str(description).strip()
     eid = post_entry(conn, entry_date, desc, lines, source_table="manual",
                      username=username, note=desc, doc_no=no)
-    try:
-        k = conn.execute("SELECT COALESCE(sort_key, id) k FROM journal_entries"
-                         " WHERE id=?", (old["id"],)).fetchone()["k"]
-        conn.execute("UPDATE journal_entries SET sort_key=? WHERE id=?",
-                     (k, eid))
-    except Exception:
-        pass
+    inherit(conn, old["id"], eid)
     # 5.12.59: عيار الذهب المُدخل ينتقل مع القيد المعدَّل
     from models import journal as _jr
     _jr.set_entry_karat(conn, eid, karat)
     _jr.sync_entry_scrap(conn, eid, karat)
     log_edit(conn, username, "manual", old["id"], eid, eid)
     return eid
+
+
+def repost_plain(conn, entry_id, username, create_fn):
+    """5.12.96 — تعديل فاتورةٍ عادية من شاشتَي المبيعات والمشتريات الضريبية:
+    تُحذف الأصل (تعود أطقمها أو تخرج) وتُرحَّل المعدّلة **برقمها ووقتها**
+    وموضعها — في معاملةٍ واحدة. و`create_fn(conn)` يعيد {id, entry_id}.
+
+    والحذف هنا خطوةٌ من التعديل لا حذفٌ من المستخدم: فلا تظهر النسخة
+    السابقة في «السندات المحذوفة» (استعادتُها تُكرّر الفاتورة)."""
+    from models import doc_delete, doc_edits, numbering
+    e = conn.execute("SELECT * FROM journal_entries WHERE id=?",
+                     (int(entry_id),)).fetchone()
+    if not e:
+        raise ValueError("القيد الأصلي غير موجود")
+    table, old_id = e["source_table"], e["source_id"]
+    doc_edits.begin(conn, table, old_id, username, e["id"],
+                    doc_no=e["doc_no"] or "", kind="repost")
+    no = doc_delete.delete(conn, e["id"], username, for_edit=True)["no"]
+    with numbering.keeping(no):
+        res = create_fn(conn)
+    inherit(conn, e["id"], res.get("entry_id"), table, old_id, res.get("id"))
+    if table == "invoices":
+        # وقتُ الفاتورة عاد إلى أصله: موضعها في سلسلة أطقمها كذلك
+        from models import wo_moves
+        wo_moves.resync(conn, doc_delete._invoice_wos(conn, res["id"]),
+                        username)
+    log_edit(conn, username, table, old_id, res.get("id"),
+             res.get("entry_id"))
+    return res
 
 
 def load_document(conn, source_table, source_id):

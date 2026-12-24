@@ -324,6 +324,11 @@ def _in_edit_or_dialog(w):
         try:
             if getattr(p, "is_editing", False) is True:
                 return True
+            # 5.12.96: المبيعات والمشتريات (`editing_id`) والفواتير العادية
+            # (`_editing`) — لا ينتقل تاريخ مستندٍ مفتوح للتعديل بعد 12
+            if getattr(p, "editing_id", None) is not None or \
+                    isinstance(getattr(p, "_editing", None), dict):
+                return True
         except Exception:
             return True
         p = p.parentWidget()
@@ -353,6 +358,16 @@ def roll_dates(today=None):
     finally:
         _ROLL["busy"] = False
     return moved
+
+
+def date_after_edit(w):
+    """5.12.96 — انتهى التعديل (حُفظ أو أُلغي): خانة التاريخ تعود إلى اليوم،
+    فلا يأخذ المستند الجديد بعده تاريخَ المستند الذي عُدّل."""
+    try:
+        if isinstance(w, QtWidgets.QDateEdit):
+            w.setDate(_default_qdate())
+    except RuntimeError:                  # حُذفت الخانة مع شاشتها
+        pass
 
 
 def _ensure_rollover():

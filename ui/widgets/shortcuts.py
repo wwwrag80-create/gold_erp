@@ -48,6 +48,15 @@ def receipt_mode(screen):
             k.setCurrentIndex(i)
 
 
+def payment_mode(screen):
+    """بعد فتح «سندات قبض/صرف»: على «سند صرف» (سداد المورد)."""
+    k = getattr(screen, "kind", None)
+    if k is not None and hasattr(k, "findData"):
+        i = k.findData("payment")
+        if i >= 0:
+            k.setCurrentIndex(i)
+
+
 def scrap_panel(screen):
     """بعد فتح لوحة التحكم: على لوحة «صندوق الكسر» (18 · 21 · 22 · 24)."""
     panels = getattr(screen, "panels", None) or []
@@ -67,6 +76,10 @@ SUPPLY = (("📒 القيود اليومية", "القيود اليومية", No
 SALES = (("📄 كشف حساب", "كشف حساب", None, None),
          ("🧾 سند قبض", "سندات قبض/صرف", "فتح سند قبض", receipt_mode),
          ("🖼 دليل الموديلات", "دليل الموديلات", None, None))
+# 5.12.96: شاشة المشتريات/مرتجع المشتريات — سداد المورد سندُ صرف
+PURCHASES = (("📄 كشف حساب", "كشف حساب", None, None),
+             ("🧾 سند صرف", "سندات قبض/صرف", "فتح سند صرف", payment_mode),
+             ("🖼 دليل الموديلات", "دليل الموديلات", None, None))
 RECEIPT = (("🖼 دليل الموديلات", "دليل الموديلات", None, None),
            ("⚖ صناديق الكسر", "لوحة التحكم",
             "لوحة صناديق الكسر — 18 · 21 · 22 · 24", scrap_panel),

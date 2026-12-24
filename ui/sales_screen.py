@@ -23,7 +23,8 @@ from services import drafts
 from ui.widgets.draft_keeper import keep as keep_draft
 from services import gold_math, karat_view as kv
 from ui.widgets.common import (busy, cell, confirm_post, posted, ask,
-                               big_label, date_edit, dstr, enter_chain, err,
+                               big_label, date_after_edit, date_edit, dstr,
+                               enter_chain, err,
                                fill, info, load_pref,
                                make_table, mspin, reload_combo,
                                row_action_buttons, row_height, run_bg,
@@ -110,6 +111,14 @@ class _WageDelegate(QtWidgets.QStyledItemDelegate):
         self.move = 0
         self.cancelled = False
         return ed
+
+    def paint(self, painter, option, index):
+        """5.12.96: الخانة تُرسم كبقية أعمدة الجدول — كان رسّام Qt العادي
+        يُسقط لون صفّ «الإجمالي» فيختفي مجموع الأجور (أبيض على أبيض)."""
+        base = self.screen.items_table.itemDelegate()
+        if base is None or base is self:
+            return super().paint(painter, option, index)
+        base.paint(painter, option, index)
 
     def setEditorData(self, editor, index):
         # Qt يحدّد النص كله عند الفتح، فالكتابة تستبدل القيمة كلها
@@ -429,6 +438,47 @@ class TaxDebitNoteDialog(QtWidgets.QDialog):
             self.reload()
         except Exception as e:
             err(self, e)
+
+
+class InvoiceLayoutBox(QtWidgets.QFrame):
+    """«نوع الفاتورة: مفصّلة · مختصرة» (5.12.96) — آخر اختيارٍ يُحفظ.
+
+    مفصّلة: كل الأعمدة (الموديل والذهب والفصوص والأحجار…). ومختصرة: رقم
+    التشغيل والوزن المقيد والأجر والأجور. طباعةٌ وحدها — القيد واحد."""
+
+    def __init__(self, trade, username="", parent=None):
+        super().__init__(parent)
+        from services.print_manager import INVOICE_LAYOUT_KEYS
+        from ui.widgets.common import load_pref
+        self.key = INVOICE_LAYOUT_KEYS.get(trade, INVOICE_LAYOUT_KEYS["sale"])
+        self.username = username or ""
+        self.b_full = kit.RadioButton("مفصّلة")
+        self.b_full.setToolTip("تُطبع بكل الأعمدة: الموديل والذهب والفصوص"
+                               " والأحجار والوزن القائم والمقيد والأجر")
+        self.b_simple = kit.RadioButton("مختصرة")
+        self.b_simple.setToolTip("تُطبع برقم التشغيل والوزن المقيد والأجر"
+                                 " والأجور فقط")
+        self._g = QtWidgets.QButtonGroup(self)
+        self._g.addButton(self.b_full)
+        self._g.addButton(self.b_simple)
+        simple = str(load_pref(self.key, "full")) == "simple"
+        (self.b_simple if simple else self.b_full).setChecked(True)
+        lbl = QtWidgets.QLabel("نوع الفاتورة:")
+        lay = QtWidgets.QHBoxLayout(self)
+        lay.setContentsMargins(8, 0, 8, 0)
+        lay.setSpacing(8)
+        for w in (lbl, self.b_full, self.b_simple):
+            w.setFocusPolicy(QtCore.Qt.NoFocus)   # لا يقطع سلسلة Enter
+            lay.addWidget(w)
+        self.b_simple.toggled.connect(self._save)
+
+    def is_simple(self):
+        return self.b_simple.isChecked()
+
+    def _save(self, *_):
+        from ui.widgets.common import save_pref
+        save_pref(self.key, "simple" if self.is_simple() else "full",
+                  self.username)
 
 
 class QRDialog(QtWidgets.QDialog):
@@ -931,7 +981,7 @@ class SalesScreen(QtWidgets.QWidget):
         # مدمجٌ: يقف في صفّ العناوين فوق «+ إضافة سطر» فلا يرفعه
         self.btn_wage_only.setProperty("dense", True)
         self.btn_wage_only.setToolTip(
-            "سطر أجرٍ بلا طقم ولا ذهب — يُضاف إلى أجور العميل وحدها.\n"
+            f"سطر أجرٍ بلا طقم ولا ذهب — يُضاف إلى أجور {self.PARTY} وحدها.\n"
             "أو: اكتب المبلغ في خانة الأجر ورقم التشغيل فارغ ثم Enter"
             " مرتين.")
         self.btn_wage_only.clicked.connect(self.add_wage_only)
@@ -1173,8 +1223,13 @@ class SalesScreen(QtWidgets.QWidget):
         keys.setWordWrap(True)
         v = QtWidgets.QVBoxLayout()
         v.setSpacing(2)
+        # 5.12.96: «نوع الفاتورة» — القالب الذي تُعاين وتُطبع به فواتير هذه
+        # الشاشة، وآخر اختيارٍ محفوظٌ لها (المبيعات غير المشتريات)
+        self.inv_layout = InvoiceLayoutBox(self.TRADE,
+                                           self.user.get("username"))
         row = QtWidgets.QHBoxLayout()
         row.addWidget(self.btn_save, 1)
+        row.addWidget(self.inv_layout)
         row.addWidget(self.btn_hold)
         row.addWidget(self.btn_cancel_edit)
         v.addLayout(row)
@@ -1741,7 +1796,7 @@ class SalesScreen(QtWidgets.QWidget):
             f" · {o['n_pieces']} قطعة)" for o in orders[:4])
         more = f" و{len(orders) - 4} غيرها" if len(orders) > 4 else ""
         self.order_note.setText(
-            f"📝 لهذا العميل {'طلبٌ مفتوح' if len(orders) == 1 else 'طلبات مفتوحة'}"
+            f"📝 لهذا {self.PARTY} {'طلبٌ مفتوح' if len(orders) == 1 else 'طلبات مفتوحة'}"
             f" من دليل الموديلات: {links}{more} — انقر الرقم لعرضه بالصور.")
         self.order_note.setVisible(True)
 
@@ -1779,13 +1834,13 @@ class SalesScreen(QtWidgets.QWidget):
             self._set_wage_note(
                 f"💠 الأجرة المتفق عليها: {_nf.f2(self._agreed_wage)} "
                 f"ريال/{kv.unit()}",
-                f"💠 الأجرة المتفق عليها مع هذا العميل: "
+                f"💠 الأجرة المتفق عليها مع هذا {self.PARTY}: "
                 f"{_nf.f2(self._agreed_wage)} ريال لكل {kv.unit()} — "
                 "تُملأ تلقائياً، ولك أن تغيّرها في أي سطر.")
         else:
             self._set_wage_note(
-                "لا أجرةَ متفق عليها مسجّلة لهذا العميل",
-                "لا أجرةَ متفق عليها مسجّلة لهذا العميل — تُكتب في "
+                f"لا أجرةَ متفق عليها مسجّلة لهذا {self.PARTY}",
+                f"لا أجرةَ متفق عليها مسجّلة لهذا {self.PARTY} — تُكتب في "
                 "بطاقة الجهة، فيُقاس عليها ويُكشف أي انحراف.")
 
     def _set_wage_note(self, short, full=""):
@@ -1950,13 +2005,13 @@ class SalesScreen(QtWidgets.QWidget):
                 if last is not None:
                     base = float(last["wage"] or 0)
                     tip = (f"أجره المسجّل: {_nf.f2(kv.rate(base, k))} — "
-                           + ("مبيعات" if last["kind"] == "sale"
-                              else "مرتجع")
+                           + invoices.kind_label(last["kind"],
+                                                 last["trade"])
                            + f" {last['invoice_no']} بتاريخ "
                            f"{last['invoice_date']} · يُعدَّل هنا")
                 elif self._agreed_wage > 0:
                     base = kv.rate_store(self._agreed_wage)
-                    tip = "الأجر المتفق عليه مع هذا العميل"
+                    tip = f"الأجر المتفق عليه مع هذا {self.PARTY}"
                 else:
                     base = float(wo["wage_per_gram"] or 0)
                     tip = "أجر بطاقة الطقم"
@@ -2094,7 +2149,8 @@ class SalesScreen(QtWidgets.QWidget):
         other = bool(cust and h["party_id"]
                      and int(cust) != int(h["party_id"]))
         if other:
-            txt += f"\n⚠ بِيع لـ«{h['party']}» لا للعميل المختار"
+            txt += (f"\n⚠ بِيع لـ«{h['party']}» لا "
+                    f"لل{self.PARTY[2:]} المختار")
         bar = kit.notify(self, txt, "warning" if other else "info",
                          title="مدة بقاء الطقم", ms=-1)
         if bar is None:
@@ -2391,6 +2447,8 @@ class SalesScreen(QtWidgets.QWidget):
             err(self, e)
 
     def cancel_edit(self):
+        if self.editing_id is not None:
+            date_after_edit(self.date)
         self.editing_id = None
         self.description.clear()
         self.clear_items()
@@ -2759,7 +2817,8 @@ class SalesScreen(QtWidgets.QWidget):
         form.addRow("المبلغ (ريال):", amt)
         form.addRow("البيان:", note)
         hint = QtWidgets.QLabel(
-            "يُضاف إلى أجور العميل وحدها — بلا ذهب ولا أثرٍ على المخزون."
+            f"يُضاف إلى أجور {self.PARTY} وحدها — بلا ذهب ولا أثرٍ على"
+            " المخزون."
             "\nوفي المرتجع يُردّ من أجوره.")
         hint.setObjectName("cardSub")
         bb = QtWidgets.QDialogButtonBox(
@@ -2919,7 +2978,8 @@ class SalesScreen(QtWidgets.QWidget):
         w_after.setValue(p["after"])
         w_wage.setValue(float(it.get("wage") or 0))
         agreed = QtWidgets.QLabel(
-            f"💠 المتفق عليه مع هذا العميل: {_nf.f2(self._agreed_wage)}"
+            f"💠 المتفق عليه مع هذا {self.PARTY}: "
+            f"{_nf.f2(self._agreed_wage)}"
             if self._agreed_wage > 0 else "")
         agreed.setObjectName("cardSub")
 
@@ -3570,12 +3630,25 @@ class SalesScreen(QtWidgets.QWidget):
         مرتجعٌ ينقص).
         """
         if cid is None:
-            self.p_gold_bal.set_value("—", "اختر العميل أولاً")
+            self.p_gold_bal.set_value("—", f"اختر {self.PARTY} أولاً")
             self.p_cash_bal.set_value("—", "")
             return
         try:
             with db() as conn:
                 gold_bal, cash_bal = entities.balances(conn, cid)
+                if self.editing_id is not None:
+                    # 5.12.96: فاتورةٌ مفتوحة للتعديل رصيدُها داخلٌ في
+                    # الرصيد الحالي — يُطرح أولاً فلا تُحسب مرتين
+                    r = conn.execute(
+                        "SELECT COALESCE(SUM(l.gold_debit-l.gold_credit),0)"
+                        " g, COALESCE(SUM(l.cash_debit-l.cash_credit),0) c"
+                        " FROM invoices i JOIN journal_lines l"
+                        " ON l.entry_id=i.entry_id JOIN entities e"
+                        " ON e.account_id=l.account_id"
+                        " WHERE i.id=? AND e.id=?",
+                        (self.editing_id, cid)).fetchone()
+                    gold_bal = round(gold_bal - float(r["g"] or 0), 3)
+                    cash_bal = round(cash_bal - float(r["c"] or 0), 2)
         except Exception:
             self.p_gold_bal.set_value("—", "تعذّرت قراءة الرصيد")
             self.p_cash_bal.set_value("—", "")
@@ -3625,7 +3698,7 @@ class SalesScreen(QtWidgets.QWidget):
         try:
             cid = self.customer.currentData()
             if cid is None:
-                raise ValueError("اختر العميل أو الطرف المقابل")
+                raise ValueError(f"اختر {self.PARTY} أو الطرف المقابل")
             if not self.items:
                 raise ValueError("أضف طقماً واحداً على الأقل")
             internal = self._is_internal(cid)
@@ -3829,6 +3902,8 @@ class SalesScreen(QtWidgets.QWidget):
                                  f"وفاتورة الأطقم {res['invoice_no']} على "
                                  f"{res.get('source_name', '—')}",
                            "invoices", sp["id"])
+            if self.editing_id is not None:
+                date_after_edit(self.date)
             self.editing_id = None
             if self._held_id:
                 self._held_id = None

@@ -28,7 +28,9 @@
 الرقم مشغولاً به. وأول مستندٍ جديد من نوعه يأخذ **أصغر رقمٍ محرَّر** قبل أن
 يتقدّم العدّاد — فلا تبقى في الدفتر فجوة.
 """
+import contextlib as _ctx
 import re as _re
+import threading as _th
 
 # أين تُحفظ أرقام المستندات — للبحث عن أعلى رقمٍ قائم بحرفه ولمنع التكرار
 _SOURCES = (("invoices", "invoice_no"), ("vouchers", "voucher_no"),
@@ -190,12 +192,37 @@ def _used(conn, no, srcs):
     return False
 
 
+_kept = _th.local()
+
+
+@_ctx.contextmanager
+def keeping(no):
+    """5.12.96 — **المستند المعدَّل يبقى برقمه**: أول مستندٍ يُرحَّل داخل هذا
+    السياق من حرف `no` نفسه يأخذ الرقم ذاته — لا أصغر رقمٍ محرَّر ولا
+    العدّاد. يعيد {"used": هل أُخذ} — ومن تغيّر نوعه يأخذ من دفتر نوعه."""
+    p, slot = split_no(no), {"no": str(no or "").strip(), "used": False}
+    old = getattr(_kept, "slot", None)
+    _kept.slot = (p[0], slot) if p else None
+    try:
+        yield slot
+    finally:
+        _kept.slot = old
+
+
 def next_no(conn, prefix, width=5):
     """الرقم التالي لهذا الحرف — يُحجز في المعاملة الجارية.
 
-    الرقم المحرَّر بحذفٍ أو دمج أولاً (أصغرها)، ثم العدّاد."""
+    الرقم المحفوظ لمستندٍ يُعدَّل أولاً (`keeping`)، ثم المحرَّر بحذفٍ أو دمج
+    (أصغرها)، ثم العدّاد."""
     ensure_schema(conn)
     srcs = _sources(conn)
+    kp = getattr(_kept, "slot", None)
+    if kp and kp[0] == prefix and not kp[1]["used"] \
+            and not _used(conn, kp[1]["no"], srcs):
+        kp[1]["used"] = True
+        conn.execute("DELETE FROM doc_number_pool WHERE doc_no=?",
+                     (kp[1]["no"],))
+        return kp[1]["no"]
     reuse = _take_pooled(conn, prefix, srcs)
     if reuse:
         return reuse

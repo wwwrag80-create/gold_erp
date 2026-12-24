@@ -16,7 +16,9 @@
 تذييل التوقيعات — ويُبنى المستند القديم من قاعدة البيانات تماماً كما
 صدر أول مرة.
 """
+import contextlib
 import math
+import threading
 from pathlib import Path
 
 from PyQt5 import QtCore, QtGui, QtPrintSupport, QtWidgets
@@ -225,9 +227,62 @@ BASE_CSS = """
 # عند التوليد لمحرك المتصفح يُضبط هذا إلى True لأن المتصفح يطبّق RTL
 # بشكل صحيح، فلا حاجة لعكس الأعمدة فيزيائياً.
 RTL_ORDER_OVERRIDE = None
-# 5.12.74: صفحة عارض الطباعة تحمل قالبي الفاتورة (مفصّلة · مختصرة) وزرّاً
-# يبدّل بينهما — يُفعَّل في `browser_print.build_page` وحده
-INVOICE_LAYOUTS = False
+
+
+class _Drawing(threading.local):
+    """طريقة الرسم في **هذا الخيط** وحده (5.12.96).
+
+    كانت علامةً عامة: ورابط المدير يبني مستندات الجوال في خيطه بينما
+    تُطبع فاتورةٌ من البرنامج، فيُطفئ أحدهما علامة الآخر في منتصف الرسم —
+    فتخرج أعمدةٌ معكوسة أو يغيب نوع الفاتورة المختار."""
+    rtl = None
+    # 5.12.74: صفحة العارض تحمل قالبي الفاتورة (مفصّلة · مختصرة) وزرّاً يبدّل
+    # بينهما ("both" — `browser_print.build_page`). و"one" للمحرّك الاحتياطي:
+    # النوع المختار وحده. وغيرهما (صور «قبل التعديل وبعده») مفصّلة
+    layouts = None
+
+
+_DRAW = _Drawing()
+
+
+@contextlib.contextmanager
+def drawing(rtl=None, layouts=None):
+    """يضبط طريقة الرسم لما في داخله ثم يعيدها كما كانت."""
+    prev = _DRAW.rtl, _DRAW.layouts
+    _DRAW.rtl, _DRAW.layouts = rtl, layouts
+    try:
+        yield
+    finally:
+        _DRAW.rtl, _DRAW.layouts = prev
+
+
+# 5.12.96: «نوع الفاتورة» في شاشة المبيعات والمرتجعات وشاشة المشتريات
+# والمرتجعات — آخر اختيارٍ في كل شاشة تُطبع به فواتيرها من أي مكان
+INVOICE_LAYOUT_KEYS = {"sale": "invoice_layout_sale",
+                       "purchase": "invoice_layout_purchase"}
+
+
+def invoice_layout(conn, trade):
+    """'s' مختصرة أو 'f' مفصّلة — كما اختير آخر مرةٍ في شاشتها."""
+    try:
+        from models import fiscal
+        key = INVOICE_LAYOUT_KEYS["purchase" if trade == "purchase"
+                                  else "sale"]
+        return "s" if fiscal.get_setting(conn, key, "") == "simple" else "f"
+    except Exception:                            # noqa: BLE001
+        return "f"
+
+
+def _by_layout(conn, trade, full, simple):
+    """جدول الفاتورة بنوعها المختار: صفحة العارض تحمل النوعين وتُفتح على
+    المختار، والمحرّك الاحتياطي (وPDF) يطبع المختار وحده."""
+    if not _DRAW.layouts:
+        return full
+    mode = invoice_layout(conn, trade)
+    if _DRAW.layouts == "one":
+        return simple if mode == "s" else full
+    return (f'<!--inv-lay:{mode}--><div class="inv-full">{full}</div>'
+            f'<div class="inv-simple">{simple}</div>')
 
 
 def cells(*items):
@@ -239,7 +294,8 @@ def cells(*items):
     المستند صحيحاً على أي محرك.
     """
     seq = list(items)
-    rtl_ok = (RTL_ORDER_OVERRIDE if RTL_ORDER_OVERRIDE is not None
+    rtl_ok = (_DRAW.rtl if _DRAW.rtl is not None
+              else RTL_ORDER_OVERRIDE if RTL_ORDER_OVERRIDE is not None
               else getattr(config, "PRINT_RTL_ENGINE", False))
     if not rtl_ok:
         seq.reverse()
@@ -662,7 +718,7 @@ def _tpl_invoice(conn, invoice_id):
     body_rows = ""
     # 5.12.74: الفاتورة المختصرة — رقم التشغيل والوزن المقيد والأجر والأجور
     # فقط. تُبنى مع المفصّلة في صفحة المتصفح، وزرٌّ في شريط العارض يبدّل
-    # بينهما (`browser_print`) — ومحرّك Qt الاحتياطي يبقى على المفصّلة
+    # بينهما (`browser_print`) — وتُفتح على نوعها المختار (`_by_layout`)
     simple_rows = ""
     t_reg = t_standing = t_gold = t_small = t_big = t_after = 0.0
     # 5.0: عمود «الماس» يظهر في الورقة متى كان في الفاتورة ماس — للعرض،
@@ -830,16 +886,14 @@ def _tpl_invoice(conn, invoice_id):
 
     items_tbl = (f"{TBL}<tr>{head_cells}</tr>{body_rows}"
                  f"<tr>{total_cells}</tr></table>")
-    if INVOICE_LAYOUTS:
-        # صفحة المتصفح: المفصّلة ظاهرة والمختصرة مخفية حتى يُختار زرّها
-        s_head = cells(_th("رقم<br/>التشغيل", 34),
-                       _th(f"الوزن<br/>{_u}", 24),
-                       _th("الأجر", 18), _th("الأجور", 24))
-        s_total = cells(thw("الإجمالي"), thw(_gw(t_reg)), thw("—"),
-                        thw(_w(inv["total_wages"], 2)))
-        items_tbl = (f'<div class="inv-full">{items_tbl}</div>'
-                     f'<div class="inv-simple">{TBL}<tr>{s_head}</tr>'
-                     f'{simple_rows}<tr>{s_total}</tr></table></div>')
+    s_head = cells(_th("رقم<br/>التشغيل", 34),
+                   _th(f"الوزن<br/>{_u}", 24),
+                   _th("الأجر", 18), _th("الأجور", 24))
+    s_total = cells(thw("الإجمالي"), thw(_gw(t_reg)), thw("—"),
+                    thw(_w(inv["total_wages"], 2)))
+    items_tbl = _by_layout(conn, invoices.trade_of(inv), items_tbl,
+                           f"{TBL}<tr>{s_head}</tr>{simple_rows}"
+                           f"<tr>{s_total}</tr></table>")
     body = f'''{info}{_fatoora_block(conn, inv, cust, edoc)}
     {items_tbl}
     {TBL}
@@ -2812,30 +2866,44 @@ def _tpl_balances(conn, entity_type, rows, show="both"):
     **الخلل السابق**: الرأس كان خمسة أعمدة والصف ستة (بعمود ترقيم)،
     فتنزاح كل القيم عموداً وتظهر تحت عناوين خاطئة.
     """
-    from models.entities import TYPE_LABELS
+    from models.entities import DUAL_LABELS, TYPE_LABELS
 
     def _side(v):
         return "مدين" if v >= 0 else "دائن"
 
     # 5.11.18: الذهب وحده أو النقد وحده أو كلاهما — كما اختار المستخدم
     sg, sc = show in ("both", "gold"), show in ("both", "cash")
+    # 5.12.96: الشريك (جاري · رأس مال) والموظف والعامل (سلف · مستحقات)
+    # بحسابيهم — كانت الورقة تطبع الأول وحده وإجماليها غير إجمالي الشاشة
+    dual = DUAL_LABELS.get(str(entity_type or ""))
+    keys = lambda k: ((k, "cap_" + k) if dual else (k,))      # noqa: E731
+    val = lambda r, k: float(r.get(k) or 0)                   # noqa: E731
+    if dual and show == "both" and not any(
+            abs(val(r, k)) >= 0.0005 for r in rows for k in keys("gold")):
+        sg = not sc                  # السلف والمستحقات نقدٌ وحده
+
+    def _two(v, txt):
+        return (f'<td>{txt}</td><td>{_side(v)}</td>' if not dual else
+                f'<td>{txt} {_side(v) if abs(v) >= 0.0005 else ""}</td>')
     body_rows = ""
     for r in rows:
         body_rows += (
-            f'<tr><td class="r">{r["name"]}</td>'
-            + (f'<td>{_gw(abs(r["gold"]))}</td><td>{_side(r["gold"])}</td>'
-               if sg else "")
-            + (f'<td>{_w(abs(r["cash"]), 2)}</td><td>{_side(r["cash"])}</td>'
-               if sc else "") + '</tr>')
+            f'<tr><td class="r">{_esc(r["name"])}</td>'
+            + ("".join(_two(val(r, k), _gw(abs(val(r, k))))
+                       for k in keys("gold")) if sg else "")
+            + ("".join(_two(val(r, k), _w(abs(val(r, k)), 2))
+                       for k in keys("cash")) if sc else "") + '</tr>')
     ncol = 1 + 2 * (int(sg) + int(sc))
     if not body_rows:
         body_rows = f'<tr><td {TD} colspan="{ncol}">لا توجد أرصدة</td></tr>'
 
     # الإجماليات: مدين · دائن · الصافي لكل بُعد
-    dg = round(sum(r["gold"] for r in rows if r["gold"] > 0), 3)
-    cg = round(-sum(r["gold"] for r in rows if r["gold"] < 0), 3)
-    dc = round(sum(r["cash"] for r in rows if r["cash"] > 0), 2)
-    cc = round(-sum(r["cash"] for r in rows if r["cash"] < 0), 2)
+    gv = [val(r, k) for r in rows for k in keys("gold")]
+    cv = [val(r, k) for r in rows for k in keys("cash")]
+    dg = round(sum(v for v in gv if v > 0), 3)
+    cg = round(-sum(v for v in gv if v < 0), 3)
+    dc = round(sum(v for v in cv if v > 0), 2)
+    cc = round(-sum(v for v in cv if v < 0), 2)
     ng = round(dg - cg, 3)
     nc = round(dc - cc, 2)
 
@@ -2848,18 +2916,24 @@ def _tpl_balances(conn, entity_type, rows, show="both"):
             label = f"{a['code']} — {a['name']}" if a else ""
         except Exception:                        # noqa: BLE001
             label = ""
+    heads = [thw(TYPE_LABELS.get(entity_type) or "الجهة")] if dual else None
+    if dual:
+        heads += [thw(f"{t}<br/>ذهب ({_kunit()})") for t in dual if sg]
+        heads += [thw(f"{t}<br/>نقد (ريال)") for t in dual if sc]
     gold_tot = ("<tr>" + cells(f'<td class="r"><b>ذهب ({_kunit()})</b></td>',
                                f'<td>{_gw(dg)}</td>', f'<td>{_gw(cg)}</td>',
                                f'<td><b>{_gw(ng)}</b> — {_side(ng)}</td>')
                 + "</tr>")
-    cash_tot = ("<tr>" + cells('<td class="r"><b>الأجور (ريال)</b></td>',
+    cash_tot = ("<tr>" + cells('<td class="r"><b>'
+                               + ("النقد" if dual else "الأجور")
+                               + ' (ريال)</b></td>',
                                f'<td>{_w(dc, 2)}</td>', f'<td>{_w(cc, 2)}</td>',
                                f'<td><b>{_w(nc, 2)}</b> — {_side(nc)}</td>')
                 + "</tr>")
     body = f'''
     <div {WIDE}>تاريخ الكشف: <b>{en(today)}</b></div>
     {TBL}
-      <tr>{cells(*([thw("الجهة", 34 if sg and sc else 52)]
+      <tr>{cells(*(heads or [thw("الجهة", 34 if sg and sc else 52)]
                   + ([thw(f"ذهب ({_kunit()})", 18 if sc else 30),
                       thw("الحالة", 12 if sc else 18)] if sg else [])
                   + ([thw("الأجور (ريال)", 24 if sg else 30),
@@ -7625,15 +7699,14 @@ def _tpl_invoices_combined(conn, _id=0, invoice_ids=None):
             thw(_gw(t["g"])), thw(_gw(t["sm"])), thw(_gw(t["bg"])),
             thw(_gw(t["af"])), thw("—"), thw(_w(wg, 2)))
         tbl = f"{TBL}<tr>{head}</tr>{body_rows}<tr>{tot}</tr></table>"
-        if INVOICE_LAYOUTS:
-            s_head = cells(_th("رقم<br/>التشغيل", 34),
-                           _th(f"الوزن<br/>{_u}", 24),
-                           _th("الأجر", 18), _th("الأجور", 24))
-            s_tot = cells(thw("الإجمالي"), thw(_gw(t["reg"])), thw("—"),
-                          thw(_w(wg, 2)))
-            tbl = (f'<div class="inv-full">{tbl}</div>'
-                   f'<div class="inv-simple">{TBL}<tr>{s_head}</tr>'
-                   f'{simple_rows}<tr>{s_tot}</tr></table></div>')
+        s_head = cells(_th("رقم<br/>التشغيل", 34),
+                       _th(f"الوزن<br/>{_u}", 24),
+                       _th("الأجر", 18), _th("الأجور", 24))
+        s_tot = cells(thw("الإجمالي"), thw(_gw(t["reg"])), thw("—"),
+                      thw(_w(wg, 2)))
+        tbl = _by_layout(conn, "purchase" if _buy_all else "sale", tbl,
+                         f"{TBL}<tr>{s_head}</tr>{simple_rows}"
+                         f"<tr>{s_tot}</tr></table>")
         bal_rows = ""
         if one_party and bi == len(kinds) - 1:
             cust = conn.execute("SELECT account_id FROM entities WHERE id=?",
@@ -7777,7 +7850,8 @@ DOC_LABELS = {
 
 def build_html(doc_type, doc_id, **kw):
     """يبني مستند HTML كاملاً من قاعدة البيانات (لمحرك Qt)."""
-    return read_first(lambda conn: _html(conn, doc_type, doc_id, **kw))
+    with drawing(layouts="one"):
+        return read_first(lambda conn: _html(conn, doc_type, doc_id, **kw))
 
 
 def _html(conn, doc_type, doc_id, **kw):

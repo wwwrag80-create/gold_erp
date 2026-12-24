@@ -176,6 +176,15 @@ jobs:
       - name: 4.89) «ضريبية / عادية» في المبيعات والمشتريات الضريبية — العادية بلا ضريبة وتُحذف وتُعدَّل (5.12.83)
         run: python tools/check_plain_invoices.py
 
+      - name: 4.90) التعديل يبقي رقم العملية ويومها ووقتها — ما لم تُعدَّل (5.12.96)
+        run: python tools/check_edit_identity.py
+
+      - name: 4.91) رابط المدير — أرصدة الجهات من الصناديق = شاشة الأرصدة المساعدة (5.12.96)
+        run: python tools/check_ledger_web.py
+
+      - name: 4.92) نوع الفاتورة مفصّلة/مختصرة — آخر اختيارٍ لكل شاشة (5.12.96)
+        run: python tools/check_invoice_layout.py
+
       - name: 4.7) حذف المستند وعكس قيده وتحرير رقمه · الدمج (5.7)
         run: |
           python tools/check_doc_delete.py

@@ -625,6 +625,8 @@ def merge_invoices(conn, invoice_ids, username, keep_id=None, notes=""):
                     "UPDATE journal_entries SET is_deleted=1, deleted_by=?,"
                     " deleted_at=datetime('now','localtime'), doc_no=?"
                     " WHERE id=?", (username, gone, o["entry_id"]))
+                from models import integrity
+                integrity.mark(conn, o["entry_id"])
             numbering.release(conn, o["invoice_no"], username)
             log_action(conn, username, "merge", "invoices", o["id"],
                        f"{o['invoice_no']} دُمجت في {keep['invoice_no']}"

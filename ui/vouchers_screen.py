@@ -781,6 +781,10 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
             i = self.kind.findData(v["kind"])
             if i >= 0:
                 self.kind.setCurrentIndex(i)
+            # 5.12.96: بتاريخه — كانت الخانة تبقى على اليوم، فيُنقل السند
+            # المعدَّل إلى يوم تعديله بلا قصد
+            self.date.setDate(QtCore.QDate.fromString(
+                str(v["voucher_date"])[:10], "yyyy-MM-dd"))
             # الأعمدة الفعلية: customer_id (جهة التعامل) و target_account_id
             if v.get("customer_id"):
                 self._select_entity(v["customer_id"])

@@ -2,7 +2,7 @@
 """شاشة تسوية فاقد التصنيع الشهرية: مطابقة خزينة التصنيع مع الجرد الفعلي."""
 from datetime import datetime
 
-from PyQt5 import QtWidgets
+from PyQt5 import QtCore, QtWidgets
 
 from ui import kit
 
@@ -93,6 +93,9 @@ class ShrinkageScreen(EditModeMixin, QtWidgets.QWidget):
                     raise ValueError("العملية غير موجودة")
                 eid = editing.entry_of(conn, "shrinkage_ops", source_id)
             self.weight.setValue(kv.g(op["weight"]))
+            # 5.12.96: بتاريخها كما سُجّلت
+            self.date.setDate(QtCore.QDate.fromString(
+                str(op["op_date"])[:10], "yyyy-MM-dd"))
             self.period.setText(op["period"] or "")
             self.notes.setText(op["notes"] or "")
             self.begin_edit(eid, source_id)

@@ -192,23 +192,31 @@ def _rebuild_from(conn, entry_id):
     تقطع السلسلة عند موضعها (الشرح كاملاً فوق).
     """
     # بما فيه المحذوف منطقياً: حلقةٌ متروكة تقطع السلسلة عند موضعها.
+    # 5.12.96: الأسطر بقراءةٍ واحدة والكتابة دفعةً واحدة — تعديلُ مستندٍ
+    # قديم في دفترٍ كبير لا يُبطئ حفظه.
     forget()
+    frm = int(entry_id)
     rows = conn.execute(
-        "SELECT id FROM journal_entries WHERE id>=? ORDER BY id",
-        (int(entry_id),)).fetchall()
-    prev = last_hash(conn, before_id=entry_id)
-    n = 0
-    for r in rows:
-        e, lines = _entry(conn, r["id"])
-        if e is None:
-            continue
-        h = digest(e, lines, prev)
+        "SELECT id, entry_date, doc_no, description, user_note,"
+        " source_table, source_id, created_by, row_hash, prev_hash"
+        " FROM journal_entries WHERE id>=? ORDER BY id", (frm,)).fetchall()
+    by_entry = {}
+    for l in conn.execute(
+            "SELECT entry_id, account_id, gold_debit, gold_credit,"
+            " cash_debit, cash_credit, line_desc FROM journal_lines"
+            " WHERE entry_id>=? ORDER BY entry_id, id", (frm,)):
+        by_entry.setdefault(l["entry_id"], []).append(l)
+    prev = last_hash(conn, before_id=frm)
+    out = []
+    for e in rows:
+        h = digest(e, by_entry.get(e["id"], []), prev)
         if (e["row_hash"] or "") != h or (e["prev_hash"] or "") != prev:
-            conn.execute("UPDATE journal_entries SET row_hash=?, prev_hash=?"
-                         " WHERE id=?", (h, prev, r["id"]))
-            n += 1
+            out.append((h, prev, e["id"]))
         prev = h
-    return n
+    if out:
+        conn.executemany("UPDATE journal_entries SET row_hash=?, prev_hash=?"
+                         " WHERE id=?", out)
+    return len(out)
 
 
 def seal_pending(conn, username=None):
@@ -351,6 +359,19 @@ def _fingerprint(conn, upto):
                   for x in tuple(e) + tuple(l)), (h[0] if h else None))
 
 
+def _only_retired(e, lines, prev, stored):
+    """قيدٌ حُذف أو عُدّل من داخل النظام قبل 5.12.96: لم يتغيّر فيه إلا
+    رقمه (صار «S-00005·محذوف·12» ليتحرّر) ولم يُعَد ختمه — وبصمته برقمه
+    الأصلي مطابقة، فمضمونه لم يُمَسّ وليس عبثاً."""
+    from models.numbering import RETIRED
+    no = str(e["doc_no"] or "")
+    if RETIRED not in no:
+        return False
+    was = dict(e)
+    was["doc_no"] = no.split(RETIRED, 1)[0]
+    return digest(was, lines, prev) == stored
+
+
 def verify(conn, max_breaks=50, full=False):
     """يتحقّق من السلسلة كلها ويعيد تقريراً بما وُجد.
 
@@ -410,7 +431,8 @@ def verify(conn, max_breaks=50, full=False):
         kind = ""
         if stored_prev != prev_seen:
             kind = "حلقة مقطوعة (قيدٌ حُذف أو أُدخل خارج النظام)"
-        elif digest(e, lines, stored_prev) != stored:
+        elif digest(e, lines, stored_prev) != stored \
+                and not _only_retired(e, lines, stored_prev, stored):
             kind = "مضمون القيد تغيّر بعد ترحيله"
         if kind and len(out["breaks"]) < int(max_breaks):
             out["breaks"].append({

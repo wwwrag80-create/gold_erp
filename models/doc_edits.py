@@ -130,9 +130,7 @@ def render(conn, source_table, source_id, entry_id):
         from services import print_manager as pm
     except Exception:
         return ""
-    prev = pm.RTL_ORDER_OVERRIDE
-    pm.RTL_ORDER_OVERRIDE = True        # نسخة المتصفح: RTL صحيح
-    try:
+    with pm.drawing(rtl=True):          # نسخة المتصفح: RTL صحيح
         try:
             return pm.en(pm.BUILDERS[kind](conn, did))
         except Exception:
@@ -142,8 +140,6 @@ def render(conn, source_table, source_id, entry_id):
                 except Exception:
                     return ""
             return ""
-    finally:
-        pm.RTL_ORDER_OVERRIDE = prev
 
 
 def capture(conn, source_table, source_id, entry_id):

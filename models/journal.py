@@ -139,7 +139,9 @@ def list_entries(conn, limit=300):
         " e.is_deleted, e.created_by,"
         " COALESCE(SUM(l.gold_debit),0) gd, COALESCE(SUM(l.cash_debit),0) cd"
         " FROM journal_entries e LEFT JOIN journal_lines l ON l.entry_id=e.id"
-        " GROUP BY e.id ORDER BY e.id DESC LIMIT ?", (limit,)).fetchall()
+        # 5.12.96: المعدَّل في موضعه الأصلي لا في أول القائمة
+        " GROUP BY e.id ORDER BY COALESCE(e.sort_key,e.id) DESC, e.id DESC"
+        " LIMIT ?", (limit,)).fetchall()
 
 
 def search_manual_entries(conn, q="", date_from=None, date_to=None, limit=200):
@@ -157,7 +159,9 @@ def search_manual_entries(conn, q="", date_from=None, date_to=None, limit=200):
         sql += " AND e.entry_date>=?"; params.append(date_from)
     if date_to:
         sql += " AND e.entry_date<=?"; params.append(date_to)
-    sql += " GROUP BY e.id ORDER BY e.id DESC LIMIT ?"; params.append(limit)
+    sql += (" GROUP BY e.id ORDER BY COALESCE(e.sort_key,e.id) DESC,"
+            " e.id DESC LIMIT ?")
+    params.append(limit)
     return conn.execute(sql, params).fetchall()
 
 

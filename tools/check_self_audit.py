@@ -12,7 +12,7 @@
 4) رابط المدير: وزن دفعة التوريد = المقيد في الدفعة (لا رصيد الرقم
    التجميعي التراكمي)، وسند القبض بفرق الصافي والخصم المسموح بتفصيله.
 5) الرواتب: إنزال راتب شخصٍ واحد أو بعضهم، والباقون معلّقون.
-6) «مخزون الذهب» اسم حساب 1230 · وشاشة المشتريات/مرتجعها خارج القائمة.
+6) «مخزون الذهب» اسم حساب 1230 · وشاشة المشتريات/مرتجعها في القائمة (5.12.96).
 """
 import datetime
 import os
@@ -317,11 +317,18 @@ it = QtWidgets.QTreeWidgetItemIterator(mw_.sidebar)
 while it.value():
     top.append(it.value().text(0))
     it += 1
-check("«المشتريات/مرتجع المشتريات» ليست في القائمة",
-      "المشتريات/مرتجع المشتريات" not in top
-      and "مبيعات/مرتجعات" in top, top[:12])
-check("وتبقى خفيةً لفتح فاتورة مشترياتٍ سابقة من كشفها",
-      mw_.purchase_inv_screen in mw_.screens)
+PUR = "المشتريات/مرتجع المشتريات"
+check("«المشتريات/مرتجع المشتريات» في القائمة بعد «مبيعات/مرتجعات» مباشرة",
+      PUR in top and top.index(PUR) == top.index("مبيعات/مرتجعات") + 1
+      and top.count(PUR) == 1, top[:12])
+check("ومرّةً واحدة بين الشاشات (لا نسخة خفية معها)",
+      mw_.screens.count(mw_.purchase_inv_screen) == 1)
+from ui.widgets import shortcuts as sc_  # noqa: E402
+check("وفي شريطها «سند صرف» لسداد المورد لا «سند قبض»",
+      [b.text() for b in mw_.purchase_inv_screen.toolbar_widgets()]
+      == [r[0] for r in sc_.PURCHASES]
+      and any("سند صرف" in r[0] for r in sc_.PURCHASES),
+      [b.text() for b in mw_.purchase_inv_screen.toolbar_widgets()])
 check("وفي الشريط السفلي شارة المراجع الآلي",
       hasattr(mw_, "self_audit") and hasattr(mw_, "_sb_audit"))
 

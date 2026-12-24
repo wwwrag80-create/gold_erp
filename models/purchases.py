@@ -511,7 +511,8 @@ def list_assets(conn):
 
 def recent_purchases(conn, limit=20):
     return conn.execute(
-        "SELECT * FROM purchases WHERE is_deleted=0 ORDER BY id DESC LIMIT ?",
+        "SELECT * FROM purchases WHERE is_deleted=0"
+        " ORDER BY created_at DESC, id DESC LIMIT ?",
         (limit,)).fetchall()
 
 
@@ -528,7 +529,8 @@ def search_purchases(conn, q="", date_from=None, date_to=None, limit=200):
         sql += " AND p.purchase_date>=?"; params.append(date_from)
     if date_to:
         sql += " AND p.purchase_date<=?"; params.append(date_to)
-    sql += " ORDER BY p.id DESC LIMIT ?"; params.append(limit)
+    sql += " ORDER BY p.created_at DESC, p.id DESC LIMIT ?"
+    params.append(limit)
     return conn.execute(sql, params).fetchall()
 
 

@@ -185,15 +185,22 @@ def retire(conn, d, username, why="حذف"):
                      (new, d["rec_id"]))
     conn.execute("UPDATE journal_entries SET doc_no=? WHERE id=?",
                  (new, d["eid"]))
+    # تغيّر رقم القيد من داخل النظام: يُعاد ختمه — لا «عبثاً» في سلامة القيود
+    from models import integrity
+    integrity.mark(conn, d["eid"])
     numbering.release(conn, no, username)
     return no
 
 
-def delete(conn, entry_id, username, reason=""):
-    """يحذف المستند ويعكس قيده ويُحرِّر رقمه — داخل معاملة conn."""
+def delete(conn, entry_id, username, reason="", for_edit=False):
+    """يحذف المستند ويعكس قيده ويُحرِّر رقمه — داخل معاملة conn.
+
+    `for_edit` (5.12.96): خطوةٌ من تعديل الفاتورة العادية
+    (`editing.repost_plain`) — تُسجَّل تعديلاً لا حذفاً."""
     # 5.9: رمز المدير — التعديل والحذف في البرنامج مقفلان به
     from services import desk_guard
-    desk_guard.require(conn, "حذف المستندات")
+    desk_guard.require(conn, "تعديل المستندات" if for_edit
+                       else "حذف المستندات")
     d = check(conn, entry_id)
     from models import reversal
     back = reversal.reverses(conn, d["eid"])
@@ -216,6 +223,12 @@ def delete(conn, entry_id, username, reason=""):
         conn.execute("DELETE FROM doc_reversals WHERE rev_entry_id=?",
                      (d["eid"],))
     label = label_of(d)
+    if for_edit:
+        log_action(conn, username, "edit_void", d["table"] or "manual",
+                   d["rec_id"] or d["eid"],
+                   f"إلغاء تمهيداً للتعديل — {label} {no or d['eid']}")
+        return {"ok": True, "no": no, "kind": d["kind"], "label": label,
+                "src": d["src"], "sid": d["rec_id"], "msg": ""}
     log_action(conn, username, "delete_doc", d["table"] or "manual",
                d["rec_id"] or d["eid"],
                f"حذف {label} {no or d['eid']} نهائياً وعكس قيده — الرقم"

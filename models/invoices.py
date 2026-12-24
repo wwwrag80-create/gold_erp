@@ -1124,9 +1124,10 @@ def last_wage(conn, wo_id):
     الإدخال لا قيد: الطقم يُرتجع بالأجر الذي بِيع به، ويُعاد بيعه بآخر
     أجرٍ عُرف له، والمستخدم يعدّله. والتحويل الداخلي بلا أجر فلا يُعتدّ به.
 
-    {"wage" (بمكافئ 18), "kind", "invoice_no", "invoice_date"} أو None."""
+    {"wage" (بمكافئ 18), "kind", "trade", "invoice_no", "invoice_date"}
+    أو None."""
     sql = ("SELECT it.wage_per_gram wage, i.kind, i.invoice_no,"
-           " i.invoice_date"
+           " i.invoice_date, COALESCE(i.trade,'sale') trade"
            " FROM invoice_items it JOIN invoices i ON i.id=it.invoice_id"
            " JOIN entities e ON e.id=i.customer_id"
            " WHERE it.work_order_id=? AND i.is_deleted=0"
@@ -1217,7 +1218,8 @@ def search_invoices(conn, q="", date_from=None, date_to=None, limit=200):
         sql += " AND i.invoice_date>=?"; params.append(date_from)
     if date_to:
         sql += " AND i.invoice_date<=?"; params.append(date_to)
-    sql += " ORDER BY i.id DESC LIMIT ?"; params.append(limit)
+    sql += " ORDER BY i.created_at DESC, i.id DESC LIMIT ?"
+    params.append(limit)
     return conn.execute(sql, params).fetchall()
 
 
@@ -1543,6 +1545,8 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
             conn.execute(
                 "UPDATE journal_entries SET entry_date=? WHERE id=?",
                 (_newd, inv["entry_id"]))
+            from models import integrity
+            integrity.mark(conn, inv["entry_id"])
         _moved = (_oldd, _newd)
         inv = conn.execute("SELECT * FROM invoices WHERE id=?",
                            (invoice_id,)).fetchone()
@@ -1589,6 +1593,8 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
     if _desc_moved and inv["entry_id"]:
         conn.execute("UPDATE journal_entries SET user_note=? WHERE id=?",
                      (_new_desc, inv["entry_id"]))
+        from models import integrity
+        integrity.mark(conn, inv["entry_id"])
     if _moved_src:
         inv = conn.execute("SELECT * FROM invoices WHERE id=?",
                            (invoice_id,)).fetchone()

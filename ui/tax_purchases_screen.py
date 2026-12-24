@@ -26,7 +26,8 @@ from models import tax_invoices as tx
 from services import karat_view as kv
 from ui import tax_trade_kit as tk
 from ui.widgets.common import StatChip as Card
-from ui.widgets.common import (confirm_post, date_edit, dstr, enter_chain,
+from ui.widgets.common import (confirm_post, date_after_edit, date_edit,
+                               dstr, enter_chain,
                                err, guard_click, load_pref, make_table, mspin,
                                num_item, posted, reload_combo,
                                row_action_buttons, save_pref, search_combo,
@@ -164,6 +165,8 @@ class PurchaseInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         self.edit_bar.setVisible(bool(ed))
         if was and not ed and not self.ret:
             self.vat_kind.restore()     # يعود الاختيار المحفوظ
+        if was and not ed:
+            date_after_edit(self.date)
         self.vat_kind.setEnabled(not ed)
         self.src_mode.setEnabled(not ed)
         if ed:
@@ -940,16 +943,9 @@ class PurchaseInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
                       "wage": it["wage18"], "piece_price": it["piece_price"],
                       "gold_price": it.get("gold_price") or 0}
                      for it in self.items]
-            with db() as conn:
-                if ed:
-                    # التعديل: تُحذف الأصل (فيتحرّر رقمها وتخرج أطقمها)
-                    # وتصدر المعدّلة برقمها — في المعاملة نفسها
-                    from models import doc_delete
-                    if not sp.is_plain(conn, ed["id"]):
-                        raise ValueError("الفاتورة لم تعد عادية — لا تُعدَّل")
-                    doc_delete.delete(conn, ed["entry_id"],
-                                      self.user["username"], "تعديل")
-                res = sp.create_purchase(
+
+            def make(conn):
+                return sp.create_purchase(
                     conn, sid, dstr(self.date), sup_no,
                     lines, self.user["username"], v["pricing"],
                     v["gold_price"], v["price_karat"], self.notes.text(),
@@ -957,6 +953,18 @@ class PurchaseInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
                     mode=self.src_mode.mode(), discount=disc,
                     pay_mode=pay, pay_account_id=pay_acc, vat=not plain,
                     ret=ret)
+
+            with db() as conn:
+                if ed:
+                    # التعديل: تُلغى الأصل (فتخرج أطقمها) وتصدر المعدّلة
+                    # برقمها ووقتها (5.12.96) — في المعاملة نفسها
+                    from models import editing
+                    if not sp.is_plain(conn, ed["id"]):
+                        raise ValueError("الفاتورة لم تعد عادية — لا تُعدَّل")
+                    res = editing.repost_plain(conn, ed["entry_id"],
+                                               self.user["username"], make)
+                else:
+                    res = make(conn)
             pics = [(n, it["photo"]) for n, it in enumerate(self.items, 1)
                     if it.get("photo")]
             self._set_editing(None)

@@ -1105,8 +1105,10 @@ def split_combined(conn, username="system", only=None, strict=False):
                     source_table="mfg_salaries", source_id=r["id"],
                     username=e["created_by"] or username,
                     note=e["user_note"] or "")
-                conn.execute("UPDATE journal_entries SET sort_key=?"
-                             " WHERE id=?", (key or e["id"], nid))
+                conn.execute("UPDATE journal_entries SET sort_key=?,"
+                             " created_at=COALESCE(?, created_at)"
+                             " WHERE id=?",
+                             (key or e["id"], e["created_at"], nid))
                 conn.execute("UPDATE mfg_salaries SET is_posted=1,"
                              " entry_id=? WHERE id=?", (nid, r["id"]))
                 new_ids.append(nid)
