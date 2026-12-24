@@ -146,7 +146,7 @@ if not sys.platform.startswith("win"):
 lan.addresses = _old_net
 
 print("── 1ج) جدار حماية ويندوز (5.12.98)")
-from services import firewall  # noqa: E402
+from services import firewall, models_web  # noqa: E402
 EXE = r"C:\Users\a\Program\gold_erp.exe"
 ON = {"Private": (True, False), "Public": (True, False)}
 RANGE = "v2.31|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort2_10=8733-8742|"
@@ -378,7 +378,6 @@ dlg3._start()
 check("و«رمزٌ جديد» يرسم رمزاً آخر صالحاً", dlg3.tok != old
       and pc.status(dlg3.tok)[0] == "waiting")
 dlg3.reject()
-from services import models_web  # noqa: E402
 _fx = models_web.fixed_url
 models_web.fixed_url = lambda conn=None: "https://factory.tail1234.ts.net/m/q"
 dlg4 = pcd.PhoneCaptureDialog(None, "صورة")

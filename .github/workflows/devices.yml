@@ -12,6 +12,7 @@ on:
       - ".github/workflows/devices.yml"
       - "services/device.py"
       - "services/hotspot.py"
+      - "services/firewall.py"
       - "services/lan.py"
       - "services/osk.py"
       - "ui/widgets/touch.py"
