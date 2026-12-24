@@ -95,7 +95,8 @@ class PhoneCaptureDialog(QtWidgets.QDialog):
         lay.addWidget(steps)
         self.qr = QtWidgets.QLabel()
         self.qr.setAlignment(QtCore.Qt.AlignCenter)
-        self.qr.setMinimumSize(260, 260)
+        self.qr.setFixedSize(264, 264)
+        self.qr.setWordWrap(True)
         self.qr.setStyleSheet("background:#ffffff; border-radius:10px;")
         lay.addWidget(self.qr, 0, QtCore.Qt.AlignHCenter)
         self.net = QtWidgets.QLabel()
@@ -142,6 +143,8 @@ class PhoneCaptureDialog(QtWidgets.QDialog):
         self.timer.setInterval(self.POLL_MS)
         self.timer.timeout.connect(self._poll)
         self._start()
+        if self._urls:                   # شبكةٌ موجودة: البثّ خيارٌ ثانٍ
+            self.btn_cast.setObjectName("ghost")
         self._ask_firewall()
 
     # ── الرمز ──

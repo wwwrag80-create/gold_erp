@@ -27,6 +27,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # سريعة: تقول في دقيقتين هل الجهاز نفسه (لمسٌ وشبكةٌ وبثّ) كما يُنتظر
+  device:
+    name: الجهاز — ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "ويندوز 64-بت", os: windows-latest, arch: x64 }
+          - { name: "ويندوز 32-بت", os: windows-latest, arch: x86 }
+          - { name: "ويندوز ARM", os: windows-11-arm, arch: x64 }
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+      JADEITE_STOCK_GUARD: "on"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: ${{ matrix.arch }}
+      - name: المكتبات
+        run: |
+          python -c "import platform,struct; print(platform.machine(), struct.calcsize('P')*8, platform.version())"
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: الجهاز — الشبكة · البثّ · اللمس · لوحة المفاتيح
+        run: python tools/win_device_check.py
+
   windows:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -52,10 +82,7 @@ jobs:
         run: |
           python -c "import platform,struct; print(platform.machine(), struct.calcsize('P')*8, platform.version())"
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt lxml
-      - name: الجهاز — الشبكة · البثّ · اللمس · لوحة المفاتيح
-        if: always()
-        run: python tools/win_device_check.py
+          python -m pip install -r requirements.txt lxml "cryptography<46"
       - name: كل الشاشات ودورة العمل
         if: always()
         env:

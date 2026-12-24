@@ -25,6 +25,12 @@ FRAME_MS = 16
 FRICTION = 0.955                # تباطؤ التمرير بعد رفع الإصبع كل إطار
 PREF = "touch_keyboard"         # auto · always · never
 
+# ويندوز يُلحق باللمسة نقرةَ فأرةٍ من عنده ولو عالجناها نحن (وبالمطوّلة
+# نقرةً يمنى) — وتصل بعد رفع الإصبع بلحظة: فكل نقرةٍ كانت تُحسب مرتين
+ECHO_S = 1.0
+_MOUSE = (EV.MouseButtonPress, EV.MouseButtonRelease,
+          EV.MouseButtonDblClick, EV.MouseMove)
+
 _RAW = (QtWidgets.QAbstractSlider, QtWidgets.QSplitterHandle)
 _active = None
 
@@ -130,6 +136,9 @@ class TouchHelper(QtCore.QObject):
         self._seen = set()
         self._mode = ""                # "" · press · pan · pass · done
         self._ours = False             # نحن من ينقر (لا Qt) في هذه اللمسة
+        self._mine = False             # صداها من ويندوز يُهمل
+        self._down = False
+        self._lifted = 0.0
         self._sending = 0
         self._win = None
         self._start = QtCore.QPointF()
@@ -172,8 +181,16 @@ class TouchHelper(QtCore.QObject):
     # ── الأحداث ──
     def eventFilter(self, win, ev):
         t = ev.type()
+        if t in _MOUSE and not self._sending and ev.source() == \
+                QtCore.Qt.MouseEventSynthesizedBySystem:
+            return self._echo()
         if t == EV.TouchBegin:
-            return self._begin(win, ev)
+            self._down, self._mine = True, False
+            r = self._begin(win, ev)
+            self._mine = self._ours
+            return r
+        if t in (EV.TouchEnd, EV.TouchCancel):
+            self._down, self._lifted = False, time.monotonic()
         if t == EV.TouchUpdate:
             return self._update(ev)
         if t == EV.TouchEnd:
@@ -188,8 +205,15 @@ class TouchHelper(QtCore.QObject):
             return True
         return False
 
+    def _echo(self):
+        """نقرةٌ من ويندوز سببها لمسةٌ عالجناها — تُهمل. والقلم والفأرة
+        واللمسة المتروكة لغيرنا («pass») لا يُمسّ شيءٌ منها."""
+        return self._mine and (
+            self._down or time.monotonic() - self._lifted < ECHO_S)
+
     def _begin(self, win, ev):
         was_gliding = self._fling.isActive()
+        self._ours = False
         self._reset()
         pts = ev.touchPoints()
         if len(pts) != 1 or QtWidgets.QApplication.activePopupWidget() \
@@ -357,6 +381,7 @@ class TouchHelper(QtCore.QObject):
         if win is None or mode not in ("press", "pass"):
             return
         self._mode = "done"
+        self._mine = True              # ويندوز يلحقها بنقرةٍ يمنى من عنده
         L, R, N = (QtCore.Qt.LeftButton, QtCore.Qt.RightButton,
                    QtCore.Qt.NoButton)
         try:

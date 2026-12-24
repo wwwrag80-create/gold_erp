@@ -287,6 +287,51 @@ ck("ثم تعود إلى مكانها", d.y() == y0, (y0, d.y()))
 d.close()
 finger(w.btn, [w.btn.rect().center()])
 
+print("\n— نقرة ويندوز التي تلحق اللمسة —")
+
+
+def windows_echo(wd, pt, button=QtCore.Qt.LeftButton):
+    """ما يرسله ويندوز بعد رفع الإصبع: ضغطٌ ورفعٌ مصدرهما النظام."""
+    win = wd.window().windowHandle()
+    p = QtCore.QPointF(wd.mapTo(wd.window(), pt))
+    g = QtCore.QPointF(wd.mapToGlobal(pt))
+    for kind, held in ((QtCore.QEvent.MouseButtonPress, button),
+                       (QtCore.QEvent.MouseButtonRelease,
+                        QtCore.Qt.NoButton)):
+        app.sendEvent(win, QtGui.QMouseEvent(
+            kind, p, p, g, button, held, QtCore.Qt.NoModifier,
+            QtCore.Qt.MouseEventSynthesizedBySystem))
+    pump(30)
+
+
+w.area.verticalScrollBar().setValue(0)
+w.table.verticalScrollBar().setValue(0)
+pump(700)
+w.log.clear()
+one = w.table.visualItemRect(w.table.item(1, 0)).center()
+finger(vp, [one])
+windows_echo(vp, one)
+ck("لمسةٌ على خانة ثم صداها: نقرةٌ واحدة لا نقرتان",
+   w.log == [("cell", 1)], w.log)
+w.log.clear()
+finger(vp, line((60, 200), (60, 60)))
+windows_echo(vp, QtCore.QPoint(60, 60))
+ck("وصدى السحب لا ينقر شيئاً", not w.log, w.log)
+pump(1200)                      # حتى يقف التمرير الذي يكمل بعد رفع الإصبع
+helper._reset()
+w.table.verticalScrollBar().setValue(0)
+pump(60)
+w.log.clear()
+QtTest.QTest.touchEvent(vp, dev).press(0, one, vp).commit()
+pump(touch.HOLD_MS + 120)
+QtTest.QTest.touchEvent(vp, dev).release(0, one, vp).commit()
+windows_echo(vp, one, QtCore.Qt.RightButton)
+ck("وصدى الضغطة المطوّلة: قائمةٌ واحدة", w.log == [("menu", 1)], w.log)
+pump(1100)
+w.log.clear()
+windows_echo(vp, one)
+ck("والقلم (بلا لمسةٍ منّا) ينقر كالمعتاد", w.log == [("cell", 1)], w.log)
+
 print("\n— الفأرة كما هي —")
 w.area.verticalScrollBar().setValue(0)
 pump(50)
