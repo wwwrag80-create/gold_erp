@@ -17,6 +17,7 @@ on:
       - "ui/widgets/touch.py"
       - "tools/win_device_check.py"
       - "tools/ci_run_many.py"
+      - "tools/check_any_device.py"
 
 permissions:
   contents: read
@@ -51,7 +52,7 @@ jobs:
         run: |
           python -c "import platform,struct; print(platform.machine(), struct.calcsize('P')*8, platform.version())"
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
+          python -m pip install -r requirements.txt lxml
       - name: الجهاز — الشبكة · البثّ · اللمس · لوحة المفاتيح
         if: always()
         run: python tools/win_device_check.py
@@ -61,7 +62,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: >-
           python tools/ci_run_many.py -j 3
-          tools/verify_all.py tools/smoke_flow.py tools/check_touch.py
+          tools/verify_all.py tools/smoke_flow.py tools/check_any_device.py
           tools/check_model_orders.py tools/check_phone_capture.py
           tools/check_manager_web.py
       - name: الضريبة ومعيار الهيئة

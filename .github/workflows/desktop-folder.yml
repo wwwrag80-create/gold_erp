@@ -7,6 +7,8 @@ name: نسخة المجلد لويندوز — بناء وقياس ونشر
 #   · ويُفحص المجلد: مجلد البيانات الدائم نفسه، وقراءة إعدادات السحابة من
 #     نسختها الاحتياطية في مجلد المستخدم (cloud_public.env)
 #   · ثم يُنشر المجلد مضغوطاً مع INSTALL.bat في إصدار «desktop-folder».
+# 5.12.97: يُبنى مرتين — 64-بت و32-بت — في ملف تثبيتٍ واحد يختار وحده، ثم
+# يُثبَّت ويُشغَّل على ويندوز 64 و32 (ببنائه) وARM. ولا يُنشر إلا بعد نجاحها.
 # المبنيّ هنا بلا إعدادات السحابة (لا أسرار في المستودع): يأخذها على جهاز
 # المصنع من النسخة الاحتياطية التي يكتبها البرنامج القديم بعد تحديث 5.11.1.
 on:
@@ -19,9 +21,11 @@ on:
       - "services/usb_mirror.py"
       - "services/usb_restore.py"
       - "services/customer_setup.py"
+      - "tools/ci_build_exe.py"
+      - "tools/ci_setup_parts.py"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: desktop-folder-${{ github.ref }}
@@ -173,13 +177,99 @@ jobs:
           "ZIP=$name.zip" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           "VER=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
+      - name: تسليم الأجزاء للتجميع
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-x64
+          path: dist/gold_erp/
+          retention-days: 1
+          compression-level: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: folder-zip
+          path: |
+            Jadeite_Folder_*.zip
+            Jadeite_Folder_*.zip.sha256
+            out/timing.txt
+          retention-days: 1
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-folder-logs
+          path: out/
+          retention-days: 7
+
+  # ══ بناء 32-بت: أجهزة ويندوز 32-بت، وARM في ويندوز 10 ══
+  build32:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+      GOLD_ERP_REDUCE_MOTION: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x86
+      - name: المكتبات
+        run: |
+          python -c "import struct; assert struct.calcsize('P') == 4"
+          python -m pip install --upgrade pip
+          python -m pip install "PyQt5==5.15.11" qrcode pillow python-barcode pyinstaller "PyQt-Fluent-Widgets==1.11.3"
+      - name: بناء نسخة المجلد 32-بت
+        run: python tools/ci_build_exe.py --onedir --no-webengine --same-name
+      - name: تعمل وتظهر بوابتها
+        shell: pwsh
+        run: ./tools/folder_pack/ci_gate.ps1 -Exe dist\gold_erp\gold_erp.exe -Tag x86 -Want "32-bit"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-x86
+          path: dist/gold_erp/
+          retention-days: 1
+          compression-level: 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-x86
+          path: out/
+          retention-days: 7
+
+  # ══ ملف تثبيتٍ واحد من البناءين ══
+  setup:
+    needs: [folder, build32]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with: { name: build-x64, path: got/x64 }
+      - uses: actions/download-artifact@v4
+        with: { name: build-x86, path: got/x86 }
+      - name: المشترك مرةً واحدة
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          $v = (Select-String -Path core\config.py -Pattern '^APP_VERSION = "(.+)"').Matches[0].Groups[1].Value
+          "VER=$v" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          python tools/ci_setup_parts.py got/x64 got/x86 parts
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - name: ملف التثبيت الواحد (Inno Setup)
         shell: pwsh
         run: |
           choco upgrade innosetup -y --no-progress | Select-Object -Last 3
           $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source }
-          & $iscc "/DMyVersion=$env:VER" "/DSrcDir=$PWD\dist\gold_erp" "/DOutDir=$PWD\setup_out" tools\folder_pack\setup.iss
+          & $iscc "/DMyVersion=$env:VER" "/DParts=$PWD\parts" "/DOutDir=$PWD\setup_out" tools\folder_pack\setup.iss
           if ($LASTEXITCODE -ne 0) { Write-Host "✘ ISCC failed"; exit 1 }
           $name = "Gold_ERP_Setup_$env:VER.exe"
           $f = Get-Item "setup_out\$name"
@@ -224,27 +314,78 @@ jobs:
           foreach ($s in 1..60) { if (-not (Test-Path "$app\gold_erp.exe")) { break }; Start-Sleep -Seconds 1 }
           if (Test-Path "$app\gold_erp.exe") { Write-Host "✘ uninstall left the program"; $ok = $false }
           if (Test-Path $lnk) { Write-Host "✘ uninstall left the shortcut"; $ok = $false }
-          if (-not (Test-Path "D:\TreeSoft_System\Data")) { Write-Host "✘ uninstall touched the data folder"; $ok = $false }
+          if (-not (Test-Path $j.data_dir)) { Write-Host "✘ uninstall touched the data folder"; $ok = $false }
           Remove-Item $envf, $srcf -ErrorAction SilentlyContinue
           if (-not $ok) { exit 1 }
           Write-Host "✔ setup: one file installs, opens, keeps settings on upgrade, uninstalls without touching data"
 
+      - name: الملف نفسه يثبّت بناء 32-بت ويعمل
+        shell: pwsh
+        run: ./tools/folder_pack/ci_setup_run.ps1 -Setup "setup_out\$env:SETUP_NAME" -Build x86 -Want "32-bit" -Ver $env:VER
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup
+          path: setup_out/Gold_ERP_Setup_*
+          retention-days: 1
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-setup
+          path: out/
+          retention-days: 7
+
+  # ══ جهاز ARM حقيقي (ويندوز 11) — كأجهزة Surface وCopilot+ ══
+  arm:
+    needs: setup
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: setup, path: setup_out }
+      - name: يثبّت ويفتح ويُزال على ARM
+        shell: pwsh
+        run: |
+          $f = Get-ChildItem setup_out -Filter "Gold_ERP_Setup_*.exe" | Select-Object -First 1
+          $v = [regex]::Match($f.Name, '_([\d.]+)\.exe$').Groups[1].Value
+          ./tools/folder_pack/ci_setup_run.ps1 -Setup $f.FullName -Build auto -Want "64-bit" -Ver $v
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-arm
+          path: out/
+          retention-days: 7
+
+  # النشر من الفرع الرئيسي وحده: تجارب الفروع تُفحص ولا تصل إلى أحد
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: [folder, setup, arm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: folder-zip, path: . }
+      - uses: actions/download-artifact@v4
+        with: { name: setup, path: setup_out }
       - name: النشر في إصدار desktop-folder
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           T=$(cat out/timing.txt | tr '\n' ' ')
+          SETUP_NAME=$(basename "$(ls setup_out/*.exe)")
+          VER=$(echo "$SETUP_NAME" | sed -E 's/.*_([0-9.]+)\.exe$/\1/')
+          ZIP="Jadeite_Folder_$VER.zip"
+          sha256sum -c "$ZIP.sha256"
+          (cd setup_out && sha256sum -c "$SETUP_NAME.sha256")
           gh release delete desktop-folder --yes --cleanup-tag || true
           gh release create desktop-folder "$ZIP" "$ZIP.sha256" \
             "setup_out/$SETUP_NAME" "setup_out/$SETUP_NAME.sha256" \
             --prerelease --target "$GITHUB_SHA" \
             --title "نظام محاسبة الذهب $VER — ويندوز" \
-            --notes "ملف التثبيت الواحد: $SETUP_NAME (لعميلٍ جديد يُجهَّز من برنامج المدير: سهم «📤 نشر» ← «📦 ملف تثبيت لعميل جديد» فيحمل إعدادات الاتصال). ونسخة المجلد: فكّ الضغط ثم INSTALL.bat. قياس زمن ظهور البوابة على خادم البناء: $T"
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: desktop-folder-logs
-          path: out/
-          retention-days: 7
+            --notes "ملف التثبيت الواحد لأي جهاز ويندوز (64-بت · 32-بت · ARM): $SETUP_NAME (لعميلٍ جديد يُجهَّز من برنامج المدير: سهم «📤 نشر» ← «📦 ملف تثبيت لعميل جديد» فيحمل إعدادات الاتصال). ونسخة المجلد: فكّ الضغط ثم INSTALL.bat. قياس زمن ظهور البوابة على خادم البناء: $T"

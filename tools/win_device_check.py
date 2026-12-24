@@ -193,6 +193,31 @@ if sent and tm.active():
     check("السحب بالإصبع يمرّر الجدول", v > 0, v)
 else:
     note("لا شاشة لمسٍ يراها ويندوز على هذا الخادم — لم يُجرَّب")
+
+# اللمسة نقرة، والسحب ليس نقرة، والضغطة المطوّلة قائمة الزر الأيمن
+log = []
+w.verticalScrollBar().setValue(0)
+w.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+w.customContextMenuRequested.connect(lambda _p: log.append("menu"))
+w.cellClicked.connect(lambda r, c: log.append(("cell", r, c)))
+spin(400)
+if sent and tm.active():
+    p = w.viewport().mapToGlobal(w.visualItemRect(w.item(5, 1)).center())
+    x, y = int(p.x() * k), int(p.y() * k)
+    touch(x, y, 0x10000 | 0x2 | 0x4)
+    spin(60)
+    touch(x, y, 0x40000)
+    spin(500)
+    check("واللمسة نقرةٌ على الخانة نفسها", log == [("cell", 5, 1)], log)
+    log.clear()
+    touch(x, y, 0x10000 | 0x2 | 0x4)
+    for _i in range(110):
+        spin(10)
+        touch(x, y, 0x20000 | 0x2 | 0x4)
+    touch(x, y, 0x40000)
+    spin(500)
+    check("والضغطة المطوّلة تفتح القائمة مرةً واحدة",
+          log.count("menu") == 1, log)
 w.close()
 
 print(f"\nالنتيجة: {len(OK)} ناجحة · {len(BAD)} فاشلة · "

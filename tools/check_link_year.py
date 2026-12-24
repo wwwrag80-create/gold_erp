@@ -274,6 +274,12 @@ check("في شاشة البرنامج", any(v == (77.5, 3210.0) for v in P.value
 check("وفي لوحة العملاء في الرابط بالأرقام نفسها",
       "3,210.00" in hc and "77.50" in hg and "1,111" not in hc,
       ("3,210.00" in hc, "77.50" in hg))
+_heads = [re.sub(r"<[^>]+>", "", x) for x in
+          re.findall(r"<th[^>]*>(.*?)</th>", hc + hg, re.S)]
+_rem = re.findall(r'<td class="rem[^"]*">(?:<[^>]+>)*([\d,.]+)', hc)
+check("ولا عمود «رصيد سابق» فيها — ورصيد أول المدة داخل «الباقي»",
+      "الباقي" in _heads and not any("سابق" in x for x in _heads)
+      and "3,210.00" in _rem, (_heads, _rem))
 ha = req("/?tab=customers&side=aging")[1]
 check("وأعمار الديون", "عميل السنتين" in ha and "3,210" in ha)
 for nm, q in (("كل الحركة", "&per=all"), ("هذا الشهر", "&per=month"),

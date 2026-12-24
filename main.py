@@ -56,6 +56,10 @@ def main():
         pass
     app = QtWidgets.QApplication(sys.argv)
     crash_guard.trace("أُنشئ التطبيق")
+    try:
+        crash_guard.trace(device.describe())
+    except Exception:
+        pass
     # ══ نسخةٌ واحدة (5.0.5) ══ نقرةٌ ثانية على الرمز ترفع النسخة المفتوحة
     # ولا تفتح أخرى تنازعها قفل القاعدة («لا يستجيب» بلا سببٍ ظاهر)
     from services import single_instance
@@ -516,6 +520,11 @@ def _about_cli():
                 "bundle_dir": str(config.BUNDLE_DIR),
                 "data_dir": str(getattr(config, "BASE_DIR", "")),
                 "overlay": dict(code_overlay.STATE)}
+        try:                                     # 5.12.97: المعمارية والشاشة
+            from services import device
+            info["device"] = device.describe()
+        except Exception as e:                   # noqa: BLE001
+            info["device"] = f"{type(e).__name__}: {e}"
         # 5.11.1: طريقة التشغيل، وهل وُجدت إعدادات السحابة (نعم/لا فقط)
         try:
             from services import perf_report

@@ -8,6 +8,7 @@
 
     python tools/ci_build_exe.py            # ملفٌّ واحد
     python tools/ci_build_exe.py --onedir   # نسخة المجلد
+    python tools/ci_build_exe.py --onedir --no-webengine --same-name   # 32-بت
 """
 import sys
 from pathlib import Path
@@ -27,6 +28,9 @@ if "--no-webengine" in sys.argv:
               "qframelesswindow.webengine"):
         ex += ["--exclude-module", m]
     b._webengine_args = lambda: ex
-    b.APP_NAME = "gold_erp_noweb"
+    # 5.12.97: بناء 32-بت هو نفسه بلا محرّك الويب (أجهزةٌ ذاكرتها صغيرة):
+    # البوابة بمقطعها المصوَّر، وكل ما سواها كما هو — وباسم البرنامج نفسه
+    if "--same-name" not in sys.argv:
+        b.APP_NAME = "gold_erp_noweb"
 # 5.11.1: «--onedir» نسخة المجلد (dist/gold_erp/) — تُقاس مع الملف الواحد
 b.build_app(onefile="--onedir" not in sys.argv)

@@ -185,6 +185,14 @@ jobs:
       - name: 4.92) نوع الفاتورة مفصّلة/مختصرة — آخر اختيارٍ لكل شاشة (5.12.96)
         run: python tools/check_invoice_layout.py
 
+      - name: 4.93) أي جهاز وأي شاشة — المقاس والتكبير والنوافذ واللمس ومكان البيانات (5.12.97)
+        run: |
+          python tools/check_any_device.py
+          python tools/check_touch.py
+
+      - name: 4.94) إشعار الطلب باسم صاحبه في الوارد والمبيعات والمرتجع — والتسليم وحده (5.12.97)
+        run: python tools/check_model_orders.py
+
       - name: 4.7) حذف المستند وعكس قيده وتحرير رقمه · الدمج (5.7)
         run: |
           python tools/check_doc_delete.py

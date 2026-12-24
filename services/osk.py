@@ -9,6 +9,7 @@
 """
 import os
 import sys
+import threading
 
 _CLSID_TIP = "{4CE576FA-83DC-4F88-951C-9D0782B4E376}"
 _IID_TIP = "{37C994E7-432B-4834-A2F7-DCE1F13B834B}"
@@ -85,6 +86,13 @@ def _toggle():
         _release(p)
 
 
+def _open(path):
+    try:
+        os.startfile(path)                           # noqa: S606
+    except Exception:
+        pass
+
+
 def _start_service():
     """برنامج لوحة اللمس نفسه (من ويندوز) — إن لم يكن يعمل."""
     for base in ("CommonProgramW6432", "CommonProgramFiles"):
@@ -92,7 +100,9 @@ def _start_service():
         f = os.path.join(d, "microsoft shared", "ink", "TabTip.exe") \
             if d else ""
         if f and os.path.exists(f):
-            os.startfile(f)                          # noqa: S606
+            # في خيطٍ جانبي: فتح البرنامج قد يتأخّر — والخانة المفتوحة لا تنتظره
+            threading.Thread(target=_open, args=(f,), daemon=True,
+                             name="osk").start()
             return True
     return False
 

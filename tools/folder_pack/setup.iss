@@ -1,7 +1,11 @@
 ﻿; ملف التثبيت الواحد لعميلٍ جديد (5.12.37) — Inno Setup 6.3 أو أحدث
 ;
-;   ISCC /DMyVersion=5.12.37 /DSrcDir=<dist\gold_erp> /DOutDir=<مجلد> setup.iss
+;   ISCC /DMyVersion=5.12.97 /DParts=<مجلد الأجزاء> /DOutDir=<مجلد> setup.iss
 ;
+; * **أي جهاز ويندوز** (5.12.97): الملف الواحد يحمل بناءين ويختار وحده —
+;   ويندوز 64-بت (Intel/AMD، وARM في ويندوز 11) ← بناء 64، وما سواه
+;   (32-بت، وARM في ويندوز 10) ← بناء 32. و`Parts` فيه ثلاثة مجلدات يصنعها
+;   tools/ci_setup_parts.py: common (المشترك) · x64 · x86 — فلا يتكرّر المشترك.
 ; * يثبّت نسخة المجلد (dist\gold_erp) لهذا المستخدم بلا صلاحيات مدير:
 ;   D:\TreeSoft_System\Program إن وُجد D:\TreeSoft_System (كما INSTALL.bat)،
 ;   وإلا %LOCALAPPDATA%\JadeiteERP\Program.
@@ -16,8 +20,8 @@
 #ifndef MyVersion
   #error "MyVersion غير محدَّد: ISCC /DMyVersion=x.y.z"
 #endif
-#ifndef SrcDir
-  #define SrcDir AddBackslash(SourcePath) + "..\..\dist\gold_erp"
+#ifndef Parts
+  #define Parts AddBackslash(SourcePath) + "..\..\dist\parts"
 #endif
 #ifndef OutDir
   #define OutDir AddBackslash(SourcePath) + "..\..\dist\setup"
@@ -43,7 +47,8 @@ DisableWelcomePage=yes
 DisableReadyPage=no
 AlwaysShowDirOnReadyPage=yes
 PrivilegesRequired=lowest
-ArchitecturesAllowed=x64compatible
+; ويندوز 8.1 فأحدث (بايثون 3.11) — وما قبله تقال له رسالةٌ واضحة
+MinVersion=6.3
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
 RestartApplications=no
@@ -69,6 +74,8 @@ LanguageID=$0401
 RightToLeft=yes
 
 [Messages]
+WinVersionTooLowError=هذا البرنامج يحتاج ويندوز 10 أو 11.%n%nويندوز على هذا الجهاز أقدم من ذلك — حدّثه ثم أعد التثبيت.
+WindowsVersionNotSupported=هذا البرنامج يحتاج ويندوز 10 أو 11.%n%nويندوز على هذا الجهاز أقدم من ذلك — حدّثه ثم أعد التثبيت.
 SetupAppTitle=تثبيت
 SetupWindowTitle=تثبيت - %1
 UninstallAppTitle=إزالة
@@ -128,7 +135,9 @@ UninstallNotFound=الملف "%1" غير موجود. لا يمكن الإزال�
 Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
-Source: "{#SrcDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Parts}\common\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Parts}\x64\*"; DestDir: "{app}"; Check: Use64; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Parts}\x86\*"; DestDir: "{app}"; Check: not Use64; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
@@ -143,6 +152,13 @@ const
   StampTail = 24;
   MaxPayload = 4096;
   OpenReadShared = $0040;   { fmOpenRead or fmShareDenyNone }
+
+{ البناء المناسب لهذا الجهاز. و/BUILD=x86 للفحص وحده }
+function Use64: Boolean;
+begin
+  Result := IsX64Compatible and
+    (CompareText(ExpandConstant('{param:BUILD|auto}'), 'x86') <> 0);
+end;
 
 function DefDir(Param: String): String;
 begin
@@ -214,6 +230,11 @@ var
   P: AnsiString;
   Dir, EnvFile, SrcFile, U: String;
 begin
+  if CurStep = ssInstall then
+    if Use64 then
+      Log('build: x64')
+    else
+      Log('build: x86');
   if CurStep <> ssPostInstall then
     Exit;
   if not ReadStamp(P) then

@@ -7990,7 +7990,7 @@ def main():
     import subprocess as _sp89
     import tempfile as _tf89
     import zipfile as _zf89
-    _b89 = Path(_tf89.mkdtemp(prefix="ovl89_"))
+    _b89 = Path(_tf89.mkdtemp(prefix="ovl89_")).resolve()
     _ov89 = _b89 / "app_code"
     shutil.copytree(_R89, _ov89, ignore=shutil.ignore_patterns(
         "data", "logs", "backups", "branding", ".git", "__pycache__",
