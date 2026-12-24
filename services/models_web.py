@@ -471,17 +471,14 @@ def ts_targets():
 
 
 def firewall_ok(port):
-    """هل لقاعدة البرنامج في جدار حماية ويندوز أثر؟ (None خارج ويندوز)."""
-    if not sys.platform.startswith("win"):
-        return None
-    try:
-        r = subprocess.run(
-            ["netsh", "advfirewall", "firewall", "show", "rule",
-             f"name={FW_RULE}"], capture_output=True, timeout=10,
-            creationflags=0x08000000)
-        return r.returncode == 0 and str(port).encode() in (r.stdout or b"")
-    except Exception:
-        return None
+    """هل يصل الجوال عبر جدار حماية ويندوز على شبكة الجهاز **الآن**؟
+    (None خارج ويندوز)
+
+    5.12.98: كان يسأل «هل القاعدة موجودة؟» فيقول نعم والجوال ممنوع — قاعدة
+    منعٍ أقدم تغلبها، أو شبكةٌ بلا إنترنت يعدّها ويندوز «عامة»."""
+    from services import firewall
+    st = firewall.now(port)
+    return None if st is None else st == "ok"
 
 
 def firewall_allow(first_port=None):

@@ -145,6 +145,43 @@ if not sys.platform.startswith("win"):
           and hotspot.status()["state"] == "failed")
 lan.addresses = _old_net
 
+print("── 1ج) جدار حماية ويندوز (5.12.98)")
+from services import firewall  # noqa: E402
+EXE = r"C:\Users\a\Program\gold_erp.exe"
+ON = {"Private": (True, False), "Public": (True, False)}
+RANGE = "v2.31|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort2_10=8733-8742|"
+APP = f"v2.31|Action=%s|Active=TRUE|Dir=In|Protocol=6|Profile=%s|App={EXE}|"
+
+
+def wall(*rules, prof=None, port=8733):
+    return firewall.verdict([firewall.parse(r) for r in rules], port,
+                            EXE.lower(), prof or ON)
+
+
+check("بلا قاعدة: ممنوعٌ في النوعين", wall()
+      == {"Private": "no_rule", "Public": "no_rule"})
+check("سماحٌ في الخاصة وحدها: يعمل بإنترنت ولا يعمل بلا إنترنت (العطل نفسه)",
+      wall(APP % ("Allow", "Private")) == {"Private": "ok",
+                                           "Public": "no_rule"})
+check("قاعدة البرنامج (كل الشبكات، مدى منافذ): يعمل في الاثنين",
+      wall(RANGE) == {"Private": "ok", "Public": "ok"})
+check("وقاعدة منعٍ من سؤال ويندوز الأول تغلب السماح",
+      wall(RANGE, APP % ("Block", "Public"))
+      == {"Private": "ok", "Public": "blocked"})
+check("«احظر كل الاتصالات»: يُعرف أنه الإعداد لا القاعدة",
+      wall(RANGE, prof={"Public": (True, True)}) == {"Public": "closed"})
+check("جدارٌ مطفأ: لا مانع", wall(prof={"Public": (False, False)})
+      == {"Public": "ok"})
+check("وقواعد غيرنا لا تُحسب (منفذٌ آخر · برنامجٌ آخر · معطّلة · صادرة · UDP)",
+      wall(RANGE.replace("8733-8742", "9000-9100"),
+           (APP % ("Allow", "Public")).replace("gold_erp", "chrome"),
+           RANGE.replace("TRUE", "FALSE"), RANGE.replace("Dir=In", "Dir=Out"),
+           RANGE.replace("Protocol=6", "Protocol=17"),
+           RANGE + "Svc=upnphost|", RANGE + "RA4=10.0.0.9|")["Public"]
+      == "no_rule")
+check("وخارج ويندوز لا يُقال شيء", sys.platform.startswith("win")
+      or firewall.now(8733) is None)
+
 print("── 2) الاستلام وأمانه")
 check("طلبٌ بلا صورة: مرفوض", http("POST", LOCAL + tok, b"")[0] == 400)
 c, b = http("POST", LOCAL + tok, b"not an image at all", "text/plain")
@@ -259,6 +296,69 @@ check("جهازٌ لا يستطيع البثّ: يقول السبب والبدي
       "لا يستطيع" in d.state.text() and d.url_lbl.text().startswith("http")
       and d.btn_cast.isEnabled(), d.state.text())
 d.reject()
+
+# ── 5.12.98: جدار الحماية يمنع الجوال في الشبكة «العامة» (بلا إنترنت) ──
+_ask, _allow = pcd.PhoneCaptureDialog._ask_firewall, models_web.firewall_allow
+WALL = {"ok": False, "asked": 0}
+pcd.PhoneCaptureDialog._ask_firewall = lambda self: self._fw_seen(WALL["ok"])
+models_web.firewall_allow = lambda *_a: WALL.update(
+    asked=WALL["asked"] + 1, ok=True) or True
+d = pcd.PhoneCaptureDialog(None, "صورة")
+beat(d)
+check("ويندوز يمنع الجوال على هذه الشبكة: يُطلب السماح قبل الرمز لا بعده",
+      "يمنع" in d.qr.text() and not d.btn_fw.isHidden()
+      and d.url_lbl.text() == "" and WALL["asked"] == 0, d.qr.text())
+if os.environ.get("SHOT_GATE"):
+    d.show()
+    app.processEvents()
+    d.grab().save(os.environ["SHOT_GATE"])
+d.btn_other.click()
+check("و«تخطَّ» يعرض الرمز بلا سماح", d.url_lbl.text().startswith("http://")
+      and d.btn_fw.isHidden(), d.url_lbl.text())
+d.reject()
+d = pcd.PhoneCaptureDialog(None, "صورة")
+beat(d)
+d.btn_fw.click()
+import threading  # noqa: E402
+for _t in threading.enumerate():
+    if _t is not threading.main_thread() and "photo" not in _t.name:
+        _t.join(0.5)
+beat(d)
+check("وبعد «نعم»: الرمز يظهر وحده", WALL["asked"] == 1
+      and d.url_lbl.text().startswith("http://") and d.btn_fw.isHidden(),
+      (WALL, d.url_lbl.text()))
+d._hold = 0
+d._tick()
+check("ينتظر الصورة", "بانتظار الصورة" in d.state.text(), d.state.text())
+d._shown -= d.HINT_AFTER + 1
+d._tick()
+check("ولم يفتحها الجوال: يُقال ما يفعله في شبكةٍ بلا إنترنت",
+      "بيانات الجوال" in d.state.text(), d.state.text())
+http("GET", LOCAL + d.tok)
+d._tick()
+check("وفتحها: تقول ذلك", "فتح الجوال الصفحة" in d.state.text(),
+      d.state.text())
+WALL["ok"] = False
+NET["now"] = [card("192.168.44.9", *WIFI)]
+beat(d)
+check("وانتقل إلى شبكةٍ يمنعها ويندوز والنافذة مفتوحة: يُطلب السماح من جديد",
+      not d.btn_fw.isHidden() and "يمنع" in d.qr.text(), d.qr.text())
+d.reject()
+WALL["ok"] = None
+NET["now"] = []
+_fx0 = models_web.fixed_url
+models_web.fixed_url = lambda conn=None: "https://factory.tail1234.ts.net/m/q"
+d = pcd.PhoneCaptureDialog(None, "صورة")
+check("بلا شبكة ومعه رابط المدير الثابت: لا يُعرض رمزٌ يلزمه إنترنت",
+      d.url_lbl.text() == "" and "غير متصل" in d.qr.text()
+      and "يلزمه إنترنت" in d.btn_other.text(), d.url_lbl.text())
+NET["now"] = [card("172.20.10.4", *WIFI)]
+beat(d)
+check("ثم اتصل بنقطة اتصال الآيفون: الرمز بعنوانها لا بالرابط الثابت",
+      d.url_lbl.text().startswith("http://172.20.10.4:"), d.url_lbl.text())
+d.reject()
+models_web.fixed_url = _fx0
+pcd.PhoneCaptureDialog._ask_firewall, models_web.firewall_allow = _ask, _allow
 hotspot.supported, hotspot.start, hotspot.status, hotspot.running = _hs
 photo_server.lan_ip = _old_ip
 lan.addresses = _old_net

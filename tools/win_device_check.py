@@ -153,6 +153,51 @@ from services import osk  # noqa: E402
 check("قراءة مكانها لا تنهار", osk.area() is None or osk.area(), osk.area())
 note(f"لوحات المفاتيح الموصولة: {osk.keyboards()}")
 
+print("── 4ب) جدار الحماية: هل يصل الجوال؟ (5.12.98)")
+from services import firewall, models_web  # noqa: E402
+
+_here = firewall.current()
+note(f"شبكة الجهاز الآن: {_here} · الحال: {firewall.state(8733)}")
+check("نوع شبكة الجهاز معروف من ويندوز نفسه", bool(_here), _here)
+check("وحال الجدار يُقرأ من السجل", firewall.state(8733) is not None)
+
+
+def _netsh(*a):
+    return subprocess.run(["netsh", "advfirewall", "firewall", *a],
+                          capture_output=True).returncode
+
+
+def _wall(want, secs=20):
+    t0 = time.time()
+    while time.time() - t0 < secs:
+        st = firewall.state(8733) or {}
+        if all(v in (want, "ok" if want == "ok" else want)
+               for k, v in st.items() if k != "Domain"):
+            return True
+        time.sleep(0.5)
+    return False
+
+
+_on = subprocess.run(["netsh", "advfirewall", "show", "allprofiles", "state"],
+                     capture_output=True, text=True).stdout
+note("الجدار على هذا الخادم: " + " ".join(_on.split())[:160])
+if (firewall.state(8733) or {}).get("Public") == "ok":
+    subprocess.run(["netsh", "advfirewall", "set", "allprofiles", "state",
+                    "on"], capture_output=True)
+_netsh("add", "rule", "name=win-check-block", "dir=in", "action=block",
+       f"program={sys.executable}", "enable=yes")
+check("قاعدة منعٍ لهذا البرنامج (كما بعد «إلغاء» سؤال ويندوز): تُعرف",
+      _wall("blocked"), firewall.state(8733))
+check("زرّ السماح يُرسل إلى ويندوز", models_web.firewall_allow() is True)
+check("وبعده يصل الجوال على كل أنواع الشبكات — ومنها بلا إنترنت",
+      _wall("ok"), firewall.state(8733))
+check("والبرنامج يراه مسموحاً الآن", models_web.firewall_ok(8733) is True)
+_netsh("delete", "rule", "name=win-check-block")
+_netsh("delete", "rule", f"name={models_web.FW_RULE}")
+if "OFF" in _on.upper():
+    subprocess.run(["netsh", "advfirewall", "set", "allprofiles", "state",
+                    "off"], capture_output=True)
+
 print("── 5) لمسٌ حقيقي من ويندوز على جدول")
 from ui.widgets import touch as tm  # noqa: E402
 

@@ -13,6 +13,11 @@
 واي فاي المحل، أو نقطة اتصال الجوال ولو كانت بلا بيانات. وإن لم تكن شبكةٌ
 أصلاً فزرّ «📶» يجعل هذا الجهاز يبثّ شبكته: رمزٌ أول يصل به الجوال إليها،
 ثم رمز الصورة.
+
+**جدار الحماية (5.12.98)**: شبكةٌ بلا إنترنت يعدّها ويندوز «عامة» فيمنع الجوال
+من هذا الجهاز وإن كان يصل على شبكة الإنترنت. فإن كان ممنوعاً على شبكته الآن
+طُلب السماح أولاً — مرةً واحدة لكل الشبكات — ثم ظهر الرمز. ورابط المدير الثابت
+(يلزمه إنترنت) لا يُعرض وحده رمزاً حين لا شبكة: يُختار بزرّ.
 """
 import time
 
@@ -70,6 +75,7 @@ class PhoneCaptureDialog(QtWidgets.QDialog):
 
     POLL_MS = 400
     NET_EVERY = 5                    # كم نبضةً بين قراءتين لشبكات الجهاز
+    HINT_AFTER = 25                  # ثوانٍ بلا فتحٍ من الجوال ثم يُقال ما يفعل
 
     def __init__(self, parent=None, title="تصوير بالجوال"):
         super().__init__(parent)
@@ -81,6 +87,9 @@ class PhoneCaptureDialog(QtWidgets.QDialog):
         self._cast = ""              # "" · wait · join · page: بثّ الجهاز
         self._joined = 0
         self._fw = None              # هل يسمح جدار الحماية؟ (None لم يُعرف)
+        self._fw_skip = False        # عرض الرمز رغم المنع (باختياره)
+        self._fw_try = 0.0           # متى طُلب السماح من ويندوز
+        self._fixed = False          # اختار رابط المدير الثابت بلا شبكة
         self.setWindowTitle(title)
         self.setLayoutDirection(QtCore.Qt.RightToLeft)
         self.setMinimumWidth(460)
@@ -118,9 +127,9 @@ class PhoneCaptureDialog(QtWidgets.QDialog):
         self.btn_cast = kit.PushButton("")
         self.btn_cast.clicked.connect(self._cast_click)
         lay.addWidget(self.btn_cast)
-        self.btn_fw = kit.PushButton(
-            "🛡 الصفحة لا تفتح على الجوال؟ اسمح لها في جدار حماية ويندوز")
-        self.btn_fw.setObjectName("ghost")
+        self.btn_fw = kit.PushButton("🛡 اسمح للجوال بالوصول — مرةً واحدة")
+        self.btn_fw.setObjectName("primary")
+        self.btn_fw.setMinimumHeight(40)
         self.btn_fw.clicked.connect(self._allow_firewall)
         self.btn_fw.hide()
         lay.addWidget(self.btn_fw)
@@ -168,7 +177,8 @@ class PhoneCaptureDialog(QtWidgets.QDialog):
             self.btn_cast.hide()
             return
         self._ui = 0
-        self._t0 = time.time()
+        self._fixed = False
+        self._t0 = self._shown = time.time()
         self._show()
         self.timer.start()
 
@@ -185,10 +195,14 @@ class PhoneCaptureDialog(QtWidgets.QDialog):
 
     def _show(self):
         self._cast_button()
+        self.btn_fw.setVisible(self._gated())
         if self._cast == "join":
             return self._show_join()
-        if not self._urls:
+        if not self._lan() and not (self._urls and self._fixed):
             return self._show_no_net()
+        if self._gated():
+            return self._show_gate()
+        self._shown = time.time()
         self._ui = min(self._ui, len(self._urls) - 1)
         label, url = self._urls[self._ui]
         self._draw(url)
@@ -200,13 +214,34 @@ class PhoneCaptureDialog(QtWidgets.QDialog):
             self.btn_other.setText(f"⇄ لم تفتح الصفحة؟ استعمل: {nxt}")
         self._tick()
 
+    def _lan(self):
+        """هل بين الروابط رابطٌ على شبكةٍ محلية؟ (الثابت https يلزمه إنترنت)"""
+        return any(u.startswith("http://") for _l, u in self._urls)
+
+    # ── ويندوز يمنع الجوال على هذه الشبكة (5.12.98) ──
+    def _gated(self):
+        return (self._fw is False and not self._fw_skip and self._lan()
+                and self._cast != "join")
+
+    def _show_gate(self):
+        self.qr.setPixmap(QtGui.QPixmap())
+        self.qr.setText("خطوةٌ واحدة لأول مرة\n\nويندوز يمنع الجوال من هذا"
+                        " الجهاز على هذه الشبكة\n(يفعل ذلك في كل شبكةٍ بلا"
+                        " إنترنت)")
+        self.net.setText("اضغط الزر ثم «نعم» في سؤال ويندوز — فيظهر الرمز")
+        self.url_lbl.setText("")
+        self.btn_other.setText("تخطَّ واعرض الرمز")
+        self.btn_other.show()
+        self.state.setText("")
+
     # ── بلا شبكة: هذا الجهاز يبثّ شبكته (5.12.97) ──
     def _show_no_net(self):
         self.qr.setPixmap(QtGui.QPixmap())
         self.qr.setText("هذا الجهاز غير متصل بأي شبكة")
         self.net.setText("اختر واحدة — وكلتاهما بلا إنترنت:")
         self.url_lbl.setText("")
-        self.btn_other.hide()
+        self.btn_other.setVisible(bool(self._urls))
+        self.btn_other.setText("⇄ أو رابط المدير الثابت (يلزمه إنترنت)")
         self.state.setText(
             "شغّل نقطة اتصال الجوال واربط هذا الجهاز بها فيظهر الرمز هنا"
             " وحده" + (" — أو اضغط «📶» ليبثّ هذا الجهاز شبكةً للجوال"
@@ -282,11 +317,13 @@ class PhoneCaptureDialog(QtWidgets.QDialog):
         new = phone_capture.urls(self.tok)
         if [u for _l, u in new] == [u for _l, u in self._urls]:
             return
-        now = self._urls[self._ui][1] if self._urls else ""
+        now = (self._urls[self._ui][1]
+               if self._lan() or (self._urls and self._fixed) else "")
         self._urls = new
         self._ui = next((i for i, (_l, u) in enumerate(new) if u == now), 0)
         if self._cast != "join":
             self._show()
+        self._ask_firewall()         # شبكةٌ أخرى: قد تكون «عامة» في ويندوز
 
     # ── جدار الحماية ──
     def _ask_firewall(self):
@@ -298,25 +335,49 @@ class PhoneCaptureDialog(QtWidgets.QDialog):
         def ask():
             from services import models_web, photo_server
             addr = photo_server.current()
-            self._fw = models_web.firewall_ok(addr[1]) if addr else None
+            self._fw_seen(models_web.firewall_ok(addr[1]) if addr else None)
         threading.Thread(target=ask, daemon=True).start()
 
+    def _fw_seen(self, ok):
+        """نتيجة القراءة — والعرض يتبعها في النبضة التالية (خيط الواجهة)."""
+        self._fw = ok
+
     def _allow_firewall(self):
+        import threading
         from services import models_web
-        if models_web.firewall_allow():
-            self._fw = None
-            self.btn_fw.hide()
+        # سؤال ويندوز يوقف من طلبه حتى يُجاب — فيُطلب خارج خيط الواجهة
+        self._fw_try = time.time()
+        self.state.setText("اضغط «نعم» في سؤال ويندوز…")
+        self._hold = time.time() + 3
+        threading.Thread(target=models_web.firewall_allow,
+                         daemon=True).start()
 
     def _switch(self):
-        if len(self._urls) > 1:
+        if self._gated():
+            self._fw_skip = True
+        elif self._urls and not self._lan() and not self._fixed:
+            self._fixed = True
+        elif len(self._urls) > 1:
             self._ui = (self._ui + 1) % len(self._urls)
-            self._show()
+        else:
+            return
+        self._show()
 
     def _tick(self):
         from services import phone_capture
-        if not self._urls or self._cast == "join" or \
+        if self._cast == "join" or self._gated() or not (
+                self._lan() or self._fixed) or \
                 time.time() < self.__dict__.get("_hold", 0):
             return                   # نصٌّ أهم من العدّاد
+        if phone_capture.opened(self.tok):
+            self.state.setText("✔ فتح الجوال الصفحة — صوّر واضغط «موافق»")
+            return
+        if self._lan() and time.time() - self._shown > self.HINT_AFTER:
+            self.state.setText(
+                "لم يفتح الجوال الصفحة بعد. إن كان متصلاً بواي فاي بلا إنترنت"
+                " فأوقف «بيانات الجوال» لحظةً وامسح الرمز ثانيةً"
+                + (" — أو اضغط «📶»" if not self.btn_cast.isHidden() else ""))
+            return
         left = max(0, int(phone_capture.TTL - (time.time() - self._t0)))
         self.state.setText(f"⏳ بانتظار الصورة من الجوال…   (صالح "
                            f"{left // 60}:{left % 60:02d})")
@@ -341,8 +402,11 @@ class PhoneCaptureDialog(QtWidgets.QDialog):
         self._beat += 1
         if self._beat % self.NET_EVERY == 0:
             self._nets_changed()
-        if self._fw is False and self.btn_fw.isHidden():
-            self.btn_fw.show()
+            # الشبكة قد تتغيّر، والسماح قد يُعطى الآن: يُقرأ الجدار من جديد
+            if self._fw is False or time.time() - self._fw_try < 60:
+                self._ask_firewall()
+        if self._gated() == self.btn_fw.isHidden():
+            self._show()
         self._tick()
 
     def reject(self):

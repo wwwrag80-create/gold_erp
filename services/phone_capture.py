@@ -83,6 +83,12 @@ def status(tok):
         return s["status"], s["path"]
 
 
+def opened(tok):
+    """هل فتح الجوال صفحة هذا الرمز؟ — فإن لم يفتحها فالمانع في الشبكة."""
+    with _lock:
+        return bool((_sessions.get(tok) or {}).get("opened"))
+
+
 def cancel(tok):
     with _lock:
         s = _sessions.get(tok)
@@ -125,7 +131,7 @@ def urls(tok):
         fx = models_web.fixed_url()
         host = urlsplit(fx).netloc if fx else ""
         if host:
-            out.append(("رابط المدير الثابت (من أي مكان)",
+            out.append(("رابط المدير الثابت — يلزمه إنترنت",
                         f"https://{host}/{PREFIX}/{tok}"))
     except Exception:
         pass
@@ -165,6 +171,9 @@ def handle(method, parts, query, headers, body):
     if method == "GET":
         if st != "waiting":
             return _page(410, _GONE_PAGE)
+        with _lock:
+            if tok in _sessions:
+                _sessions[tok]["opened"] = True
         return _page(200, _CAM_PAGE)
     if method != "POST":
         return _json(405, {"ok": False, "msg": "طلبٌ غير مقبول"})
