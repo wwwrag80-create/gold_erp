@@ -84,8 +84,20 @@ def lan_ip():
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         # لا يُرسل شيئاً فعلياً — يكشف البطاقة التي تخرج منها الشبكة
         s.connect(("8.8.8.8", 80))
-        return s.getsockname()[0]
+        ip = s.getsockname()[0]
+        from services import lan
+        if lan.usable(ip):
+            return ip
+        # الطريق يمرّ ببطاقةٍ وهمية (VPN): الجوال لا يبلغ عنوانها
+        return next((a["ip"] for a in lan.addresses()), ip)
     except Exception:
+        # 5.12.97: شبكةٌ بلا إنترنت لا «طريق» لها — العنوان من البطاقة نفسها
+        try:
+            from services import lan
+            for a in lan.addresses():
+                return a["ip"]
+        except Exception:
+            pass
         try:
             return socket.gethostbyname(socket.gethostname())
         except Exception:

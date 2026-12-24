@@ -963,6 +963,11 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
             self.items[-1]["photo"] = self._line_photo
         self._clear_entry()
         self._render()
+        if not free:
+            from ui.widgets import order_notice
+            order_notice.added(
+                self, self.items[-1]["model"], self.customer.currentData(),
+                [x["model"] for x in self.items[:-1] if not x["free"]], True)
         return True
 
     @staticmethod

@@ -92,6 +92,9 @@ class _Canvas(QtWidgets.QLabel):
         nr = self.brush / float(max(r.width(), r.height()))
         self.stroke.emit(nx, ny, nr)
 
+    # 5.12.97: الممحاة تُرسم بالإصبع — لا يُفسَّر السحب تمريراً
+    touchRaw = QtCore.pyqtProperty(bool, lambda self: self.erasing)
+
     def mousePressEvent(self, e):
         if self.erasing and e.button() == QtCore.Qt.LeftButton:
             self._emit(e.pos())

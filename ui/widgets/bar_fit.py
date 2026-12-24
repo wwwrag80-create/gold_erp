@@ -1,0 +1,173 @@
+# -*- coding: utf-8 -*-
+"""شريطا النافذة على كل عرض (5.12.97).
+
+الشريط العلوي (العنوان والبحث والعيار و«عرض» و«تحديث»…) كان يفرض على
+النافذة عرضاً أدنى 959 — فتخرج عن شاشة لوحيٍّ يُمسك طولياً. وشريط الشاشة
+(اسمها وأدواتها وأقسامها و«رجوع») كان يعصر أزراره حتى تصير «كش…حساب».
+
+الآن: **ما دام العرض كافياً فلا شيء يتغيّر.** وحين يضيق:
+* الشريط العلوي يُخفي ما ليس زرّاً (اسم المستخدم ثم العنوان ثم «العيار:»)
+  ويضيّق البحث، ثم تبقى أيقونات الأزرار بلا كلام.
+* شريط الشاشة يختصر «رجوع: …» إلى «رجوع»، فإن لم يكفِ نزلت أدوات الشاشة
+  وأقسامها إلى سطرٍ ثانٍ تحته — كاملةً لا مقصوصة.
+"""
+from PyQt5 import QtCore, QtWidgets
+
+_EV = QtCore.QEvent
+_IGN = QtWidgets.QSizePolicy.Ignored
+_FIX = QtWidgets.QSizePolicy.Fixed
+
+
+def _hint(w):
+    """العرض الذي يطلبه العنصر ليظهر كاملاً."""
+    s = w.sizeHint().width()
+    return min(max(s, w.minimumSizeHint().width(), w.minimumWidth()),
+               w.maximumWidth())
+
+
+class HeaderFit(QtCore.QObject):
+    """الشريط العلوي: يضيق مع النافذة ولا يفرض عليها عرضاً."""
+
+    def __init__(self, bar, quick, optional, buttons):
+        super().__init__(bar)
+        self.bar, self.quick = bar, quick
+        self.optional = list(optional)       # بترتيب إخفائها
+        self.buttons = list(buttons)
+        self._full = {b: b.text() for b in self.buttons}
+        self._quick_w = quick.width() if quick.width() > 60 else 200
+        self._level = 0
+        self._busy = False
+        bar.setSizePolicy(_IGN, _FIX)
+        bar.installEventFilter(self)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == _EV.Resize:
+            self.fit()
+        return False
+
+    def _set(self, level):
+        n = len(self.optional)
+        for i, w in enumerate(self.optional):
+            w.setVisible(i >= level)
+        self.quick.setFixedWidth(self._quick_w if level < n else 130)
+        icons = level > n
+        for b in self.buttons:
+            full = self._full[b]
+            b.setText(full.split(" ")[0] if icons else full)
+        self._level = level
+
+    def _need(self):
+        lay = self.bar.layout()
+        lay.invalidate()
+        return lay.minimumSize().width()
+
+    def fit(self):
+        """أقلّ اختصارٍ يكفي — والعرض الواسع يُبقي كل شيءٍ كما هو."""
+        if self._busy or self.bar.width() <= 0:
+            return
+        self._busy = True
+        try:
+            # نصّ زرٍّ تغيّر من خارجنا («⬆ تحديث 5.13») يصير هو الأصل
+            icons = self._level > len(self.optional)
+            for b in self.buttons:
+                if not icons or b.text() != self._full[b].split(" ")[0]:
+                    self._full[b] = b.text()
+            top = len(self.optional) + 1
+            for level in range(0, top + 1):
+                if level != self._level:
+                    self._set(level)
+                if self._need() <= self.bar.width() or level == top:
+                    break
+        except RuntimeError:
+            pass
+        finally:
+            self._busy = False
+
+
+class SubbarFit(QtCore.QObject):
+    """شريط الشاشة: سطرٌ واحد ما اتّسع، وسطران حين يضيق."""
+
+    def __init__(self, bar, row, second, movable, back):
+        """`movable`: [(عنصر، بعد أي عنصر يعود إلى السطر الأول)]"""
+        super().__init__(bar)
+        self.bar, self.row, self.second = bar, row, second
+        self.movable = list(movable)
+        self.back = back
+        self._two = False
+        self._busy = False
+        second.setVisible(False)
+        self._timer = QtCore.QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.fit)
+        bar.installEventFilter(self)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() in (_EV.Resize, _EV.LayoutRequest) and not self._busy:
+            self._timer.start(0)
+        return False
+
+    def _natural(self):
+        """عرض السطر كاملاً بكل ما يظهر فيه الآن (ولو كان في سطرين)."""
+        lay, total, n = self.row, 0, 0
+        extra = []
+        if self._two:
+            extra = [w for w, _a in self.movable]
+        for i in range(lay.count()):
+            it = lay.itemAt(i)
+            w = it.widget()
+            if w is not None:
+                if w.isHidden():
+                    continue
+                total += _hint(w)
+            elif it.layout() is not None:
+                total += it.layout().sizeHint().width()
+            else:
+                total += it.minimumSize().width()
+                continue
+            n += 1
+        for w in extra:
+            if not w.isHidden():
+                total += _hint(w)
+                n += 1
+        m = lay.contentsMargins()
+        return (total + max(0, n - 1) * lay.spacing()
+                + m.left() + m.right())
+
+    def _split(self, two):
+        if two == self._two:
+            return
+        lay2 = self.second.layout()
+        for w, after in self.movable:
+            hidden = w.isHidden()
+            if two:
+                self.row.removeWidget(w)
+                lay2.insertWidget(lay2.count() - 1, w)
+            else:
+                lay2.removeWidget(w)
+                self.row.insertWidget(self.row.indexOf(after) + 1
+                                      if isinstance(after, QtWidgets.QWidget)
+                                      else after(), w)
+            w.setHidden(hidden)
+        self._two = two
+
+    def fit(self):
+        if self._busy or self.bar.width() <= 0 or not self.bar.isVisible():
+            return
+        self._busy = True
+        try:
+            full = self.back.property("fullText") or self.back.text()
+            if self.back.text() != full:
+                self.back.setText(full)
+            avail = self.bar.width()
+            need = self._natural()
+            if need > avail and ":" in full and not self.back.isHidden():
+                self.back.setText(full.split(":")[0].rstrip())
+                need = self._natural()
+            two = need > avail
+            self._split(two)
+            self.second.setVisible(two and any(
+                not w.isHidden() for w, _a in self.movable))
+        except RuntimeError:
+            pass
+        finally:
+            self._busy = False

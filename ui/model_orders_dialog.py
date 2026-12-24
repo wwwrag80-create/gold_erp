@@ -639,6 +639,8 @@ class ModelOrdersDialog(QtWidgets.QDialog):
             f"{_x(o['customer_name'])}</b> · {o['order_date']}"
             + (f" · التسليم {o['due_date']}" if o.get("due_date") else "")
             + f" · {o['models']} موديل · <b>{o['pieces']}</b> قطعة"
+            + (f" · سُلِّم <b>{o['delivered']}</b>"
+               if o["delivered"] and o["status"] == "open" else "")
             + (f" · <span style='color:#a4262c'>للتصنيع {o['short']}"
                "</span>" if o["short"] else "")
             + f" · <i>{o['status_label']}</i>"
@@ -647,9 +649,12 @@ class ModelOrdersDialog(QtWidgets.QDialog):
             it = QtWidgets.QListWidgetItem(
                 _icon(ln["model"], self.PREV_ICON),
                 f"{ln['model']}  ×  {ln['qty']}"
+                + (" ✔" if not ln["left"] else
+                   f" · سُلِّم {ln['done']}" if ln["done"] else "")
                 + (f"\n{ln['note']}" if ln.get("note") else ""))
             it.setTextAlignment(QtCore.Qt.AlignHCenter | QtCore.Qt.AlignTop)
-            it.setToolTip(f"بالخزنة {ln['in_count']}"
+            it.setToolTip("أخذه صاحبه ✔" if not ln["left"] else
+                          f"بالخزنة {ln['in_count']}"
                           + (f" · للتصنيع {ln['short']}" if ln["short"]
                              else " · متوفّر"))
             self.prev.addItem(it)

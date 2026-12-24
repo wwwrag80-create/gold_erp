@@ -494,11 +494,17 @@ def firewall_allow(first_port=None):
         return False
     from services import photo_server
     a = int(first_port or photo_server.DEFAULT_PORT)
-    args = (f'advfirewall firewall add rule name="{FW_RULE}" dir=in '
-            f'action=allow protocol=TCP localport={a}-{a + 9} profile=any')
+    fw = "netsh advfirewall firewall"
+    # 5.12.97: من ضغط «إلغاء» في سؤال ويندوز الأول صارت لبرنامجه قاعدةُ منعٍ
+    # تغلب كل سماح — تُمحى قواعد هذا البرنامج وحده ثم يُضاف السماح لكل
+    # الشبكات (ومنها نقطة اتصالٍ بلا إنترنت: يعدّها ويندوز «عامة»)
+    args = (f'/c "{fw} delete rule name=all dir=in program="{sys.executable}"'
+            f' & {fw} delete rule name="{FW_RULE}"'
+            f' & {fw} add rule name="{FW_RULE}" dir=in action=allow'
+            f' protocol=TCP localport={a}-{a + 9} profile=any"')
     try:
         import ctypes
-        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", "netsh",
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", "cmd.exe",
                                                  args, None, 0)
         return int(rc) > 32
     except Exception:
@@ -3158,18 +3164,18 @@ def _board(conn, query, base):
     else:
         rows = sorted(rows, key=lambda r: (-r[side][srt], -r[other][srt],
                                            r["name"]))
-    # «رصيد سابق» و«حركات أخرى» يُخفيان إن خلَوا — كالشاشة
-    show_open = any(abs(r[side]["open"]) > 0.005 for r in rows)
+    # 5.12.97: بلا عمود «رصيد سابق» — الباقي يشمله أصلاً (سابق + صافي
+    # المبيعات − السداد + حركات أخرى)، فما كان على العميل قبل الفترة في
+    # باقيه مباشرةً. و«حركات أخرى» تُخفى إن خلَت
     show_other = any(abs(r[side]["other"]) > 0.005 for r in rows)
-    cols = [("العميل", None), ("رصيد سابق", "open"),
+    cols = [("العميل", None),
             ("المبيعات", "sales"), ("المرتجع", "returns"),
             ("صافي المبيعات", "net"), ("السداد", "paid"),
             ("حركات أخرى", "other"), ("الباقي", "remaining"),
             ("نسبة المرتجع", "ret_pct"), ("نسبة السداد", "paid_pct"),
             ("آخر سداد", "last"), ("التقدير", "grade")]
     cols = [c for c in cols
-            if (c[1] != "open" or show_open)
-            and (c[1] != "other" or show_other)]
+            if c[1] != "other" or show_other]
     head = [c[0] for c in cols]
 
     def cell(r, key, x):

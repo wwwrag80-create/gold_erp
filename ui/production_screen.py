@@ -25,6 +25,7 @@ from ui.widgets.common import (busy, confirm_post, posted, ask, big_label,
                                TitledSections, wspin)
 from ui.widgets.table_fit import fit_columns, two_line_header
 from ui.widgets.model_pic import ModelPic  # noqa: F401 (4.93: مشتركة)
+from ui.widgets import order_notice
 from services import numfmt as _nf
 from ui.widgets.common import guard_click
 
@@ -827,6 +828,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
             self._clear_entry()
             self.wo_no.setFocus()
             self.render_batch()
+            order_notice.show(self, self.batch[-1]["model_no"])
             return True
         except Exception as e:
             err(self, e)
@@ -920,6 +922,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         except ValueError as e:
             err(self, e)
             return
+        changed = _model != (b.get("model_no") or "")
         b.update({
             "model_no": _model,
             "wo_no": no, "gold": w_gold.value(),
@@ -929,6 +932,8 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
             "karat": int(w_karat.currentData() or k0),
             "notes": w_notes.text().strip()})
         self.render_batch()
+        if changed:
+            order_notice.show(self, _model)
 
     def remove_row(self, row=None):
         r = self.grid.currentRow() if row is None else int(row)

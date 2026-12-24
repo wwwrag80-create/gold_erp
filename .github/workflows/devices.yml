@@ -1,0 +1,85 @@
+name: كل أنواع ويندوز — 64-بت · 32-بت · ARM
+
+# 5.12.97: البرنامج يُباع لأي محل بأي جهاز — مكتبي أو لوحي، ومعالجه 64-بت أو
+# 32-بت أو ARM. هنا تُشغَّل فحوصه على ويندوز نفسه بأنواعه الثلاثة: كل
+# الشاشات، ودورة العمل كاملة، والفاتورة الضريبية ومعيار الهيئة، والطباعة،
+# والنسخ والاستعادة، ورابط المدير، واللمس، وتصوير الجوال.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+    paths:
+      - ".github/workflows/devices.yml"
+      - "services/device.py"
+      - "services/hotspot.py"
+      - "services/lan.py"
+      - "services/osk.py"
+      - "ui/widgets/touch.py"
+      - "tools/win_device_check.py"
+      - "tools/ci_run_many.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devices-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "ويندوز 64-بت", os: windows-latest, arch: x64 }
+          - { name: "ويندوز 32-بت", os: windows-latest, arch: x86 }
+          - { name: "ويندوز ARM", os: windows-11-arm, arch: x64 }
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+      JADEITE_STOCK_GUARD: "on"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: ${{ matrix.arch }}
+      - name: المكتبات
+        run: |
+          python -c "import platform,struct; print(platform.machine(), struct.calcsize('P')*8, platform.version())"
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: الجهاز — الشبكة · البثّ · اللمس · لوحة المفاتيح
+        if: always()
+        run: python tools/win_device_check.py
+      - name: كل الشاشات ودورة العمل
+        if: always()
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: >-
+          python tools/ci_run_many.py -j 3
+          tools/verify_all.py tools/smoke_flow.py tools/check_touch.py
+          tools/check_model_orders.py tools/check_phone_capture.py
+          tools/check_manager_web.py
+      - name: الضريبة ومعيار الهيئة
+        if: always()
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: >-
+          python tools/ci_run_many.py -j 3
+          tools/check_tax_shop.py tools/check_tax_free.py
+          tools/check_fatoora_standards.py tools/win_zatca_tls.py
+          tools/check_tax_screens_ui.py
+      - name: الطباعة والنسخ والسنة الجديدة
+        if: always()
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: >-
+          python tools/ci_run_many.py -j 3
+          tools/check_photo_print.py tools/check_invoice_layout.py
+          tools/check_model_profit_print.py tools/check_usb_mirror.py
+          tools/check_usb_restore.py tools/check_new_year_opening.py
+          tools/check_year_db.py

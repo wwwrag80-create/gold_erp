@@ -89,11 +89,61 @@ check("وتُصغَّر الصورة في الجوال قبل الإرسال (16
 check("رمزٌ لا وجود له: «انتهت صلاحية الرمز»",
       http("GET", LOCAL + "xyz")[0] == 410)
 
-_old_ip = photo_server.lan_ip
-photo_server.lan_ip = lambda: "172.20.10.4"      # انتقل إلى نقطة اتصال الجوال
+print("── 1ب) العنوان بلا إنترنت (5.12.97)")
+from services import hotspot, lan  # noqa: E402
+
+
+def card(ip, name, desc, t, gw=False):
+    return {"ip": ip, "name": name, "desc": desc, "gateway": gw,
+            "kind": lan.kind_of(name, desc, t)}
+
+
+WIFI = ("Wi-Fi", "Intel(R) Wi-Fi 6 AX201 160MHz", 71)
+CABLE = ("Ethernet", "Realtek PCIe GbE Family Controller", 6)
+FAKES = [card("172.29.16.1", "vEthernet (WSL)", "Hyper-V Virtual Ethernet", 6),
+         card("192.168.56.1", "Ethernet 3", "VirtualBox Host-Only", 6),
+         card("100.101.5.6", "Tailscale", "Tailscale Tunnel", 53),
+         card("10.8.0.2", "NordLynx", "NordLynx Tunnel", 53),
+         card("169.254.10.9", *WIFI), card("127.0.0.1", "Loopback", "", 24)]
+
+
+def first(*cards):
+    return [a["ip"] for a in lan.rank(FAKES + list(cards))]
+
+
+check("نقطة اتصال الجوال بلا إنترنت: عنوان الواي فاي وحده بلا الوهمية",
+      first(card("172.20.10.4", *WIFI)) == ["172.20.10.4"],
+      first(card("172.20.10.4", *WIFI)))
+check("سلكٌ له إنترنت مع واي فاي الجوال بلا إنترنت: الواي فاي أولاً والسلك"
+      " بديلٌ بزرّ", first(card("192.168.1.9", *CABLE, gw=True),
+                           card("192.168.43.7", *WIFI))
+      == ["192.168.43.7", "192.168.1.9"])
+check("والشبكة التي يبثّها الجهاز قبل الاثنين",
+      first(card("192.168.1.9", *CABLE, gw=True), card("192.168.0.5", *WIFI),
+            card("192.168.137.1", "Local Area Connection* 2",
+                 "Microsoft Wi-Fi Direct Virtual Adapter", 71))[0]
+      == "192.168.137.1")
+check("سلكٌ وحده: عنوان الراوتر", first(card("10.0.0.8", *CABLE, gw=True))
+      == ["10.0.0.8"])
+check("بلا شبكة: لا عنوان وهمي", first() == [])
+_old_net = lan.addresses
+NET = {"now": [card("172.20.10.4", *WIFI)]}      # انتقل إلى نقطة اتصال الجوال
+lan.addresses = lambda: lan.rank(NET["now"])
 check("الجهاز انتقل إلى نقطة اتصال الجوال بعد فتح البرنامج: الرمز بعنوانه الجديد",
       pc.urls(tok)[0][1].startswith("http://172.20.10.4:"), pc.urls(tok))
-photo_server.lan_ip = _old_ip
+check("رمز الاتصال بالشبكة تفهمه الكاميرا (والرموز الخاصة مهرَّبة)",
+      hotspot.wifi_qr({"ssid": "A;b", "password": "2345,678"})
+      == "WIFI:T:WPA;S:A\\;b;P:2345\\,678;;")
+_c = hotspot.credentials()
+check("اسم شبكة الجهاز وكلمتها ثابتان له", _c == hotspot.credentials()
+      and len(_c["password"]) == 8 and _c["ssid"].startswith("Jadeite-"), _c)
+check("معرّف مستقبِل الاتصال محسوبٌ بقواعد ويندوز",
+      hotspot.handler_iid() == "d04b0403-1fe2-532f-8e47-4823a14e624f",
+      hotspot.handler_iid())
+if not sys.platform.startswith("win"):
+    check("خارج ويندوز: لا بثّ، وبلا خطأ", hotspot.start() is False
+          and hotspot.status()["state"] == "failed")
+lan.addresses = _old_net
 
 print("── 2) الاستلام وأمانه")
 check("طلبٌ بلا صورة: مرفوض", http("POST", LOCAL + tok, b"")[0] == 400)
@@ -149,6 +199,70 @@ dlg._poll()
 check("«موافق» على الجوال ⇒ النافذة تُغلق بالصورة",
       dlg.result() == QtWidgets.QDialog.Accepted
       and pathlib.Path(dlg.path).is_file(), (dlg.result(), dlg.path))
+
+# ── بلا شبكة: يتبع الشبكة حين تأتي، ويبثّ شبكته عند الطلب ──
+lan.addresses = lambda: lan.rank(NET["now"])
+SPOT = {"state": "off", "error": "", "clients": 0, "until": 0}
+_hs = (hotspot.supported, hotspot.start, hotspot.status, hotspot.running)
+hotspot.supported = lambda: True
+hotspot.start = lambda: SPOT.update(state="starting") or True
+hotspot.status = lambda: dict(SPOT)
+hotspot.running = lambda: SPOT["state"] == "on"
+
+
+def beat(d, n=1):
+    for _ in range(n * d.NET_EVERY):
+        d._poll()
+
+
+NET["now"] = []
+_old_ip = photo_server.lan_ip
+photo_server.lan_ip = lambda: "127.0.0.1"
+d = pcd.PhoneCaptureDialog(None, "صورة")
+check("الجهاز بلا شبكة: تقول ذلك وتعرض الطريقين بلا رمزٍ لا يفتح",
+      "غير متصل" in d.qr.text() and "نقطة اتصال الجوال" in d.state.text()
+      and not d.btn_cast.isHidden(), (d.qr.text(), d.state.text()))
+NET["now"] = [card("192.168.43.7", *WIFI)]
+beat(d)
+check("اتصل بنقطة الجوال (بلا إنترنت) والنافذة مفتوحة: ظهر الرمز وحده",
+      d.url_lbl.text().startswith("http://192.168.43.7:")
+      and "بانتظار الصورة" in d.state.text(), d.url_lbl.text())
+d.btn_cast.click()
+check("«📶»: جارٍ التشغيل", not d.btn_cast.isEnabled())
+SPOT.update(state="on")
+beat(d)
+check("ثم رمز الاتصال بشبكة الجهاز باسمها وكلمتها", d._cast == "join"
+      and _c["ssid"] in d.url_lbl.text() and _c["password"]
+      in d.url_lbl.text() and "ابقَ متصلاً" in d.state.text(),
+      (d._cast, d.url_lbl.text()))
+if os.environ.get("SHOT_JOIN"):
+    d.grab().save(os.environ["SHOT_JOIN"])
+NET["now"] = [card("192.168.137.1", "Local Area Connection* 2",
+                   "Microsoft Wi-Fi Direct Virtual Adapter", 71)] + NET["now"]
+SPOT.update(clients=1)
+beat(d)
+check("واتصل الجوال: رمز الصورة بعنوان شبكة الجهاز وحده بلا ضغط",
+      d._cast == "page"
+      and d.url_lbl.text().startswith("http://192.168.137.1:"),
+      d.url_lbl.text())
+if os.environ.get("SHOT_PAGE"):
+    d.grab().save(os.environ["SHOT_PAGE"])
+http("POST", LOCAL + d.tok, PNG)
+d._poll()
+check("والصورة تصل منها", pathlib.Path(d.path or "x").is_file())
+SPOT.update(state="off", clients=0)
+d = pcd.PhoneCaptureDialog(None, "صورة")
+d.btn_cast.click()
+SPOT.update(state="failed", error="aborted")
+beat(d)
+check("جهازٌ لا يستطيع البثّ: يقول السبب والبديل والرمز باقٍ",
+      "لا يستطيع" in d.state.text() and d.url_lbl.text().startswith("http")
+      and d.btn_cast.isEnabled(), d.state.text())
+d.reject()
+hotspot.supported, hotspot.start, hotspot.status, hotspot.running = _hs
+photo_server.lan_ip = _old_ip
+lan.addresses = _old_net
+
 dlg2 = pcd.PhoneCaptureDialog(None, "صورة")
 tk2 = dlg2.tok
 dlg2.reject()

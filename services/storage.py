@@ -5,8 +5,8 @@
 سطح المكتب. البيانات في مسار ثابت خارج التطبيق، فحذف الملف التنفيذي
 أو تحديثه لا يمسّها إطلاقاً — والنسخة الجديدة تتعرّف عليها تلقائياً.
 
-**ترتيب اختيار مجلد البيانات**:
-    1. `D:/TreeSoft_System/Data`  — إن وُجد القرص D
+**ترتيب اختيار مجلد البيانات** (`core.config.choose_data_drive`):
+    1. `D:/TreeSoft_System/Data`  — إن كان D قرصاً ثابتاً أو فيه البيانات
     2. `%APPDATA%/TreeSoft`       — بديل على ويندوز
     3. `~/.treesoft`              — أنظمة أخرى
 
@@ -86,8 +86,31 @@ def _probe_drive(letter):
         return False
 
 
+def _steady(letter):
+    """القرص مكانٌ ثابت للنسخ (5.12.97): قرصٌ في الجهاز، أو عليه بيانات
+    البرنامج أو نسخه أصلاً — لا فلاشةٌ وُصلت الآن فتُؤخذ النسخ معها."""
+    try:
+        from core import config as _cfg
+        if _cfg._drive_kind(letter) == 3:
+            return True
+        root = Path(f"{letter}:/")
+        return ((root / BACKUP_FOLDER).is_dir()
+                or _cfg._has_database(root / SYSTEM_FOLDER / "Data"))
+    except Exception:
+        return True
+
+
 def data_dir():
     """مجلد البيانات الثابت — خارج مجلد التطبيق دائماً."""
+    if os.name == "nt":
+        # 5.12.97: المكان نفسه الذي يفتحه البرنامج — قاعدةٌ واحدة لا اثنتان
+        try:
+            from core import config as _cfg
+            p = _cfg._persistent_dir()
+            if p:
+                return p
+        except Exception:
+            pass
     if _drive_exists("D"):
         d = Path("D:/") / SYSTEM_FOLDER / "Data"
     elif os.name == "nt":
@@ -116,7 +139,7 @@ def backup_dir():
             sub = (sub or "main") + f"_Y{int(y)}"
     except Exception:
         pass
-    if _drive_exists("D"):
+    if _drive_exists("D") and _steady("D"):
         d = Path("D:/") / BACKUP_FOLDER
     elif os.name == "nt":
         d = Path("C:/") / BACKUP_FOLDER

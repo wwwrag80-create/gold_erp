@@ -53,6 +53,9 @@ KEEP_TABLES = {
 # لا يُنسب لفواتير السنة الجديدة (أرقامها تبدأ من جديد) ولا يُعاد إرساله منها،
 # ويبقى العدّاد والسلسلة متّصلين كما تشترط الهيئة
 ARCHIVE_TABLES = {"fatoora_documents": "UPDATE fatoora_documents SET archived=1"}
+# 5.12.97: طلبات العملاء ليست حركةً ولا رصيداً — ما لم يُسلَّم منها ينتقل إلى
+# السنة الجديدة بالباقي منه، وإلا ضاع طلبُ من ينتظر قطعته ليلة أول السنة
+ORDER_TABLES = ("model_orders", "model_order_lines")
 # إعداداتٌ تخصّ سنةً بعينها — لا تنتقل
 DROP_SETTINGS_EXACT = {"fiscal_lock_date", "fiscal_started_through"}
 DROP_SETTINGS_PREFIX = ("fiscal_work_year:",)
@@ -595,18 +598,28 @@ def purge(path, username="", year=None):
     c = sqlite3.connect(str(path))
     try:
         c.execute("PRAGMA foreign_keys=OFF")
+        c.row_factory = sqlite3.Row
         tables = [r[0] for r in c.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
             " AND name NOT LIKE 'sqlite_%'")]
-        emptied = []
+        emptied, orders = [], None
+        if set(ORDER_TABLES) <= set(tables):
+            from models import model_orders
+            try:
+                orders = model_orders.carry_open(c)
+            except sqlite3.Error:          # قاعدةٌ ناقصة: تبدأ بلا طلبات
+                orders = None
         for t in tables:
-            if t in KEEP_TABLES:
+            if t in KEEP_TABLES or (orders and orders[1]
+                                    and t in ORDER_TABLES):
                 continue
             if t in ARCHIVE_TABLES:
                 c.execute(ARCHIVE_TABLES[t])
                 continue
             c.execute(f'DELETE FROM "{t}"')
             emptied.append(t)
+        if orders and orders[1]:
+            model_orders.keep_only(c, *orders)
         has_seq = c.execute("SELECT 1 FROM sqlite_master WHERE name="
                             "'sqlite_sequence'").fetchone()
         if has_seq and emptied:

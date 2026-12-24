@@ -2646,10 +2646,22 @@ class SalesScreen(QtWidgets.QWidget):
             self._clear_entry()
             self.barcode.setFocus()      # العودة لرقم التشغيل مباشرة
             self.render_items()
+            self._order_notice()
             return True
         except Exception as e:
             err(self, e)
             return False
+
+    def _order_notice(self):
+        """السطر المضاف الآن موديلٌ طلبه عميل؟ شريطٌ أصفر بأسماء من طلبه
+        (5.12.97). وما سبقه من الموديل نفسه في هذه الفاتورة لعميلها يُحسب
+        له، فلا يُنبَّه عمّا صار في يده."""
+        from ui.widgets import order_notice
+        fresh = [x["wo"]["model_no"] for x in self.items
+                 if not x.get("wage_only") and not x.get("item_id")]
+        order_notice.added(
+            self, fresh.pop() if fresh else "", self.customer.currentData(),
+            fresh, self.TRADE == "sale" and self.kind.currentData() == "sale")
 
     # ══ سطر الذهب بالوزن بلا رقم تشغيل (5.12.53) ══
     @staticmethod
@@ -2723,6 +2735,7 @@ class SalesScreen(QtWidgets.QWidget):
             self._clear_entry()
             self.barcode.setFocus()
             self.render_items()
+            self._order_notice()
             return True
         except Exception as e:
             err(self, e)

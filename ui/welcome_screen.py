@@ -149,9 +149,18 @@ class WelcomeScreen(QtWidgets.QWidget):
         lay.addWidget(hint)
         lay.addStretch(2)
 
+        # 5.12.97: تُمرَّر على الشاشة القصيرة — كانت تفرض طولها على النافذة
+        # فتخرج عن شاشة 768 واللوحي ما دامت «خطوات البدء» ظاهرة
+        area = QtWidgets.QScrollArea(self)
+        area.setObjectName("welcomeArea")
+        area.setWidgetResizable(True)
+        area.setFrameShape(QtWidgets.QFrame.NoFrame)
+        area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        area.setWidget(self.box)
+        self._area = area
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.addWidget(self.box)
+        outer.addWidget(area)
 
     def refresh_identity(self):
         """الشعار والاسم من «هوية المصنع» — يُعاد بعد اعتمادها."""
@@ -173,6 +182,8 @@ class WelcomeScreen(QtWidgets.QWidget):
             self.logo.setPixmap(pix.scaled(
                 300, 220, QtCore.Qt.KeepAspectRatio,
                 QtCore.Qt.SmoothTransformation))
+            # الشعار كاملٌ دائماً — القصير يُمرَّر ولا يقصّه
+            self.logo.setMinimumHeight(self.logo.pixmap().height())
             self.logo.show()
         self.name.setText(config.COMPANY_NAME)
         self.sub.setText("  ·  ".join(
@@ -182,6 +193,9 @@ class WelcomeScreen(QtWidgets.QWidget):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self.glow.setGeometry(self.rect())
+        # بطاقة الخطوات بعرضها كاملاً (620) ما اتّسعت الشاشة — كانت تضيق
+        # إلى نصفه فيُقصّ شرح كل خطوة
+        self.start.setMinimumWidth(max(240, min(620, self.width() - 40)))
 
     def play_entrance(self):
         """ظهورٌ صاعدٌ مرةً واحدة عند أول دخول — ثم يُرفع المؤثّر."""

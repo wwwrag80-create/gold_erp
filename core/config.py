@@ -25,6 +25,37 @@ def _bundle_dir():
     return Path(__file__).resolve().parent
 
 
+def _drive_kind(letter="D"):
+    """نوع القرص كما يقوله ويندوز: 3 ثابت · 2 فلاشة أو بطاقة · غيرهما."""
+    try:
+        import ctypes
+        return int(ctypes.windll.kernel32.GetDriveTypeW(
+            ctypes.c_wchar_p(f"{letter}:\\")))
+    except Exception:
+        return 3
+
+
+def choose_data_drive(d_writable, d_kind, d_has, c_has):
+    """أين البيانات: «D» أم «C»؟ (5.12.97)
+
+    اللوحي والمحمول الصغير فيهما قرصٌ واحد (C)، وأول فلاشة أو بطاقة ذاكرة
+    تصير «D» — فكان البرنامج يفتح عليها قاعدةً جديدة فارغة وتبدو البيانات
+    ضائعة، وهي في C كما هي. القاعدة: **البيانات الموجودة تُتبع أولاً**،
+    ولا يُبدأ مكانٌ جديد على فلاشة.
+
+    * D ثابتٌ وفيه البيانات (أو في الاثنين): D — كما كان دائماً.
+    * البيانات في C وحده: C ولو وُصل قرصٌ أو فلاشة باسم D.
+    * جهازٌ جديد بلا بيانات: D إن كان قرصاً ثابتاً، وإلا C.
+    """
+    if not d_writable:
+        return "C"
+    if d_has:
+        return "D"
+    if c_has:
+        return "C"
+    return "D" if d_kind == 3 else "C"
+
+
 def _persistent_dir():
     """مجلد البيانات الثابت خارج التطبيق — D:/TreeSoft_System/Data
     أو %APPDATA%/TreeSoft. يضمن بقاء البيانات عند تحديث أو حذف الـexe.
@@ -33,17 +64,23 @@ def _persistent_dir():
     try:
         if _os.name == "nt":
             d = Path("D:/") / "TreeSoft_System" / "Data"
-            try:
-                d.mkdir(parents=True, exist_ok=True)
-                probe = d / ".probe"
-                probe.write_text("x", encoding="utf-8")
-                probe.unlink()
+            c = Path(_os.environ.get("APPDATA") or Path.home()) / "TreeSoft"
+            d_has, writable = _has_database(d), False
+            kind = _drive_kind("D")
+            # القرص المرشّح وحده يُجرَّب بالكتابة: لا مجلد على فلاشةٍ عابرة
+            if choose_data_drive(True, kind, d_has, _has_database(c)) == "D":
+                try:
+                    d.mkdir(parents=True, exist_ok=True)
+                    probe = d / ".probe"
+                    probe.write_text("x", encoding="utf-8")
+                    probe.unlink()
+                    writable = True
+                except Exception:
+                    writable = False
+            if writable:
                 return d
-            except Exception:
-                base = Path(_os.environ.get("APPDATA") or Path.home())
-                d = base / "TreeSoft"
-                d.mkdir(parents=True, exist_ok=True)
-                return d
+            c.mkdir(parents=True, exist_ok=True)
+            return c
         d = Path.home() / ".treesoft"
         d.mkdir(parents=True, exist_ok=True)
         return d

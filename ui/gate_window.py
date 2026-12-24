@@ -174,6 +174,18 @@ QCheckBox#gateRemember::indicator:checked {
 """
 
 
+def _logo_w(width, full_h):
+    """مقاس الشعار على هذه الشاشة (5.12.97): كما هو على المقاسات المعتادة،
+    وأصغر على الشاشة القصيرة (أقل من `full_h`) — فتبقى «دخول» وما تحتها
+    ظاهرةً كاملة."""
+    try:
+        scr = QtWidgets.QApplication.primaryScreen()
+        h = scr.geometry().height()
+        return int(max(48, min(width, width - (full_h - h))))
+    except Exception:
+        return int(width)
+
+
 def _screen_dpr():
     """نسبة بكسلات الشاشة الفعلية — لرسمٍ حادٍّ على الشاشات عالية الدقة."""
     try:
@@ -565,7 +577,8 @@ class GateWindow(QtWidgets.QDialog):
                     # يُصغَّر بدقّة الشاشة الفعلية فيبقى حادّاً على 4K
                     dpr = _screen_dpr()
                     pix = cand.scaledToWidth(
-                        int(168 * dpr), QtCore.Qt.SmoothTransformation)
+                        int(_logo_w(168, 730) * dpr),
+                        QtCore.Qt.SmoothTransformation)
                     pix.setDevicePixelRatio(dpr)
                     break
         # بلا ملف شعار يُرسم خاتمٌ بحجرٍ: البوابة لا تظهر ناقصةً
@@ -582,7 +595,8 @@ class GateWindow(QtWidgets.QDialog):
             if pix is not None:
                 dpr = _screen_dpr()
                 big = QtGui.QPixmap(str(self._product_logo())).scaledToWidth(
-                    int(LOGO_W_3D * dpr), QtCore.Qt.SmoothTransformation)
+                    int(_logo_w(LOGO_W_3D, 766) * dpr),
+                    QtCore.Qt.SmoothTransformation)
                 if not big.isNull():
                     big.setDevicePixelRatio(dpr)
                     self._logo_pix2d = big
@@ -953,7 +967,8 @@ class GateWindow(QtWidgets.QDialog):
             self._maybe_begin_show()
             return
         self._logo_swapped = True
-        blank = self._blank_like(self._logo_pix2d, LOGO_W_3D)
+        blank = self._blank_like(self._logo_pix2d,
+                                 _logo_w(LOGO_W_3D, 766))
         if self._phase in ("new", "boot") or not self.hero.isVisible():
             # 5.4: الترحيب لم يظهر بعد — المجسّم يستدير من العتمة في مكانه
             # فلا صورةَ تُرى ثم تذوب قبله
@@ -1139,7 +1154,30 @@ class GateWindow(QtWidgets.QDialog):
             self.card.move(int(cx - self.card.width() / 2),
                            int(max(0.0, cy)))
             self.card.raise_()
+        self._place_scrim(k)
         self._sync_stage()
+
+    def _place_scrim(self, k):
+        """ظلٌّ داكن خلف الترحيب والخانات على الشاشة الضيّقة وحدها —
+        هناك يمرّ الذهب تحت الخانات فلا تُقرأ."""
+        s = getattr(self, "_scrim", None)
+        w = self.width()
+        on = (self.card is not None and k > 0
+              and (w < 1100 or w < self.height()))
+        if not on:
+            if s is not None:
+                s.hide()
+            return
+        if s is None:
+            s = self._scrim = QtWidgets.QFrame(self)
+            s.setObjectName("gateScrim")
+            s.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+            s.setStyleSheet("#gateScrim{background:rgba(8,6,3,200);"
+                            "border-radius:22px;}")
+        r = self.hero.geometry().united(self.card.geometry())
+        s.setGeometry(r.adjusted(-14, -10, 14, 10).intersected(self.rect()))
+        s.show()
+        s.stackUnder(self.hero)
 
     def _block_x(self):
         """مركز الترحيب واللوحة أفقياً: **جانب الشاشة الأيمن** دائماً.
@@ -1155,6 +1193,8 @@ class GateWindow(QtWidgets.QDialog):
             self.stage.update()
         half = max(self.hero.width(),
                    self.card.width() if self.card is not None else 0) / 2.0
+        if w < self.height():
+            return w / 2.0              # لوحيٌّ يُمسك طولياً: الوسط (5.12.97)
         margin = max(40.0, w * MARGIN_X)
         return max(w / 2.0, min(w - half - margin, w * BLOCK_X))
 

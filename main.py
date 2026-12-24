@@ -48,6 +48,12 @@ def main():
     except Exception:
         pass
 
+    # 5.12.97: أي جهاز ويندوز — مقاسٌ واحد على كل كثافة، ومكبَّرٌ على اللوحي
+    try:
+        from services import device
+        device.prepare()
+    except Exception:
+        pass
     app = QtWidgets.QApplication(sys.argv)
     crash_guard.trace("أُنشئ التطبيق")
     # ══ نسخةٌ واحدة (5.0.5) ══ نقرةٌ ثانية على الرمز ترفع النسخة المفتوحة
@@ -66,6 +72,14 @@ def main():
     except Exception:
         pass
 
+    # 5.12.97: نافذةٌ لا تتسع لها الشاشة تُمرَّر وأزرارها ظاهرة
+    try:
+        from ui.widgets import fit_screen
+        fit_screen.install()
+        from ui.widgets import touch
+        touch.install(app)                 # شاشات اللمس وحدها
+    except Exception:
+        pass
     try:
         from ui.widgets.table_fit import apply_screen_scale
         apply_screen_scale(app)

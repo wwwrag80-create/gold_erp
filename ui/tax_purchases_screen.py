@@ -724,6 +724,9 @@ class PurchaseInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
             self.items[-1]["photo"] = self._line_photo
         self._clear_entry()
         self._render()
+        if not self._free():
+            from ui.widgets import order_notice
+            order_notice.show(self, self.items[-1]["model"])
         return True
 
     def _add_amount(self, no, amount):

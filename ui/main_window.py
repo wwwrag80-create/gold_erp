@@ -571,6 +571,11 @@ class MainWindow(QtWidgets.QMainWindow):
         h.addWidget(btn_update)
         h.addWidget(btn_pub)
         h.addWidget(btn_backup)
+        # 5.12.97: يضيق مع النافذة (لوحيٌّ يُمسك طولياً) ولا يفرض عرضه عليها
+        from ui.widgets.bar_fit import HeaderFit
+        self._header_fit = HeaderFit(
+            header, self.quick, (u, t, lbl_karat),
+            (btn_view, btn_update, btn_pub, btn_backup))
 
         # ── شريط الأوامر الموحّد ──
         # اختصارٌ واحد من أي شاشة، ومن أي حقل — فلا يحتاج المستخدم
@@ -612,9 +617,13 @@ class MainWindow(QtWidgets.QMainWindow):
         # عرضها يُضغط داخله بدل أن تتّسع النافذة خارج الشاشة
         subbar.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
                              QtWidgets.QSizePolicy.Fixed)
-        sb = QtWidgets.QHBoxLayout(subbar)
+        sv = QtWidgets.QVBoxLayout(subbar)
+        sv.setContentsMargins(0, 0, 0, 0)
+        sv.setSpacing(0)
+        sb = QtWidgets.QHBoxLayout()
         sb.setContentsMargins(16, 7, 16, 7)
         sb.setSpacing(10)
+        sv.addLayout(sb)
         # ══ رأس الصفحة (5.1) ══
         # «☰» يفتح القائمة من داخل أي شاشة (Ctrl+B) دون الرجوع للرئيسية،
         # ثم أيقونة الشاشة، ثم مسارها (الرئيسية ‹ القسم) صغيراً فوق عنوانها
@@ -697,6 +706,22 @@ class MainWindow(QtWidgets.QMainWindow):
         self.gold_bar = GoldPriceBar()
         sb.addSpacing(8)
         sb.addWidget(self.gold_bar)
+        # 5.12.97: على شاشةٍ ضيّقة تنزل أدوات الشاشة وأقسامها إلى سطرٍ ثانٍ
+        # كاملةً — لا معصورةً حتى لا تُقرأ. والشاشة الواسعة سطرٌ واحد كما كانت
+        row2 = QtWidgets.QWidget()
+        row2.setObjectName("subbarRow2")
+        row2.setStyleSheet("#subbarRow2{background:transparent;}")
+        r2 = QtWidgets.QHBoxLayout(row2)
+        r2.setContentsMargins(16, 0, 16, 7)
+        r2.setSpacing(10)
+        r2.addStretch(1)
+        sv.addWidget(row2)
+        from ui.widgets.bar_fit import SubbarFit
+        self._subbar_fit = SubbarFit(
+            subbar, sb, row2,
+            [(self.screen_tools, lambda: sb.indexOf(self.btn_close)),
+             (self.page_tabs, lambda: sb.indexOf(self.btn_close))],
+            self.btn_close)
 
         # شاشة الترحيب (الفهرس 0): مساحة يتوسّطها شعار المصنع. جُرّبت
         # مكانها شاشةُ أرقامٍ حيّة فلم تُرَد — والشعار أوضح وأسرع،
@@ -1685,12 +1710,17 @@ class MainWindow(QtWidgets.QMainWindow):
             name = node.text(0) if node is not None else ""
         if name:
             short = name if len(name) <= 22 else name[:21] + "…"
-            self.btn_close.setText(f"→  رجوع: {short}")
+            self._set_back_text(f"→  رجوع: {short}")
             self.btn_close.setToolTip(f"العودة إلى «{name}» كما تركتها"
                                       "  (Alt+←)")
         else:
-            self.btn_close.setText("→  رجوع")
+            self._set_back_text("→  رجوع")
             self.btn_close.setToolTip("العودة إلى الواجهة الرئيسية  (Alt+←)")
+
+    def _set_back_text(self, text):
+        """نصّ «رجوع» كاملاً — ويختصره شريط الشاشة إن ضاق (`bar_fit`)."""
+        self.btn_close.setProperty("fullText", text)
+        self.btn_close.setText(text)
 
     def _guard_screen(self, row):
         """يحرس الشاشات الحسّاسة برمز دخول قبل فتحها."""
@@ -3224,6 +3254,24 @@ class MainWindow(QtWidgets.QMainWindow):
             a.setChecked(key == cur_theme)
             gt.addAction(a)
             a.triggered.connect(lambda _c=False, k=key: self._set_theme(k))
+
+        # 5.12.97: على شاشة لمسٍ وحدها — متى تظهر لوحة المفاتيح
+        from ui.widgets import touch as _touch
+        if _touch.active():
+            m_kb = menu.addMenu("⌨ لوحة المفاتيح عند اللمس")
+            gk = QtWidgets.QActionGroup(menu)
+            gk.setExclusive(True)
+            now = _touch.KeyboardLift.pref()
+            for key, label in (
+                    ("auto", "تلقائي — إن لم تكن للجهاز لوحة مفاتيح"),
+                    ("always", "تظهر دائماً عند لمس خانة"),
+                    ("never", "لا تظهر")):
+                a = m_kb.addAction(label)
+                a.setCheckable(True)
+                a.setChecked(key == now)
+                gk.addAction(a)
+                a.triggered.connect(
+                    lambda _c=False, k=key: save_pref(_touch.PREF, k))
 
         cur_scale = theme.current_scale()
         m_font = menu.addMenu("🔠 مقاس الخط")

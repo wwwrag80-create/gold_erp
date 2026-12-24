@@ -90,6 +90,19 @@ def cancel(tok):
             s["status"] = "cancelled"
 
 
+def _hosts(fallback):
+    """[(الوصف، العنوان)] — كل شبكةٍ يبلغ منها الجوالُ هذا الجهاز الآن،
+    **ولو كانت بلا إنترنت** (5.12.97): ما يبثّه الجهاز نفسه، ثم الواي فاي أو
+    نقطة اتصال الجوال، ثم السلك."""
+    from services import lan
+    names = {"direct": "الشبكة التي يبثّها هذا الجهاز",
+             "wifi": "الواي فاي نفسه أو نقطة اتصال الجوال",
+             "cable": "شبكة الراوتر نفسها", "other": "شبكة أخرى"}
+    out = [(names[a["kind"]], a["ip"]) for a in lan.addresses()]
+    return out or ([("الشبكة نفسها", fallback)] if lan.usable(fallback)
+                   else [])
+
+
 def urls(tok):
     """[(الوصف، الرابط)] — الشبكة نفسها أولاً، ثم رابط المدير الثابت إن وُجد
     (يصل من أي مكان: Tailscale)."""
@@ -102,11 +115,11 @@ def urls(tok):
         # انتقل الجهاز إلى شبكةٍ أخرى (نقطة اتصال الجوال مثلاً) بعد فتح
         # البرنامج حمل الرمز عنوانه الجديد. والخادم يستمع على كل الشبكات
         try:
-            host = photo_server.lan_ip() or addr[0]
+            hosts = _hosts(photo_server.lan_ip() or addr[0])
         except Exception:
-            host = addr[0]
-        out.append(("الشبكة نفسها (الواي فاي أو نقطة اتصال الجوال)",
-                    f"http://{host}:{addr[1]}/{PREFIX}/{tok}"))
+            hosts = [("الشبكة نفسها", addr[0])]
+        out += [(label, f"http://{ip}:{addr[1]}/{PREFIX}/{tok}")
+                for label, ip in hosts if not ip.startswith("127.")]
     try:
         from services import models_web
         fx = models_web.fixed_url()
