@@ -312,21 +312,9 @@ jobs:
           $keyf = Join-Path $seed "update_keys.json"
           Remove-Item $envf, $srcf, $keyf -ErrorAction SilentlyContinue
           $ok = $true
-          # بشهادة فحصٍ مؤقتة: هل يبقى توقيع ويندوز صالحاً بعد ختم المدير؟
-          Copy-Item "setup_out\$env:SETUP_NAME" out\tosign.exe
-          $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=gold-erp-ci-test" -CertStoreLocation Cert:\CurrentUser\My
-          $cer = Join-Path $env:RUNNER_TEMP "t.cer"
-          Export-Certificate -Cert $c -FilePath $cer | Out-Null
-          $root = Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root
-          ./tools/folder_pack/sign.ps1 -Thumb $c.Thumbprint -NoTime out\tosign.exe
+          # توقيعٌ بشهادة فحصٍ مؤقتة ثم الختم كما يفعله زرّ المدير
+          ./tools/folder_pack/ci_sign_proof.ps1 -Setup "setup_out\$env:SETUP_NAME" -Out "$PWD\setup_out\stamped.exe"
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          # الختم كما يفعله زرّ المدير — بقيمٍ وهمية للفحص وحده
-          python -c "from services import customer_setup as cs, update_sign as us, p256; cs.stamp(r'out\tosign.exe', r'setup_out\stamped.exe', 'https://ci-placeholder.example', 'sb_publishable_ci_placeholder', 'https://ci-updates.example', us._b64(p256.public_bytes(20261224)))"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          $st = (Get-AuthenticodeSignature setup_out\stamped.exe).Status
-          if ($st -eq "Valid") { Write-Host "✔ signed installer stays valid after the owner's stamp" }
-          else { Write-Host "✘ signature after the stamp: $st"; $ok = $false }
-          Remove-Item "Cert:\LocalMachine\Root\$($root.Thumbprint)", "Cert:\CurrentUser\My\$($c.Thumbprint)", out\tosign.exe -Force -ErrorAction SilentlyContinue
           $app = if (Test-Path "D:\TreeSoft_System") { "D:\TreeSoft_System\Program" } else { "$env:LOCALAPPDATA\JadeiteERP\Program" }
           $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) "نظام محاسبة الذهب.lnk"
           $p = Start-Process "$PWD\setup_out\stamped.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$PWD\out\setup.log`"" -Wait -PassThru
