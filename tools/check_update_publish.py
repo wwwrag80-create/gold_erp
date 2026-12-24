@@ -29,6 +29,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 T = tempfile.mkdtemp(prefix="upd_pub_")
 os.environ["JADEITE_DATA_DIR"] = T
 os.environ["GOLD_ERP_DATA_DIR"] = T
+os.environ["HOME"] = os.environ["APPDATA"] = os.path.join(T, "home")
 
 OK, BAD = [], []
 
@@ -220,7 +221,7 @@ check("نسخةٌ قديمة من البيان في ذاكرة شبكة التو
 STALE["latest.json"] = None
 
 # ── 4ب) أعطال النشر: لا يصل المصانعَ شيءٌ ناقص أبداً ──
-from services import update_publish as up  # noqa: E402
+from services import update_publish as up, update_sign  # noqa: E402
 PKG = {}
 
 
@@ -346,6 +347,11 @@ mwin.ask = lambda *a, **k: MSG.append(("ask", a[1])) or True
 mwin.info = lambda *a, **k: MSG.append(("info", a[1]))
 mwin.err = lambda *a, **k: MSG.append(("err", a[1]))
 mwin.warn = lambda *a, **k: MSG.append(("warn", a[1]))
+import ui.update_key_dialog as ukd  # noqa: E402
+CODES = []
+_show_code = ukd.show_code
+ukd.show_code = lambda parent, code: CODES.append(code) or type(
+    "D", (), {"result": lambda s: QtWidgets.QDialog.Accepted})()
 check("الزرّ ظاهرٌ في نسخة المدير (فيها مفتاح الخدمة)",
       not win.btn_publish.isHidden())
 PICK = {"p": ""}
@@ -364,6 +370,9 @@ win.do_publish_update()
 check("الملف المجرَّب: تأكيدٌ ثم نشرٌ لكل المصانع ورسالة «تم النشر» بالحجم والمساحة",
       [m[0] for m in MSG] == ["ask", "info"] and "9.0.5" in MSG[0][1]
       and "تم نشر الإصدار 9.0.5" in MSG[1][1] and live() == "9.0.5", MSG)
+check("أول نشرٍ موقّع من الزرّ: رمز الاسترداد يُعرض ليُكتب",
+      len(CODES) == 1 and update_sign.from_code(CODES[0])
+      == update_sign.load_private(), CODES)
 MSG.clear()
 win.do_publish_update()
 check("الضغط مرةً ثانية: «منشورٌ أصلاً» ولا شيء يُرفع", MSG
@@ -431,6 +440,7 @@ TYPED[:] = [{"url": "", "key": "should-not-be-asked-xxxxxxxxxxxx"}]
 updater.current_version = lambda: "9.0.9"
 PICK["p"] = pkg("9.0.9")
 win3.do_publish_update()
+check("ورمز الاسترداد لا يُعرض ثانيةً بعد كتابته", len(CODES) == 1, CODES)
 check("المرة التالية: لا يُطلب المفتاح ثانيةً — ينشر مباشرة", TYPED
       and [m[0] for m in MSG] == ["ask", "info"] and live() == "9.0.9", MSG)
 TYPED[:] = []
@@ -478,7 +488,10 @@ check("ونسخةٌ للمصانع غير المربوطة بجوار الملف
 check("وتثبيت الحزمة المنشورة سليم (بنيتها وإصدارها كما هي)",
       updater.inspect(str(fc))["version"] == "9.1.0"
       and updater.inspect(str(fc))["files"]
-      == updater.inspect(PICK["p"])["files"] + 1)
+      == updater.inspect(PICK["p"])["files"] + 3)    # العنوان · المفتاح · التوقيع
+check("وعليها توقيع هذا الجهاز كما يذكره البيان", update_sign.key_id(
+    update_sign.signer(fc.read_bytes()))
+    == json.loads(STORE["latest.json"])["key"])
 
 # ── 9) مصنعٌ بلا إعدادات سحابة: يعرف عنوان التحديثات من الحزمة المثبّتة ──
 UD = pathlib.Path(T) / "factory_user"

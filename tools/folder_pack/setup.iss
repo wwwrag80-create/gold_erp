@@ -256,4 +256,10 @@ begin
   if (Pos('https://', U) = 1) and not FileExists(SrcFile) then
     if SaveStringToFile(SrcFile, '{"url": "' + U + '"}', False) then
       Log('stamp: update_source.json written');
+  { المفتاح العام لتوقيع التحديثات: يُكتب دائماً - ملف تثبيتٍ جديد من صاحب
+    البرنامج هو طريق تغيير المفتاح إن ضاع }
+  U := StampValue(P, 'UPDATE_KEY=');
+  if Length(U) = 88 then
+    if SaveStringToFile(Dir + '\update_keys.json', '{"keys": ["' + U + '"]}', False) then
+      Log('stamp: update_keys.json written');
 end;

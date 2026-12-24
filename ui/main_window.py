@@ -511,6 +511,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self.do_publish_update)
         m_pub.addAction("📦 ملف تثبيت لعميل جديد…").triggered.connect(
             self.do_customer_setup)
+        m_pub.addAction("🔑 رمز استرداد التحديثات…").triggered.connect(
+            self.show_update_code)
         btn_pub.setMenu(m_pub)
         self.btn_publish = btn_pub
         # 5.12.35: يظهر للمدير العام دائماً (ولو لم يُحفظ مفتاح الخدمة بعد —
@@ -1992,10 +1994,17 @@ class MainWindow(QtWidgets.QMainWindow):
                    "خلال ساعة يرى كل برنامج «يتوفّر تحديث جديد — ⬆ تحديث الآن».\n"
                    "متأكد؟", "نشر التحديث لكل المصانع"):
             return
-        ok, res, ex = run_bg(
-            lambda: up.publish_package(path, require_running=True),
-            parent=self, text="جارٍ نشر التحديث لكل المصانع… (دقيقة تقريباً)",
-            stage="نشر التحديث", timeout=900.0)
+        from services import update_sign
+        while True:
+            ok, res, ex = run_bg(
+                lambda: up.publish_package(path, require_running=True),
+                parent=self,
+                text="جارٍ نشر التحديث لكل المصانع… (دقيقة تقريباً)",
+                stage="نشر التحديث", timeout=900.0)
+            if not isinstance(ex, update_sign.NeedCode):
+                break
+            if not self._enter_update_code(ex, (pub or {}).get("key")):
+                return
         if ex or not ok or not res:
             err(self, f"لم يكتمل النشر: {ex or 'انتهت المهلة'}\n\nالمصانع لم "
                       "تُبلَّغ بشيءٍ ناقص — أعد المحاولة بعد التأكد من الإنترنت.")
@@ -2010,6 +2019,36 @@ class MainWindow(QtWidgets.QMainWindow):
                    "كما يحمّله كل مصنع.\n"
                    f"مساحة التحديثات في السحابة ≈ {res['left'] / 1048576:.0f}"
                    " م.ب (آخر تحديثين فقط)." + extra, "تم النشر")
+        if res.get("show_code"):     # أول نشرٍ موقّع: الرمز يُكتب مرةً
+            self.show_update_code()
+
+    def _enter_update_code(self, why, published_key):
+        """جهازٌ جديد للمدير: رمز الاسترداد مرةً واحدة — True إن قُبل."""
+        from services import update_sign
+        from ui import update_key_dialog as ukd
+        while True:
+            code = ukd.ask_code(self, why)
+            if not code:
+                return False
+            try:
+                update_sign.restore_code(code, str(published_key or ""))
+                return True
+            except (ValueError, OSError) as e:
+                warn(self, str(e))
+
+    def show_update_code(self):
+        """«🔑 رمز استرداد التحديثات»: يُكتب على ورقة (جهاز المدير وحده)."""
+        from services import update_sign
+        from ui import update_key_dialog as ukd
+        d = update_sign.load_private()
+        if d is None:
+            info(self, "لا مفتاح توقيعٍ على هذا الجهاز بعد — يُنشأ عند أول نشرٍ"
+                       " للتحديث من هنا، ويظهر رمزه.", "رمز استرداد التحديثات")
+            return None
+        dlg = ukd.show_code(self, update_sign.to_code(d))
+        if dlg.result() == QtWidgets.QDialog.Accepted:
+            update_sign.noted(mark=True)
+        return dlg
 
     def do_customer_setup(self):
         """«📦 ملف تثبيت لعميل جديد» (5.12.37): ملفٌّ واحد يثبّت البرنامج

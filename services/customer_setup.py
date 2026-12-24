@@ -15,6 +15,9 @@
      `%APPDATA%/JadeiteERP/cloud_public.env` (ولا يغلب ملفاً موجوداً) —
      وهو الملف الذي تقرأ منه نسخة المجلد إعدادات الاتصال أصلاً.
 
+والمفتاح العام لتوقيع التحديثات (`update_sign`) يُختم معها: فلا يقبل جهاز
+العميل من أول يومٍ إلا تحديثاً وقّعه المدير.
+
 شكل الختم في آخر الملف: <نص الإعدادات UTF-8> + طوله (8 خانات hex)
 + العلامة `MAGIC` (16 حرفاً). الملف الأصلي قبله لا يتغيّر بايتاً.
 """
@@ -62,7 +65,7 @@ def is_secret_key(key):
     return False
 
 
-def payload(url, key, update_url=""):
+def payload(url, key, update_url="", update_key=""):
     """نص الإعدادات المختوم — بالصيغة نفسها التي يكتبها البرنامج احتياطاً."""
     url = str(url or "").strip().rstrip("/")
     key = str(key or "").strip()
@@ -74,13 +77,15 @@ def payload(url, key, update_url=""):
     if is_secret_key(key):
         raise SetupError("المفتاح الموجود مفتاح خدمة سري — لا يوضع في ملف "
                          "عميل أبداً")
-    for v in (url, key, update_url):
+    for v in (url, key, update_url, update_key):
         if any(c in v for c in "\r\n\0") or not v.isascii():
             raise SetupError("إعدادات الاتصال فيها رموز غير متوقعة")
     txt = ("# public connection settings (installer stamp) - no service keys\n"
            f"SUPABASE_URL={url}\nSUPABASE_PUBLISHABLE_KEY={key}\n")
     if update_url.startswith("https://"):
         txt += f"UPDATE_URL={update_url}\n"
+    if update_key:                    # 5.12.98: المفتاح **العام** للتحديثات
+        txt += f"UPDATE_KEY={update_key}\n"
     data = txt.encode("utf-8")
     if len(data) > MAX_PAYLOAD:
         raise SetupError("إعدادات الاتصال أطول من المتوقع")
@@ -119,12 +124,33 @@ def read_stamp(path):
     return out
 
 
-def stamp(src, dst, url, key, update_url=""):
+def _signature(f):
+    """(موضع خانة التوقيع في ترويسة الملف، موضع التوقيع، حجمه) — أو None إن لم
+    يكن الملف موقّعاً بشهادة (Authenticode)."""
+    f.seek(0)
+    head = f.read(4096)
+    try:
+        pe = int.from_bytes(head[0x3C:0x40], "little")
+        if head[:2] != b"MZ" or head[pe:pe + 4] != b"PE\0\0":
+            return None
+        magic = int.from_bytes(head[pe + 24:pe + 26], "little")
+        at = pe + 24 + {0x10B: 96, 0x20B: 112}[magic] + 4 * 8
+        pos = int.from_bytes(head[at:at + 4], "little")
+        size = int.from_bytes(head[at + 4:at + 8], "little")
+    except (KeyError, IndexError):
+        return None
+    return (at, pos, size) if pos and size else None
+
+
+def stamp(src, dst, url, key, update_url="", update_key=""):
     """ينسخ ملف التثبيت العام إلى `dst` ويختم آخره بإعدادات الاتصال.
 
     ختمٌ سابق في الأصل يُزال أولاً (لا ختمان)، والأصل نفسه لا يُمسّ.
+
+    5.12.98: وإن كان الملف موقّعاً بشهادة فالختم يوضع **داخل خانة التوقيع**
+    (لا تدخل في حساب ويندوز للتوقيع) — وإلا لقال ويندوز إن الملف عُدّل.
     """
-    data = payload(url, key, update_url)
+    data = payload(url, key, update_url, update_key)
     src, dst = Path(src), Path(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.name + ".part")
@@ -143,7 +169,19 @@ def stamp(src, dst, url, key, update_url=""):
                 break
             fo.write(chunk)
             left -= len(chunk)
-        fo.write(data + b"%08x" % len(data) + MAGIC)
+        tail = data + b"%08x" % len(data) + MAGIC
+        signed = _signature(fi)
+        if signed:
+            tail = b"\0" * (-(keep + len(tail)) % 8) + tail
+        fo.write(tail)
+        if signed:
+            at, pos, was = signed
+            if pos + was != size:
+                raise SetupError("ملف التثبيت الموقّع غير متوقّع الشكل")
+            now = (keep + len(tail) - pos).to_bytes(4, "little")
+            for where in (at + 4, pos):       # حجم الخانة، وطول التوقيع فيها
+                fo.seek(where)
+                fo.write(now)
     tmp.replace(dst)
     return dst
 
@@ -295,7 +333,8 @@ def make_for_customer(out_dir=None, api=None, creds=None):
     src = download(info, cache_dir())
     out = Path(out_dir or default_out_dir()) / OUT_NAME.format(
         v=info["version"])
-    stamp(src, out, url, key, upd)
+    from services import update_sign
+    stamp(src, out, url, key, upd, update_sign.public_line())
     got = read_stamp(out) or {}
     if got.get("SUPABASE_URL") != url.rstrip("/") \
             or got.get("SUPABASE_PUBLISHABLE_KEY") != key:

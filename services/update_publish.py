@@ -97,23 +97,31 @@ def normalize_url(u):
 SOURCE_NAME = "update_source.json"
 
 
-def with_source(data, url, root=""):
+def with_source(data, url, root="", sign_with=None):
     """الحزمة نفسها ومعها «عنوان التحديثات» (`services/update_source.json`):
     رابط المشروع **وحده** (لا مفاتيح) — فكل مصنعٍ ثبّتها يعرف من أين يقرأ
-    التحديثات التالية ولو لم يكن برنامجه مربوطاً بالسحابة."""
+    التحديثات التالية ولو لم يكن برنامجه مربوطاً بالسحابة.
+
+    `sign_with`: المفتاح الخاص — تُضاف المفاتيح العامة ثم تُوقَّع (5.12.98)."""
     import io
     import zipfile
-    name = (f"{root}/" if root else "") + f"services/{SOURCE_NAME}"
+    from services import update_sign
+    pre = (f"{root}/" if root else "") + "services/"
+    name, keys = pre + SOURCE_NAME, pre + update_sign.KEYS
     src = io.BytesIO(data)
     out = io.BytesIO()
     with zipfile.ZipFile(src) as zin, zipfile.ZipFile(
             out, "w", zipfile.ZIP_DEFLATED) as zout:
         for it in zin.infolist():
-            if it.filename == name:
+            if it.filename in (name, keys, update_sign.SIG):
                 continue
             zout.writestr(it, zin.read(it.filename))
         zout.writestr(name, json.dumps({"url": url}, ensure_ascii=False))
-    return out.getvalue()
+        if sign_with is not None:
+            zout.writestr(keys, update_sign.keys_json(sign_with))
+    data = out.getvalue()
+    return data if sign_with is None else update_sign.sign_bytes(
+        data, sign_with)
 
 
 def _vt(v):
@@ -231,6 +239,10 @@ def _verify_once(url, version, sha256):
     if hashlib.sha256(data).hexdigest() != sha256 or \
             man.get("sha256") != sha256:
         raise ValueError("التحقق فشل: بصمة الحزمة المنشورة لا تطابق")
+    from services import update_sign
+    pub = update_sign.signer(data)
+    if pub is None or update_sign.key_id(pub) != man.get("key"):
+        raise ValueError("التحقق فشل: الحزمة المنشورة بلا توقيعك")
     return len(data)
 
 
@@ -267,10 +279,15 @@ def publish_package(path, url=None, key=None, keep=KEEP, force=False,
         raise ValueError(
             f"الإصدار المنشور {pub.get('version')} ليس أقدم من {ver} — "
             "لا يُنشر شيء")
+    # 5.12.98: التوقيع بمفتاح هذا الجهاز (يُولَّد أول مرة) — وإن كانت الأجهزة
+    # تنتظر مفتاحاً آخر توقّف النشر هنا قبل رفع أي شيء
+    from services import p256, update_sign
+    step("توقيع التحديث…")
+    d = update_sign.key_for_publish(str((pub or {}).get("key") or ""))
     p = Path(str(path))
     # 5.12.36: «عنوان التحديثات» داخل الحزمة المنشورة — ونسخةٌ منها بجوار
     # الملف تُرسل مرةً للمصانع التي لم تُربط بعد
-    data = with_source(p.read_bytes(), url, info.get("root") or "")
+    data = with_source(p.read_bytes(), url, info.get("root") or "", d)
     sha = hashlib.sha256(data).hexdigest()
     name = f"jadeite_update_{ver}.jup"
     factory_copy = ""
@@ -287,6 +304,7 @@ def publish_package(path, url=None, key=None, keep=KEEP, force=False,
     man = {"product": PRODUCT, "version": ver,
            "date": datetime.now().strftime("%Y-%m-%d %H:%M"),
            "url": name, "sha256": sha, "size": len(data),
+           "key": update_sign.key_id(p256.public_bytes(d)),
            "notes": str(info.get("notes") or "")[:4000]}
     _upload(url, key, MANIFEST,
             json.dumps(man, ensure_ascii=False, indent=1).encode("utf-8"),
@@ -300,6 +318,7 @@ def publish_package(path, url=None, key=None, keep=KEEP, force=False,
         removed, left, warn = [], 0, f"تعذّر حذف الحزم القديمة: {e}"
     step("التحقق كما يفعل كل مصنع…")
     size = verify(url, ver, sha)
-    return {"version": ver, "size": size, "removed": removed, "left": left,
+    update_sign.pin([p256.public_bytes(d)])
+    return {"show_code": not update_sign.noted(), "version": ver, "size": size, "removed": removed, "left": left,
             "previous": (pub or {}).get("version") or "", "warn": warn,
             "factory_copy": factory_copy}
