@@ -280,9 +280,10 @@ check("«🔎 فحص الرابط» يعرض حال الحارس وآخر أحد
       and any(i["key"] == "guard_log" for i in items),
       [i["key"] for i in items])
 src = (ROOT / "ui" / "main_window.py").read_text(encoding="utf-8")
-check("مؤشّر الرابط في شريط الحالة يتجدّد كل 5 ثوانٍ (والنقر يفتح نافذته)",
+check("حال الرابط لونُ اسم الحساب ويتجدّد كل 5 ثوانٍ (وثلاث نقراتٍ تفتح نافذته)",
       "_tick_link" in src and "route_state()" in src
-      and "_open_link_dialog" in src and "start(5_000)" in src)
+      and "_open_link_quick" in src and "TripleClick" in src
+      and "start(5_000)" in src)
 # فحصٌ حقيقي: خادمٌ صغير يردّ برأسٍ بحالة حروف Go («X-Mw») — كما يمرّره Tailscale
 import http.server  # noqa: E402
 import threading as _th  # noqa: E402

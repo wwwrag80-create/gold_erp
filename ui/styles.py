@@ -451,6 +451,9 @@ QPushButton#homeRow:hover { background: @hover; }
 QFrame#header QPushButton, QFrame#header QPushButton#ghost {
     background: @barBtn; }
 QFrame#header QPushButton:hover { background: @barBtnHi; }
+QFrame#header QPushButton#updateReady {
+    background: @goldRing; border: 1px solid @goldEdge2; color: #000000; }
+QFrame#header QPushButton#updateReady:hover { background: @goldHi; }
 
 QTableWidget::item:selected, QTreeWidget::item:selected,
 QListWidget::item:selected, QTableView#ledgerView::item:selected {

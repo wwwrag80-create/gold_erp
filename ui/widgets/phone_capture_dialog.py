@@ -241,7 +241,7 @@ class PhoneCaptureDialog(QtWidgets.QDialog):
         self.net.setText("اختر واحدة — وكلتاهما بلا إنترنت:")
         self.url_lbl.setText("")
         self.btn_other.setVisible(bool(self._urls))
-        self.btn_other.setText("⇄ أو رابط المدير الثابت (يلزمه إنترنت)")
+        self.btn_other.setText("⇄ أو الرابط الثابت (يلزمه إنترنت)")
         self.state.setText(
             "شغّل نقطة اتصال الجوال واربط هذا الجهاز بها فيظهر الرمز هنا"
             " وحده" + (" — أو اضغط «📶» ليبثّ هذا الجهاز شبكةً للجوال"

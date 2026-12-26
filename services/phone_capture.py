@@ -131,7 +131,7 @@ def urls(tok):
         fx = models_web.fixed_url()
         host = urlsplit(fx).netloc if fx else ""
         if host:
-            out.append(("رابط المدير الثابت — يلزمه إنترنت",
+            out.append(("الرابط الثابت — يلزمه إنترنت",
                         f"https://{host}/{PREFIX}/{tok}"))
     except Exception:
         pass

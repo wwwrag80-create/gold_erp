@@ -200,13 +200,8 @@ class ModelsScreen(QtWidgets.QWidget):
             "والصور الجديدة تُحسَّن تلقائياً عند إضافتها، ولكل صورةٍ\n"
             "«🎨 استوديو الصورة» من الزر الأيمن لضبطها بالعين.")
         btn_cut.clicked.connect(self.cutout_all)
-        # 4.52: رابطٌ ثابت يفتح هذه الشاشة كاملةً على جوال المدير — من
-        # هذا الجهاز مباشرةً بلا سحابة (services.models_web)
-        btn_link = self.btn_link = kit.PushButton("🔗 رابط المدير")
-        btn_link.setToolTip(
-            "رابطٌ ثابت مجاني يفتح الدليل كاملاً بصوره وتفاصيله على جوال\n"
-            "المدير — يعمل والبرنامج مفتوح ومتصل، بلا رفعٍ ولا مساحة سحابية")
-        btn_link.clicked.connect(self.open_link)
+        # 5.12.99: لا زرّ «رابط المدير» هنا — يُفتح بثلاث نقرات على اسم
+        # الحساب في الشريط السفلي (`ui.link_quick_dialog`)
         # 4.59: طلبات العملاء — يختار العميل من الصور ويُحفظ طلبه بعدده
         # ويُطبع بصور موديلاته (models.model_orders · بلا أثر محاسبي)
         btn_orders = self.btn_orders = kit.PushButton("📝 الطلبات")
@@ -304,7 +299,7 @@ class ModelsScreen(QtWidgets.QWidget):
         self._vgrp.buttonClicked.connect(
             lambda b: self.set_face("photos" if b is self.btn_vphotos
                                     else "guide"))
-        self._top_tools = [btn_pr, btn_orders, btn_link, btn_cut]
+        self._top_tools = [btn_pr, btn_orders, btn_cut]
 
         self.tree = QtWidgets.QTreeView()
         self.tree.expanded.connect(self._fold_label)
@@ -363,7 +358,7 @@ class ModelsScreen(QtWidgets.QWidget):
         return [self.face_box]
 
     def toolbar_widgets(self):
-        """«طباعة · الطلبات · رابط المدير · 🪄» بجوار «رجوع»."""
+        """«طباعة · الطلبات · 🪄» بجوار «رجوع»."""
         return list(self._top_tools)
 
     # ══════════ وجه الصور (5.12.47) ══════════

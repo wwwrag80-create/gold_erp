@@ -302,39 +302,67 @@ win.resize(1400, 900)
 win.show()
 app.processEvents()
 banner = win.update_banner
-check("بلا تحديثٍ منشور أحدث: لا شريط", banner.isHidden())
+strip = win._sb_user.parent()
+for _ in range(5):
+    app.processEvents()
+TOP = win.stack.mapTo(win, QtCore.QPoint(0, 0)).y()
+check("بلا تحديثٍ منشور أحدث: لا بند", banner.isHidden())
+check("5.12.99: البند في الشريط السفلي لا شريطٌ أعلى البرنامج",
+      banner.parent() is strip and banner._strip is strip, banner.parent())
 TRAY = []
 win._ensure_tray = lambda: type("T", (), {
     "isVisible": lambda s: True, "show": lambda s: None,
     "showMessage": lambda s, *a: TRAY.append(a)})()
+w0 = win.btn_update.width()
 uc._state.update({"checked": True, "available": True,
                   "info": dict(info, newer=True), "error": ""})
 win._update_tick()
-app.processEvents()
-check("يوجد أحدث: شريط «يتوفّر تحديث جديد — الإصدار 9.0.2» بزرّي «تحديث الآن» "
-      "و«لاحقاً»", not banner.isHidden() and "9.0.2" in banner.text.text()
-      and banner.btn_now.text() == "⬆ تحديث الآن"
-      and banner.btn_later.text() == "لاحقاً", banner.text.text())
-check("وزرّ التحديث في الشريط العلوي يتلوّن", "9.0.2" in win.btn_update.text(),
-      win.btn_update.text())
-check("وإشعار ويندوز بجوار الساعة", len(TRAY) == 1 and "9.0.2" in TRAY[0][1],
-      TRAY)
+for _ in range(5):
+    app.processEvents()
+check("يوجد أحدث: «⬆ تحديث جديد 9.0.2» ذهبيّاً في الشريط السفلي",
+      not banner.isHidden() and banner.text() == "⬆ تحديث جديد 9.0.2"
+      and "#8B6914" in banner.styleSheet(), banner.text())
+check("ولا تنزاح الشاشة إلى أسفل (لا صفّ جديد أعلاها)",
+      win.stack.mapTo(win, QtCore.QPoint(0, 0)).y() == TOP, TOP)
+check("وزرّ «⬆ تحديث» في الشريط العلوي يتلوّن بنصّه نفسه (لا يطول)",
+      win.btn_update.text() == "⬆ تحديث"
+      and win.btn_update.objectName() == "updateReady"
+      and "9.0.2" in win.btn_update.toolTip()
+      and win.btn_update.width() == w0,
+      (win.btn_update.text(), win.btn_update.width(), w0))
 win._update_tick()
-check("ولا يتكرّر إشعار ويندوز كل دقيقة", len(TRAY) == 1, len(TRAY))
-banner.btn_later.click()
-win._update_tick()
-check("«لاحقاً» يخفيه", banner.isHidden())
-later = time.time() + ub.SNOOZE_HOURS * 3600 + 5
-check("ويعود بعد ساعات (يذكّر حتى يُحدَّث)",
-      banner.show_for("9.0.2", now=later) and not banner.isHidden())
+check("ولا إشعار ويندوز ولا نافذة تقفز", TRAY == [], TRAY)
+check("التلميح يقول ما يجري", "9.0.2" in banner.toolTip()
+      and "انقر" in banner.toolTip(), banner.toolTip())
 CALLED = []
 win._online_update = lambda i: CALLED.append(i["version"])
-banner.btn_now.click()
-check("«⬆ تحديث الآن» يحمّل ويثبّت الإصدار الجديد", CALLED == ["9.0.2"],
+banner.click()
+check("النقر على البند يحمّل ويثبّت الإصدار الجديد", CALLED == ["9.0.2"],
       CALLED)
+win._upd_lit = ""
+uc._state.update({"available": True, "info": dict(info, newer=True)})
+win._update_tick()
 uc._state.update({"available": False, "info": dict(info, newer=False)})
 win._update_tick()
-check("بعد التحديث (لا أحدث): يختفي الشريط", banner.isHidden())
+app.processEvents()
+check("بعد التحديث (لا أحدث): يختفي البند", banner.isHidden())
+for wd in (1024, 1280):
+    win.resize(wd, 768)
+    uc._state.update({"available": True, "info": dict(info, newer=True)})
+    banner.version = ""
+    win._update_tick()
+    for _ in range(6):
+        app.processEvents()
+    vis = [w for w in strip.findChildren(QtWidgets.QWidget)
+           if w.isVisible() and w.parent() is strip
+           and isinstance(w, (QtWidgets.QLabel, QtWidgets.QPushButton))]
+    over = [(a.objectName(), b.objectName()) for a in vis for b in vis
+            if a is not b and a.geometry().intersects(b.geometry())]
+    check(f"عرض {wd}: البند ظاهرٌ ولا يتداخل مع غيره",
+          not banner.isHidden() and not over, over)
+win.resize(1400, 900)
+uc._state.update({"available": False, "info": dict(info, newer=False)})
+win._update_tick()
 FIRED.clear()
 win._upd_last = time.time() - ub.CHECK_EVERY_MIN * 60 - 1
 win._update_tick()

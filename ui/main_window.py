@@ -847,10 +847,10 @@ class MainWindow(QtWidgets.QMainWindow):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
         v.addWidget(header)
-        # 5.12.33: شريط «يتوفّر تحديث جديد» تحت الشريط العلوي — مخفيٌّ حتى يُنشر
+        # 5.12.99: «⬆ تحديث جديد» بندٌ في الشريط السفلي (`_build_status_bar`)
+        # — لا شريطٌ هنا يدفع الشاشة كلها إلى أسفل حين يظهر
         from ui.widgets.update_banner import UpdateBanner
         self.update_banner = UpdateBanner(self._update_from_banner)
-        v.addWidget(self.update_banner)
         v.addWidget(subbar)
         v.addLayout(body, 1)
         self.setCentralWidget(central)
@@ -1883,11 +1883,10 @@ class MainWindow(QtWidgets.QMainWindow):
         elif fresh:
             self._mark_read(target)
 
-    # ══ 5.12.33: فحص التحديثات كل ساعة وتنبيهٌ حتى يُحدَّث ══
+    # ══ 5.12.33: فحص التحديثات كل ساعة — و«⬆ تحديث جديد» في الشريط السفلي ══
     def _start_update_watch(self):
         from ui.widgets import update_banner as _ub
         self._upd_last = 0.0        # آخر فحصٍ أُطلق
-        self._upd_tray_at = {}      # الإصدار ← آخر إشعار ويندوز
         t = QtCore.QTimer(self)
         t.timeout.connect(self._update_tick)
         t.start(15 * 1000)          # قراءة النتيجة (لا اتصال) كل 15 ثانية
@@ -1918,36 +1917,13 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         info = st.get("info") or {}
         if not (st.get("available") and info.get("newer")):
-            self.update_banner.hide()
+            self.update_banner.clear()
             return
         v = str(info.get("version") or "")
         if getattr(self, "_upd_lit", "") != v:   # الزر يتلوّن مرةً لكل إصدار
             self._upd_lit = v
             self._on_update_checked()
-        if not self.update_banner.isHidden() and self.update_banner.version == v:
-            return
-        if self.update_banner.show_for(v, info.get("date", "")):
-            self._update_tray(v)
-
-    def _update_tray(self, v):
-        """إشعار ويندوز بجوار الساعة — مرةً كل بضع ساعات للإصدار نفسه."""
-        import time as _t
-        from ui.widgets import update_banner as _ub
-        now = _t.time()
-        if now - self._upd_tray_at.get(v, 0) < _ub.TRAY_EVERY_H * 3600:
-            return
-        self._upd_tray_at[v] = now
-        try:
-            tray = self._ensure_tray()
-            if tray is not None:
-                if not tray.isVisible():
-                    tray.show()
-                tray.showMessage("يتوفّر تحديث جديد",
-                                 f"الإصدار {v} جاهز — افتح البرنامج واضغط"
-                                 " «⬆ تحديث الآن»",
-                                 QtWidgets.QSystemTrayIcon.Information, 15000)
-        except Exception:
-            pass
+        self.update_banner.show_for(v, info.get("date", ""))
 
     def do_publish_update(self):
         """«📤 نشر التحديث لكل المصانع» (5.12.34) — من جهاز المدير وبمفتاحه."""
@@ -2129,7 +2105,7 @@ class MainWindow(QtWidgets.QMainWindow):
             st = update_channel.status()
             info = st.get("info") if st.get("available") else None
             if info and info.get("newer"):
-                self.update_banner.hide()
+                self.update_banner.clear()
                 self._online_update(info)
                 return
         except Exception:
@@ -2145,7 +2121,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 return
             info = st.get("info") or {}
             v = info.get("version", "")
-            self.btn_update.setText(f"⬆ تحديث متاح {v}")
+            # 5.12.99: النصّ نفسه (لا يطول فيزاحم الشريط العلوي) — اللون وحده
             self.btn_update.setObjectName("updateReady")
             self.btn_update.setToolTip(
                 f"الإصدار {v} متاح للتحميل — اضغط للتثبيت")
@@ -2610,49 +2586,38 @@ class MainWindow(QtWidgets.QMainWindow):
             err(self, e)
         self._tick_fatoora()
 
+    LINK_OK, LINK_BAD = "#0F5A24", "#9A1414"
+
     def _tick_link(self):
-        """مؤشّر رابط المدير: آخر فحصٍ للطريق كاملاً (الحارس) بكلمتين ولونه."""
-        btn = getattr(self, "_sb_link", None)
-        if btn is None:
+        """5.12.99: حال الرابط (آخر فحصٍ للحارس) **لونُ اسم الحساب** وحده —
+        أخضر يعمل · أحمر منقطع · وبلا رابطٍ مضبوط لونه العادي. بلا نصٍّ ولا
+        تلميحٍ عن الرابط."""
+        lab = getattr(self, "_sb_user", None)
+        if lab is None:
             return
         try:
             from services import link_keeper
             st = link_keeper.route_state()
         except Exception:
             st = {}
-        if not st or st.get("ok") is None:
-            set_forms(btn, None)
-            return
-        ok = bool(st.get("ok"))
-        set_forms(btn, ["🔗 رابط المدير يعمل", "🔗 الرابط ✓", "🔗 ✓"] if ok
-                  else ["🔗 رابط المدير منقطع", "🔗 الرابط منقطع", "🔗 ✕"])
-        css = "color:%s;" % ("#0F5A24" if ok else "#9A1414")
-        if btn.styleSheet() != css:
-            btn.setStyleSheet(css)
-        import datetime as _dt
-        at = _dt.datetime.fromtimestamp(st.get("at") or 0).strftime("%H:%M")
-        try:
-            evs = link_keeper.guard_log()[:4]
-        except Exception:
-            evs = []
-        hist = "\n".join(
-            _dt.datetime.fromtimestamp(e["at"]).strftime("%H:%M ") + e["text"]
-            for e in evs)
-        btn.setToolTip(f"{st.get('title', '')}\n{st.get('detail', '')}\n"
-                       f"آخر فحص {at} — الحارس يفحص الطريق لحظةً بلحظة "
-                       "ويُصلحه وحده."
-                       + (f"\n\nآخر الأحداث:\n{hist}" if hist else "")
-                       + "\n\nانقر لفتح «رابط المدير».")
-        btn.show()
+        ok = None if not st else st.get("ok")
+        css = "" if ok is None else "color:%s;" % (
+            self.LINK_OK if ok else self.LINK_BAD)
+        if lab.styleSheet() != css:
+            lab.setStyleSheet(css)
 
-    def _open_link_dialog(self):
+    def _open_link_quick(self):
+        """ثلاث نقرات على اسم الحساب ⇒ «فحص · تفعيل» (يعملان وحدهما)."""
         try:
+            from ui.link_quick_dialog import LinkQuickDialog
             from ui.models_link_dialog import ModelsLinkDialog
             if ModelsLinkDialog.allowed(self, self.user):
-                ModelsLinkDialog(self, self.user).exec_()
+                LinkQuickDialog(self, self.user).exec_()
         except Exception as e:
             err(self, e)
         self._tick_link()
+
+    _open_link_dialog = _open_link_quick
 
     def _tick_fatoora(self):
         """مؤشّر الربط في شريط الحالة: الحكم نفسه بكلمتين ولونه."""
@@ -3196,13 +3161,12 @@ class MainWindow(QtWidgets.QMainWindow):
              "• «✦ بدء سنة جديدة مستقلة»: تبدأ السنة ببياناتٍ جديدة — لا قيود ولا "
              "فواتير ولا أرصدة، وأرقام فواتيرها وسنداتها من 1. ينتقل إليها "
              "التعريف وحده: شجرة الحسابات والعملاء والمصانع والجهات والموظفون "
-             "والمستخدمون والإعدادات ورابط المدير.\n"
+             "والمستخدمون والإعدادات.\n"
              "• ثم تُدخل الأرصدة الافتتاحية بنفسك: النقدية من «الأرصدة الافتتاحية»، "
              "والذهب والمخزون من «أرصدة المخزون الافتتاحية» (وزن وأجور · أرقام "
              "تشغيل · عيارات).\n"
              "• كل سنةٍ مستقلةٌ عن الأخرى ومحفوظةٌ كاملة: ارجع إليها من الزرّ نفسه "
-             "متى شئت. ورابط المدير ينتقل مع البرنامج إلى السنة نفسها في لحظتها "
-             "(ويرجع معه إن رجعت). ودليل الموديلات بصوره وأعمار الموديلات وربحيتها محفوظةٌ "
+             "متى شئت. ودليل الموديلات بصوره وأعمار الموديلات وربحيتها محفوظةٌ "
              "عبر السنوات، وبيانات الطقم تظهر وحدها برقم تشغيله.\n"
              "• «إقفال سنة …» بعد انتهائها: تُصفَّر الإيرادات والمصروفات وتُقفل "
              "السنة فلا يُضاف فيها شيءٌ ولا يُعدَّل.\n"
@@ -3792,8 +3756,12 @@ class MainWindow(QtWidgets.QMainWindow):
             self._sb_user = item("user", [f"👤 {u}"], tip=f"المستخدم: {u}")
             self._sb_fac = item("factory", [f"🏭 {fac}"] if fac else None,
                                 tip=fac)
-            # حال رابط المدير (الحارس يفحصه) — والنقر يفتح نافذته (5.12.1)
-            self._sb_link = item("link", None, link=self._open_link_dialog)
+            # 5.12.99: لا بند للرابط — لون اسم الحساب حاله، وثلاث نقرات عليه
+            # تفتح «فحص · تفعيل» (`ui.link_quick_dialog`)
+            from ui.link_quick_dialog import TripleClick
+            for w in (self._sb_user, self._sb_fac):
+                if w is not None:
+                    TripleClick(w, self._open_link_quick)
             # نسخة الفلاشة: نسخٌ واستعادة — والنقر يفتحها (5.12.37)
             self._sb_usb = item("usb", ["🛡 …"], link=self.open_usb_mirror)
             # الربط مع الهيئة — والنقر يفتحه
@@ -3811,6 +3779,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 strip.add("audit", self._sb_audit)
             except Exception:
                 pass
+            # 5.12.99: «⬆ تحديث جديد X» هنا — لا شريط أعلى البرنامج
+            strip.add("update", self.update_banner)
+            set_forms(self.update_banner, None)
             self._sb_hint = item(
                 "hint", ["Ctrl+K بحث · F5 تحديث · F1 الاختصارات"], end=True,
                 kind="statusHint",
@@ -3822,8 +3793,8 @@ class MainWindow(QtWidgets.QMainWindow):
             # عند الضيق: من الأقل أهمية إلى الأهم
             strip.set_steps([
                 ("hint", "hide"), ("version", 1), ("audit", 1), ("zatca", 1),
-                ("clock", 1), ("link", 1), ("usb", 1), ("version", "hide"),
-                ("audit", 2), ("zatca", 2), ("link", 2), ("clock", 2),
+                ("clock", 1), ("update", 1), ("usb", 1), ("version", "hide"),
+                ("audit", 2), ("zatca", 2), ("update", 2), ("clock", 2),
                 ("usb", 2)])
             sb.addWidget(strip, 1)
             try:
@@ -4227,13 +4198,12 @@ class MainWindow(QtWidgets.QMainWindow):
         if icon.isNull():
             icon = QtWidgets.QApplication.instance().windowIcon()
         tray = QtWidgets.QSystemTrayIcon(icon, self)
-        tray.setToolTip("البرنامج يعمل في الخلفية — رابط المدير متاح")
+        tray.setToolTip("التطبيق يعمل في الخلفية")
         menu = QtWidgets.QMenu(self)
         menu.setLayoutDirection(QtCore.Qt.RightToLeft)
         menu.addAction("فتح البرنامج", self._show_from_tray)
         menu.addSeparator()
-        menu.addAction("خروج نهائي (يتوقف رابط المدير)",
-                       self._quit_from_tray)
+        menu.addAction("خروج نهائي", self._quit_from_tray)
         tray.setContextMenu(menu)
         tray.activated.connect(
             lambda why: self._show_from_tray()
@@ -4254,11 +4224,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.hide()
         if not self.__dict__.get("_tray_told"):
             self._tray_told = True
-            tray.showMessage(
-                "البرنامج يعمل في الخلفية",
-                "رابط المدير يبقى يعمل. افتح البرنامج من أيقونته بجوار "
-                "الساعة، والخروج النهائي من قائمتها.",
-                QtWidgets.QSystemTrayIcon.Information, 6000)
+            tray.showMessage("نظام محاسبة الذهب", "التطبيق يعمل في الخلفية",
+                             QtWidgets.QSystemTrayIcon.Information, 5000)
 
     def _show_from_tray(self):
         self.showMaximized()

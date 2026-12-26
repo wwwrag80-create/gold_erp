@@ -354,7 +354,7 @@ class DashboardScreen(QtWidgets.QWidget):
         lbl_start = QtWidgets.QLabel("يُعتمد من:")
         self.pnl_start = date_edit()
         self.pnl_start.setToolTip("«الشهر السابق» يرجع حتى شهر هذا التاريخ"
-                                  " ويقف — هنا وفي رابط المدير. و«خلال"
+                                  " ويقف. و«خلال"
                                   " السنة» من أول السنة كاملةً")
         try:
             self.pnl_start.dateChanged.connect(self._pnl_start_changed)

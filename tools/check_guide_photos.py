@@ -297,9 +297,10 @@ tw = scr.title_widgets()
 check("«📋 دليل · 🖼 صور» تُعرض بجوار اسم الشاشة (title_widgets)",
       tw == [scr.face_box] and scr.btn_vguide.parent() is scr.face_box
       and scr.btn_vphotos.parent() is scr.face_box)
-check("«طباعة · الطلبات · رابط المدير · 🪄» بجوار «رجوع» (toolbar_widgets)",
+check("«طباعة · الطلبات · 🪄» بجوار «رجوع» — ولا زرّ «رابط المدير» (5.12.99)",
       scr.toolbar_widgets() == [scr.btn_print_menu, scr.btn_orders,
-                                scr.btn_link, scr.btn_cutout])
+                                scr.btn_cutout]
+      and not hasattr(scr, "btn_link"))
 check("ولا يبقى في الشاشة صفٌّ لها",
       not any(scr.isAncestorOf(w) for w in scr.toolbar_widgets() + tw))
 scr.set_face("photos")
@@ -339,14 +340,13 @@ check("الوجهان بجوار اسم الشاشة في الشريط العل�
       real is not None and real.face_box.parent() is win.title_tools
       and win.title_tools.isVisible())
 check("والأوامر بجوار «رجوع»",
-      real is not None and real.btn_link.parent() is win.screen_tools
-      and real.btn_orders.parent() is win.screen_tools
+      real is not None and real.btn_orders.parent() is win.screen_tools
       and real.btn_print_menu.parent() is win.screen_tools
       and win.screen_tools.isVisible())
 x_title = win.crumb.mapTo(win, QtCore.QPoint(0, 0)).x()
 x_face = real.face_box.mapTo(win, QtCore.QPoint(0, 0)).x()
 x_back = win.btn_close.mapTo(win, QtCore.QPoint(0, 0)).x()
-x_link = real.btn_link.mapTo(win, QtCore.QPoint(0, 0)).x()
+x_link = real.btn_orders.mapTo(win, QtCore.QPoint(0, 0)).x()
 check("الترتيب من اليمين: الاسم ثم الوجهان … ثم الأوامر ثم «رجوع»",
       x_title > x_face > x_link > x_back, (x_title, x_face, x_link, x_back))
 win._close_screen()

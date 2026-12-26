@@ -36,10 +36,10 @@ print("── 1) شركةٌ جديدة")
 with db(readonly=True) as c:
     s0 = st(c)
     show0 = onboarding.should_show(c)
-check("خمس خطوات بترتيبها", list(s0) == ["identity", "opening", "first_doc",
-                                         "backup", "link"], list(s0))
-check("الشركة الجديدة: الهوية وأول عملية ورابط المدير لم تتمّ",
-      not s0["identity"] and not s0["first_doc"] and not s0["link"], s0)
+check("أربع خطوات بترتيبها — ولا خطوة «رابط المدير» (5.12.99)",
+      list(s0) == ["identity", "opening", "first_doc", "backup"], list(s0))
+check("الشركة الجديدة: الهوية وأول عملية لم تتمّ",
+      not s0["identity"] and not s0["first_doc"], s0)
 check("فتظهر القائمة", show0)
 
 print("── 2) كل خطوةٍ تتمّ بعملها")
@@ -70,10 +70,6 @@ with db() as c:
 with db(readonly=True) as c:
     check("قيدٌ افتتاحي (حساب الأرصدة الافتتاحية) ← ✔", st(c)["opening"])
 from models.fiscal import set_setting  # noqa: E402
-with db() as c:
-    set_setting(c, "models_web_token", "tok_test_123", "t")
-with db(readonly=True) as c:
-    check("رابط المدير ← ✔", st(c)["link"])
 from services import storage  # noqa: E402
 try:
     storage.make_backup("اختبار", force=True)
@@ -86,8 +82,8 @@ check("نسخةٌ احتياطية ← ✔", s2["backup"], s2)
 check("اكتملت كلها: تختفي القائمة وحدها", all(s2.values()) and not show2, s2)
 
 print("── 3) الإخفاء والواجهة")
-with db() as c:
-    set_setting(c, "models_web_token", "", "t")
+_orig_done = onboarding._done
+onboarding._done = lambda c, k: False if k == "backup" else _orig_done(c, k)
 with db(readonly=True) as c:
     check("خطوةٌ ناقصة: تعود", onboarding.should_show(c))
 from PyQt5 import QtWidgets  # noqa: E402
@@ -96,8 +92,8 @@ from ui.welcome_screen import WelcomeScreen  # noqa: E402
 w = WelcomeScreen({"username": "t", "role": "accountant"})
 w.refresh_start()
 check("شاشة الترحيب تعرضها للمحاسب/المدير", not w.start.isHidden())
-check("بعدد ما تمّ (4 / 5) وزر «ابدأ» للخطوة التالية",
-      w.start.count.text() == "4 / 5"
+check("بعدد ما تمّ (3 / 4) وزر «ابدأ» للخطوة التالية",
+      w.start.count.text() == "3 / 4"
       and any(b.text() == "ابدأ" for b in w.start.findChildren(
           QtWidgets.QPushButton)), w.start.count.text())
 got = []
@@ -105,7 +101,10 @@ w.on_step = got.append
 b = next(b for b in w.start.findChildren(QtWidgets.QPushButton)
          if b.text() == "ابدأ")
 b.click()
-check("زرّ الخطوة يفتح مكانها (رابط المدير)", got == ["link"], got)
+check("زرّ الخطوة يفتح مكانها (النسخة الاحتياطية)", got == ["backup"], got)
+check("ولا ذكر للرابط في القائمة",
+      not any("رابط" in (x.text() or "") for x in w.start.findChildren(
+          QtWidgets.QLabel)))
 s = WelcomeScreen({"username": "s", "role": "sales"})
 s.refresh_start()
 check("البائع لا يراها", s.start.isHidden())
@@ -118,7 +117,7 @@ check("ولا تعود بعد الإخفاء", w.start.isHidden())
 src = (ROOT / "ui" / "main_window.py").read_text(encoding="utf-8")
 check("النافذة الرئيسية تربط أزرارها بمكان كل خطوة",
       "self.welcome.on_step = self._start_step" in src
-      and all(k in src for k in ('"opening"', '"first_doc"', 'key == "link"',
+      and all(k in src for k in ('"opening"', '"first_doc"',
                                  'key == "backup"', 'key == "identity"')))
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
