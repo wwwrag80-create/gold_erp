@@ -59,8 +59,8 @@ class DailyMovesScreen(QtWidgets.QWidget):
         b_next.setObjectName("ghost")
         b_next.clicked.connect(lambda: self._step(1))
         self.search = kit.LineEdit()
-        self.search.setPlaceholderText("ابحث بالجهة أو رقم المستند أو رقم"
-                                       " التشغيل أو الموديل…")
+        self.search.setPlaceholderText("ابحث بالجهة أو رقم المستند أو"
+                                       " الباركود أو الموديل…")
         self.search.textChanged.connect(lambda *_: self._render())
         self.day_lbl = QtWidgets.QLabel("")
         self.day_lbl.setObjectName("cardSub")

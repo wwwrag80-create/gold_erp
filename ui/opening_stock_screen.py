@@ -31,6 +31,8 @@ M_WEIGHT, M_WO, M_KARAT = 0, 1, 2
 METHODS = ((M_WEIGHT, "⚖  وزن وأجور"), (M_WO, "🏷  أرقام الباركود"),
            (M_KARAT, "◈  عيارات"))
 KARATS = (24, 22, 21, 18)
+# نوع الإدخال في «أرقام الباركود»: مختصر (باركود ووزن) · تفصيلي — ويُحفظ
+ENTRY_KIND_PREF = "opening_entry_kind"
 COLS = ["الجهة", "الطريقة", "التفاصيل", "ذهب مدين", "ذهب دائن",
         "أجور مدين", "أجور دائن"]
 
@@ -42,10 +44,17 @@ def _sub(text):
     return lb
 
 
+def _plain(text):
+    lb = QtWidgets.QLabel(text)
+    lb.setObjectName("cardSub")
+    return lb
+
+
 def _field(label, widget, width=None):
     box = QtWidgets.QVBoxLayout()
     box.setSpacing(2)
-    box.addWidget(_sub(label))
+    box.caption = _sub(label)
+    box.addWidget(box.caption)
     if width:
         widget.setMinimumWidth(width)
     box.addWidget(widget)
@@ -204,17 +213,38 @@ class OpeningStockScreen(QtWidgets.QWidget):
         for s in (self.o_gold, self.o_small, self.o_big):
             s.valueChanged.connect(self.recalc_wo)
         self.o_reg = big_label("0.00")
+        # 5.12.102: «مختصر» — الباركود والوزن فقط، والوزن هو الوزن المقيد
+        self.o_w = wspin()
+        self.o_w.setToolTip("الوزن المقيد للطقم")
+        self.o_w.valueChanged.connect(self._brief_typed)
+        self._syncing = False
         add = kit.PushButton("+ إضافة")
         add.clicked.connect(self.add_wo)
-        row.addLayout(_field("الباركود", self.o_no, 130))
-        row.addLayout(_field("الموديل", self.o_model, 90))
+        self._o_brief, self._o_detail = [], []
+
+        def put(label, wd, width, group=None):
+            f = _field(label, wd, width)
+            row.addLayout(f)
+            if group is not None:
+                group += [f.caption, wd]
+        put("الباركود", self.o_no, 130)
+        put(f"الوزن ({kv.unit()})", self.o_w, 130, self._o_brief)
+        put("الموديل", self.o_model, 90, self._o_detail)
         row.addWidget(self.o_pic, 0, QtCore.Qt.AlignBottom)
-        row.addLayout(_field("الذهب", self.o_gold, 85))
-        row.addLayout(_field("الفصوص", self.o_small, 80))
-        row.addLayout(_field("الأحجار", self.o_big, 80))
-        row.addLayout(_field("الأجر/جم", self.o_wage, 80))
-        row.addLayout(_field(f"الوزن المقيد ({kv.unit()})", self.o_reg, 110))
-        row.addLayout(_field("", add, 100))
+        self._o_detail.append(self.o_pic)
+        put("الذهب", self.o_gold, 85, self._o_detail)
+        put("الفصوص", self.o_small, 80, self._o_detail)
+        put("الأحجار", self.o_big, 80, self._o_detail)
+        put("الأجر/جم", self.o_wage, 80, self._o_detail)
+        put(f"الوزن المقيد ({kv.unit()})", self.o_reg, 110, self._o_detail)
+        put("", add, 100)
+        # مكان الخانات المخفيّة في «مختصر» يبقى فارغاً — فلا تتمدّد البقية
+        gap = QtWidgets.QWidget()
+        gap.setSizePolicy(QtWidgets.QSizePolicy.Expanding,
+                          QtWidgets.QSizePolicy.Preferred)
+        row.addWidget(gap, 1)
+        self._o_brief.append(gap)
+        v.addLayout(self._kind_row())
         v.addLayout(row)
         self.o_state = _sub("اكتب الباركود ثم Enter — تظهر بياناته المحفوظة "
                             "تلقائياً.")
@@ -225,12 +255,74 @@ class OpeningStockScreen(QtWidgets.QWidget):
                        " وموديله وأوزانه وأجره — فتراجعها ثم «ترحيل»")
         imp.clicked.connect(self.import_prev_stock)
         v.addWidget(imp)
-        v.addWidget(_sub("أرقام الباركود تدخل الحساب المختار في ① متاحةً "
-                         "للبيع: منه تخرج عند البيع وإليه تعود بالمرتجع. "
-                         "و0010 · 00010 تدخل «النواعم» ويتكرّران كما تشاء."))
-        enter_chain(self, [self.o_no, self.o_model, self.o_gold, self.o_small,
-                           self.o_big, self.o_wage], self.add_wo)
+        note = _sub("أرقام الباركود تدخل الحساب المختار في ① متاحةً "
+                    "للبيع: منه تخرج عند البيع وإليه تعود بالمرتجع. "
+                    "و0010 · 00010 تدخل «النواعم» ويتكرّران كما تشاء.")
+        v.addWidget(note)
+        self._o_detail.append(note)
+        enter_chain(self, [self.o_no, self.o_w, self.o_model, self.o_gold,
+                           self.o_small, self.o_big, self.o_wage],
+                    self.add_wo,
+                    require={self.o_no: lambda: bool(
+                        self.o_no.text().strip())})
+        self._apply_entry_kind()
         return w
+
+    # ══ نوع الإدخال: مختصر · تفصيلي (5.12.102) ══
+    def _kind_row(self):
+        from ui.widgets.common import load_pref
+        self.b_brief = kit.RadioButton("مختصر")
+        self.b_brief.setToolTip("الباركود والوزن فقط — والوزن هو الوزن"
+                                " المقيد")
+        self.b_full = kit.RadioButton("تفصيلي")
+        self.b_full.setToolTip("الموديل والذهب والفصوص والأحجار والأجر")
+        g = QtWidgets.QButtonGroup(self)
+        self._kind_g = g
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(_plain("نوع الإدخال:"))
+        for b in (self.b_brief, self.b_full):
+            g.addButton(b)
+            b.setFocusPolicy(QtCore.Qt.NoFocus)     # لا يقطع سلسلة Enter
+            row.addWidget(b)
+        row.addStretch(1)
+        brief = str(load_pref(ENTRY_KIND_PREF, "detail")) == "brief"
+        (self.b_brief if brief else self.b_full).setChecked(True)
+        self.b_brief.toggled.connect(self._kind_changed)
+        return row
+
+    def is_brief(self):
+        return self.b_brief.isChecked()
+
+    def _kind_changed(self, *_):
+        from ui.widgets.common import save_pref
+        save_pref(ENTRY_KIND_PREF, "brief" if self.is_brief() else "detail",
+                  self.user.get("username", ""))
+        self._apply_entry_kind()
+        self.o_no.setFocus()
+
+    def _apply_entry_kind(self):
+        brief = self.is_brief()
+        for wd in self._o_brief:
+            wd.setVisible(brief)
+        for wd in self._o_detail:
+            wd.setVisible(not brief)
+        self.o_no.setMaximumWidth(320 if brief else 16777215)
+        self.o_w.setMaximumWidth(200)
+        self.recalc_wo()
+
+    def _brief_typed(self, v):
+        """وزنٌ كُتب في «مختصر» = وزنٌ مقيد: ذهبٌ بلا فصوصٍ ولا أحجار."""
+        if self._syncing:
+            return
+        self._syncing = True
+        try:
+            self.o_small.setValue(0)
+            self.o_big.setValue(0)
+            self.o_gold.setValue(v)
+        finally:
+            self._syncing = False
+        self.recalc_wo()
 
     def _page_karat(self):
         w = QtWidgets.QWidget()
@@ -423,13 +515,25 @@ class OpeningStockScreen(QtWidgets.QWidget):
             self.o_state.setText(f"✔ بياناته المحفوظة{yr}{sold}: الموديل "
                                  f"{row.get('model_no') or '—'} — راجعها ثم أضِف.")
             self.recalc_wo()
+            if self.is_brief() and self.o_w.hasFocus():
+                self.o_w.selectAll()      # الوزن المحفوظ — يُكتب فوقه مباشرة
             return
-        self.o_state.setText(f"رقمٌ جديد ({no}) — اكتب بياناته.")
+        self.o_state.setText(f"رقمٌ جديد ({no}) — "
+                             + ("اكتب وزنه." if self.is_brief()
+                                else "اكتب بياناته."))
 
     def recalc_wo(self):
         reg = gold_math.registered_weight(self.o_gold.value(), self.o_small.value(),
                                           self.o_big.value(), self.rate)
         self.o_reg.setText(_nf.f2(reg, sep=False))
+        # وزن «مختصر» يتبع بيانات الرقم المحفوظة (من السنة السابقة) — ولا
+        # تُمسّ تفاصيلها ما لم يُكتب وزنٌ غيره
+        if not self._syncing:
+            self._syncing = True
+            try:
+                self.o_w.setValue(reg)
+            finally:
+                self._syncing = False
 
     def add_wo(self):
         try:
@@ -449,7 +553,8 @@ class OpeningStockScreen(QtWidgets.QWidget):
                     if ops.wo_info(c, no)["state"] == "used":
                         raise ValueError(f"الباركود {no} مسجّلٌ في هذه السنة")
             if self.o_gold.value() + self.o_small.value() + self.o_big.value() <= 0:
-                raise ValueError("أدخل وزناً واحداً على الأقل")
+                raise ValueError("اكتب الوزن" if self.is_brief() else
+                                 "أدخل وزناً واحداً على الأقل")
             self.wos.append({
                 "wo_no": no, "model_no": self.o_model.text().strip(),
                 "gold": self.o_gold.value(), "small_stones": self.o_small.value(),
@@ -471,8 +576,8 @@ class OpeningStockScreen(QtWidgets.QWidget):
             from services import year_db
             if not year_db.prev_in_stock():
                 info(self, "لا أطقم في خزنة السنة السابقة — أو هذه أول سنة"
-                           " (لا سنة سابقة مستقلة).\n\nاكتب أرقامها في «رقم"
-                           " التشغيل»: تظهر بياناتها المحفوظة وأوزانها"
+                           " (لا سنة سابقة مستقلة).\n\nاكتب أرقامها في"
+                           " «الباركود»: تظهر بياناتها المحفوظة وأوزانها"
                            " وموديلاتها ولو بِيعت أو أُخرجت من الخزنة.")
                 return
             with db(readonly=True) as c:
