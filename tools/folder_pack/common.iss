@@ -96,3 +96,123 @@ begin
     if SaveStringToFile(SrcFile, '{"url": "' + U + '"}', False) then
       Log('stamp: update_source.json written');
 end;
+
+{ ══ 5.12.105: البرنامج مفتوحٌ وقت التثبيت ══
+  ومعه رابط المدير لا يخرج عند طلب الإغلاق بل يبقى بجوار الساعة، فتبقى ملفاته
+  مشغولة ويتوقف النسخ في منتصفه (رمز 5). فيُعرف هنا بعملياته العاملة من مجلده
+  ويُغلق بموافقة العميل قبل أن يُلمس أي ملف. }
+
+{ عمليات تعمل من هذا المجلد (البرنامج ومتصفحه الداخلي). False: تعذّر السؤال }
+function RunningIn(const Dir: String; var Pids: TArrayOfString): Boolean;
+var
+  Loc, Svc, Q, It: Variant;
+  I, N: Integer;
+  Base, P: String;
+begin
+  Result := False;
+  SetArrayLength(Pids, 0);
+  Base := Lowercase(AddBackslash(Dir));
+  try
+    Loc := CreateOleObject('WbemScripting.SWbemLocator');
+    Svc := Loc.ConnectServer('.', 'root\CIMV2');
+    Q := Svc.ExecQuery('SELECT ProcessId, ExecutablePath FROM Win32_Process');
+    N := 0;
+    for I := 0 to Q.Count - 1 do
+    begin
+      It := Q.ItemIndex(I);
+      if not VarIsNull(It.ExecutablePath) then
+      begin
+        P := It.ExecutablePath;
+        if Pos(Base, Lowercase(P)) = 1 then
+        begin
+          SetArrayLength(Pids, N + 1);
+          Pids[N] := IntToStr(It.ProcessId);
+          N := N + 1;
+        end;
+      end;
+    end;
+    Result := True;
+  except
+    Log('running: ' + GetExceptionMessage);
+  end;
+end;
+
+function Locked(const FileName: String): Boolean;
+var
+  F: TFileStream;
+begin
+  Result := False;
+  if not FileExists(FileName) then
+    Exit;
+  try
+    F := TFileStream.Create(FileName, $0012);   { fmOpenReadWrite or fmShareExclusive }
+    F.Free;
+  except
+    Result := True;
+  end;
+end;
+
+function ProgramOpen(const Dir: String): Boolean;
+var
+  Pids: TArrayOfString;
+begin
+  if not DirExists(Dir) then
+    Result := False
+  else if RunningIn(Dir, Pids) then
+    Result := GetArrayLength(Pids) > 0
+  else
+    Result := Locked(Dir + '\{#AppExe}');
+end;
+
+{ انتظارٌ لا يجمّد نافذة التثبيت }
+procedure Pause;
+var
+  Code: Integer;
+begin
+  if not Exec(ExpandConstant('{sys}\ping.exe'), '-n 2 127.0.0.1', '', SW_HIDE,
+      ewWaitUntilTerminated, Code) then
+    Sleep(1000);
+end;
+
+{ يُطلب منه الإغلاق كزرّ ✕ (فيحفظ ما كُتب)، ثم يُنهى إن بقي بجوار الساعة }
+function CloseProgram(const Dir: String): Boolean;
+var
+  Pids: TArrayOfString;
+  Pass, I, Code: Integer;
+  Force: String;
+begin
+  Result := False;
+  for Pass := 0 to 2 do
+  begin
+    Force := '/F /T ';
+    if Pass = 0 then
+      Force := '';
+    if RunningIn(Dir, Pids) then
+    begin
+      for I := 0 to GetArrayLength(Pids) - 1 do
+        Exec(ExpandConstant('{sys}\taskkill.exe'), Force + '/PID ' + Pids[I], '',
+          SW_HIDE, ewWaitUntilTerminated, Code);
+    end
+    else
+      Exec(ExpandConstant('{sys}\taskkill.exe'), Force + '/IM {#AppExe}', '',
+        SW_HIDE, ewWaitUntilTerminated, Code);
+    for I := 1 to 10 do
+    begin
+      if not ProgramOpen(Dir) then
+      begin
+        Log('program closed (pass ' + IntToStr(Pass) + ')');
+        Result := True;
+        Exit;
+      end;
+      Pause;
+    end;
+  end;
+  Log('program still open');
+end;
+
+function AskClose: Boolean;
+begin
+  Result := MsgBox('البرنامج مفتوحٌ الآن على هذا الجهاز (وقد يكون مخفياً بجوار الساعة).' +
+    #13#10#13#10 + 'احفظ ما تعمل عليه، ثم اضغط «موافق» ليُغلق ويكتمل التثبيت.' +
+    #13#10 + 'بياناتك تبقى كما هي.', mbConfirmation, MB_OKCANCEL) = IDOK;
+end;

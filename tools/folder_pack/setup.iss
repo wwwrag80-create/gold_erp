@@ -72,9 +72,8 @@ SetupLogging=yes
 
 #include "arabic.iss"
 
-[InstallDelete]
-; نسخة البرنامج القديمة (لا البيانات): ملفات مكتباتٍ لم تعد مستعملة لا تبقى
-Type: filesandordirs; Name: "{app}\_internal"
+; نسخة البرنامج القديمة تُنحّى جانباً في [Code] (SetAside) ولا تُحذف إلا بعد
+; اكتمال الجديدة — فلا تبقى ملفات مكتباتٍ قديمة، ولا يتعطّل البرنامج إن توقف التثبيت
 
 [Files]
 Source: "{#Parts}\common\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -98,6 +97,99 @@ begin
     (CompareText(ExpandConstant('{param:BUILD|auto}'), 'x86') <> 0);
 end;
 
+var
+  OldDir: String;           { مجلد النسخة المنحّاة، ما دامت لم تُعَد ولم تُحذف }
+
+{ يعيد النسخة القديمة مكانها: توقّف التثبيت قبل أن يكتمل }
+procedure PutBack(const Dir: String);
+begin
+  if FileExists(Dir + '\{#AppExe}.old') then
+  begin
+    DeleteFile(Dir + '\{#AppExe}');
+    RenameFile(Dir + '\{#AppExe}.old', Dir + '\{#AppExe}');
+  end;
+  if DirExists(Dir + '\_internal.old') then
+  begin
+    DelTree(Dir + '\_internal', True, True, True);
+    if RenameFile(Dir + '\_internal.old', Dir + '\_internal') then
+      Log('old program put back')
+    else
+      Log('old program NOT put back');
+  end;
+end;
+
+{ ينحّي النسخة القديمة بإعادة تسميتها: لا ينجح وفيها ملفٌّ مفتوح — فلا يبدأ
+  النسخ إلا وكل ملفاتها حرّة، ولا يُحذف منها شيء قبل اكتمال الجديدة }
+function SetAside(const Dir: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := True;
+  DelTree(Dir + '\_internal.del', True, True, True);
+  PutBack(Dir);                       { محاولةٌ سابقة انقطعت (كهرباء مثلاً) }
+  if not DirExists(Dir + '\_internal') then
+    Exit;
+  Result := False;
+  for I := 1 to 10 do
+  begin
+    if RenameFile(Dir + '\_internal', Dir + '\_internal.old') then
+    begin
+      OldDir := Dir;
+      Result := True;
+      Break;
+    end;
+    Pause;
+  end;
+  if Result and FileExists(Dir + '\{#AppExe}') then
+    if not RenameFile(Dir + '\{#AppExe}', Dir + '\{#AppExe}.old') then
+    begin
+      PutBack(Dir);
+      OldDir := '';
+      Result := False;
+    end;
+end;
+
+{ وُوفق على الإغلاق من قبل: الملف الصغير سأل العميل، أو تثبيتٌ صامت تماماً }
+function Agreed: Boolean;
+begin
+  Result := (ExpandConstant('{param:CLOSEAPP|0}') = '1') or
+    (WizardSilent and (Pos('/VERYSILENT', Uppercase(GetCmdTail)) > 0));
+end;
+
+{ قبل لمس أي ملف. نصٌّ غير فارغ يوقف التثبيت ويُعرض (ورمز الخروج 7) }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Dir: String;
+begin
+  Result := '';
+  Dir := ExpandConstant('{app}');
+  if ProgramOpen(Dir) then
+  begin
+    if not Agreed then
+      if not AskClose then
+      begin
+        Result := 'لم يُغيَّر شيء: البرنامج ما زال مفتوحاً.' + #13#10#13#10 +
+          'أغلقه ثم اضغط «السابق» وأعد التثبيت.';
+        Exit;
+      end;
+    if not CloseProgram(Dir) then
+    begin
+      Result := 'لم يُغيَّر شيء: تعذّر إغلاق البرنامج.' + #13#10#13#10 +
+        'أعد تشغيل الجهاز، ثم افتح ملف التثبيت قبل أن تفتح البرنامج.';
+      Exit;
+    end;
+  end;
+  if not SetAside(Dir) then
+    Result := 'لم يُغيَّر شيء: بعض ملفات البرنامج القديم مشغولة.' + #13#10#13#10 +
+      'أعد تشغيل الجهاز، ثم افتح ملف التثبيت قبل أن تفتح البرنامج.';
+end;
+
+procedure DeinitializeSetup;
+begin
+  if OldDir <> '' then
+    PutBack(OldDir);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
@@ -106,5 +198,15 @@ begin
     else
       Log('build: x86');
   if CurStep = ssPostInstall then
+  begin
     WriteStampSettings;
+    if OldDir <> '' then
+    begin
+      { اكتملت الجديدة: القديمة تُسمّى للحذف أولاً، فلا تُظنّ محاولةً منقطعة }
+      RenameFile(OldDir + '\_internal.old', OldDir + '\_internal.del');
+      DeleteFile(OldDir + '\{#AppExe}.old');
+      DelTree(OldDir + '\_internal.del', True, True, True);
+      OldDir := '';
+    end;
+  end;
 end;

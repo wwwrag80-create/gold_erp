@@ -59,7 +59,7 @@ try {
       $g.CopyFromScreen($r.Location, [System.Drawing.Point]::Empty, $r.Size)
       $b.Save("$PWD\out\$name.png")
       # وصورةٌ مضغوطة في السجلّ نفسه — تُراجَع بلا تنزيل المرفقات
-      if ($name -in "online-1-ready", "online-2-step2", "online-2-step6") {
+      if ($name -in "online-1-ready", "online-4-ask", "online-4-after", "online-5-held") {
         $m = New-Object System.IO.MemoryStream
         $b.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
         Write-Host ("IMG {0} {1}" -f $name, [Convert]::ToBase64String($m.ToArray()))
@@ -81,6 +81,42 @@ try {
     $run = Get-Process gold_erp -ErrorAction SilentlyContinue
     if ($done -and $run) { Write-Host "✔ with its window: installs and opens the program" }
     else { Write-Host "✘ with its window: finished=$done running=$([bool]$run)"; Get-Content out\online-ui.log -Tail 40; $ok = $false }
+    # 4) والبرنامج مفتوح (5.12.105): يسأل قبل التنزيل، ثم يغلقه ويثبّت ويفتحه
+    function Press($p) {
+      $sh = New-Object -ComObject WScript.Shell
+      $w = Get-Process | Where-Object { $_.MainWindowTitle -and $_.ProcessName -like "online_stamped*" } | Select-Object -First 1
+      if ($w) { [void]$sh.AppActivate($w.Id) }
+      Start-Sleep -Milliseconds 500
+      [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+    }
+    $was = @(Get-Process gold_erp -ErrorAction SilentlyContinue)[0]
+    $p = Start-Process $stamped -ArgumentList $base, "/LOG=`"$PWD\out\online-open.log`"" -PassThru
+    Start-Sleep -Seconds 6
+    Press $p
+    Start-Sleep -Seconds 4
+    Shot "online-4-ask"
+    $still = -not $was.HasExited
+    [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+    $done = $p.WaitForExit(300000)
+    Start-Sleep -Seconds 4
+    $run = @(Get-Process gold_erp -ErrorAction SilentlyContinue)[0]
+    if ($still -and $done -and $was.HasExited -and $run -and $run.Id -ne $was.Id) { Write-Host "✔ program open: asks first, then closes it, installs and opens it again" }
+    else { Write-Host "✘ program open: asked-first=$still finished=$done closed=$($was.HasExited) reopened=$([bool]$run)"; Shot "online-4-after"; Get-Content out\online-open.log -Tail 40; $ok = $false }
+    # 5) وملفٌّ لا يتحرّر: رسالةٌ واضحة، والبرنامج المثبَّت كما هو
+    Get-Process gold_erp -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Seconds 2
+    $dll = Get-ChildItem "$app\_internal" -Recurse -Filter *.dll | Select-Object -First 1
+    $h = [IO.File]::Open($dll.FullName, "Open", "Read", "Read")
+    $p = Start-Process $stamped -ArgumentList $base, "/LOG=`"$PWD\out\online-held.log`"" -PassThru
+    Start-Sleep -Seconds 6
+    Press $p
+    foreach ($i in 1..60) { Start-Sleep -Seconds 1; if (Select-String -Path out\online-held.log -Pattern "online: setup exit" -Quiet) { break } }
+    Start-Sleep -Seconds 2
+    Shot "online-5-held"
+    $h.Close()
+    if ((Select-String -Path out\online-held.log -Pattern "online: setup exit 7" -Quiet) -and (Test-Path "$app\gold_erp.exe") -and (Test-Path $dll.FullName)) { Write-Host "✔ a file stays busy: a clear message, and the installed program is untouched" }
+    else { Write-Host "✘ busy file"; Get-Content out\online-held.log -Tail 40; $ok = $false }
+    Get-Process online_stamped* -ErrorAction SilentlyContinue | Stop-Process -Force
   }
 } finally {
   $good | Set-Content -Encoding ascii $latest

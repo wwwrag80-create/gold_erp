@@ -64,6 +64,7 @@ const
 
 var
   Page: TDownloadWizardPage;
+  MayClose: Boolean;        { وافق العميل على إغلاق البرنامج المفتوح }
 
 { أماكن صفحة النسخ بالترتيب نفسه الذي في services/customer_setup.py (APIS) }
 function Place(I: Integer): String;
@@ -159,27 +160,59 @@ end;
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
-  if CurPageID = wpReady then
+  if CurPageID <> wpReady then
+    Exit;
+  { يُسأل قبل التنزيل لا بعده — والإغلاق نفسه بعد اكتمال التنزيل }
+  MayClose := WizardSilent;
+  if not MayClose then
+    if ProgramOpen(DefDir('')) then
+    begin
+      MayClose := AskClose;
+      Result := MayClose;
+    end;
+  if Result then
     Result := Fetch;
+end;
+
+{ الملف الذي أوقف التثبيت من سجلّه — ليُعرف السبب من صورة الشاشة }
+function Reason(const LogFile: String): String;
+var
+  L: TArrayOfString;
+  I: Integer;
+begin
+  Result := '';
+  if not LoadStringsFromFile(LogFile, L) then
+    Exit;
+  for I := GetArrayLength(L) - 2 downto 0 do
+    if Pos('suppressed message box', L[I]) > 0 then
+    begin
+      Result := #13#10#13#10 + ExtractFileName(Trim(L[I + 1]));
+      Exit;
+    end;
 end;
 
 { التثبيت قبل صفحة «جارٍ التثبيت»: نصٌّ غير فارغ يوقف ويُعرض للعميل }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
-  Quiet: String;
+  Quiet, LogFile: String;
 begin
   Result := '';
+  LogFile := ExpandConstant('{tmp}\full.log');
   WriteStampSettings;
   Quiet := '/SILENT';
   if WizardSilent then
     Quiet := '/VERYSILENT';
+  if MayClose then
+    Quiet := Quiet + ' /CLOSEAPP=1';
   if not Exec(ExpandConstant('{tmp}\') + SetupFile,
-      Quiet + ' /SUPPRESSMSGBOXES /NORESTART /SP-', '', SW_SHOW,
+      Quiet + ' /SUPPRESSMSGBOXES /NORESTART /SP- /LOG="' + LogFile + '"', '', SW_SHOW,
       ewWaitUntilTerminated, Code) then
     Result := 'تعذّر تشغيل ملف التثبيت: ' + SysErrorMessage(Code)
   else if Code <> 0 then
-    Result := 'لم يكتمل التثبيت (' + IntToStr(Code) + '). أعد فتح الملف وحاول ثانيةً.';
+    Result := 'لم يكتمل التثبيت (' + IntToStr(Code) + '). بياناتك كما هي لم تتغيّر.' +
+      #13#10#13#10 + 'أعد تشغيل الجهاز، ثم افتح هذا الملف قبل أن تفتح البرنامج.' +
+      Reason(LogFile);
   Log('online: setup exit ' + IntToStr(Code));
 end;
 

@@ -49,15 +49,51 @@ jobs:
         shell: pwsh
         run: |
           choco upgrade innosetup -y --no-progress | Select-Object -Last 3
-          New-Item -ItemType Directory -Force web | Out-Null
-          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
-          & $iscc /Q "/DMyVersion=9.9.9" "/DOutDir=$PWD\web" tools\folder_pack\ci_fake.iss
+          # setup.iss الحقيقي بحمولةٍ صغيرة: إصداران، ليُفحص التثبيت فوق القديم
+          ./tools/folder_pack/ci_fake_parts.ps1 -Dir fake -Web webold -Ver 9.9.8
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./tools/folder_pack/ci_fake_parts.ps1 -Dir fake -Web web -Ver 9.9.9
           if ($LASTEXITCODE -ne 0) { exit 1 }
           ./tools/folder_pack/build_online.ps1 -Dir web -Ver 9.9.9
           if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: مؤقت — إعادة ما حدث بالملف المنشور
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          New-Item -ItemType Directory -Force out, pub | Out-Null
+          $ProgressPreference = "SilentlyContinue"
+          Invoke-WebRequest "https://github.com/wwwrag80-create/gold_erp/releases/download/desktop-folder/Gold_ERP_Setup_5.12.104.exe" -OutFile pub\old.exe
+          $app = if (Test-Path "D:\TreeSoft_System") { "D:\TreeSoft_System\Program" } else { "$env:LOCALAPPDATA\JadeiteERP\Program" }
+          $a = "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"
+          $p = Start-Process pub\old.exe -ArgumentList $a -Wait -PassThru; "first install: $($p.ExitCode)"
+          $n0 = (Get-ChildItem "$app\_internal" -Recurse -File).Count
+          $g = Start-Process "$app\gold_erp.exe" -PassThru; Start-Sleep -Seconds 40
+          Get-Process gold_erp, QtWebEngineProcess -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, MainWindowTitle | Out-String | Write-Host
+          $p = Start-Process pub\old.exe -ArgumentList ($a + "/LOG=`"$PWD\out\repro-real.log`"") -Wait -PassThru
+          "REAL program open: exit $($p.ExitCode); files before $n0, after $((Get-ChildItem "$app\_internal" -Recurse -File -ErrorAction SilentlyContinue).Count)"
+          Select-String out\repro-real.log -Pattern "RestartManager|RmShut|clos|suppressed|Abort|in use" -Context 0,3 | Select-Object -First 12 | Out-String | Write-Host
+          Get-Process gold_erp, QtWebEngineProcess -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Seconds 3
+          $p = Start-Process pub\old.exe -ArgumentList $a -Wait -PassThru; "closed, again: $($p.ExitCode)"
+          # البرنامج الصغير مكان البرنامج: يختفي ولا يخرج — كما بجوار الساعة
+          Copy-Item fake\gold_erp.exe "$app\gold_erp.exe" -Force
+          New-Item -ItemType Directory -Force "$app\_internal\libs" | Out-Null
+          Copy-Item "$env:WINDIR\System32\version.dll" "$app\_internal\libs\busy.dll" -Force
+          $n0 = (Get-ChildItem "$app\_internal" -Recurse -File).Count
+          $g = Start-Process "$app\gold_erp.exe" -PassThru; Start-Sleep -Seconds 5
+          $p = Start-Process pub\old.exe -ArgumentList ($a + "/LOG=`"$PWD\out\repro-hidden.log`"") -Wait -PassThru
+          "HIDDEN program open: exit $($p.ExitCode); files before $n0, after $((Get-ChildItem "$app\_internal" -Recurse -File -ErrorAction SilentlyContinue).Count)"
+          Select-String out\repro-hidden.log -Pattern "RestartManager|RmShut|clos|suppressed|Abort|in use" -Context 0,3 | Select-Object -First 12 | Out-String | Write-Host
+          Get-Process gold_erp -ErrorAction SilentlyContinue | Stop-Process -Force
+          $u = Get-ChildItem $app -Filter "unins*.exe" | Select-Object -First 1
+          if ($u) { Start-Process $u.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait; Start-Sleep -Seconds 5 }
+          Remove-Item $app -Recurse -Force -ErrorAction SilentlyContinue
       - name: كما يفتحه العميل
         shell: pwsh
         run: ./tools/folder_pack/ci_online_run.ps1 -Dir web -Show
+      - name: التثبيت والبرنامج مفتوح
+        if: always()
+        shell: pwsh
+        run: ./tools/folder_pack/ci_busy_run.ps1 -Old webold\Gold_ERP_Setup_9.9.8.exe -New web\Gold_ERP_Setup_9.9.9.exe -Ver 9.9.9 -Fake
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -389,6 +425,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           ./tools/folder_pack/ci_online_run.ps1 -Dir setup_out -Ver $env:VER
           if ($LASTEXITCODE -ne 0) { exit 1 }
+      # 5.12.105: البرنامج نفسه مفتوحٌ وقت التثبيت فوقه
+      - name: التثبيت والبرنامج مفتوح
+        shell: pwsh
+        run: ./tools/folder_pack/ci_busy_run.ps1 -Old "setup_out\$env:SETUP_NAME" -New "setup_out\$env:SETUP_NAME" -Ver $env:VER
 
       - uses: actions/upload-artifact@v4
         with:
