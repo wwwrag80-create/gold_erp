@@ -32,6 +32,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # ══ 5.12.103: الملف الصغير «رابط البرنامج» — يُبنى ويُفحص سريعاً بملفٍ صغير
+  # يقوم مقام الكامل (ثم يُفحص بالكامل نفسه في setup) ══
+  online:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: البناء
+        shell: pwsh
+        run: |
+          choco upgrade innosetup -y --no-progress | Select-Object -Last 3
+          New-Item -ItemType Directory -Force web | Out-Null
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          & $iscc /Q "/DMyVersion=9.9.9" "/DOutDir=$PWD\web" tools\folder_pack\ci_fake.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./tools/folder_pack/build_online.ps1 -Dir web -Ver 9.9.9
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: كما يفتحه العميل
+        shell: pwsh
+        run: ./tools/folder_pack/ci_online_run.ps1 -Dir web -Show
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-online
+          path: out/
+          retention-days: 7
+
   folder:
     runs-on: windows-latest
     timeout-minutes: 70
@@ -348,10 +381,22 @@ jobs:
         shell: pwsh
         run: ./tools/folder_pack/ci_setup_run.ps1 -Setup "setup_out\$env:SETUP_NAME" -Build x86 -Want "32-bit" -Ver $env:VER
 
+      # 5.12.103: الملف الصغير الذي يُرسل رابطه — ينزّل هذا الملف الكامل نفسه
+      - name: الملف الصغير «رابط البرنامج» وبيان آخر إصدار
+        shell: pwsh
+        run: |
+          ./tools/folder_pack/build_online.ps1 -Dir setup_out -Ver $env:VER
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./tools/folder_pack/ci_online_run.ps1 -Dir setup_out -Ver $env:VER
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - uses: actions/upload-artifact@v4
         with:
           name: setup
-          path: setup_out/Gold_ERP_Setup_*
+          path: |
+            setup_out/Gold_ERP_Setup_*
+            setup_out/Gold_ERP_Online.exe*
+            setup_out/Gold_ERP_latest.txt
           retention-days: 1
           compression-level: 0
       - uses: actions/upload-artifact@v4
@@ -386,7 +431,7 @@ jobs:
   # النشر من الفرع الرئيسي وحده: تجارب الفروع تُفحص ولا تصل إلى أحد
   publish:
     if: github.ref == 'refs/heads/main'
-    needs: [folder, setup, arm]
+    needs: [online, folder, setup, arm]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -407,14 +452,16 @@ jobs:
         run: |
           TARGET=(); [ "$GH_REPO" = "$HERE" ] && TARGET=(--target "$GITHUB_SHA")
           T=$(cat out/timing.txt | tr '\n' ' ')
-          SETUP_NAME=$(basename "$(ls setup_out/*.exe)")
+          SETUP_NAME=$(basename "$(ls setup_out/Gold_ERP_Setup_*.exe)")
           VER=$(echo "$SETUP_NAME" | sed -E 's/.*_([0-9.]+)\.exe$/\1/')
           ZIP="Jadeite_Folder_$VER.zip"
           sha256sum -c "$ZIP.sha256"
-          (cd setup_out && sha256sum -c "$SETUP_NAME.sha256")
+          (cd setup_out && sha256sum -c "$SETUP_NAME.sha256" && sha256sum -c Gold_ERP_Online.exe.sha256)
+          printf '%s  %s\n' "$(sed -n 2p setup_out/Gold_ERP_latest.txt | tr -d '\r')" "setup_out/$SETUP_NAME" | sha256sum -c
           gh release delete desktop-folder --yes --cleanup-tag || true
           gh release create desktop-folder "$ZIP" "$ZIP.sha256" \
             "setup_out/$SETUP_NAME" "setup_out/$SETUP_NAME.sha256" \
+            setup_out/Gold_ERP_Online.exe setup_out/Gold_ERP_Online.exe.sha256 setup_out/Gold_ERP_latest.txt \
             --prerelease "${TARGET[@]}" \
             --title "نظام محاسبة الذهب $VER — ويندوز" \
-            --notes "ملف التثبيت الواحد لأي جهاز ويندوز (64-بت · 32-بت · ARM): $SETUP_NAME (لعميلٍ جديد يُجهَّز من برنامج المدير: سهم «📤 نشر» ← «📦 ملف تثبيت لعميل جديد» فيحمل إعدادات الاتصال). ونسخة المجلد: فكّ الضغط ثم INSTALL.bat. قياس زمن ظهور البوابة على خادم البناء: $T"
+            --notes "ملف التثبيت الواحد لأي جهاز ويندوز (64-بت · 32-بت · ARM): $SETUP_NAME (لعميلٍ جديد يُجهَّز من برنامج المدير: سهم «📤 نشر» ← «🔗 رابط البرنامج لعميل جديد» فيحمل إعدادات الاتصال). ونسخة المجلد: فكّ الضغط ثم INSTALL.bat. قياس زمن ظهور البوابة على خادم البناء: $T"

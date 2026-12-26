@@ -82,6 +82,9 @@ def explain(e, d=None):
     if d and not (d.get("url") and d.get("pub")):
         return ("إعدادات السحابة ناقصة على هذا الجهاز — اضغط «🔍 فحص "
                 "الإعدادات»")
+    # 5.12.103: المشروع موقوف — كان يُقال «لا اتصال (الإنترنت)»
+    if d.get("paused") or isinstance(e, cloud_auth.ProjectPaused):
+        return cloud_auth.PAUSED_FIX
     if d and not d.get("reachable") or isinstance(
             e, (TimeoutError, OSError)) and not isinstance(e, ValueError):
         return "لا اتصال بالخادم الآن (الإنترنت) — يُعاد وحده بعد قليل"
@@ -373,6 +376,10 @@ class SuperAdminScreen(QtWidgets.QWidget):
                     "الحل: اضغط «🔗 إعدادات السحابة» وأدخل «رابط المشروع»",
                     "و«المفتاح العام» من Supabase ← Project Settings ← API.",
                 ]
+            elif d.get("paused"):
+                lines += ["", "الحل: " + cloud_auth.PAUSED_FIX + "."]
+            elif d.get("busy"):
+                lines += ["", "الحل: انتظر دقيقة ثم أعد الفحص."]
             elif not d["reachable"]:
                 lines += ["", "الحل: تأكّد من الإنترنت ثم أعد الفحص."]
             elif not d["rpc"]:

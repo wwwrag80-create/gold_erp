@@ -17,6 +17,11 @@
 
 شكل الختم في آخر الملف: <نص الإعدادات UTF-8> + طوله (8 خانات hex)
 + العلامة `MAGIC` (16 حرفاً). الملف الأصلي قبله لا يتغيّر بايتاً.
+
+**الرابط القصير** (5.12.103): الملف الكامل نحو 150 ميجا — كبيرٌ على واتساب.
+`make_link` يختم بالطريقة نفسها ملفاً صغيراً (`Gold_ERP_Online.exe`، نحو 3
+ميجا — tools/folder_pack/online.iss) ويرفعه إلى مساحة التحديثات، ويعيد رابطه:
+يُرسل للعميل رسالةً نصية، فينزّل الملف الصغير، وهو ينزّل الكامل ويثبّته.
 """
 import base64
 import hashlib
@@ -37,6 +42,15 @@ APIS = tuple(f"https://api.github.com/repos/wwwrag80-create/{r}/releases/tags/"
              f"{RELEASE_TAG}" for r in ("gold_erp_downloads", "gold_erp"))
 ASSET_RE = re.compile(r"^Gold_ERP_Setup_(\d+(?:\.\d+)*)\.exe$")
 OUT_NAME = "نظام محاسبة الذهب - تثبيت {v}.exe"
+ONLINE_NAME = "Gold_ERP_Online.exe"
+LINK_PATH = "setup/Gold_ERP_Setup.exe"     # في مساحة التحديثات — رابطٌ ثابت
+LINK_MESSAGE = (
+    "برنامج «نظام محاسبة الذهب»\n\n"
+    "1) افتح هذا الرابط من الكمبيوتر (ويندوز 10 أو 11):\n{link}\n\n"
+    "2) افتح الملف الذي نزل واضغط «تثبيت» — يُنزَّل البرنامج ويُثبَّت ويفتح "
+    "وحده.\n\n"
+    "إذا سألك المتصفح عن الملف اختر «Keep»، وإذا ظهرت رسالة زرقاء من ويندوز "
+    "اضغط «More info» ثم «Run anyway».")
 UA = "gold-erp-desktop"
 
 
@@ -237,22 +251,46 @@ def find_setup(api=None):
     """أحدث ملف تثبيت منشور: {"version","name","url","size","sha_url"}.
 
     من أول مكانٍ فيه ملف تثبيت (`APIS`)."""
+    return _first_place(_find_setup, api)
+
+
+def _first_place(find, api=None):
     places = (api,) if api else APIS
     for i, place in enumerate(places):
         try:
-            return _find_setup(place)
+            return find(place)
         except SetupError:
             if i == len(places) - 1:
                 raise
 
 
-def _find_setup(api):
+def _assets(api):
     try:
         rel = json.loads(_get(api).decode("utf-8"))
     except Exception as e:
         raise SetupError(f"تعذّر الوصول إلى صفحة النسخ على GitHub: {e}")
+    return {a.get("name"): a for a in rel.get("assets") or []}
+
+
+def find_online(api=None):
+    """ملف التثبيت الصغير المنشور مع آخر إصدار: {"name","url","sha_url"}."""
+    return _first_place(_find_online, api)
+
+
+def _find_online(api):
+    assets = _assets(api)
+    a, sha = assets.get(ONLINE_NAME), assets.get(ONLINE_NAME + ".sha256")
+    if not a or not sha or not a.get("browser_download_url"):
+        raise SetupError("الملف الصغير لم يُنشر بعد — يُجهَّز بعد كل إصدارٍ "
+                         "بنحو ساعة. أعد المحاولة لاحقاً")
+    return {"name": ONLINE_NAME, "url": a["browser_download_url"],
+            "size": int(a.get("size") or 0),
+            "sha_url": sha.get("browser_download_url")}
+
+
+def _find_setup(api):
     best = None
-    assets = {a.get("name"): a for a in rel.get("assets") or []}
+    assets = _assets(api)
     for name, a in assets.items():
         m = ASSET_RE.match(str(name or ""))
         if not m:
@@ -313,7 +351,7 @@ def download(info, cache_dir):
                          "لم يُستعمل. أعد المحاولة")
     part.replace(dst)
     for old in cache.glob("Gold_ERP_Setup_*.exe"):
-        if old != dst:
+        if old != dst and ASSET_RE.match(info["name"]):
             try:
                 old.unlink()
             except Exception:
@@ -348,3 +386,73 @@ def make_for_customer(out_dir=None, api=None, creds=None):
             or got.get("SUPABASE_PUBLISHABLE_KEY") != key:
         raise SetupError("تعذّر التحقق من الملف الناتج")
     return {"path": str(out), "version": info["version"], "url": url}
+
+
+# ── الرابط القصير (5.12.103) ───────────────────────────────────────────
+
+def link_of(url):
+    """رابط الملف الصغير في مساحة التحديثات — واحدٌ ثابت لكل العملاء."""
+    from services.update_publish import BUCKET
+    return f"{url.rstrip('/')}/storage/v1/object/public/{BUCKET}/{LINK_PATH}"
+
+
+def link_message(link):
+    """الرسالة الجاهزة للإرسال: الرابط وما يفعله العميل."""
+    return LINK_MESSAGE.format(link=link)
+
+
+def _live(link):
+    """ما يصل إلى من يفتح الرابط الآن (bytes) — أو None إن لم يُرفع بعد."""
+    import time
+    import urllib.error
+    req = urllib.request.Request(f"{link}?t={int(time.time() * 1000)}",
+                                 headers={"User-Agent": UA,
+                                          "Cache-Control": "no-cache"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 404):
+            return None
+        raise SetupError(f"تعذّر فتح الرابط بعد رفعه ({e.code})")
+    except OSError as e:
+        raise SetupError(f"تعذّر الاتصال بالسحابة: {e}")
+
+
+def make_link(api=None, creds=None, service=None, tries=5, wait=2.0):
+    """يجهّز رابط البرنامج ويعيد {"link","message","uploaded"}.
+
+    الملف الصغير المنشور ← بصمته ← ختمه بإعدادات الاتصال العامة ← رفعه إلى
+    مساحة التحديثات بمفتاح الخدمة الذي على جهاز المدير (`service`) ← ثم
+    يُفتح الرابط كما يفتحه العميل ويُطابَق. والمرفوع نفسه لا يُرفع ثانيةً.
+    مفتاح الخدمة للرفع وحده: لا يُختم في الملف ولا يظهر في الرابط.
+    """
+    import threading
+    from services import update_publish as up
+    url, key, upd = creds or public_creds()
+    payload(url, key, upd)
+    purl, skey = service or up.creds()
+    if not (purl and skey):
+        raise SetupError("مفتاح النشر غير محفوظ على هذا الجهاز")
+    src = download(find_online(api), cache_dir())
+    out = stamp(src, cache_dir() / "Gold_ERP_link.exe", url, key, upd)
+    got = read_stamp(out) or {}
+    if got.get("SUPABASE_URL") != url.rstrip("/") \
+            or got.get("SUPABASE_PUBLISHABLE_KEY") != key:
+        raise SetupError("تعذّر التحقق من الملف الناتج")
+    data = out.read_bytes()
+    link = link_of(purl)
+    res = {"link": link, "message": link_message(link), "uploaded": False,
+           "size": len(data)}
+    if _live(link) == data:
+        return res
+    up._upload(purl, skey, LINK_PATH, data, "application/octet-stream")
+    res["uploaded"] = True
+    pause = threading.Event()
+    for n in range(max(1, int(tries))):
+        if _live(link) == data:
+            return res
+        if n + 1 < tries:
+            pause.wait(wait)
+    raise SetupError("رُفع الملف لكن الرابط لم يُحدَّث بعد — أعد المحاولة بعد "
+                     "دقيقة")

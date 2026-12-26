@@ -24,7 +24,7 @@ from services import gold_math
 from services import karat_view as kv
 from models import editing, entities, fixing
 from ui.widgets.common import (confirm_post, big_label, date_edit, dstr,
-                               enter_chain, err, info, mspin, reload_combo,
+                               enter_chain, err, mspin, posted, reload_combo,
                                search_combo, title_label, wspin)
 
 from ui.widgets.edit_mode import EditModeMixin
@@ -460,7 +460,10 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
             else:
                 msg = (f"تم التسكير {res['op_no']} بمبلغ "
                        f"{_nf.f2(res['amount'])} ريال")
-            info(self, ("تم حفظ التعديل ✓\n" if was_edit else "") + msg)
+            # 5.12.103: كسائر الشاشات — «👁 معاينة وطباعة · طباعة مباشرة ·
+            # لاحقاً» بعد كل ترحيل (كانت رسالةً بلا معاينة)
+            posted(self, ("تم حفظ التعديل ✓\n" if was_edit else "") + msg,
+                   "fixing_ops", res["id"], editing=was_edit)
             self.end_edit()
             sec.clear()
             self.notes.clear()

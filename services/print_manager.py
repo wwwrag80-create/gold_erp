@@ -2118,11 +2118,26 @@ def _tpl_fixing(conn, op_id):
       <tr>{ths}</tr>
       {_rows([tuple(row)])}
     </table><br/>
+    {_fixing_note(f)}
     {taf}
     {_balances_after(conn, f["entry_id"], [ent["account_id"]] if ent else [])}
     """
     return (_header(f"سند {_fx.LABELS[kind]}", f["op_no"] or f"#{op_id}",
                     f["op_date"]) + body + _footer(""))
+
+
+def _fixing_note(f):
+    """لوحة «البيان» كما كُتب في الشاشة — لكل أنواع التسكير (5.12.103: كانت
+    تُطبع في مشتريات/مبيعات التسكير وحدهما)."""
+    note = str(f.get("notes") or "").strip()
+    desc = _desc_html(note)
+    if not desc:
+        return ""
+    al = _desc_align(note)
+    return (f'{TBL}<tr><th>البيان</th></tr>'
+            f'<tr><td align="{al}" style="border:1px solid #D3CCBC;'
+            f' padding:8px 10px; {_DESC_TD} text-align:{al};">'
+            f'{desc}</td></tr></table>')
 
 
 def _tpl_fixing_trade(conn, f, ent, kind, k, wtxt, value, price, op_id):
@@ -2159,19 +2174,12 @@ def _tpl_fixing_trade(conn, f, ent, kind, k, wtxt, value, price, op_id):
                 f'<td align="center" style="border:1px solid #D3CCBC;'
                 f' padding:8px 12px; font-size:15pt; font-weight:bold;">'
                 f'{_w(value + wages, 2)} ريال</td></tr>')
-    note = str(f.get("notes") or "").strip()
-    _desc = _desc_html(note)
-    _al = _desc_align(note)
-    panel = (f'{TBL}<tr><th>البيان</th></tr>'
-             f'<tr><td align="{_al}" style="border:1px solid #D3CCBC;'
-             f' padding:8px 10px; {_DESC_TD} text-align:{_al};">'
-             f'{_desc}</td></tr></table>' if _desc else "")
     body = f"""
     <br/>
     {TBL}
       {trs}
     </table>
-    {panel}
+    {_fixing_note(f)}
     """
     return (_header(title, f["op_no"] or f"#{op_id}", f["op_date"])
             + body + _footer(""))

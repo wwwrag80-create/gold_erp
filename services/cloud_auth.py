@@ -140,8 +140,22 @@ class ServerBusy(ConnectionError):
     المحلية إن لزم."""
 
 
-_TRANSIENT_HTTP = (408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523,
-                   524)
+class ProjectPaused(ServerBusy):
+    """المشروع موقوفٌ في Supabase (HTTP 540) — 5.12.103.
+
+    كان يُعدّ رفضاً فيُمنع الدخول ولو كانت كلمة المرور صحيحة ومحفوظةً على
+    الجهاز. صار كانقطاع الاتصال: يُدخل من الذاكرة المحلية، ويُقال السبب."""
+
+
+PAUSED_HTTP = 540
+PAUSED_MSG = "خدمة الحسابات السحابية متوقفة"
+PAUSED_FIX = ("المشروع السحابي موقوف — افتح supabase.com واضغط "
+              "«Restore project»، ثم أعد المحاولة بعد دقائق")
+
+
+def _transient(code):
+    """تعثّرٌ في الخادم نفسه لا رفضٌ منه: كل 5xx، ومهلة الطلب وزحامه."""
+    return code >= 500 or code in (408, 425, 429)
 
 
 def _rpc(fn, payload, timeout=25, url=None, key=None):
@@ -177,7 +191,9 @@ def _rpc(fn, payload, timeout=25, url=None, key=None):
                 "دوال الإدارة غير موجودة على الخادم.\n\n"
                 "افتح Supabase ← SQL Editor ونفّذ الملف:\n"
                 "    admin_rpc.sql") from e
-        if e.code in _TRANSIENT_HTTP:
+        if e.code == PAUSED_HTTP:
+            raise ProjectPaused(PAUSED_MSG) from e
+        if _transient(e.code):
             raise ServerBusy(
                 f"الخادم مشغولٌ مؤقتاً ({e.code}) — أعد المحاولة بعد "
                 "لحظات") from e
@@ -434,7 +450,7 @@ def login(username, password):
     # 5.6.0: تعثّرٌ عابر في الشبكة أو الخادم يُعاد مرةً بعد لحظة — قبل
     # النزول إلى الذاكرة المحلية (كان يُحسم من أول تعثّر)
     online, row, net_err = True, None, ""
-    secure = None
+    secure, paused = None, False
     for attempt in range(LOGIN_TRIES):
         online, row, net_err, secure = True, None, "", None
         try:
@@ -444,6 +460,9 @@ def login(username, password):
             break
         except ValueError:
             raise                  # رسالة الخادم الواضحة تُعرض كما هي
+        except ProjectPaused as e:
+            online, net_err, paused = False, str(e), True
+            break                  # الإيقاف ليس عابراً — لا ينتظر المستخدم
         except Exception as e:
             online, net_err = False, (str(e) if isinstance(e, ServerBusy)
                                       else type(e).__name__)
@@ -476,6 +495,11 @@ def login(username, password):
     # (3) بلا اتصال: الذاكرة المحلية
     cached = _cache_get(username)
     if not cached:
+        if paused:
+            raise ValueError(
+                PAUSED_MSG + " الآن — لم يُتحقَّق من كلمة المرور.\n\n"
+                "أول دخولٍ لهذا الحساب على هذا الجهاز يحتاجها.\n"
+                "لصاحب النظام: " + PAUSED_FIX + ".")
         # 5.6.0: لا يُقال «كلمة المرور غير صحيحة» والسبب انقطاعٌ لا خطأ
         raise ValueError(
             "تعذّر الوصول إلى الخادم الآن — لم يُتحقَّق من كلمة المرور.\n\n"
@@ -489,9 +513,13 @@ def login(username, password):
     age = (time.time() - cached.get("cached_at", 0)) / 86400
     if age > OFFLINE_GRACE_DAYS:
         raise ValueError(
-            f"مضى {int(age)} يوماً بلا اتصال — اتصل بالإنترنت للمتابعة")
+            f"مضى {int(age)} يوماً بلا تحقّق من الحساب — "
+            + ("لصاحب النظام: " + PAUSED_FIX if paused
+               else "اتصل بالإنترنت للمتابعة"))
     return _session(username, cached, online=False,
-                    notice=f"عمل دون اتصال ({net_err})")
+                    notice=(PAUSED_FIX if paused
+                            and cached.get("role") == ROLE_SUPER
+                            else f"عمل دون اتصال ({net_err})"))
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -810,6 +838,9 @@ def probe(url, key, timeout=12):
         _rpc("auth_login", {"p_username": "__probe__"}, timeout=timeout,
              url=url, key=key)
         out.update(ok=True, reachable=True, rpc=True)
+    except ProjectPaused:
+        out.update(reachable=True, message=PAUSED_FIX)
+        return out
     except ServerBusy as e:
         out.update(reachable=True, message=str(e))
         return out
@@ -845,7 +876,7 @@ def diagnose():
     """فحص شامل: الإعدادات · الاتصال · الدوال · الرمز الإداري."""
     import app_config
     out = {"url": "", "pub": False, "reachable": False, "rpc": False,
-           "has_token": bool(admin_token()), "rpc_version": "",
+           "paused": False, "has_token": bool(admin_token()), "rpc_version": "",
            "expected": RPC_EXPECTED, "message": ""}
     try:
         cfg = tenant.cloud_config()
@@ -872,6 +903,10 @@ def diagnose():
     except ValueError as e:
         out["reachable"] = True
         out["message"] = str(e).splitlines()[0]
+    except ProjectPaused:
+        out.update(reachable=True, paused=True, message=PAUSED_MSG)
+    except ServerBusy as e:
+        out.update(reachable=True, busy=True, message=str(e))
     except Exception as e:
         out["message"] = f"تعذّر الاتصال: {type(e).__name__}"
     return out

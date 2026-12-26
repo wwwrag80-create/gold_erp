@@ -489,30 +489,27 @@ class MainWindow(QtWidgets.QMainWindow):
         btn_pub = QtWidgets.QToolButton()
         btn_pub.setText("📤 نشر")
         btn_pub.setToolTip("نشر التحديث لكل المشتركين — اختر ملف التحديث الذي "
-                           "ثبّته على هذا الجهاز وجرّبته. والسهم: ملف تثبيت "
-                           "لعميل جديد")
+                           "ثبّته على هذا الجهاز وجرّبته. والسهم: رابط "
+                           "البرنامج لعميل جديد")
         btn_pub.setPopupMode(QtWidgets.QToolButton.MenuButtonPopup)
         btn_pub.clicked.connect(self.do_publish_update)
         # 5.12.37: ملف تثبيتٍ واحد لعميلٍ جديد — بإعدادات الاتصال العامة
         m_pub = QtWidgets.QMenu(btn_pub)
         m_pub.addAction("📤 نشر التحديث لكل المشتركين").triggered.connect(
             self.do_publish_update)
-        m_pub.addAction("📦 ملف تثبيت لعميل جديد…").triggered.connect(
-            self.do_customer_setup)
+        # 5.12.103: رابطٌ قصير يُرسل بواتساب بدل الملف الكبير
+        m_pub.addAction("🔗 رابط البرنامج لعميل جديد (واتساب)…"
+                        ).triggered.connect(self.do_customer_link)
+        m_pub.addAction("📦 ملف تثبيت كامل لعميل جديد (فلاشة)…"
+                        ).triggered.connect(self.do_customer_setup)
         btn_pub.setMenu(m_pub)
         self.btn_publish = btn_pub
-        # 5.12.35: يظهر للمدير العام دائماً (ولو لم يُحفظ مفتاح الخدمة بعد —
-        # يطلبه البرنامج نفسه مرةً واحدة)، ولأي نسخةٍ فيها المفتاح
+        # 5.12.103: لحساب المدير العام وحده — ولو كان المفتاح محفوظاً على هذا
+        # الجهاز ودخل عليه حساب عميل لا يظهر (كان يظهر بوجود المفتاح)
         # 5.12.85: الإخفاء وحده هنا — `setVisible(True)` على زرٍّ بلا أبٍ بعد
         # يُظهره **نافذةً مستقلة** لحظةً قبل أن يوضع في الشريط (الوميض الذي
         # يُرى بعد الدخول). يظهر تلقائياً حين يُضاف إلى الشريط
-        try:
-            from services import update_publish as _upub
-            _show_pub = bool((user or {}).get("is_super")) \
-                or _upub.available()
-        except Exception:
-            _show_pub = False
-        if not _show_pub:
+        if not self.is_super:
             btn_pub.hide()
         # «💾 نسخة»: الضغط ينسخ الآن، وسهمه يفتح النسخ والاسترجاع.
         # البيانات على الجهاز وحده (لا سحابة 4.29)، فالاسترجاع لكل
@@ -1918,6 +1915,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def do_publish_update(self):
         """«📤 نشر التحديث لكل المصانع» (5.12.34) — من جهاز المدير وبمفتاحه."""
+        if not self.is_super:                    # 5.12.103: المدير العام وحده
+            return
         from pathlib import Path
         from services import update_publish as up, updater
         url, key = up.creds()
@@ -1979,9 +1978,42 @@ class MainWindow(QtWidgets.QMainWindow):
                    f"مساحة التحديثات في السحابة ≈ {res['left'] / 1048576:.0f}"
                    " م.ب (آخر تحديثين فقط)." + extra, "تم النشر")
 
+    def do_customer_link(self):
+        """«🔗 رابط البرنامج لعميل جديد» (5.12.103): رابطٌ قصير يُرسل رسالةً
+        بواتساب — يفتحه العميل فينزل ملفٌ صغير ينزّل البرنامج ويثبّته."""
+        if not self.is_super:
+            return None
+        from services import customer_setup as cs
+        from services import update_publish as up
+        try:
+            url, key, upd = cs.public_creds()
+            cs.payload(url, key, upd)
+        except cs.SetupError as e:
+            err(self, f"لا يمكن تجهيز الرابط من هذا الجهاز:\n{e}")
+            return None
+        except Exception as e:                   # noqa: BLE001
+            err(self, f"تعذّر قراءة إعدادات الاتصال: {e}")
+            return None
+        purl, skey = up.creds()
+        if not (purl and skey) and not self._link_publish_key(purl):
+            return None
+        if not self._ensure_update_bucket():
+            return None
+        ok, res, ex = run_bg(lambda: cs.make_link(creds=(url, key, upd)),
+                             parent=self, text="جارٍ تجهيز الرابط…",
+                             stage="رابط البرنامج لعميل", timeout=600.0)
+        if ex or not ok or not res:
+            err(self, f"لم يكتمل تجهيز الرابط: {ex or 'انتهت المهلة'}")
+            return None
+        from ui.customer_link_dialog import CustomerLinkDialog
+        CustomerLinkDialog(self, res["link"], res["message"]).exec_()
+        return res
+
     def do_customer_setup(self):
         """«📦 ملف تثبيت لعميل جديد» (5.12.37): ملفٌّ واحد يثبّت البرنامج
         ويحمل رابط السحابة والمفتاح العام — فيدخل العميل بحسابه مباشرة."""
+        if not self.is_super:
+            return None
         from services import customer_setup as cs
         try:
             url, key, upd = cs.public_creds()
@@ -1993,10 +2025,10 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception as e:                   # noqa: BLE001
             err(self, f"تعذّر قراءة إعدادات الاتصال: {e}")
             return None
-        if not ask(self, "سيُحمَّل آخر ملف تثبيت منشور (نحو 100 م.ب) ويُضاف "
+        if not ask(self, "سيُحمَّل آخر ملف تثبيت منشور (نحو 150 م.ب) ويُضاف "
                          "إليه رابط السحابة والمفتاح العام فقط (لا مفاتيح "
-                         "سرية)، ويُحفظ على سطح المكتب.\n\nأرسله للعميل "
-                         "الجديد: يضغطه مرتين فيُثبَّت البرنامج ويفتح، ثم يدخل "
+                         "سرية)، ويُحفظ على سطح المكتب.\n\nانقله للعميل "
+                         "الجديد بفلاشة: يضغطه مرتين فيُثبَّت البرنامج ويفتح، ثم يدخل "
                          "بالحساب الذي أنشأته له.\n\nمتابعة؟",
                    "ملف تثبيت لعميل جديد"):
             return None
@@ -2008,8 +2040,9 @@ class MainWindow(QtWidgets.QMainWindow):
             err(self, f"لم يكتمل تجهيز الملف: {ex or 'انتهت المهلة'}")
             return None
         info(self, f"تم ✓ — ملف التثبيت جاهز على سطح المكتب:\n\n"
-                   f"{res['path']}\n\nالإصدار {res['version']}. أرسله للعميل "
-                   "كما هو (واتساب أو فلاشة). إن ظهرت رسالة «Windows protected "
+                   f"{res['path']}\n\nالإصدار {res['version']}. انقله للعميل "
+                   "بفلاشة كما هو (وللإرسال بواتساب استعمل «🔗 رابط "
+                   "البرنامج» بدله). إن ظهرت رسالة «Windows protected "
                    "your PC» يضغط «More info» ثم «Run anyway».",
              "ملف تثبيت لعميل جديد")
         try:
