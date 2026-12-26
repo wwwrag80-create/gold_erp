@@ -1227,8 +1227,7 @@ def _tpl_tax_invoice(conn, inv, items, cust):
     time_str = (inv.get("created_at") or "")[11:16]
     # سعر الجرام صار لكل سطرٍ بعياره (5.5.2) — في عمود الجدول لا في الرأس.
     # 5.8.5: نوع التسعير لا يُطبع على الفاتورة (طلب المالك) — شأنٌ داخلي
-    pay = inv.get("pay_mode") or ""
-    # 5.12.24: جدولان خفيفان — المستند (الرقم · التاريخ · الوقت · الدفع)
+    # 5.12.24: جدولان خفيفان — المستند (الرقم · التاريخ · الوقت)
     # والأطراف (المشتري · رقمه الضريبي · رقم البائع الضريبي)
     doc_pairs = [("رقم الفاتورة", en(inv["invoice_no"])),
                  ("التاريخ", en(inv["invoice_date"])),
@@ -1253,11 +1252,8 @@ def _tpl_tax_invoice(conn, inv, items, cust):
         if not plain:
             party_pairs.append(("سبب الإشعار", inv.get("tax_reason")
                                 or inv.get("description") or "—"))
-    if pay:
-        # 5.8.1: الدفع بالصندوق أو البنك الذي قُبض فيه
-        from models.accounts import pay_label
-        doc_pairs.append(("الدفع", pay_label(conn, pay,
-                                             inv.get("pay_account_id"))))
+    # 5.12.100: «طريقة الدفع» لا تُطبع على الفاتورة الضريبية (طلب صاحب
+    # النظام) — الفاتورة على الحساب، والسداد بسنده
     # 5.12.56: البيان في مربع المستند تحت الوقت (يلتفّ بطوله) — إلا إن كان
     # هو سبب الإشعار المطبوع في جدول الأطراف
     _note = (inv.get("description") or "").strip()
@@ -1378,10 +1374,7 @@ def _tpl_set_purchase(conn, doc_id):
             ("الرقم الضريبي للمورد", en(e.get("vat_number") or "—")),
             ("الرقم الضريبي للمنشأة", en(_seller_vat(conn) or "—"))]
     # 5.8.5: نوع التسعير لا يُطبع على الفاتورة (طلب المالك)
-    # 5.8.1: طريقة الدفع (آجل · الصندوق · البنك) — لا «من/إلى حساب»
-    from models.accounts import pay_label
-    doc_pairs.append(("الدفع", pay_label(conn, d.get("pay_mode") or "credit",
-                                         d.get("pay_account_id"))))
+    # 5.12.100: «طريقة الدفع» لا تُطبع (طلب صاحب النظام)
     if ret and not plain:
         doc_pairs.append(("على الفاتورة", en(d.get("ref_no") or "—")))
         party_pairs.append(("سبب المرتجع", d.get("reason") or "—"))
@@ -1888,14 +1881,13 @@ def _tpl_tax_sale(conn, sid):
     uri = photo_qr.qr_png_data_uri(qr, box_size=3, border=1) if qr else ""
     img = (f'<img src="{uri}" style="width:40mm; height:40mm;'
            f' max-height:none;" width="150" height="150"/>' if uri else "")
-    pay = dict(tax_sales.PAY_MODES).get(s["pay_mode"], s["pay_mode"])
     time_str = (s["created_at"] or "")[11:19] or "—"
     meta = [("رقم المستند", en(s["doc_no"])),
             ("تاريخ الإصدار", en(s["doc_date"])),
-            ("الوقت", en(time_str)),
-            ("طريقة الدفع", pay.split(" — ")[0])]
+            ("الوقت", en(time_str))]
+    # 5.12.100: «طريقة الدفع» لا تُطبع (طلب صاحب النظام)
     if s["rep_id"]:
-        meta[-1] = ("المندوب", s["rep_name"] or "—")
+        meta.append(("المندوب", s["rep_name"] or "—"))
     if s["kind"] in ("credit", "debit"):
         meta += [("إشعارٌ على الفاتورة", en(s["ref_no"] or "—")),
                  ("سبب الإشعار", s["reason"] or "—")]

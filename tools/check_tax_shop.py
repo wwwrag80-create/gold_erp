@@ -422,7 +422,7 @@ with db() as c:
     check("الطباعة: لا «المصنعية»، و«سعر الجرام» لكل سطر، ولا «إلى حساب»",
           "المصنعية" not in h and "سعر الجرام" in h and "340.00" in h
           and "المصنعية" not in hp and "290.00" in hp
-          and "إلى حساب" not in hp and "الدفع" in hp)
+          and "إلى حساب" not in hp and ">الدفع<" not in hp)
     check("صور موديلات الفاتورة بقالب المجمّعة: أرقام التشغيل داخل الإطار",
           'class="gwos"' in hm and "T131" in hm and "T132" in hm)
 

@@ -120,8 +120,15 @@ ok("خانة الحساب: كل الأنواع بنوعها بجانب الاس�
    any("مورد أ  ·  مورد" in x for x in items)
    and any("شركة الريان  ·  عميل" in x for x in items)
    and any("مكتب الأمل  ·  مكتب صيانة" in x for x in items), items)
-ok("خانة الدفع اختيارٌ فقط بزر «+ إضافة»", not inv.pay.cb.isEditable()
-   and inv.pay.b_add.text() == "+ إضافة")
+# 5.12.100: «طريقة الدفع» لا تظهر في الشاشة (طلب صاحب النظام)
+def _pay_hidden(tab):
+    labs = [x.text() for x in tab.findChildren(QtWidgets.QLabel)
+            if x.isVisibleTo(tab)]
+    return (not tab.pay.isVisibleTo(tab)
+            and not any(t.strip() in ("الدفع", "طريقة الدفع") for t in labs))
+
+
+ok("المشتريات الضريبية: لا خانة «الدفع» في الشاشة", _pay_hidden(inv))
 inv.supplier.setCurrentIndex(inv.supplier.findData(M1))
 inv.sup_inv.setText("M-1")
 inv.e_wo.setText("BC-1")
@@ -207,6 +214,7 @@ app.processEvents()
 si = sw.inv_tab
 si.reload()
 app.processEvents()
+ok("المبيعات الضريبية: لا خانة «الدفع» في الشاشة", _pay_hidden(si))
 sitems = [si.customer.itemText(i) for i in range(si.customer.count())]
 ok("خانة الحساب في المبيعات: كل الأنواع بنوعها",
    any("مكتب الأمل  ·  مكتب صيانة" in x for x in sitems)

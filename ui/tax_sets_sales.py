@@ -407,10 +407,14 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         self.acc_field.layout().addWidget(self.acc_bal)
         self.kind_field = tk.field("نوع الفاتورة", self.vat_kind)
         self.mode_field = tk.field("الأصناف", self.src_mode)
+        # 5.12.100: «طريقة الدفع» لا تظهر (طلب صاحب النظام) — الفاتورة على
+        # حساب المشتري، والعميل النقدي بالصندوق الرئيسي ضمناً؛ والسداد كما
+        # كان بسندٍ من «سندات قبض/صرف». تبقى الأداة مخفيّةً لتحمل قيمتها
+        self.pay.setParent(box)
+        self.pay.hide()
         r1 = tk.hbox(self.kind_field,
                      self.types_field, self.cust_field,
-                     tk.field("التاريخ", self.date),
-                     tk.field("الدفع", self.pay), stretch=[2, 2, 5, 1, 3])
+                     tk.field("التاريخ", self.date), stretch=[2, 2, 5, 1])
         r2 = tk.hbox(tk.field("طريقة التسعير", self.pricing),
                      self.mode_field, self.acc_field,
                      tk.field("خصم نقدي (ريال)", self.disc),
@@ -1142,10 +1146,8 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
                 else self.customer.currentText()
             T = self.totals
             pay, pay_acc = self.pay.pay()
-            pay_txt = self.pay.text()
             if walk and pay == "credit":
-                raise ValueError("«العميل النقدي» يدفع في الحال — اختر الصندوق"
-                                 " أو البنك في «الدفع»")
+                pay, pay_acc = "cash", None      # الصندوق الرئيسي ضمناً
             free = self._free()
             disc = self.disc.value()
             plain, ret = self._plain(), self.ret
@@ -1162,7 +1164,7 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
             if not confirm_post(
                     self, (f"حفظ تعديل {ed['no']} — " if ed else "")
                     + f"{self._doc_label()} — «{buyer}»\n"
-                    f"{self.pricing.label()} · الدفع: {pay_txt}\n"
+                    f"{self.pricing.label()}\n"
                     f"{len(self.items)} "
                     + (f"سطر{self._line_kinds()} · الوزن {tk.w(weight)}"
                        f" {kv.unit()}" if plain else "طقم")
@@ -1171,12 +1173,7 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
                     + (f" = {T.text(T.c_total)} ريال بلا ضريبة" if plain else
                        f" + الضريبة {T.text(T.c_vat)} = {T.text(T.c_total)}"
                        " ريال")
-                    + f"\n{where}"
-                    + ("" if pay == "credit" else
-                       "\nيُنقص حساب العميل — وسجّل الصرف من «سندات قبض/صرف»."
-                       if ret else
-                       "\nالفاتورة على حساب المشتري — وسجّل القبض من «سندات"
-                       " قبض/صرف»."), self.date):
+                    + f"\n{where}", self.date):
                 return
             v = self.pricing.values()
             if self.pricing.is_riyal():
@@ -1249,10 +1246,6 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
             if res.get("split"):
                 msg += (f"\nوالإيطالي بفاتورةٍ مستقلة {res['split']['invoice_no']}"
                         f" — {tk.m(res['split']['grand_total'])} ريال")
-            if pay != "credit":
-                msg += (f"\nالدفع: {pay_txt} — سجّل "
-                        + ("الصرف" if ret else "القبض")
-                        + " من «سندات قبض/صرف»")
             posted(self, msg, "invoice", res["id"])
         except Exception as e:
             err(self, e)
@@ -1391,21 +1384,14 @@ class SetsCreditTab(QtWidgets.QWidget):
                     (iid,)).fetchone())
                 self._rows = tx.returnable(conn, iid)
             o = self._orig
-            pm = o.get("pay_mode") or "credit"
             disc = float(o.get("discount") or 0)
-            from models.accounts import pay_label
-            with db(readonly=True) as conn:
-                ptxt = pay_label(conn, pm, o.get("pay_account_id"))
             info = (f"{tx.SUBTYPE_LABEL.get(o.get('tax_subtype') or '', 'فاتورة')}"
                     f" · المشتري: {_buyer_label(o)} · نوع التسعير: "
                     f"{tx.PRICING_LABEL.get(o['pricing'], '')}"
-                    + f" · الدفع: {ptxt}"
                     + (f" · خصم الأصل {tk.m(disc)} — يُردّ منه بنسبة المرتجع"
                        if disc else "")
                     + "\nيُردّ بسعر الفاتورة نفسها — "
-                    + "ويُخصم من حساب المشتري"
-                    + ("." if pm == "credit" else
-                       " — والردّ النقدي بسند صرفٍ يدوي."))
+                    + "ويُخصم من حساب المشتري.")
         self.info.setText(info)
         t = self.tbl
         t.blockSignals(True)
@@ -1546,7 +1532,6 @@ class SetsCreditTab(QtWidgets.QWidget):
             if not rets:
                 raise ValueError("حدّد طقماً واحداً على الأقل للإرجاع")
             T = self.totals
-            pm = self._orig.get("pay_mode") or "credit"
             tk.lock_today(self.date, True)
             if not confirm_post(
                     self, f"مرتجع مبيعات (إشعار دائن) على "
@@ -1554,9 +1539,7 @@ class SetsCreditTab(QtWidgets.QWidget):
                           f"{_buyer_label(self._orig)}\n{len(rets)} طقم — "
                           f"الإجمالي {T.text(T.c_total)} ريال — السبب: "
                           f"{reason}\n"
-                          + "يُخصم من حساب المشتري"
-                          + ("." if pm == "credit" else
-                             " — والردّ النقدي بسند صرفٍ يدوي."), self.date):
+                          + "يُخصم من حساب المشتري.", self.date):
                 return
             with db() as conn:
                 res = tx.create_credit_note(conn, iid, dstr(self.date), rets,

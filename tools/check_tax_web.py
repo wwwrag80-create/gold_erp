@@ -157,8 +157,10 @@ r = post("tax_sale", {"party": "walkin", "subtype": "simplified", "date": D0,
                       "stock": STOCK, "lines": [
                           {"no": "W-2", "weight": 1, "karat": 18, "gp": 100,
                            "rate": 300}]})
-check("والعميل النقدي لا يُباع له آجلاً", not r.get("ok")
-      and "يدفع في الحال" in r.get("error", ""), r)
+# 5.12.100: «طريقة الدفع» مخفية كالبرنامج — العميل النقدي بالصندوق ضمناً
+check("والعميل النقدي (والدفع مخفي): يُرحَّل بالصندوق الرئيسي ضمناً",
+      r.get("ok") and last("invoices")["pay_mode"] == "cash", r)
+check("«الدفع» مخفيةٌ في الصفحة", '<label class="hide">الدفع' in h, "")
 r = post("tax_sale", {"party": IND, "subtype": "standard", "date": D0,
                       "pay": "credit", "pricing": "wage", "src": "free",
                       "stock": STOCK, "lines": [

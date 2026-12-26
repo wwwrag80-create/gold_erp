@@ -209,7 +209,6 @@ def _price_txt(pricing, x, k):
 
 def _sale_returnable(conn, iid):
     from models import tax_invoices as tx
-    from models.accounts import pay_label
     from services import karat_view as kv
     try:
         iid = int(iid)
@@ -232,18 +231,14 @@ def _sale_returnable(conn, iid):
                      "net": round(float(x["wages"] or 0)
                                   + float(x["gold_value"] or 0), 2),
                      "price": _price_txt(o["pricing"], x, k)})
-    pm = o.get("pay_mode") or "credit"
     who = (o.get("buyer_name") or "").strip() or o["customer_name"]
     return {"ok": True, "rows": rows, "no": o["invoice_no"], "who": who,
             "disc": float(o.get("discount") or 0),
             "orig_net": round(float(o.get("total_wages") or 0)
                               + float(o.get("gold_value") or 0), 2),
             "info": (f"{tx.SUBTYPE_LABEL.get(o.get('tax_subtype') or '', 'فاتورة')}"
-                     f" · المشتري: {who} · الدفع: "
-                     f"{pay_label(conn, pm, o.get('pay_account_id'))}"
-                     "\nيُردّ بسعر الفاتورة نفسها ويُخصم من حساب المشتري"
-                     + ("." if pm == "credit" else
-                        " — والردّ النقدي بسند صرفٍ يدوي."))}
+                     f" · المشتري: {who}"
+                     "\nيُردّ بسعر الفاتورة نفسها ويُخصم من حساب المشتري.")}
 
 
 def _pur_returnable(conn, did):
@@ -410,7 +405,8 @@ def _sale_form(conn):
         f'<label>التاريخ<input id="date" type="date" value="{d["today"]}" '
         f'min="{d["today"]}" max="{d["today"]}" readonly title="تاريخ '
         'الفاتورة الضريبية هو تاريخ اليوم — الهيئة تمنع تغييره"></label>'
-        f'<label>الدفع{_sel("pay", d["pay"])}'
+        # 5.12.100: «طريقة الدفع» لا تظهر — كالبرنامج (آجل على الحساب)
+        f'<label class="hide">الدفع{_sel("pay", d["pay"])}'
         f'</label><label class="w2">طريقة التسعير{pricing}</label>'
         '<label>الأصناف<span class="seg"><label><input type="radio" '
         'name="src" value="free" checked> إدخال يدوي حر</label><label><input'
@@ -450,7 +446,8 @@ def _pur_form(conn):
         'autocomplete="off" placeholder="اكتب اسم الحساب…"></label>'
         '<label>رقم فاتورة المورد<input id="supinv" maxlength="60"></label>'
         f'<label>التاريخ<input id="date" type="date" value="{d["today"]}" '
-        f'max="{d["today"]}"></label><label>الدفع{_sel("pay", d["pay"])}'
+        f'max="{d["today"]}"></label><label class="hide">الدفع'
+        f'{_sel("pay", d["pay"])}'
         f'</label><label class="w2">طريقة التسعير{pricing}</label>'
         '<label>الأصناف<span class="seg"><label><input type="radio" '
         'name="src" value="free" checked> إدخال يدوي حر</label><label><input'
@@ -802,6 +799,8 @@ def _post_sale(conn, data):
         if ent["entity_type"] == "internal":
             raise ValueError("اختر الحساب من دليل جهات التعامل")
     pay, pay_acc = _pay(conn, data.get("pay"))
+    if walk and pay == CREDIT:
+        pay, pay_acc = "cash", None      # العميل النقدي: الصندوق الرئيسي ضمناً
     disc = 0.0 if incl else round(M._f(data.get("disc"), "الخصم", 0, 1e9), 2)
     date = _tax_date(data)
     notes = M._txt(data.get("notes"), 300)
@@ -1179,7 +1178,6 @@ _TAX_JS = r"""
    if(!lines.length){MW.toast('أضف صنفاً واحداً على الأقل',false);return null;}
    if(!sale&&!$('supinv').value.trim()){MW.toast('اكتب رقم فاتورة المورد',false);$('supinv').focus();return null;}
    var walk=sale&&party.id===D.walkin;
-   if(walk&&$('pay').value==='credit'){MW.toast('«العميل النقدي» يدفع في الحال — اختر الصندوق أو البنك',false);return null;}
    return {party:party.id,subtype:sale?radio('st'):'',date:$('date').value,pay:$('pay').value,
     pricing:pricing(),src:radio('src'),stock:$('stock')?$('stock').value:'',
     disc:$('disc')?MW.num($('disc')):0,notes:$('notes').value,supinv:sale?'':$('supinv').value,
@@ -1188,8 +1186,8 @@ _TAX_JS = r"""
      gp:l.gp,rate:piece()?l.price:l.wage,incl:l.incl||0};})};};
   summary=function(){var tt=$('tot').querySelector('.kpi.gold .v');
    return (sale?(radio('st')==='standard'?'فاتورة ضريبية':'فاتورة مبسطة'):'فاتورة مشتريات ضريبية')+
-    ' — «'+party.label+'»\n'+$('pricing').selectedOptions[0].text+' · الدفع: '+
-    $('pay').selectedOptions[0].text+'\n'+lines.length+' صنف — الإجمالي '+(tt?tt.textContent:'')+' ريال';};
+    ' — «'+party.label+'»\n'+$('pricing').selectedOptions[0].text+
+    '\n'+lines.length+' صنف — الإجمالي '+(tt?tt.textContent:'')+' ريال';};
   reset=function(){lines=[];render();$('notes').value='';if($('disc'))$('disc').value='';
    if(!sale)$('supinv').value='';};
   URL=sale?'/tax/post/tax_sale':'/tax/post/tax_pur';

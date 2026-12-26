@@ -311,12 +311,15 @@ class PurchaseInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         dest_f.layout().addWidget(self.dest_bal)
         self.kind_field = tk.field("نوع الفاتورة", self.vat_kind)
         self.mode_field = tk.field("الأصناف", self.src_mode)
+        # 5.12.100: «طريقة الدفع» لا تظهر (طلب صاحب النظام) — الفاتورة على
+        # حساب المورد، والسداد كما كان بسندٍ من «سندات قبض/صرف»
+        self.pay.setParent(box)
+        self.pay.hide()
         r1 = tk.hbox(self.kind_field,
                      tk.field("الحساب (مورد · عميل · جهة)",
                               tk.hbox(self.supplier, b_new)),
                      tk.field("رقم فاتورة المورد", self.sup_inv),
-                     tk.field("التاريخ", self.date),
-                     tk.field("الدفع", self.pay), stretch=[2, 5, 2, 1, 3])
+                     tk.field("التاريخ", self.date), stretch=[2, 5, 2, 1])
         r2 = tk.hbox(tk.field("طريقة التسعير", self.pricing),
                      self.mode_field, dest_f,
                      tk.field("خصم نقدي (ريال)", self.disc),
@@ -901,7 +904,6 @@ class PurchaseInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
             free = self._free()
             disc = self.disc.value()
             pay, pay_acc = self.pay.pay()
-            pay_txt = self.pay.text()
             sup_no = self.sup_inv.text().strip()
             ret = self.ret
             doc = ("مرتجع مشتريات عادي" if ret else
@@ -913,7 +915,7 @@ class PurchaseInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
                           + (" إلى" if ret else " من")
                           + f" «{self.supplier.currentText()}»"
                           + (f" رقم {sup_no}" if sup_no else "") + " — "
-                          f"{self.pricing.label()} · الدفع: {pay_txt}\n"
+                          f"{self.pricing.label()}\n"
                           f"{len(self.items)} سطر{self._line_kinds()} · "
                           + (f"الوزن {tk.w(weight)} {kv.unit()} · "
                              if plain else "") +
@@ -983,10 +985,6 @@ class PurchaseInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
                    f"الإجمالي {tk.m(res['total'])} ريال"
                    + ("" if plain else
                       f" (ضريبة المدخلات {tk.m(res['vat'])})"))
-            if pay != "credit":
-                msg += (f"\nالدفع: {pay_txt} — سجّل "
-                        + ("القبض" if ret else "الصرف")
-                        + " من «سندات قبض/صرف»")
             if not res.get("vat_number_set") and not plain:
                 msg += ("\n⚠ رقمك الضريبي غير مسجّل في بيانات المنشأة — "
                         "سجّله لتُخصم ضريبة المدخلات في الإقرار")
@@ -1092,21 +1090,14 @@ class PurchaseReturnTab(QtWidgets.QWidget):
             o = self._orig
             free = bool(o.get("free_lines"))
             disc = float(o.get("discount") or 0)
-            from models.accounts import pay_label
-            with db(readonly=True) as conn:
-                ptxt = pay_label(conn, o.get("pay_mode") or "credit",
-                                 o.get("pay_account_id"))
             info = (f"المورد: {o['supplier_name']} · نوع التسعير: "
                     f"{tx.PRICING_LABEL.get(o['pricing'], '')}"
-                    + f" · الدفع: {ptxt}"
                     + (f" · خصم الأصل {tk.m(disc)} — يُردّ منه بنسبة المرتجع"
                        if disc else "")
                     + ("\nيُرجع من كل سطرٍ ما بقي من وزنه (كله أو جزءٌ منه)"
                        if free else
                        "\nالطقم يُرجع كاملاً ما دام في الخزنة بوزنه كله")
-                    + " — ويظهر في كشف المورد «مرتجع مشتريات ضريبي»"
-                    + ("." if (o.get("pay_mode") or "credit") == "credit"
-                       else " — والاسترداد النقدي بسند قبضٍ يدوي."))
+                    + " — ويظهر في كشف المورد «مرتجع مشتريات ضريبي».")
         self.info.setText(info)
         t = self.tbl
         t.blockSignals(True)
