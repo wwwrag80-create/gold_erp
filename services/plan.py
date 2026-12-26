@@ -60,6 +60,40 @@ FOLLOWS = {"المبيعات": "مبيعات/مرتجعات",
            # 5.12.73: المستندات المحذوفة تتبع «من عدّل ماذا» في الخطط الأقدم
            "المستندات المحذوفة": "من عدّل ماذا بعد الترحيل"}
 
+# ══ شاشاتٌ داخل الشاشات (5.12.102) ══
+# الشاشة التي بجانبها سهمٌ وأقسامها — تُختار في الخطة واحداً واحداً: «ما
+# أبغاه يظهر أي شاشة إلا أختاره أنا، حتى الشاشات التي تضمن شاشات بجانبها»
+SUB_SCREENS = {
+    "العملاء — المبيعات والسداد": ("المبيعات والسداد", "ملف الجهة",
+                                    "أعمار الديون"),
+    "التحليل والدراسات": ("حركة الرصيد", "أعمار الموديلات",
+                          "ربحية الموديل"),
+    # 5.2.7: بصمة القيود · وما رُحّل بتاريخٍ مغاير لتاريخ النظام
+    "سلامة السجل (بصمة القيود)": ("بصمة القيود",
+                                   "بتاريخٍ مغاير لتاريخ النظام",
+                                   "سلامة المخزون"),
+    "القوائم المالية": ("ميزان المراجعة", "قائمة المركز المالي",
+                        "قائمة الدخل", "التغيرات في حقوق الملكية",
+                        "التدفقات النقدية",
+                        "تسويات نهاية الفترة والقوائم الختامية"),
+    # 5.12.21: ملخص قسم التصنيع وحده — شاشةٌ مستقلة
+    "الوارد من التصنيع": ("ملخص قسم التصنيع",),
+}
+# ما يفتح شاشةً مستقلة من السهم (لا تبويباً في شاشته الأم): القسم ← أمّه
+SUB_ALONE = {"ملخص قسم التصنيع": "الوارد من التصنيع"}
+# علامةٌ في قائمة الشاشات: حُفظت الخطة والأقسام معروضةٌ للاختيار — فلا
+# يظهر إلا المختار بالضبط. وبلاها (خطةٌ أقدم) تبقى الأقسام كما كانت.
+STRICT = "::strict"
+
+
+def sub_key(parent, label):
+    """مفتاح القسم في قائمة شاشات الخطة: «القوائم المالية ‹ قائمة الدخل»."""
+    return f"{parent} ‹ {label}"
+
+
+ALL_SUBS = tuple(sub_key(p, s) for p, subs in SUB_SCREENS.items()
+                 for s in subs)
+
 # شاشات التصنيع — لا تلزم المحل ولا العميل
 _WORKSHOP = {"تسوية فواقد الورشة", "حسابات الورشة",
              "رواتب العمال والإدارة", "إنتاج خزينة التصنيع (مطابقة)",
@@ -110,20 +144,90 @@ def free_sets():
 
 def allowed(screen_key):
     """هل تظهر هذه الشاشة في القائمة وتُفتح؟"""
-    p = _current
+    return allows(_current, screen_key)
+
+
+def allows(p, screen_key):
+    """هل تُظهر الخطة `p` هذه الشاشة؟ (`allowed` للخطة النافذة)"""
     if not p:
         return True
     scr = p.get("screens")
     if not scr:
         return True
+    if screen_key in SUB_ALONE:          # شاشةٌ في سهم شاشةٍ أخرى
+        return screen_key in chosen_subs(p, SUB_ALONE[screen_key])
     # شاشةٌ لا يعرفها الكتالوج (أُضيفت بعد إعداد الخطة) لا تُحجب
     if screen_key not in ALL_SCREENS:
         return True
+    if STRICT in scr:                    # ما اختاره المدير بالضبط
+        return screen_key in scr
     # شاشةٌ أُضيفت للكتالوج بعد حفظ خطط (5.2.4) تتبع شاشتها الأم:
     # «المبيعات» (تقريرٌ للقراءة) تظهر لمن له «مبيعات/مرتجعات»
     if screen_key not in scr and screen_key in FOLLOWS:
         return FOLLOWS[screen_key] in scr
     return screen_key in scr
+
+
+def chosen_subs(p, parent):
+    """أقسام الشاشة التي اختارها المدير — وهي التي تظهر في سهمها."""
+    subs = SUB_SCREENS.get(parent, ())
+    scr = (p or {}).get("screens")
+    if not p or not scr:
+        return tuple(subs)
+    if not allows(p, parent):
+        return ()
+    if STRICT in scr:
+        return tuple(s for s in subs if sub_key(parent, s) in scr)
+    # خطةٌ أقدم: الأقسام كما كانت — إلا قسم التصنيع فلمن عنده التصنيع
+    return tuple(s for s in subs if s not in SUB_ALONE
+                 or p.get("type") == FACTORY
+                 or "رواتب العمال والإدارة" in scr)
+
+
+def sections(parent, p=None):
+    """التبويبات التي تظهر **داخل** الشاشة. وإن لم يُختر منها شيء بقي أولها
+    وحده — وهو الشاشة نفسها."""
+    p = _current if p is None else p
+    inner = tuple(s for s in SUB_SCREENS.get(parent, ())
+                  if s not in SUB_ALONE)
+    got = tuple(s for s in chosen_subs(p, parent) if s in inner)
+    return got or inner[:1]
+
+
+def nav_subs(parent):
+    """ما يظهر تحت سهم الشاشة في القائمة للخطة النافذة."""
+    return chosen_subs(_current, parent)
+
+
+def effective(p):
+    """(الشاشات، الأقسام) كما تظهر الآن بالخطة `p` — لنافذة تعديلها."""
+    p = normalize(p) if p else None
+    return (tuple(s for s in ALL_SCREENS if allows(p, s)),
+            tuple(sub_key(par, s) for par in SUB_SCREENS
+                  for s in chosen_subs(p, par)))
+
+
+def preset_subs(kind_):
+    """أقسام الشاشات في حسابٍ جديد: «مصنع» كلها، والمحل والعميل لا شيء حتى
+    يختارها المدير بنفسه."""
+    return ALL_SUBS if kind_ == FACTORY else ()
+
+
+def pack_screens(names, subs):
+    """قائمة الشاشات كما تُحفظ: فارغةٌ = كل شيء (فتظهر الشاشة الجديدة بعد أي
+    تحديث)، وإلا المختار بالضبط وعلامته."""
+    names = [s for s in ALL_SCREENS if s in set(names)]
+    subs = [k for k in ALL_SUBS if k in set(subs)
+            and k.split(" ‹ ", 1)[0] in names]
+    if len(names) == len(ALL_SCREENS) and len(subs) == len(ALL_SUBS):
+        return []
+    return names + subs + [STRICT]
+
+
+def count_screens(screens):
+    """عدد الشاشات المختارة (بلا الأقسام ولا العلامة)."""
+    n = sum(1 for s in screens or () if s in ALL_SCREENS)
+    return n or len(ALL_SCREENS)
 
 
 # ══════════════════════════════════════════════════════════════════

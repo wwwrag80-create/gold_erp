@@ -93,6 +93,10 @@ class IntegrityScreen(QtWidgets.QWidget):
         self.tabs.currentChanged.connect(
             lambda i: self.load_drift() if i == 1 else (
                 self.load_stock() if i == 2 else None))
+        from ui.widgets import plan_tabs
+        plan_tabs.apply(self.tabs, "سلامة السجل (بصمة القيود)",
+                        ["بصمة القيود", "بتاريخٍ مغاير لتاريخ النظام",
+                         "سلامة المخزون"])
         outer = QtWidgets.QVBoxLayout(self)
         outer.addWidget(title_label("سلامة السجل — بصمة كل قيد وسلسلتها،"
                                     " وما رُحّل بتاريخٍ مغاير"))
@@ -448,6 +452,6 @@ class IntegrityScreen(QtWidgets.QWidget):
     def open_tab(self, title):
         """يفتح قسماً باسمه — من القائمة الجانبية (5.2.7)."""
         for i in range(self.tabs.count()):
-            if self.tabs.tabText(i) == title:
+            if self.tabs.tabText(i) == title and self.tabs.isTabVisible(i):
                 self.tabs.setCurrentIndex(i)
                 return

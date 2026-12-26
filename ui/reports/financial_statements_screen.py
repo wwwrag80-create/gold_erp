@@ -69,7 +69,9 @@ class FinancialStatementsScreen(QtWidgets.QWidget):
         lay.setSpacing(4)
         lay.addWidget(title_label("القوائم المالية"))
         lay.addWidget(self.tabs, 1)
-        self._ensure(0)
+        from ui.widgets import plan_tabs
+        plan_tabs.apply(self.tabs, "القوائم المالية", [t for t, _c in TABS])
+        self._ensure(self.tabs.currentIndex())
 
     def _ensure(self, i):
         """يبني تبويب القائمة عند أول فتحٍ له."""
@@ -89,7 +91,7 @@ class FinancialStatementsScreen(QtWidgets.QWidget):
     def open_tab(self, title):
         """يفتح تبويباً باسمه — لمن يريد قائمةً بعينها."""
         for i, (t, _c) in enumerate(TABS):
-            if t == title:
+            if t == title and self.tabs.isTabVisible(i):
                 self.tabs.setCurrentIndex(i)
                 return self._ensure(i)
         return None

@@ -17,7 +17,8 @@ import config
 from database.database import db
 from models import editing, entities, purchases
 from ui.widgets.common import StatChip as Chip
-from ui.widgets.common import (confirm_doc_date, date_edit, dstr, enter_chain, err,
+from ui.widgets.common import (confirm_doc_date, date_edit, dstr,
+                               enter_chain, enter_saves, err,
                                make_table, mspin, num_item, posted,
                                reload_combo, row_action_buttons, row_height,
                                search_combo, tab_widget, text_item,
@@ -72,6 +73,7 @@ class NewSupplierDialog(QtWidgets.QDialog):
         btn = kit.PushButton("حفظ المورد")
         btn.clicked.connect(self.save)
         form.addRow(btn)
+        enter_saves(self, btn, self.name)
 
     def save(self):
         from services.fatoora import profile as pf

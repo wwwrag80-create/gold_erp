@@ -1166,7 +1166,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
 def _plan_text(pv):
     """وصفٌ مقروء للخطة في رسائل التأكيد."""
     from services import plan
-    n = len(pv.get("screens") or []) or len(plan.ALL_SCREENS)
+    n = plan.count_screens(pv.get("screens"))
     return (f"نوع النظام : {plan.TYPE_LABEL.get(pv['type'], pv['type'])}\n"
             f"الشاشات    : {n} شاشة\n"
             f"الاشتراك حتى: {pv.get('expires_at') or 'بلا نهاية'}\n"

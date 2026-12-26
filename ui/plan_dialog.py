@@ -44,6 +44,9 @@ class PlanDialog(QtWidgets.QDialog):
         # ── الشاشات ──
         self.screens = QtWidgets.QListWidget()
         self._items = {}
+        # 5.12.102: الأقسام التي بداخل الشاشة تُختار معها واحداً واحداً
+        self._subs = {}
+        self._syncing = False
         for head, names in (("الشاشات الرئيسية", plan.MAIN_SCREENS),
                             ("الإدارة والتقارير", plan.ADMIN_SCREENS)):
             h = QtWidgets.QListWidgetItem(f"— {head} —")
@@ -59,17 +62,39 @@ class PlanDialog(QtWidgets.QDialog):
                 it.setCheckState(QtCore.Qt.Unchecked)
                 self.screens.addItem(it)
                 self._items[n] = it
+                for s in plan.SUB_SCREENS.get(n, ()):
+                    ch = QtWidgets.QListWidgetItem(f"        ⮐  {s}")
+                    ch.setFlags(QtCore.Qt.ItemIsEnabled
+                                | QtCore.Qt.ItemIsUserCheckable)
+                    ch.setCheckState(QtCore.Qt.Unchecked)
+                    ch.setToolTip(f"{n} ← {s}")
+                    ch.setData(QtCore.Qt.UserRole, n)
+                    self.screens.addItem(ch)
+                    self._subs[plan.sub_key(n, s)] = ch
+        self.screens.itemChanged.connect(self._item_changed)
         b_all = kit.PushButton("تحديد الكل")
-        b_all.clicked.connect(lambda: self._check(plan.ALL_SCREENS))
+        b_all.clicked.connect(lambda: self._check(plan.ALL_SCREENS,
+                                                  plan.ALL_SUBS))
         b_none = kit.PushButton("مسح الكل")
         b_none.clicked.connect(lambda: self._check(()))
         b_def = kit.PushButton("شاشات النوع الافتراضية")
         b_def.clicked.connect(self._preset)
         sb = QtWidgets.QHBoxLayout()
+        b_subs = kit.PushButton("أقسام الشاشات المختارة")
+        b_subs.setObjectName("ghost")
+        b_subs.setToolTip("يحدد كل الأقسام التي بداخل الشاشات المختارة —"
+                          " ثم أزل ما لا تريده")
+        b_subs.clicked.connect(self._check_subs)
         sb.addWidget(b_all)
         sb.addWidget(b_none)
         sb.addWidget(b_def)
+        sb.addWidget(b_subs)
         sb.addStretch(1)
+        self.sub_note = QtWidgets.QLabel(
+            "لا يظهر في نظامه إلا ما تحدده هنا — والشاشات التي بداخل شاشةٍ"
+            " (⮐) لا تظهر إلا إذا حددتها.")
+        self.sub_note.setObjectName("cardSub")
+        self.sub_note.setWordWrap(True)
 
         # ── مدة الاشتراك ──
         self.unlimited = kit.CheckBox("بلا نهاية")
@@ -124,6 +149,7 @@ class PlanDialog(QtWidgets.QDialog):
         lay.addLayout(form)
         lay.addWidget(QtWidgets.QLabel("الشاشات التي تظهر في نظامه:"))
         lay.addWidget(self.screens, 1)
+        lay.addWidget(self.sub_note)
         lay.addLayout(sb)
         lay.addWidget(box)
 
@@ -131,7 +157,7 @@ class PlanDialog(QtWidgets.QDialog):
         if cur:
             i = self.kind.findData(cur["type"])
             self.kind.setCurrentIndex(max(0, i))
-            self._check(cur["screens"] or plan.ALL_SCREENS)
+            self._check(*plan.effective(cur))
             if cur["expires_at"]:
                 self.expires.setDate(QtCore.QDate.fromString(
                     cur["expires_at"], "yyyy-MM-dd"))
@@ -153,14 +179,46 @@ class PlanDialog(QtWidgets.QDialog):
         self._preset()
 
     def _preset(self):
-        self._check(plan.PRESETS.get(self.kind.currentData(),
-                                     plan.ALL_SCREENS))
+        k = self.kind.currentData()
+        self._check(plan.PRESETS.get(k, plan.ALL_SCREENS),
+                    plan.preset_subs(k))
 
-    def _check(self, names):
-        names = set(names or ())
-        for n, it in self._items.items():
-            it.setCheckState(QtCore.Qt.Checked if n in names
-                             else QtCore.Qt.Unchecked)
+    def _check(self, names, subs=()):
+        names, subs = set(names or ()), set(subs or ())
+        self._syncing = True
+        try:
+            for group, want in ((self._items, names), (self._subs, subs)):
+                for n, it in group.items():
+                    it.setCheckState(QtCore.Qt.Checked if n in want
+                                     else QtCore.Qt.Unchecked)
+        finally:
+            self._syncing = False
+
+    def _check_subs(self):
+        """يحدد أقسام الشاشات المختارة كلها."""
+        for it in self._subs.values():
+            par = self._items[it.data(QtCore.Qt.UserRole)]
+            if par.checkState() == QtCore.Qt.Checked:
+                it.setCheckState(QtCore.Qt.Checked)
+
+    def _item_changed(self, it):
+        """القسم بلا شاشته لا يُفتح: تحديده يحدد شاشته، وإزالة الشاشة تزيل
+        أقسامها."""
+        if self._syncing:
+            return
+        self._syncing = True
+        try:
+            par = it.data(QtCore.Qt.UserRole)
+            on = it.checkState() == QtCore.Qt.Checked
+            if par:
+                if on:
+                    self._items[par].setCheckState(QtCore.Qt.Checked)
+            elif not on:
+                for k in plan.SUB_SCREENS.get(it.text(), ()):
+                    self._subs[plan.sub_key(it.text(), k)].setCheckState(
+                        QtCore.Qt.Unchecked)
+        finally:
+            self._syncing = False
 
     def _extend(self, months):
         base = self.expires.date()
@@ -189,12 +247,14 @@ class PlanDialog(QtWidgets.QDialog):
         return [n for n, it in self._items.items()
                 if it.checkState() == QtCore.Qt.Checked]
 
+    def checked_subs(self):
+        return [k for k, it in self._subs.items()
+                if it.checkState() == QtCore.Qt.Checked]
+
     def values(self):
-        scr = self.checked()
-        # كل الشاشات ⇒ قائمة فارغة: «الكل» — فالشاشة الجديدة بعد أي تحديث
-        # تظهر له أيضاً
-        if set(scr) >= set(plan.ALL_SCREENS):
-            scr = []
+        # كل الشاشات بأقسامها ⇒ قائمة فارغة: «الكل» — فالشاشة الجديدة بعد
+        # أي تحديث تظهر له أيضاً. وإلا المختار بالضبط (5.12.102)
+        scr = plan.pack_screens(self.checked(), self.checked_subs())
         exp = ""
         if not self.unlimited.isChecked():
             from ui.widgets.common import dstr

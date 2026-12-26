@@ -33,7 +33,7 @@ from ui.widgets.common import (StatChip as Card, confirm_post, date_edit,
                                title_label)
 from ui.widgets.table_fit import fit_columns
 from services import numfmt as _nf
-from ui.widgets.common import guard_click
+from ui.widgets.common import enter_saves, guard_click
 
 PAY_SHORT = {"credit": "آجل", "cash": "نقداً", "bank": "بنك / شبكة"}
 KIND_LABEL = {"invoice": "فاتورة ضريبية", "credit": "إشعار دائن",
@@ -98,6 +98,12 @@ def _fix_rows(t, extra=0):
     fit_columns(t)
 
 
+def _tk_first(pairs):
+    """أول خانة وزنٍ تقبل الكتابة في جدول الإشعار الدائن."""
+    from ui.tax_trade_kit import first_spin
+    return first_spin([s for s, _w in pairs])
+
+
 class NewCustomerDialog(QtWidgets.QDialog):
     """حسابٌ جديد من خانة الحساب في الفاتورة (5.8.4): **نوع الجهة** أولاً —
     عميل أو مورد أو جهة أخرى أو نوعٌ أنشأه المستخدم (أو «+ نوع جديد») — ثم
@@ -151,10 +157,11 @@ class NewCustomerDialog(QtWidgets.QDialog):
         form.addRow("نوع الإثبات:", self.proof_box)
         self._proof_lbl = form.labelForField(self.proof_box)
         form.addRow("العنوان:", self.address)
-        btn = kit.PushButton("حفظ الحساب")
+        self.btn_save = btn = kit.PushButton("حفظ الحساب")
         btn.clicked.connect(self.save)
         form.addRow(btn)
         self._sync()
+        enter_saves(self, btn, self.name)     # 5.12.102: Enter = حفظ
 
     @property
     def require_vat(self):
@@ -422,11 +429,14 @@ class RepTaxPanel(QtWidgets.QWidget):
             g.addWidget(wd, 1, c)
             g.setColumnStretch(c, st)
         g.addWidget(self.btn_add, 1, len(fields))
-        enter_chain(self, [self.l_wo, self.l_pieces, self.l_karat,
+        # 5.12.102: من اسم الشركة إلى آخر خانةٍ في السطر — تقدّماً ورجوعاً
+        enter_chain(self, [self.company, self.inv_date, self.rep, self.notes,
+                           self.disc,
+                           self.l_wo, self.l_pieces, self.l_karat,
                            self.l_wage],
                     on_last=lambda: self.l_wo if self.add_item() else False,
                     require={self.l_wo: lambda: bool(
-                        self.l_wo.text().strip())})
+                        self.l_wo.text().strip())}, within=self)
         return box
 
     # ══════════════════════════ ③ البنود ══════════════════════════
@@ -741,6 +751,9 @@ class RepTaxPanel(QtWidgets.QWidget):
         g.addWidget(QtWidgets.QLabel("ملاحظات:"), 1, 2)
         g.addWidget(self.cn_notes, 1, 3)
         g.addWidget(self.cn_info, 2, 0, 1, 4)
+        enter_chain(self, [self.cn_inv, self.cn_date, self.cn_reason,
+                           self.cn_notes],
+                    on_last=lambda: _tk_first(self._cn_spins))
         g.setColumnStretch(1, 3)
         g.setColumnStretch(3, 2)
         self.cn_tbl = make_table()
@@ -813,6 +826,8 @@ class RepTaxPanel(QtWidgets.QWidget):
             for c in (5, 6, 7):
                 t.setItem(r, c, num_item(""))
             self._cn_spins.append((sp, wmode))
+        from ui.tax_trade_kit import spin_nav
+        spin_nav(self, [s for s, _w in self._cn_spins], back=self.cn_notes)
         _fix_rows(t, 6)
         self._cn_recalc()
 
@@ -920,6 +935,8 @@ class RepTaxPanel(QtWidgets.QWidget):
         g.addWidget(QtWidgets.QLabel("البيان:"), 2, 0)
         g.addWidget(self.dn_desc, 2, 1, 1, 3)
         g.addWidget(self.dn_info, 3, 0, 1, 4)
+        enter_chain(self, [self.dn_inv, self.dn_date, self.dn_amount,
+                           self.dn_reason, self.dn_desc])
         g.setColumnStretch(1, 3)
         g.setColumnStretch(3, 2)
         self.dn_c_net = Card("الزيادة", "قبل الضريبة")

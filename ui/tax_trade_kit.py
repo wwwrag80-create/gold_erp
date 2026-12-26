@@ -1355,6 +1355,23 @@ class ReturnKindTab(QtWidgets.QWidget):
         self.plain.load_plain(doc_id)
 
 
+def spin_nav(owner, spins, back=None):
+    """5.12.102: Enter والأسهم بين خانات «وزن المرتجع» في جدول المرتجع —
+    من سطرٍ لسطر، و`back` خانة الرأس التي يُرجع إليها من أول سطر. تُبنى مع
+    كل فاتورةٍ تُحمَّل بخاناتها الجديدة (والقديمة تذهب مع أسطرها)."""
+    from ui.widgets.common import _EnterNav
+    old = getattr(owner, "_spin_nav", None)
+    if old is not None:
+        old.deleteLater()
+    owner._spin_nav = _EnterNav(spins, on_last=lambda: False, parent=owner,
+                                back=back) if spins else None
+
+
+def first_spin(spins):
+    """أول خانة وزنٍ تقبل الكتابة — أو `False` فيبقى المؤشر مكانه."""
+    return next((s for s in spins if s.isEnabled()), False)
+
+
 TODAY_TIP = ("تاريخ الفاتورة الضريبية والإشعار هو تاريخ اليوم ولا يُغيَّر — "
              "الهيئة تمنع تغيير تاريخ الفاتورة في نظام الفوترة")
 

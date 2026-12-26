@@ -1346,9 +1346,15 @@ class _EnterNav(QtCore.QObject):
     لسطر الإدخال، وسطرُ الإدخال يضيف السطر ويعود لأوله.
     """
 
-    def __init__(self, chain, on_last=None, parent=None, require=None):
+    def __init__(self, chain, on_last=None, parent=None, require=None,
+                 within=None, back=None):
         super().__init__(parent)
         self.chain = list(chain)
+        # 5.12.102: `within` — الظهور يُقاس إليها لا إلى الأب المباشر وحده:
+        # خانةٌ داخل صندوقٍ مخفي (اسم العميل النقدي) ليست ظاهرةً ولو لم
+        # تُخفَ هي. و`back` خانةٌ يُرجع إليها من أول السلسلة.
+        self.within = within
+        self.back = back
         self.on_last = on_last
         # خاناتٌ لا يُتجاوَز عنها بـEnter قبل أن تُملأ (الباركود):
         # {الخانة: دالةٌ تقول هل امتلأت}
@@ -1400,7 +1406,9 @@ class _EnterNav(QtCore.QObject):
         while 0 <= j < len(self.chain):
             w = self.chain[j]
             try:
-                if w.isVisibleTo(w.parentWidget() or w) and w.isEnabled():
+                if w.isVisibleTo(w.parentWidget() or w) and w.isEnabled() \
+                        and (self.within is None
+                             or w.isVisibleTo(self.within)):
                     return j
             except Exception:
                 return j
@@ -1421,6 +1429,7 @@ class _EnterNav(QtCore.QObject):
             i = self._index(obj)
             if i is None:
                 return False
+            full = False
             le = obj if hasattr(obj, "cursorPosition") else (
                 obj.lineEdit() if hasattr(obj, "lineEdit") else None)
             if le is not None and hasattr(le, "cursorPosition"):
@@ -1434,7 +1443,8 @@ class _EnterNav(QtCore.QObject):
                 # يُتنقَّل داخله أصلاً، فالسهم للانتقال بين الخانات.
                 sel = (le.selectedText() or "") if hasattr(
                     le, "selectedText") else ""
-                if not (length and sel == (le.text() or "")):
+                full = bool(length and sel == (le.text() or ""))
+                if not full:
                     if key == QtCore.Qt.Key_Left and pos < length:
                         return False      # ما زال داخل النص
                     if key == QtCore.Qt.Key_Right and pos > 0:
@@ -1443,7 +1453,14 @@ class _EnterNav(QtCore.QObject):
             if nxt is not None:
                 self._focus(self.chain[nxt])
                 return True
-            return False
+            if key == QtCore.Qt.Key_Right and self.back is not None:
+                w = self.back() if callable(self.back) else self.back
+                if isinstance(w, QtWidgets.QWidget):
+                    self._focus(w)
+                    return True
+            # طرف السلسلة والنص كله محدَّد: لا يُفكّ التحديد — وإلا صار
+            # السهم التالي يمشي داخل الاسم حرفاً حرفاً بدل أن ينتقل
+            return bool(self.within is not None and full)
 
         if key in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
             i = self._index(obj)
@@ -1650,7 +1667,8 @@ def guard_click(fn, gap=0.7):
     return _run
 
 
-def enter_chain(widget_owner, widgets, on_last=None, require=None):
+def enter_chain(widget_owner, widgets, on_last=None, require=None,
+                within=None, back=None):
     """يفعّل تسلسل Enter على قائمة حقول. يُحفظ المرجع على الشاشة نفسها
     حتى لا يُلتقط بواسطة جامع المهملات.
 
@@ -1658,12 +1676,30 @@ def enter_chain(widget_owner, widgets, on_last=None, require=None):
     أو `False` ⇒ يبقى مكانه، أو لا شيء ⇒ يعود لأول خانة.
     `require` = {خانة: دالة} — لا يتقدّم Enter من الخانة ما لم تُعِد
     دالتها صدقاً (خانةٌ إلزامية كالباركود).
+    `within` الشاشة التي يُقاس إليها ظهور الخانات، و`back` خانةٌ (أو دالة)
+    يُرجع إليها بالسهم الأيمن من أول السلسلة.
     """
-    nav = _EnterNav(widgets, on_last, widget_owner, require=require)
+    nav = _EnterNav(widgets, on_last, widget_owner, require=require,
+                    within=within, back=back)
     if not hasattr(widget_owner, "_enter_navs"):
         widget_owner._enter_navs = []
     widget_owner._enter_navs.append(nav)
     return nav
+
+
+def enter_saves(dlg, btn, first=None):
+    """Enter في نافذة إضافةٍ = زرّ الحفظ (`btn`) — لا أولَ زرٍّ فيها.
+
+    5.12.102: `QDialog` يجعل أول زرٍّ في ترتيب النافذة هو الذي يضغطه Enter،
+    فكان Enter في «حساب جديد» يفتح «+ نوع جديد» بدل أن يحفظ الحساب.
+    `first` الخانة التي يبدأ منها المؤشر (الاسم)."""
+    for b in dlg.findChildren(QtWidgets.QPushButton):
+        b.setAutoDefault(False)
+        b.setDefault(False)
+    btn.setAutoDefault(True)
+    btn.setDefault(True)
+    if first is not None:
+        first.setFocus(QtCore.Qt.OtherFocusReason)
 
 
 def _as_date_str(v):

@@ -496,10 +496,16 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
             g.addWidget(wd, 1, c)
             g.setColumnStretch(c, st)
         g.addWidget(self.btn_add, 1, len(fields))
-        enter_chain(self, [self.e_wo, self.e_pieces, self.e_reg, self.e_karat,
-                           self.e_gp, self.e_rate],
+        # 5.12.102: Enter والأسهم في الشاشة كلها — رأس الفاتورة (الحساب وما
+        # بعده) ثم خانات السطر كلها حتى «شامل الضريبة»، تقدّماً ورجوعاً؛
+        # والمخفي والمقفل يُتخطّى
+        enter_chain(self, [self.customer, self.w_name, self.w_phone,
+                           self.date, self.pricing.mode, self.acc, self.disc,
+                           self.notes,
+                           self.e_wo, self.e_pieces, self.e_reg, self.e_karat,
+                           self.e_gp, self.e_rate, self.e_net],
                     on_last=self._enter_last,
-                    require={self.e_wo: self._wo_ready})
+                    require={self.e_wo: self._wo_ready}, within=self)
         return box
 
     def _build_items(self):
@@ -1333,6 +1339,8 @@ class SetsCreditTab(QtWidgets.QWidget):
                              tk.field("سبب الإشعار", self.reason),
                              stretch=[5, 1, 3]))
         hv.addWidget(self.info)
+        enter_chain(self, [self.inv, self.date, self.reason],
+                    on_last=lambda: tk.first_spin(self._spins), within=self)
         self.tbl = make_table()
         self.tbl.setColumnCount(len(self.COLS))
         self.tbl.setHorizontalHeaderLabels(self.COLS)
@@ -1421,6 +1429,7 @@ class SetsCreditTab(QtWidgets.QWidget):
                 t.setItem(r, c, num_item(""))
             self._spins.append(sp)
         t.blockSignals(False)
+        tk.spin_nav(self, self._spins, back=self.reason)
         tk.fix_rows(t, 6)
         self._recalc()
 

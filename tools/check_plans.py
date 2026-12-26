@@ -227,7 +227,9 @@ check("حساب جديد: مصنع بكل الشاشات وسنة وجهاز", d
       and d.values()["max_devices"] == 1 and d.values()["expires_at"] > dt.date.today().isoformat())
 d.kind.setCurrentIndex(d.kind.findData("customer"))
 v = d.values()
-check("اختيار «عميل» يضع شاشاته", v["type"] == "customer" and set(v["screens"]) == set(plan.PRESETS["customer"]))
+check("اختيار «عميل» يضع شاشاته — بلا أقسام الشاشات حتى يختارها المدير",
+      v["type"] == "customer" and set(v["screens"]) == set(plan.PRESETS["customer"]) | {plan.STRICT},
+      set(v["screens"]) ^ set(plan.PRESETS["customer"]))
 d.unlimited.setChecked(True)
 d.devices.setValue(0)
 check("بلا نهاية وبلا حد", d.values()["expires_at"] == "" and d.values()["max_devices"] == 0)
@@ -235,7 +237,8 @@ d2 = PlanDialog(None, "تعديل", current={"plan_type": "shop", "screens": '["
                                          "expires_at": "2027-01-31", "max_devices": 3},
                 devices_used=2, on_reset_devices=lambda: True)
 v2 = d2.values()
-check("الخطة الحالية تُعرض كما هي", v2 == {"type": "shop", "screens": ["كشف حساب"],
+# «الحركة اليومية» تتبع كشف الحساب في الخطط الأقدم — فتُعرض محدّدةً كما تظهر له
+check("الخطة الحالية تُعرض كما هي", v2 == {"type": "shop", "screens": ["كشف حساب", "الحركة اليومية", plan.STRICT],
                                           "expires_at": "2027-01-31", "max_devices": 3}, v2)
 check("ملخص الجدول", summary({"plan_type": "customer", "expires_at": "2020-01-01", "max_devices": 2,
                               "devices_used": 1})[1].endswith("(منتهٍ)"))

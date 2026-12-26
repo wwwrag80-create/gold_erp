@@ -255,6 +255,9 @@ class CustomersScreen(QtWidgets.QWidget):
             QtWidgets.QVBoxLayout(holder).setContentsMargins(0, 0, 0, 0)
             self.sections.addTab(holder, label)
         self.sections.currentChanged.connect(self._ensure_section)
+        from ui.widgets import plan_tabs
+        plan_tabs.apply(self.sections, "العملاء — المبيعات والسداد",
+                        ["المبيعات والسداد"] + [s[0] for s in SECTIONS])
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(6, 4, 6, 4)
         outer.setSpacing(4)
@@ -282,7 +285,8 @@ class CustomersScreen(QtWidgets.QWidget):
     def open_section(self, label):
         """يفتح قسماً باسمه — لمن يوجّه إليه من شاشةٍ أخرى."""
         for i in range(self.sections.count()):
-            if self.sections.tabText(i) == label:
+            if self.sections.tabText(i) == label \
+                    and self.sections.isTabVisible(i):
                 self.sections.setCurrentIndex(i)
                 return self._built.get(i - 1)
         return None

@@ -44,6 +44,9 @@ class AnalysisHubScreen(QtWidgets.QWidget):
             QtWidgets.QVBoxLayout(holder).setContentsMargins(0, 0, 0, 0)
             self.tabs.addTab(holder, label)
         self.tabs.currentChanged.connect(self._ensure)
+        from ui.widgets import plan_tabs
+        plan_tabs.apply(self.tabs, "التحليل والدراسات",
+                        [s[0] for s in SECTIONS])
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(6, 4, 6, 4)
@@ -52,7 +55,8 @@ class AnalysisHubScreen(QtWidgets.QWidget):
         lay.addWidget(self.tabs, 1)
 
         # القسم الأول يُبنى بعد أن تُرسم الشاشة، فلا يتأخّر فتحها
-        QtCore.QTimer.singleShot(0, lambda: self._ensure(0))
+        QtCore.QTimer.singleShot(0, lambda: self._ensure(
+            self.tabs.currentIndex()))
 
     # ─────────────────────────────── بناءٌ عند الطلب
     def _ensure(self, index):
