@@ -423,7 +423,8 @@ def check_stock_docs(conn):
         if it and abs(it["diff"] - base_i) > 0.011:
             out.append(f"ايطالي / نواعم (1210) يخالف بطاقتي 0010 و00010 بـ "
                        f"{it['diff']:.2f} جم")
-        w = _sg.worked(conn)
+        from models import wo_moves as _wmn
+        w = None if _wmn.numeric() else _sg.worked(conn)   # 5.12.100
         if w and abs(w["diff"] - base_w) > 0.011:
             out.append(f"الذهب المشغول (1200) يخالف أطقم الخزنة بـ "
                        f"{w['diff']:.2f} جم")

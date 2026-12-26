@@ -336,8 +336,9 @@ def _chain_bad(conn, wo_ids):
         wo = wm._wo(conn, wid)
         if wo is None:
             continue
-        for m in wm.violations(wm.moves_of(conn, wid), wm.birth(wo),
-                               wm._full(wo)):
+        # السلسلة نفسها بلا مفتاح الخزنة الرقمية — `_problems` يقرّر
+        for m in wm.replay(wm.moves_of(conn, wid), wm.birth(wo),
+                           wm._full(wo))[2]:
             out[int(m["id"])] = wo["work_order_no"]
     if singles:
         q = ",".join("?" * len(singles))
@@ -588,13 +589,18 @@ def _problems(conn, rows):
             list(jes))}
     wos.discard(None)
     problems = []
+    # 5.12.100: «محلات» و«عميل» — الخزنة بالأرقام: لا تُطابَق بالأطقم ولا
+    # تُشترط حركة الطقم؛ وخطّ الأساس يتبع الواقع بصمت (فلو صار الحساب
+    # مصنعاً يوماً لم يُرفض عمله بما جرى قبله)
+    from models import wo_moves as _wmn
+    numeric = _wmn.numeric()
 
     fin, ita = _acc(conn, "1200"), _acc(conn, "1210")
     if jes or wos or (fin and fin in accs):
         w = worked(conn)
         if w is not None:
             base = float(_get(conn, "worked_diff") or 0.0)
-            if abs(w["diff"] - base) > TOL:
+            if abs(w["diff"] - base) > TOL and not numeric:
                 problems.append(_worked_msg(w, base))
             elif abs(w["diff"] - base) > 0.0005:
                 _set(conn, "worked_diff", w["diff"])
@@ -639,7 +645,12 @@ def _problems(conn, rows):
             fixed = (legacy_d & mine) - bad_d
             if fixed:
                 _set(conn, "doc_bad", json.dumps(sorted(legacy_d - fixed)))
-    if wos:
+    if wos and numeric:
+        bad = _chain_bad(conn, wos)
+        legacy = _legacy(conn)
+        if set(bad) - legacy:
+            _set(conn, "legacy_bad", json.dumps(sorted(legacy | set(bad))))
+    elif wos:
         bad = _chain_bad(conn, wos)
         legacy = _legacy(conn)
         new = {i: no for i, no in bad.items() if i not in legacy}
@@ -753,6 +764,10 @@ def report(conn):
                    if fix_at else [])
     except Exception:
         batches, dups, suspect, docs = [], [], [], []
+    from models import wo_moves as _wmn
+    if _wmn.numeric():
+        # 5.12.100: الخزنة بالأرقام — لا مطابقة بالأطقم ولا «حركة غير منتظمة»
+        w, rows = None, []
     return {"worked": w, "italian": it, "broken": rows,
             "batches": batches, "duplicates": dups,
             "bulk_suspect": suspect, "docs": docs,

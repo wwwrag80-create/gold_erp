@@ -207,8 +207,8 @@ jobs:
       - name: 4.939) رقم التشغيل لا يتكرّر في جدول الفاتورة — إلا 0010 و00010 (5.12.99)
         run: python tools/check_no_dup_barcode.py
 
-      - name: 4.9395) «عميل»/«محلات» — الوزن المعدَّل عند البيع يصحّح الطقم ويُباع به (5.12.99)
-        run: python tools/check_shop_reweigh.py
+      - name: 4.9395) «عميل»/«محلات» — الخزنة بالأرقام وحدها: أي باركود يُباع ويُشترى بلا حارس (5.12.100)
+        run: python tools/check_numeric_vault.py
 
       - name: 4.9396) الوارد من التصنيع — «نوع الإدخال: عادي · تفصيلي» محفوظ (5.12.100)
         run: python tools/check_supply_entry_kind.py

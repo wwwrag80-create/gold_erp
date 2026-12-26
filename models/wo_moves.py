@@ -171,6 +171,11 @@ def order(moves, start=None, full=None):
     وتعديل الوزن (`ADJ`) في يومه يقع بين ما سُجّل قبله وما سُجّل بعده
     (`c` وقت التسجيل): فبيعٌ بعد التعديل في اليوم نفسه يأخذ الوزن الجديد،
     ومرتجعٌ قبله في يومه يسبقه."""
+    if numeric():
+        # 5.12.100: الخزنة بالأرقام — الحركات بترتيب تسجيلها في يومها كما
+        # جرت، لا بما «تسمح به الحالة» (فشراءٌ بعد بيعين يبقى بعدهما)
+        return sorted(moves, key=lambda m: (m["date"] or "", _c(m),
+                                            m["id"]))
     moves = _by_date(moves)
     state = _init(moves, start, full)
     out = []
@@ -237,10 +242,27 @@ def final_state(moves, start=None, full=None):
     return IN_STOCK if rem > EPS else SOLD
 
 
+def numeric():
+    """5.12.100 — «محلات» و«عميل»: الخزنة **بالأرقام وحدها**.
+
+    طلب صاحب النظام: «حارس الحسابات في نوع حساب محل أو عميل لا يكون شغّالاً
+    … ابغى عادي أدخل وأخرج بشكلٍ رقمي فقط — سواء كان عندي الرقم أو لا يوجد،
+    أشتري وأبيع». فالباركود اسمٌ يتذكّر آخر وزنٍ له، ولا تُشترط حالته:
+    يُباع ولو لم يكن في الخزنة (فتصير سالبة)، ويُشترى ولو كان فيها، وحسابها
+    يتأثّر بالوزن الداخل والخارج وحده. والمصنع كما هو."""
+    try:
+        from services import plan as _plan
+        return bool(_plan.free_sets())
+    except Exception:                            # noqa: BLE001
+        return False
+
+
 def violations(moves, start=None, full=None):
     """الحركات التي لا تسمح بها حالتها في السلسلة المنظّمة — بأعيانها:
     بيعٌ ولا وزن في الخزنة، أو مرتجعٌ ولا وزن خارجها، أو جزءٌ أكبر مما
-    بقي."""
+    بقي. والخزنة بالأرقام (`numeric`) لا كسر فيها."""
+    if numeric():
+        return []
     return replay(moves, start, full)[2]
 
 
@@ -350,6 +372,8 @@ def refusal(conn, wo, kind, date, weight=None):
     للمتصل (`invoices._where_is`)، فتُعاد كلمة "none-left".
     """
     import datetime as _dt
+    if numeric():
+        return None                  # الخزنة بالأرقام: لا شرط على الحالة
     full = _full(wo)
     w = float(weight or 0.0)
     new = {"id": _NEW, "kind": kind,

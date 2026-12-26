@@ -750,7 +750,8 @@ def _verify_posted(conn, invoice_id, entry_id):
         raise RuntimeError("لم تُحفظ الفاتورة — أُلغيت العملية")
 
 
-def _sync_wo_weight(conn, wo, new_reg, username):
+def _sync_wo_weight(conn, wo, new_reg, username,
+                    why="اعتماد وزن عائد بالمرتجع"):
     """يعتمد وزناً جديداً لبطاقة الطقم — بالنسبة نفسها لمكوّناته.
 
     الوزن المقيد مشتقّ من الذهب والفصوص والأحجار ونسبة الخصم؛ فتغييره
@@ -775,8 +776,23 @@ def _sync_wo_weight(conn, wo, new_reg, username):
          round(float(wo["stones_weight"] or 0) * k, 3),
          wo["id"]))
     log_action(conn, username, "update", "work_orders", wo["id"],
-               f"اعتماد وزن عائد بالمرتجع: {_nf.f2(old, sep=False)} ← {_nf.f2(new_reg, sep=False)} جم")
+               f"{why}: {_nf.f2(old, sep=False)} ← {_nf.f2(new_reg, sep=False)} جم")
     return True
+
+
+def _numeric_keep_weight(conn, wo, weight, username, trade=SALE):
+    """5.12.100 — الخزنة بالأرقام («محلات» و«عميل»): الطقم الداخل الخزنة
+    (شراءً أو مرتجعاً) يحفظ وزنه على بطاقته فيُقترح عند بيعه — بلا قيد:
+    الحساب تأثّر بوزن الفاتورة نفسها."""
+    from models import wo_moves as _wm
+    if not _wm.numeric() or wo["is_bulk"]:
+        return False
+    w = round(float(weight or 0), 3)
+    if w <= _wm.EPS or abs(w - float(wo["registered_weight"] or 0)) < 0.0005:
+        return False
+    return _sync_wo_weight(conn, wo, w, username,
+                           "وزن الشراء" if trade == PURCHASE
+                           else "وزن المرتجع")
 
 
 def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
@@ -979,6 +995,8 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
             # باقيه، ومرتجعٌ بوزنٍ آخر يُدخل الخزنة ما عاد فعلاً.
             conn.execute("UPDATE work_orders SET status=? WHERE id=?",
                         (new_status, wo["id"]))
+            if kind == "sale_return":
+                _numeric_keep_weight(conn, wo, li["weight"], username, trade)
 
     # صورة QR **خارج** المعاملة: بناؤها استيراد مكتبة وكتابة ملف،
     # وفعلهما داخل المعاملة يحبس قفل الكتابة ويجمّد الواجهة. النص
@@ -1947,6 +1965,13 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
                note=f"+{len(added)} · ~{len(updated)} · -{len(removed)}"
                     + _mv)
     _chain_guard(conn, invoice_id, _wos_before, _bad_before)
+    if kind == "sale_return":
+        # 5.12.100: الخزنة بالأرقام — وزن الشراء/المرتجع المعدَّل على بطاقته
+        for li in new_lines:
+            if not li.get("wage_only") and is_last_movement(
+                    conn, li["wo"]["id"], invoice_id):
+                _numeric_keep_weight(conn, li["wo"], li["weight"], username,
+                                     trade_of(inv))
     _resync_wos(conn, _wos_before + _invoice_wos(conn, invoice_id),
                 username)
     return {"id": invoice_id, "invoice_no": inv["invoice_no"],

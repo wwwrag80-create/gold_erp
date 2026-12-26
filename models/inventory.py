@@ -1497,8 +1497,13 @@ def saved_model(conn, wo_no):
         return None
 
 
+# 5.12.100: رقمٌ غير موجود بِيع والخزنة بالأرقام («محلات»/«عميل»)
+NUMERIC_SALE_NOTE = "طقم غير مسجّل بِيع مباشرةً — الخزنة بالأرقام"
+
+
 def create_return_stub(conn, wo_no, gold, small_stones, big_stones,
-                       discount_rate, wage_per_gram, username):
+                       discount_rate, wage_per_gram, username,
+                       notes="طقم غير مسجّل أُدخل عبر مرتجع"):
     """ينشئ طقماً غير مسجّل عائداً بمرتجع، بحالة «مباع».
 
     **المنطق المحاسبي**: البضاعة العائدة كانت خارج المصنع أصلاً، فلا
@@ -1538,7 +1543,7 @@ def create_return_stub(conn, wo_no, gold, small_stones, big_stones,
                if wage_per_gram is None or wage_per_gram == ''
                else wage_per_gram),
          classify_item(wo_no, gold, small, big),
-         "طقم غير مسجّل أُدخل عبر مرتجع", username))
+         notes, username))
     log_action(conn, username, "create", "work_orders", None,
                f"طقم مرتجع غير مسجّل: {wo_no} بوزن مقيد {_nf.f2(reg, sep=False)}")
     return get_wo_by_no(conn, wo_no)
