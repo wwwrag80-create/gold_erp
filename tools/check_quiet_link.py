@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 T = tempfile.mkdtemp(prefix="quiet_link_")
-os.environ["GOLD_ERP_DATA_DIR"] = T
+os.environ["GOLD_ERP_DATA_DIR"] = os.environ["JADEITE_DATA_DIR"] = T
 import config  # noqa: E402
 
 config.DB_PATH = pathlib.Path(T) / "t.db"

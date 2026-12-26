@@ -196,6 +196,11 @@ jobs:
       - name: 4.936) توقيع التحديثات أُلغي — التحديث يصل كل الأجهزة كما كان (5.12.99)
         run: python tools/check_update_sign.py
 
+      - name: 4.9365) «الحسابات وإيقاف المصانع» على خادم PostgreSQL حقيقي بملفّات السحابة (5.12.99)
+        run: |
+          pip install psycopg2-binary
+          python tools/check_admin_cloud.py
+
       - name: 4.937) الرابط الهادئ — لون اسم الحساب · ثلاث نقرات · «التطبيق يعمل في الخلفية» (5.12.99)
         run: python tools/check_quiet_link.py
 

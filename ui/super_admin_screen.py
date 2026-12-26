@@ -25,6 +25,74 @@ from ui.widgets.table_fit import fit_columns
 USER_COLS = ["اسم المستخدم", "المصنع", "هوية المصنع", "الصلاحية",
              "نوع النظام", "الاشتراك حتى", "الأجهزة", "الحالة"]
 
+# 5.12.99: آخر قائمة حساباتٍ جُلبت — تُعرض إن تعذّرت السحابة لحظتها بدل
+# جدولٍ فارغ (على جهاز المدير العام وحده: أسماء وهويات بلا كلمات مرور)
+LIST_CACHE = "admin_accounts.json"
+RETRY_TRIES = 3
+RETRY_WAIT = 1.5
+
+
+def _retry(fn, tries=RETRY_TRIES, wait=RETRY_WAIT):
+    """تعثّرٌ عابر (الخادم مشغول · الشبكة) يُعاد وحده قبل أن يُقال «تعذّر»."""
+    import time
+    from services import cloud_auth
+    for i in range(tries):
+        try:
+            return fn()
+        except (cloud_auth.ServerBusy, TimeoutError, OSError):
+            if i == tries - 1:
+                raise
+            time.sleep(wait * (i + 1))
+
+
+def _cache_path():
+    from pathlib import Path
+    import config
+    return Path(config.BASE_DIR) / "data" / LIST_CACHE
+
+
+def save_list_cache(users, plans):
+    import json
+    import time
+    try:
+        p = _cache_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        keep = ("username", "full_name", "tenant_id", "role", "is_active")
+        p.write_text(json.dumps({
+            "at": time.time(),
+            "users": [{k: u.get(k) for k in keep} for u in users or []],
+            "plans": plans or {}}, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def load_list_cache():
+    import json
+    try:
+        return json.loads(_cache_path().read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def explain(e, d=None):
+    """سبب التعذّر بكلماتٍ واضحة وما يُفعل — من الخطأ وفحص الإعدادات."""
+    from services import cloud_auth
+    d = d or {}
+    msg = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+    if d and not (d.get("url") and d.get("pub")):
+        return ("إعدادات السحابة ناقصة على هذا الجهاز — اضغط «🔍 فحص "
+                "الإعدادات»")
+    if d and not d.get("reachable") or isinstance(
+            e, (TimeoutError, OSError)) and not isinstance(e, ValueError):
+        return "لا اتصال بالخادم الآن (الإنترنت) — يُعاد وحده بعد قليل"
+    if cloud_auth._missing_fn(e) or (d and not d.get("rpc")):
+        return ("دوال الإدارة غير موجودة على الخادم — نفّذ ملف "
+                "cloud/admin_rpc.sql في Supabase")
+    if cloud_auth.is_token_error(e):
+        return ("صلاحية الإدارة على هذا الجهاز تحتاج تجديداً — اضغط "
+                "«↻ تحديث القائمة» وأدخل كلمة مرور المدير العام")
+    return msg
+
 
 class SuperAdminScreen(QtWidgets.QWidget):
     # ══ تأكيد الهوية قبل فتح الشاشة ══
@@ -246,6 +314,21 @@ class SuperAdminScreen(QtWidgets.QWidget):
         lay.setSpacing(10)
         lay.addWidget(note)
         lay.addWidget(new_box)
+        # 5.12.99: حال القائمة سطرٌ هنا (لا نافذة «فشل» فوق جدولٍ فارغ)
+        srow = QtWidgets.QHBoxLayout()
+        self.list_state = QtWidgets.QLabel("")
+        self.list_state.setWordWrap(True)
+        self.list_state.setTextInteractionFlags(
+            QtCore.Qt.TextSelectableByMouse)
+        srow.addWidget(self.list_state, 1)
+        self.btn_retry = kit.PushButton("↻ إعادة المحاولة")
+        self.btn_retry.clicked.connect(lambda *_: self.load_users())
+        self.btn_retry.hide()
+        srow.addWidget(self.btn_retry)
+        lay.addLayout(srow)
+        self._retry_timer = QtCore.QTimer(self)
+        self._retry_timer.setSingleShot(True)
+        self._retry_timer.timeout.connect(self._auto_retry)
         body = QtWidgets.QHBoxLayout()
         body.setSpacing(10)
         body.addWidget(self.users_table, 1)
@@ -358,29 +441,116 @@ class SuperAdminScreen(QtWidgets.QWidget):
         except Exception as e:                   # noqa: BLE001
             if not cloud_auth.is_token_error(e):
                 raise
-        username = (self.user or {}).get("username") or ""
-        pwd, ok = QtWidgets.QInputDialog.getText(
-            self, "تجديد صلاحية الإدارة",
-            "صلاحية الإدارة على هذا الجهاز تحتاج تجديداً.\n"
-            f"أدخل كلمة مرور حسابك ({username}) — يُجدَّد الرمز ويكمل "
-            "العمل بلا خروج:", QtWidgets.QLineEdit.Password)
-        if not ok or not pwd:
+        got = self._ask_admin_login()
+        if not got:
             raise ValueError("لم تُجدَّد صلاحية الإدارة — أُلغيت العملية")
+        username, pwd = got
         cloud_call(lambda: cloud_auth.refresh_admin_token(username, pwd), self)
         return cloud_call(fn, self)
 
+    def _admin_username(self):
+        """اسم حساب المدير العام السحابي: الحالي — أو (إن دخل بحسابٍ محلي)
+        آخر مديرٍ عام سحابي دخل على هذا الجهاز."""
+        from services import cloud_auth
+        me = ((self.user or {}).get("username") or "").strip()
+        try:
+            users = cloud_auth._cache_read().get("users", {}) or {}
+        except Exception:
+            users = {}
+        if me.lower() in users or not users:
+            return me
+        sup = [n for n, r in users.items()
+               if (r or {}).get("role") == cloud_auth.ROLE_SUPER]
+        return sup[0] if sup else me
+
+    def _ask_admin_login(self):
+        """(اسم المستخدم، كلمة المرور) لحساب المدير العام السحابي — أو None.
+
+        5.12.99: كانت تُطلب كلمة مرور الحساب الحالي وحده؛ فمن دخل بالحساب
+        المحلي («admin») لم يجد ما يُجدَّد به — فتُرفض ويبقى الجدول فارغاً.
+        الآن يُكتب اسم المدير العام السحابي نفسه (مُعبّأً إن عُرف)."""
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle("تجديد صلاحية الإدارة")
+        dlg.setLayoutDirection(QtCore.Qt.RightToLeft)
+        v = QtWidgets.QFormLayout(dlg)
+        head = QtWidgets.QLabel("أدخل حساب المدير العام (السحابي) — يُجدَّد "
+                                "الرمز وتكمل الشاشة بلا خروج:")
+        head.setWordWrap(True)
+        v.addRow(head)
+        user = kit.LineEdit()
+        user.setText(self._admin_username())
+        pwd = kit.LineEdit()
+        pwd.setEchoMode(QtWidgets.QLineEdit.Password)
+        v.addRow("اسم المستخدم:", user)
+        v.addRow("كلمة المرور:", pwd)
+        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok
+                                        | QtWidgets.QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        v.addRow(bb)
+        (pwd if user.text() else user).setFocus()
+        self._login_dlg = (dlg, user, pwd)
+        if dlg.exec_() != QtWidgets.QDialog.Accepted:
+            return None
+        u, p = user.text().strip(), pwd.text()
+        return (u, p) if u and p else None
+
     def load_users(self):
+        """5.12.99: التعثّر العابر يُعاد وحده، والتعذّر سطرٌ واضح في الشاشة مع
+        آخر قائمةٍ محفوظة — لا نافذة «فشل» فوق جدولٍ فارغ."""
+        from services import cloud_auth
+        try:
+            users = self._admin(lambda: _retry(cloud_auth.list_users))
+        except Exception as e:                      # noqa: BLE001
+            self._list_failed(e)
+            return
+        try:
+            from ui.widgets.common import cloud_call
+            plans = cloud_call(lambda: _retry(cloud_auth.list_plans), self)
+        except Exception:
+            plans = None
+        if plans is None:      # تعذّرت الخطط وحدها: آخر ما حُفظ لها
+            plans = (load_list_cache().get("plans") or {})
+        self.users, self.plans = list(users or []), dict(plans or {})
+        self._fill_users()
+        save_list_cache(self.users, self.plans)
+        self._retry_n = 0
+        self._say(True, f"✔ {len(self.users)} حساب — من السحابة الآن")
+
+    def _list_failed(self, e):
+        d = None
         try:
             from services import cloud_auth
-            self.users = self._admin(cloud_auth.list_users)
-            try:
-                from ui.widgets.common import cloud_call
-                self.plans = cloud_call(cloud_auth.list_plans, self)
-            except Exception:
-                self.plans = {}       # خادمٌ لم يُرقَّ بعد — بلا خطط
+            from ui.widgets.common import cloud_call
+            d = cloud_call(cloud_auth.diagnose, self, timeout=30)
+        except Exception:
+            d = None
+        why = explain(e, d)
+        cache = load_list_cache()
+        if cache.get("users"):
+            import datetime as _dt
+            self.users = cache["users"]
+            self.plans = cache.get("plans") or {}
             self._fill_users()
-        except Exception as e:
-            err(self, e)
+            at = _dt.datetime.fromtimestamp(cache.get("at") or 0)
+            why += (f"\nالمعروض آخر قائمةٍ جُلبت ({at:%Y-%m-%d %H:%M}) — "
+                    "الأوامر تعمل حين يعود الاتصال.")
+        self._say(False, "✘ تعذّر جلب الحسابات: " + why)
+        # انقطاعٌ عابر: يُعاد وحده بعد قليل (حتى ثلاث مرات)
+        n = getattr(self, "_retry_n", 0)
+        if ("لا اتصال" in why or "مشغول" in str(e)) and n < 3:
+            self._retry_n = n + 1
+            self._retry_timer.start(20_000 * (n + 1))
+
+    def _auto_retry(self):
+        if self.isVisible():
+            self.load_users()
+
+    def _say(self, ok, text):
+        self.list_state.setText(text)
+        self.list_state.setStyleSheet(
+            "color:%s;font-weight:bold;" % ("#1E6B33" if ok else "#a4262c"))
+        self.btn_retry.setVisible(not ok)
 
     def edit_plan(self):
         """نوع النظام والشاشات والاشتراك والأجهزة — للحساب المحدَّد."""

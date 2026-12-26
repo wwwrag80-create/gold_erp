@@ -617,7 +617,10 @@ def create_admin(username, password, full_name="المدير العام"):
                                full_name=full_name,
                                factory_name="الإدارة العامة")
         except ValueError as e:
-            if "رمز إداري" not in str(e):
+            # 5.12.99: `_admin_call` يعيد صياغة الرفض («الرمز الإداري لم يعد
+            # صالحاً…») فلم تكن «رمز إداري» فيه — فبقي الرمز الميت يمنع
+            # إنشاء المدير العام بدل السقوط إلى التأسيس
+            if not is_token_error(e):
                 raise
             clear_admin_token()
 
