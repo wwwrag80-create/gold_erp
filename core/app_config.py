@@ -163,6 +163,34 @@ def persist_public_cloud():
         return False
 
 
+def clean_url(u):
+    """رابط المشروع منظّفاً: https:// · بلا / في آخره ولا /rest/v1."""
+    u = (u or "").strip().rstrip("/")
+    for tail in ("/rest/v1", "/rest", "/auth/v1"):
+        if u.endswith(tail):
+            u = u[: -len(tail)]
+    if u and not u.startswith(("http://", "https://")):
+        u = "https://" + u
+    return u.rstrip("/")
+
+
+def save_public_cloud(url, key):
+    """5.12.101: يحفظ رابط المشروع ومفتاحه **العام** كما أدخلهما المدير في
+    البرنامج — في النسخة الاحتياطية بمجلد المستخدم (كختم ملف التثبيت)، لا في
+    .env ولا مع مفتاح خدمة. يعيد مسار الملف."""
+    url, key = clean_url(url), str(key or "").strip()
+    if not (url.startswith("https://") and key) or any(
+            c in url + key for c in "\r\n\0 "):
+        raise ValueError("الرابط أو المفتاح غير صحيح")
+    p = USER_DIR / SEED_NAME
+    p.write_text(
+        "# نسخة احتياطية: رابط السحابة والمفتاح العام فقط (لا مفاتيح خدمة)\n"
+        f"SUPABASE_URL={url}\nSUPABASE_PUBLISHABLE_KEY={key}\n",
+        encoding="utf-8")
+    reload()
+    return str(p)
+
+
 def _all():
     global _cache
     if _cache is None:
@@ -221,13 +249,7 @@ def write_env(**kw):
 
 def supabase_url():
     """رابط المشروع منظّفاً من أي مسار زائد مثل /rest/v1."""
-    u = (get("SUPABASE_URL", "") or "").strip().rstrip("/")
-    for tail in ("/rest/v1", "/rest", "/auth/v1"):
-        if u.endswith(tail):
-            u = u[: -len(tail)]
-    if u and not u.startswith(("http://", "https://")):
-        u = "https://" + u
-    return u.rstrip("/")
+    return clean_url(get("SUPABASE_URL", "") or "")
 
 
 def supabase_key():

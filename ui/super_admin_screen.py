@@ -18,7 +18,7 @@ from ui import kit
 from database.database import db
 from services import licensing, tenant
 from ui.widgets.common import (ask, big_label, err, fill, info, make_table,
-                               title_label)
+                               title_label, warn)
 from ui.widgets.flow_layout import FlowLayout
 from ui.widgets.table_fit import fit_columns
 
@@ -245,6 +245,12 @@ class SuperAdminScreen(QtWidgets.QWidget):
         btn_diag2 = kit.PushButton("🔍 فحص الإعدادات")
         btn_diag2.setToolTip("يوضّح ما إذا كانت المفاتيح مقروءة فعلاً")
         btn_diag2.clicked.connect(self.check_keys)
+        # 5.12.101: رابط المشروع ومفتاحه العام يُدخلان هنا — كانت نسخة الملف
+        # العام بلا إعدادات ولا طريق لإدخالها إلا ملفاً مخفياً
+        btn_cloud = kit.PushButton("🔗 إعدادات السحابة")
+        btn_cloud.setToolTip("رابط المشروع والمفتاح العام (لا المفتاح السري) —"
+                             " يُجرَّبان على الخادم قبل الحفظ")
+        btn_cloud.clicked.connect(lambda *_: self.edit_cloud())
 
         # 5.12.53: كانت الخانات والأزرار صفّين أفقيين (١١ زراً وخانة) يفرضان
         # على الشاشة ١٣٨٣ بكسلاً على الأقل — فتتمدّد خلف إطار النافذة
@@ -290,7 +296,8 @@ class SuperAdminScreen(QtWidgets.QWidget):
                              btn_toggle, btn_del]))
         sv.addWidget(_group("المصنع المحدَّد كاملاً",
                             [btn_fac_stop, btn_fac_go]))
-        sv.addWidget(_group("أدوات", [btn_load, btn_diag2, btn_purge]))
+        sv.addWidget(_group("أدوات", [btn_load, btn_diag2, btn_cloud,
+                                      btn_purge]))
         sv.addStretch(1)
         self.side_scroll = QtWidgets.QScrollArea()
         self.side_scroll.setWidgetResizable(True)
@@ -357,21 +364,119 @@ class SuperAdminScreen(QtWidgets.QWidget):
                 "",
                 d["message"],
             ]
-            if not d["rpc"]:
+            # 5.12.101: الحلّ بحسب السبب الفعلي — كان يقول «نفّذ admin_rpc.sql»
+            # ولو كان الجهاز لا يعرف رابط السحابة أصلاً، وعنوانه «تم بنجاح»
+            missing = not (d["url"] and d["pub"])
+            if missing:
+                lines += [
+                    "",
+                    "الحل: اضغط «🔗 إعدادات السحابة» وأدخل «رابط المشروع»",
+                    "و«المفتاح العام» من Supabase ← Project Settings ← API.",
+                ]
+            elif not d["reachable"]:
+                lines += ["", "الحل: تأكّد من الإنترنت ثم أعد الفحص."]
+            elif not d["rpc"]:
                 lines += [
                     "",
                     "الحل: افتح Supabase ← SQL Editor",
                     "ونفّذ الملف:  admin_rpc.sql",
                 ]
+            elif d.get("rpc_version") != d.get("expected"):
+                lines += ["", "الحل: نفّذ ملف admin_rpc.sql كاملاً في "
+                              "Supabase ← SQL Editor."]
             elif not d["has_token"]:
                 lines += [
                     "",
                     "الخطوة التالية: ضع علامة «حساب مدير عام»",
                     "واكتب اسم مستخدم وكلمة مرور ثم اضغط «إنشاء الحساب».",
                 ]
-            info(self, "\n".join(lines))
+            text = "\n".join(lines)
+            if missing:
+                if ask(self, text + "\n\nأتدخلهما الآن؟",
+                       "إعدادات السحابة ناقصة"):
+                    self.edit_cloud()
+            elif d["rpc"] and d.get("rpc_version") == d.get("expected"):
+                info(self, text, "فحص الإعدادات")
+            else:
+                warn(self, text, "فحص الإعدادات")
         except Exception as e:
             err(self, e)
+
+    def edit_cloud(self):
+        """5.12.101: «🔗 إعدادات السحابة» — رابط المشروع ومفتاحه العام.
+
+        يُرفض المفتاح السري، ويُجرَّب الاثنان على الخادم قبل الحفظ، ويُحفظان
+        في النسخة الاحتياطية بمجلد المستخدم (كختم ملف التثبيت) — لا في .env.
+        يعيد True إن حُفظا."""
+        import app_config
+        from services import cloud_auth
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle("🔗 إعدادات السحابة")
+        dlg.setLayoutDirection(QtCore.Qt.RightToLeft)
+        e_url = kit.LineEdit()
+        e_url.setPlaceholderText("https://xxxx.supabase.co")
+        e_url.setText(app_config.supabase_url())
+        e_key = kit.LineEdit()
+        e_key.setPlaceholderText("sb_publishable_… أو anon")
+        e_key.setText(app_config.supabase_key())
+        for e in (e_url, e_key):
+            e.setLayoutDirection(QtCore.Qt.LeftToRight)
+            e.setMinimumWidth(420)
+        note = QtWidgets.QLabel(
+            "انسخهما من صفحة مشروعك في Supabase ← Project Settings ← API:\n"
+            "• رابط المشروع = Project URL\n"
+            "• المفتاح العام = publishable أو anon\n"
+            "ولا تضع المفتاح السري (secret) هنا.")
+        note.setObjectName("cardSub")
+        note.setWordWrap(True)
+        f = QtWidgets.QFormLayout()
+        f.addRow("رابط المشروع:", e_url)
+        f.addRow("المفتاح العام:", e_key)
+        box = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Save
+            | QtWidgets.QDialogButtonBox.Cancel)
+        box.button(QtWidgets.QDialogButtonBox.Save).setText("تجربة وحفظ")
+        box.button(QtWidgets.QDialogButtonBox.Cancel).setText("إلغاء")
+        box.accepted.connect(dlg.accept)
+        box.rejected.connect(dlg.reject)
+        lay = QtWidgets.QVBoxLayout(dlg)
+        lay.addWidget(note)
+        lay.addLayout(f)
+        lay.addWidget(box)
+        while True:
+            if dlg.exec_() != QtWidgets.QDialog.Accepted:
+                return False
+            url, key = e_url.text().strip(), e_key.text().strip()
+            QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+            try:
+                r = cloud_auth.probe(url, key)
+            finally:
+                QtWidgets.QApplication.restoreOverrideCursor()
+            if r["ok"]:
+                break
+            if not r["reachable"] and url.startswith("https://") and key \
+                    and "السري" not in r["message"]:
+                if ask(self, r["message"] + "\n\nأتحفظهما دون تجربة؟",
+                       "تعذّر التحقق الآن"):
+                    break
+                continue
+            err(self, r["message"] or "تعذّر التحقق")
+        try:
+            path = app_config.save_public_cloud(url, key)
+        except Exception as e:                   # noqa: BLE001
+            err(self, e)
+            return False
+        msg = f"حُفظت إعدادات السحابة ✓\n\n{path}"
+        if r.get("message"):
+            msg += "\n\n" + r["message"]
+        elif r.get("version"):
+            msg += f"\n\nإصدار دوال الخادم: {r['version']}"
+        info(self, msg, "إعدادات السحابة")
+        try:
+            self.load_users()
+        except Exception:
+            pass
+        return True
 
     def create_factory_user(self):
         try:

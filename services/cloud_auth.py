@@ -144,12 +144,13 @@ _TRANSIENT_HTTP = (408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523,
                    524)
 
 
-def _rpc(fn, payload, timeout=25):
-    """ينادي دالة على الخادم بالمفتاح العام ويُرجع نتيجتها."""
+def _rpc(fn, payload, timeout=25, url=None, key=None):
+    """ينادي دالة على الخادم بالمفتاح العام ويُرجع نتيجتها. (`url`/`key`:
+    لتجربة إعداداتٍ قبل حفظها — 5.12.101)"""
     import app_config
     cfg = tenant.cloud_config()
-    url = app_config.supabase_url() or cfg["url"]
-    key = app_config.supabase_key() or cfg["key"]
+    url = url or app_config.supabase_url() or cfg["url"]
+    key = key or app_config.supabase_key() or cfg["key"]
     if not (url and key):
         raise ValueError(
             "إعدادات السحابة غير مكتملة.\n"
@@ -784,6 +785,62 @@ def user_exists(username, timeout=10):
 # التشخيص
 # ══════════════════════════════════════════════════════════════════
 
+def probe(url, key, timeout=12):
+    """5.12.101: يجرّب رابطاً ومفتاحاً عامّاً **قبل حفظهما** —
+    {"ok", "reachable", "rpc", "version", "message"}. لا يحفظ شيئاً.
+
+    ok: الخادم قبل المفتاح (ولو كانت دوال الإدارة ناقصة — هذه تُصلَح بملف
+    SQL، والإعدادات نفسها صحيحة). والمفتاح السري يُرفض قبل أي اتصال."""
+    import app_config
+    from services.customer_setup import is_secret_key
+    url, key = app_config.clean_url(url), str(key or "").strip()
+    out = {"ok": False, "reachable": False, "rpc": False, "version": "",
+           "message": ""}
+    if not url.startswith("https://") or "." not in url:
+        out["message"] = "الرابط غير صحيح — يبدأ بـ https:// (Project URL)"
+        return out
+    if not key:
+        out["message"] = "اكتب المفتاح العام"
+        return out
+    if is_secret_key(key):
+        out["message"] = ("هذا مفتاح الخدمة السري — لا يوضع هنا. ضع المفتاح "
+                          "العام (publishable أو anon)")
+        return out
+    try:
+        _rpc("auth_login", {"p_username": "__probe__"}, timeout=timeout,
+             url=url, key=key)
+        out.update(ok=True, reachable=True, rpc=True)
+    except ServerBusy as e:
+        out.update(reachable=True, message=str(e))
+        return out
+    except ValueError as e:
+        out["reachable"] = True
+        txt = str(e)
+        low = txt.lower()
+        if _missing_fn(e):
+            out["ok"] = True
+            out["message"] = ("الرابط والمفتاح صحيحان، لكن دوال الإدارة غير "
+                              "موجودة على الخادم — نفّذ cloud/admin_rpc.sql "
+                              "في Supabase")
+            return out
+        if ("api key" in low or "apikey" in low or "jwt" in low
+                or "401" in low or "403" in low or "unauthor" in low):
+            out["message"] = "المفتاح غير صحيح لهذا المشروع"
+            return out
+        # ردٌّ عاديٌّ من الدالة (مثل «اسم المستخدم غير موجود»): الخادم قبِل
+        out.update(ok=True, rpc=True)
+    except Exception as e:                       # noqa: BLE001
+        out["message"] = (f"تعذّر الوصول للرابط ({type(e).__name__}) — "
+                          "تأكّد من الرابط ومن الإنترنت")
+        return out
+    try:
+        v = _rpc("rpc_version", {}, timeout=timeout, url=url, key=key)
+        out["version"] = v if isinstance(v, str) else ""
+    except Exception:
+        pass
+    return out
+
+
 def diagnose():
     """فحص شامل: الإعدادات · الاتصال · الدوال · الرمز الإداري."""
     import app_config
@@ -791,12 +848,14 @@ def diagnose():
            "has_token": bool(admin_token()), "rpc_version": "",
            "expected": RPC_EXPECTED, "message": ""}
     try:
-        out["url"] = app_config.supabase_url()
-        out["pub"] = bool(app_config.supabase_key())
+        cfg = tenant.cloud_config()
+        out["url"] = app_config.supabase_url() or cfg.get("url") or ""
+        out["pub"] = bool(app_config.supabase_key() or cfg.get("key"))
     except Exception:
         pass
     if not (out["url"] and out["pub"]):
-        out["message"] = "إعدادات السحابة ناقصة في ملف .env"
+        out["message"] = ("هذا الجهاز لا يعرف رابط السحابة ومفتاحها العام — "
+                          "أدخلهما من «🔗 إعدادات السحابة»")
         return out
     try:
         _rpc("auth_login", {"p_username": "__probe__"}, timeout=12)
