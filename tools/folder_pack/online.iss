@@ -211,7 +211,7 @@ begin
     Result := 'تعذّر تشغيل ملف التثبيت: ' + SysErrorMessage(Code)
   else if Code <> 0 then
     Result := 'لم يكتمل التثبيت (' + IntToStr(Code) + '). بياناتك كما هي لم تتغيّر.' +
-      #13#10#13#10 + 'أعد تشغيل الجهاز، ثم افتح هذا الملف قبل أن تفتح البرنامج.' +
+      '' + #13#10#13#10 + 'أعد تشغيل الجهاز، ثم افتح هذا الملف قبل أن تفتح البرنامج.' +
       Reason(LogFile);
   Log('online: setup exit ' + IntToStr(Code));
 end;
