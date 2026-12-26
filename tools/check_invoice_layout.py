@@ -89,10 +89,11 @@ print("── 1) الشاشتان: الاختيار ظاهر والافتراض�
 sale, pur = ss.SalesScreen(U), PurchaseInvoicesScreen(U)
 for nm, scr in (("المبيعات", sale), ("المشتريات", pur)):
     b = scr.inv_layout
-    check(f"{nm}: «مفصّلة · مختصرة» ظاهرتان والمختارة مفصّلة",
+    # 5.12.100: الاسمان «عادية · تفصيلية» (عادية أولاً)
+    check(f"{nm}: «عادية · تفصيلية» ظاهرتان والمختارة تفصيلية",
           b.isVisibleTo(scr) and b.b_full.isVisibleTo(scr)
           and b.b_full.isChecked() and not b.b_simple.isChecked()
-          and [b.b_full.text(), b.b_simple.text()] == ["مفصّلة", "مختصرة"])
+          and [b.b_simple.text(), b.b_full.text()] == ["عادية", "تفصيلية"])
 check("والمعاينة تُفتح مفصّلة كما كانت",
       (opened("invoices", s1), opened("invoices", p1)) == ("f", "f"))
 

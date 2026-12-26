@@ -236,11 +236,13 @@ INV_LAYOUT_CSS = (
     "body.jv-simple .inv-simple{display:block}"
     "body.jv-simple .inv-full{display:none}"
     ".jv-lay.on{outline:2px solid #B8860B;font-weight:bold}</style>")
+# 5.12.100: «عادية · تفصيلية» كاسم الاختيار في الشاشتين
 _INV_BAR = (
-    '<button id="jvlf" class="jv-lay on" @S@ onclick="jvLayout(\'f\')"'
-    ' title="كل الأعمدة: الموديل والذهب والفصوص والأحجار">📋 مفصّلة</button>'
     '<button id="jvls" class="jv-lay" @S@ onclick="jvLayout(\'s\')"'
-    ' title="رقم التشغيل والوزن المقيد والأجر والأجور فقط">📄 مختصرة'
+    ' title="رقم التشغيل والوزن المقيد والأجر والأجور فقط">📄 عادية'
+    '</button>'
+    '<button id="jvlf" class="jv-lay on" @S@ onclick="jvLayout(\'f\')"'
+    ' title="كل الأعمدة: الموديل والذهب والفصوص والأحجار">📋 تفصيلية'
     '</button>'
     "<script>(function(){"
     "var own=@O@;"
@@ -260,7 +262,7 @@ _INV_BAR = (
 
 
 def inv_layout_bar(html, own=False, style=""):
-    """زرّا «مفصّلة · مختصرة» لصفحةٍ فيها النوعان — وإلا ''.
+    """زرّا «عادية · تفصيلية» لصفحةٍ فيها النوعان — وإلا ''.
 
     `html` متن الصفحة وفيه النوع المختار في البرنامج؛ و`own` (رابط المدير)
     يتذكّر اختيار الجوال نفسه."""

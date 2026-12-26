@@ -441,10 +441,13 @@ class TaxDebitNoteDialog(QtWidgets.QDialog):
 
 
 class InvoiceLayoutBox(QtWidgets.QFrame):
-    """«نوع الفاتورة: مفصّلة · مختصرة» (5.12.96) — آخر اختيارٍ يُحفظ.
+    """«نوع الفاتورة: عادية · تفصيلية» (5.12.96، و5.12.100 بالشاشة) — آخر
+    اختيارٍ يُحفظ.
 
-    مفصّلة: كل الأعمدة (الموديل والذهب والفصوص والأحجار…). ومختصرة: رقم
-    التشغيل والوزن المقيد والأجر والأجور. طباعةٌ وحدها — القيد واحد."""
+    عادية: رقم التشغيل والوزن المقيد والأجر — في سطر الإدخال والجدول
+    والطباعة. وتفصيلية: كل الخانات والأعمدة (الموديل والذهب والفصوص
+    والأحجار…). القيد واحدٌ في الحالين."""
+    changed = QtCore.pyqtSignal()
 
     def __init__(self, trade, username="", parent=None):
         super().__init__(parent)
@@ -452,12 +455,12 @@ class InvoiceLayoutBox(QtWidgets.QFrame):
         from ui.widgets.common import load_pref
         self.key = INVOICE_LAYOUT_KEYS.get(trade, INVOICE_LAYOUT_KEYS["sale"])
         self.username = username or ""
-        self.b_full = kit.RadioButton("مفصّلة")
-        self.b_full.setToolTip("تُطبع بكل الأعمدة: الموديل والذهب والفصوص"
-                               " والأحجار والوزن القائم والمقيد والأجر")
-        self.b_simple = kit.RadioButton("مختصرة")
-        self.b_simple.setToolTip("تُطبع برقم التشغيل والوزن المقيد والأجر"
-                                 " والأجور فقط")
+        self.b_simple = kit.RadioButton("عادية")
+        self.b_simple.setToolTip("رقم التشغيل والوزن المقيد والأجر فقط —"
+                                 " في الإدخال والجدول والطباعة")
+        self.b_full = kit.RadioButton("تفصيلية")
+        self.b_full.setToolTip("كل الخانات والأعمدة: الموديل والصورة والذهب"
+                               " والفصوص والأحجار والوزن القائم والعيار")
         self._g = QtWidgets.QButtonGroup(self)
         self._g.addButton(self.b_full)
         self._g.addButton(self.b_simple)
@@ -467,7 +470,7 @@ class InvoiceLayoutBox(QtWidgets.QFrame):
         lay = QtWidgets.QHBoxLayout(self)
         lay.setContentsMargins(8, 0, 8, 0)
         lay.setSpacing(8)
-        for w in (lbl, self.b_full, self.b_simple):
+        for w in (lbl, self.b_simple, self.b_full):
             w.setFocusPolicy(QtCore.Qt.NoFocus)   # لا يقطع سلسلة Enter
             lay.addWidget(w)
         self.b_simple.toggled.connect(self._save)
@@ -479,6 +482,7 @@ class InvoiceLayoutBox(QtWidgets.QFrame):
         from ui.widgets.common import save_pref
         save_pref(self.key, "simple" if self.is_simple() else "full",
                   self.username)
+        self.changed.emit()
 
 
 class QRDialog(QtWidgets.QDialog):
@@ -725,6 +729,9 @@ class SalesScreen(QtWidgets.QWidget):
         il.addWidget(self._build_entry())
         il.addWidget(self._build_items(), 1)
         il.addLayout(self._build_footer())
+        # 5.12.100: «نوع الفاتورة: عادية · تفصيلية» يغيّر الشاشة نفسها
+        self.inv_layout.changed.connect(self._apply_layout_kind)
+        self._apply_layout_kind(render=False)
         self.tabs = TitledSections(self.SECTION_TITLE)
         self.tabs.addTab(issue, "إصدار فاتورة")
         self.tabs.addTab(self._build_held(), "⏸ المعلّقات")
@@ -1036,13 +1043,21 @@ class SalesScreen(QtWidgets.QWidget):
         # عرض الشاشة يتوزّع على الخانات بنسبها.
         _min = {self.model_no: 70, self.barcode: 100,
                 self.line_karat: 88}
+        self._entry_grid = g
+        self._entry_cols = []          # (الخانة، ما يُضاف للشبكة، تمدّد، عنوان)
         for c, (label, widget, stretch) in enumerate(fields):
             widget.setMinimumWidth(_min.get(widget, 58))
-            g.addWidget(_sub(label), 0, c)
-            g.addWidget(model_box if widget is self.model_no else widget,
-                        1, c)
-            g.setColumnStretch(c, stretch + (2 if widget is self.model_no
-                                             else 0))
+            cap = _sub(label)
+            box_w = model_box if widget is self.model_no else widget
+            st = stretch + (2 if widget is self.model_no else 0)
+            g.addWidget(cap, 0, c)
+            g.addWidget(box_w, 1, c)
+            g.setColumnStretch(c, st)
+            self._entry_cols.append((widget, box_w, st, cap))
+        # 5.12.100: عمودٌ فارغٌ بعد الزرّين يأخذ عرض الخانات المخفيّة في
+        # «عادية» — فلا تتمدّد الخانات الباقية على عرض الشاشة
+        self._spacer_col = len(fields) + 1
+        g.setColumnStretch(self._spacer_col, 0)
         # 5.0.5: «+ أجر فقط» فوق «+ إضافة سطر» في عمودٍ واحد — صفّ
         # العناوين فوق الزرّين كان فارغاً، والعمود الثاني كان يزيد السطر
         # عرضاً حتى يُسحب أفقياً
@@ -1889,6 +1904,46 @@ class SalesScreen(QtWidgets.QWidget):
     def _k(self):
         """عيار السطر المختار الآن."""
         return int(self.line_karat.currentData() or kv.active())
+
+    # ══ نوع الفاتورة: عادية · تفصيلية (5.12.100) ══
+    # «عادية»: رقم التشغيل والوزن المقيد والأجر — في سطر الإدخال والجدول
+    # والطباعة. و«تفصيلية»: كل شيءٍ كما كان. القيد واحدٌ في الحالين.
+    SIMPLE_COLS = ("", "رقم التشغيل", "الوزن المقيد", "الأجر/جم",
+                   "الأجرة (ريال)")
+
+    def is_simple_kind(self):
+        box = self.__dict__.get("inv_layout")
+        return bool(box is not None and box.is_simple())
+
+    def _apply_layout_kind(self, render=True):
+        simple = self.is_simple_kind()
+        keep = (self.barcode, self.line_reg, self.line_wage)
+        hidden = 0
+        g = self._entry_grid
+        for c, (widget, box_w, st, cap) in enumerate(self._entry_cols):
+            show = (not simple) or widget in keep
+            box_w.setVisible(show)
+            cap.setVisible(show)
+            g.setColumnStretch(c, st if show else 0)
+            if not show:
+                hidden += st
+        g.setColumnStretch(self._spacer_col, hidden)
+        if simple:
+            # لا يبقى في الخانات المخفيّة ما يُضاف صامتاً: عيار النظام،
+            # وبلا موديلٍ مكتوب (موديل الطقم من بطاقته كما هو)
+            i = self.line_karat.findData(kv.active())
+            if i >= 0 and self.line_karat.currentIndex() != i:
+                self.line_karat.setCurrentIndex(i)
+            if self.model_no.isEnabled():
+                self.model_no.setCurrentText("")
+        if render:
+            self.render_items()
+
+    def _hide_detail_cols(self):
+        simple = self.is_simple_kind()
+        for c, h in enumerate(self.COLS):
+            self.items_table.setColumnHidden(
+                c, simple and h not in self.SIMPLE_COLS)
 
     def _clear_entry(self):
         """يُفرغ سطر الإدخال — والعيار يبقى كما اختاره المستخدم.
@@ -3020,18 +3075,29 @@ class SalesScreen(QtWidgets.QWidget):
         agreed.setObjectName("cardSub")
 
         f = QtWidgets.QFormLayout()
-        f.addRow("رقم الموديل:", w_model)
-        f.addRow("رقم التشغيل:", QtWidgets.QLabel(self._wo_label(it)))
-        f.addRow("العيار:", w_karat)
-        f.addRow("الوزن المقيد:", w_reg)
-        f.addRow("الوزن القائم:", w_stand)
-        f.addRow("الذهب:", w_gold)
-        f.addRow("الفصوص:", w_small)
-        f.addRow("الأحجار:", w_big)
-        f.addRow("الأحجار بعد الخصم:", w_after)
-        f.addRow("💎 الماس (للعرض):", w_dia)
-        f.addRow("الأجر/جم:", w_wage)
-        f.addRow(agreed)
+        if self.is_simple_kind():
+            # 5.12.100: «عادية» — رقم التشغيل والوزن المقيد والأجر فقط
+            f.addRow("رقم التشغيل:", QtWidgets.QLabel(self._wo_label(it)))
+            f.addRow("الوزن المقيد:", w_reg)
+            f.addRow("الأجر/جم:", w_wage)
+            f.addRow(agreed)
+            for _w in (w_model, w_karat, w_stand, w_gold, w_small, w_big,
+                       w_after, w_dia):
+                _w.setParent(dlg)
+                _w.hide()
+        else:
+            f.addRow("رقم الموديل:", w_model)
+            f.addRow("رقم التشغيل:", QtWidgets.QLabel(self._wo_label(it)))
+            f.addRow("العيار:", w_karat)
+            f.addRow("الوزن المقيد:", w_reg)
+            f.addRow("الوزن القائم:", w_stand)
+            f.addRow("الذهب:", w_gold)
+            f.addRow("الفصوص:", w_small)
+            f.addRow("الأحجار:", w_big)
+            f.addRow("الأحجار بعد الخصم:", w_after)
+            f.addRow("💎 الماس (للعرض):", w_dia)
+            f.addRow("الأجر/جم:", w_wage)
+            f.addRow(agreed)
         box = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Save
             | QtWidgets.QDialogButtonBox.Cancel)
@@ -3508,6 +3574,7 @@ class SalesScreen(QtWidgets.QWidget):
         # لضعف الصفوف في الشاشة نفسها
         self.items_table.verticalHeader().setDefaultSectionSize(
             max(row_height(self.items_table, tight=True) + 1, self.PIC + 6))
+        self._hide_detail_cols()
         fit_columns(self.items_table, self.COL_W)
         self._fill_pics()
         if rows:
