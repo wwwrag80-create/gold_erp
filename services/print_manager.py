@@ -7110,15 +7110,18 @@ def _tpl_scrap_karat(conn, karat, date_from=None, date_to=None, only=None,
 
 
 def _tpl_customer_board(conn, _id=0, date_from=None, date_to=None,
-                        side="gold", account_ids=None):
+                        side="gold", account_ids=None, etype="customer"):
     """لوحة العملاء — جانبٌ واحد (ذهب أو نقد) بالعملاء الظاهرين.
+    و`etype` (5.12.102): الموردون أو أي نوعٍ آخر — والشراء بأسمائه.
 
     `account_ids` ترتيب الشاشة وتصفيتها كما هي: ما يراه المستخدم مفروزاً
     ومصفّى هو ما يُطبع، لا القائمة كلّها.
     """
     from models import customer_board as cb
     from services import karat_view
-    res = cb.board(conn, date_from or None, date_to or None)
+    res = cb.board(conn, date_from or None, date_to or None, etype)
+    trm = cb.terms(etype, res["mode"])
+    buy = trm["buy"]
     by_id = {r["account_id"]: r for r in res["rows"]}
     if account_ids is None:
         rows = cb.by_paid([r for r in res["rows"] if r["active"]], side)
@@ -7154,7 +7157,7 @@ def _tpl_customer_board(conn, _id=0, date_from=None, date_to=None,
         out += [cell(f"<b>{_v(x['remaining'])}</b>"
                      if cell is tdw else _v(x["remaining"])),
                 cell(_p(x["ret_pct"])), cell(_p(x["paid_pct"])),
-                cell(last), cell(grade_txt)]
+                cell(last)] + ([] if buy else [cell(grade_txt)])
         return out
 
     body = ""
@@ -7163,28 +7166,31 @@ def _tpl_customer_board(conn, _id=0, date_from=None, date_to=None,
         c = _row(r["name"], x, x["grade"], en(r["last_paid"] or "—"), tdw)
         c[0] = tdw(r["name"], align="right")
         body += "<tr>" + cells(*c) + "</tr>"
-    ncol = 10 + show_open + show_other
+    ncol = 10 + show_open + show_other - buy
     if not body:
         body = (f'<tr><td {TD} colspan="{ncol}">'
-                'لا عملاء بحركة في الفترة</td></tr>')
+                'لا حركة في الفترة</td></tr>')
     foot = cells(*_row("الإجمالي", t, "", "", thw))
-    hdr = ["العميل"] + (["رصيد سابق"] if show_open else []) + [
-        "المبيعات", "المرتجع", "صافي المبيعات", "السداد"] + (
+    hdr = [trm["one"]] + (["رصيد سابق"] if show_open else []) + [
+        trm["sales"], "المرتجع", trm["net"], "السداد"] + (
         ["حركات أخرى"] if show_other else []) + [
-        "الباقي", "نسبة المرتجع", "نسبة السداد", "آخر سداد", "التقدير"]
+        "الباقي", "نسبة المرتجع", "نسبة السداد", "آخر سداد"] + (
+        [] if buy else ["التقدير"])
     head = cells(*[thw(h) for h in hdr])
     period = (f'{en(date_from)} إلى {en(date_to or today)}' if date_from
               else f'منذ البداية حتى {en(date_to or today)}')
     meta = (f'<div {WIDE}>الفترة: <b>{period}</b> · الوحدة: <b>{unit}</b>'
-            f' · عدد العملاء: <b>{en(len(rows))}</b></div>')
-    note = ('<div class="note">صافي المبيعات = المبيعات − المرتجع ·'
-            ' الباقي = رصيدٌ سابق + صافي المبيعات − السداد + حركاتٌ أخرى'
-            ' (سند صرف، تسوية)، وهو رصيد الحساب في دفتر الأستاذ. والسداد'
-            ' يشمل سندات القبض والتسكير وما سُدّد بقيدٍ يومي.'
-            ' ونسبة السداد من المستحق (رصيد سابق + صافي المبيعات)، ونسبة'
-            ' المرتجع من (رصيد سابق + المبيعات).'
+            f' · العدد: <b>{en(len(rows))}</b></div>')
+    note = (f'<div class="note">{trm["net"]} = {trm["sales"]} − المرتجع ·'
+            f' الباقي = رصيدٌ سابق + {trm["net"]} − السداد + حركاتٌ أخرى،'
+            ' وهو رصيد الحساب في دفتر الأستاذ'
+            + (' (موجبٌ لهم علينا). والسداد يشمل سندات الصرف' if buy
+               else '. والسداد يشمل سندات القبض')
+            + ' والتسكير وما سُدّد بقيدٍ يومي.'
+            f' ونسبة السداد من المستحق (رصيد سابق + {trm["net"]})، ونسبة'
+            f' المرتجع من (رصيد سابق + {trm["sales"]}).'
             ' الترتيب: الأعلى سداداً أولاً.</div>')
-    title = "لوحة العملاء — " + ("الذهب" if gold else "النقد")
+    title = trm["title"] + " — " + ("الذهب" if gold else "النقد")
     return (_header(title, "—", today, show_meta=False) + meta
             + f"{TBL}<tr>{head}</tr>{body}<tr>{foot}</tr></table>"
             + note + _footer(""))
@@ -7948,7 +7954,8 @@ def _html(conn, doc_type, doc_id, **kw):
         html = _tpl_customer_board(conn, doc_id, kw.get("date_from"),
                                    kw.get("date_to"),
                                    kw.get("side", "gold"),
-                                   kw.get("account_ids"))
+                                   kw.get("account_ids"),
+                                   kw.get("etype") or "customer")
     else:
         fn = BUILDERS.get(doc_type)
         if not fn:

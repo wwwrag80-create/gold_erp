@@ -49,6 +49,72 @@ KINDS = ("open", "sales", "returns", "paid", "other")
 
 
 # ══════════════════════════════════════════════════════════════════
+#  الجهة ونشاطها (5.12.102)
+# ------------------------------------------------------------------
+#  «اختار الجهة سواء عملاء أو موردين أو جهات جديدة سويتها … بدل ما يظهر
+#  مبيعات يظهر مشتريات والمرتجعات والسداد اللي سددناهم — عملية عكسية حسب
+#  نشاطهم». فاللوحة نفسها لكل نوعٍ من الجهات، ونشاطه يقول اتجاهها:
+#    بيع   — مبيعاتنا لهم ومرتجعهم وما سدّدوه لنا، والباقي **عليهم**
+#    شراء  — مشترياتنا منهم ومرتجعنا وما سدّدناه لهم، والباقي **لهم**
+#  والعميل بيعٌ والمورد شراءٌ دائماً؛ والنوع الذي أنشأه المستخدم يتبع
+#  طبيعته (مدينون كالعملاء · دائنون كالموردين) ما لم يُغيَّر من الشاشة.
+# ══════════════════════════════════════════════════════════════════
+
+SALE, BUY = "sale", "buy"
+MODE_KEY = "customer_board.mode."
+FIXED_MODE = {"customer": SALE, "supplier": BUY}
+
+
+def party_types(conn=None):
+    """[(المفتاح، الجمع)] لما تعرضه اللوحة: العملاء · الموردون · الجهات
+    الأخرى · وكل نوعٍ أنشأه المستخدم."""
+    from models import entities
+    return [(t, "الموردين" if t == "supplier" else entities.PLURALS[t])
+            for t in entities.trade_types()]
+
+
+def mode_of(conn, etype):
+    """نشاط النوع: `sale` نبيع لهم · `buy` نشتري منهم."""
+    if etype in FIXED_MODE:
+        return FIXED_MODE[etype]
+    try:
+        m = fiscal.get_setting(conn, MODE_KEY + str(etype), "") or ""
+    except Exception:                                # noqa: BLE001
+        m = ""
+    if m in (SALE, BUY):
+        return m
+    from models import entity_types
+    row = entity_types.get(etype) or {}
+    return BUY if row.get("side") == "liability" else SALE
+
+
+def set_mode(conn, etype, mode, username=None):
+    if etype in FIXED_MODE or mode not in (SALE, BUY):
+        return
+    fiscal.set_setting(conn, MODE_KEY + str(etype), mode, username)
+
+
+def terms(etype="customer", mode=SALE):
+    """أسماء الأعمدة واللوحات بحسب الجهة ونشاطها — واحدةٌ في الشاشة والقالب
+    ورابط المدير."""
+    plural = dict(party_types()).get(etype, "الجهات")
+    one = {"customer": "العميل", "supplier": "المورد"}.get(etype, "الجهة")
+    buy = mode == BUY
+    return {
+        "one": one, "plural": plural, "buy": buy,
+        "open": "رصيد سابق",
+        "sales": "المشتريات" if buy else "المبيعات",
+        "returns": "المرتجع",
+        "net": "صافي المشتريات" if buy else "صافي المبيعات",
+        "paid": "السداد", "other": "حركات أخرى", "remaining": "الباقي",
+        "last_sale": "آخر شراء" if buy else "آخر بيع",
+        "title": f"{plural} — {'المشتريات' if buy else 'المبيعات'} والسداد",
+        "rem_card": (f"الباقي ل{plural[1:]}" if buy and plural.startswith("ال")
+                     else f"الباقي لـ {plural}" if buy
+                     else f"الباقي على {plural}")}
+
+
+# ══════════════════════════════════════════════════════════════════
 #  الحسابات المضافة من الشجرة
 # ══════════════════════════════════════════════════════════════════
 
@@ -59,10 +125,15 @@ def _today():
     return year_db.ref_today()
 
 
-def extra_accounts(conn):
+def _extra_key(etype):
+    return EXTRA_KEY if etype == "customer" else f"{EXTRA_KEY}.{etype}"
+
+
+def extra_accounts(conn, etype="customer"):
     """معرّفات الحسابات التي أضافها المستخدم — مرتّبةً كما أُضيفت."""
     try:
-        raw = json.loads(fiscal.get_setting(conn, EXTRA_KEY, "[]") or "[]")
+        raw = json.loads(fiscal.get_setting(conn, _extra_key(etype), "[]")
+                         or "[]")
     except Exception:
         return []
     out = []
@@ -76,11 +147,11 @@ def extra_accounts(conn):
     return out
 
 
-def _save_extra(conn, ids, username):
-    fiscal.set_setting(conn, EXTRA_KEY, json.dumps(ids), username)
+def _save_extra(conn, ids, username, etype="customer"):
+    fiscal.set_setting(conn, _extra_key(etype), json.dumps(ids), username)
 
 
-def add_account(conn, account_id, username=None):
+def add_account(conn, account_id, username=None, etype="customer"):
     """يضيف حساباً من الشجرة إلى اللوحة. يُرجع اسمه."""
     a = conn.execute(
         "SELECT id, code, name, is_postable FROM accounts WHERE id=?",
@@ -91,20 +162,22 @@ def add_account(conn, account_id, username=None):
         raise ValueError(
             f"«{a['name']}» حسابٌ تجميعي لا تُقيَّد عليه حركة —\n"
             "اختر أحد الحسابات الفرعية تحته.")
-    if account_id in _customer_accounts(conn):
-        raise ValueError(f"«{a['name']}» عميلٌ مسجّل — ظاهرٌ في اللوحة أصلاً")
-    ids = extra_accounts(conn)
+    if account_id in _type_accounts(conn, etype):
+        raise ValueError(f"«{a['name']}» " + (
+            "عميلٌ مسجّل" if etype == "customer" else "مسجّلٌ في هذا النوع")
+            + " — ظاهرٌ في اللوحة أصلاً")
+    ids = extra_accounts(conn, etype)
     if account_id in ids:
         raise ValueError(f"«{a['name']}» مضافٌ مسبقاً")
     ids.append(int(account_id))
-    _save_extra(conn, ids, username)
+    _save_extra(conn, ids, username, etype)
     return display_name(a["name"])
 
 
-def remove_account(conn, account_id, username=None):
+def remove_account(conn, account_id, username=None, etype="customer"):
     """يُخرج حساباً مضافاً من اللوحة — لا يمسّ الحساب نفسه."""
-    ids = [x for x in extra_accounts(conn) if x != int(account_id)]
-    _save_extra(conn, ids, username)
+    ids = [x for x in extra_accounts(conn, etype) if x != int(account_id)]
+    _save_extra(conn, ids, username, etype)
 
 
 PREFIXES = ("عميل:", "مورد:", "موظف:", "عامل:", "أخرى:", "شريك:")
@@ -119,27 +192,28 @@ def display_name(name):
     return n
 
 
-def _customer_accounts(conn):
+def _type_accounts(conn, etype="customer"):
     return {r["account_id"] for r in conn.execute(
-        "SELECT account_id FROM entities WHERE entity_type='customer'"
-        " AND is_deleted=0 AND COALESCE(is_internal,0)=0").fetchall()}
+        "SELECT account_id FROM entities WHERE entity_type=?"
+        " AND is_deleted=0 AND COALESCE(is_internal,0)=0",
+        (etype,)).fetchall()}
 
 
 # ══════════════════════════════════════════════════════════════════
 #  اللوحة
 # ══════════════════════════════════════════════════════════════════
 
-def _members(conn):
-    """العملاء المسجّلون ثم الحسابات المضافة — بلا تكرار."""
+def _members(conn, etype="customer"):
+    """جهات النوع المسجّلة ثم الحسابات المضافة إليه — بلا تكرار."""
     out, seen = [], set()
     for r in conn.execute(
             "SELECT e.id eid, e.name, e.phone, e.account_id,"
             " COALESCE(e.credit_limit,0) lim_c,"
             " COALESCE(e.credit_limit_gold,0) lim_g, a.code"
             " FROM entities e JOIN accounts a ON a.id=e.account_id"
-            " WHERE e.entity_type='customer' AND e.is_deleted=0"
+            " WHERE e.entity_type=? AND e.is_deleted=0"
             " AND COALESCE(e.is_internal,0)=0"
-            " ORDER BY e.name").fetchall():
+            " ORDER BY e.name", (etype,)).fetchall():
         if r["account_id"] in seen:
             continue
         seen.add(r["account_id"])
@@ -148,7 +222,7 @@ def _members(conn):
                     "entity_id": r["eid"], "added": False,
                     "limit_cash": float(r["lim_c"] or 0),
                     "limit_gold": float(r["lim_g"] or 0)})
-    for aid in extra_accounts(conn):
+    for aid in extra_accounts(conn, etype):
         if aid in seen:
             continue
         a = conn.execute("SELECT code, name FROM accounts WHERE id=?",
@@ -232,6 +306,8 @@ def _other_label(sub):
         return "فواتير ملغاة بعكس"
     if src == "purchase":
         return "مرتجع مشتريات" if kind == "sale" else "فواتير مشتريات"
+    if src == "sold":
+        return "مرتجع مبيعات" if kind == "sale_return" else "فواتير مبيعات"
     if src == "vouchers":
         return "صرف" if kind == "payment" else "سند"
     if src in ("", "manual"):
@@ -240,8 +316,49 @@ def _other_label(sub):
     return OP_LABELS.get(src, src)
 
 
-def board(conn, date_from=None, date_to=None):
+def _cols_of(conn, table):
+    try:
+        return {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+    except Exception:                                # noqa: BLE001
+        return set()
+
+
+def _buy_sql(conn, buy):
+    """(وصلات، شروط الفئة، شرط «فاتورة شراء»، شرط «سدادٌ لهم») لنشاط الشراء.
+
+    فاتورة المشتريات: من شاشة «المشتريات/مرتجع المشتريات» (`invoices` بنوع
+    `trade`)، ومن «المشتريات الضريبية» (`set_purchases`)، ومن المشتريات
+    العامة (`purchases`)، وطقمٌ ورد من حسابهم (`work_orders`)."""
+    joins, whens = "", []
+    bought = [f"(e.source_table='invoices' AND {buy}"
+              " AND i.kind='sale_return')"]
+    if "kind" in _cols_of(conn, "set_purchases"):
+        joins += (" LEFT JOIN set_purchases sp ON"
+                  " e.source_table='set_purchases' AND sp.id=e.source_id")
+        whens.append("WHEN e.source_table='set_purchases' THEN CASE WHEN"
+                     " sp.kind='purchase_return' THEN 'returns'"
+                     " ELSE 'sales' END")
+        bought.append("(e.source_table='set_purchases' AND"
+                      " COALESCE(sp.kind,'')<>'purchase_return')")
+    ret = ("COALESCE(pu.is_return,0)"
+           if "is_return" in _cols_of(conn, "purchases") else "0")
+    joins += (" LEFT JOIN purchases pu ON e.source_table='purchases'"
+              " AND pu.id=e.source_id")
+    whens.append(f"WHEN e.source_table='purchases' THEN CASE WHEN {ret}=1"
+                 " THEN 'returns' ELSE 'sales' END")
+    bought.append(f"(e.source_table='purchases' AND {ret}=0)")
+    whens.append("WHEN e.source_table='work_orders' THEN CASE WHEN"
+                 " l.gold_debit>l.gold_credit OR l.cash_debit>l.cash_credit"
+                 " THEN 'returns' ELSE 'sales' END")
+    return joins, " ".join(whens), "(" + " OR ".join(bought) + ")"
+
+
+def board(conn, date_from=None, date_to=None, etype="customer", mode=None):
     """لوحة العملاء خلال الفترة. `date_from` فارغاً = منذ البداية.
+
+    `etype` نوع الجهات (عملاء · موردون · نوعٌ أنشأه المستخدم)، و`mode`
+    نشاطه — وفارغاً: `mode_of`. وفي «الشراء» كل رقمٍ معكوس الاتجاه: الدائن
+    لهم موجب، و«sales» مشترياتنا منهم و«paid» ما سدّدناه لهم (5.12.102).
 
     يُرجع {"rows": [...], "totals": {"gold": …, "cash": …},
     "date_from", "date_to"}. كل صف فيه جانبا "gold" و"cash" بالأرقام
@@ -249,11 +366,14 @@ def board(conn, date_from=None, date_to=None):
     """
     date_to = date_to or _today().isoformat()
     date_from = date_from or ""
-    members = _members(conn)
+    mode = mode or mode_of(conn, etype)
+    buying = mode == BUY
+    members = _members(conn, etype)
     if not members:
         return {"rows": [], "totals": {"gold": _side({}, "gold"),
                                        "cash": _side({}, "cash")},
-                "date_from": date_from, "date_to": date_to}
+                "date_from": date_from, "date_to": date_to,
+                "etype": etype, "mode": mode}
     ids = [m["account_id"] for m in members]
     marks = ",".join("?" * len(ids))
 
@@ -272,6 +392,40 @@ def board(conn, date_from=None, date_to=None):
     # 5.12.74: فاتورة المشتريات ومرتجعها ليسا بيعاً ولا مرتجع بيع
     buy = ("COALESCE(i.trade,'sale')='purchase'" if _rv._has_trade(conn)
            else "0")
+    if buying:
+        joins, whens, bought = _buy_sql(conn, buy)
+        cats = f"""WHEN e.source_table='invoices' AND NOT {buy}
+                        THEN 'other'
+                   WHEN e.source_table='invoices' AND i.kind='sale_return'
+                        THEN 'sales'
+                   WHEN e.source_table='invoices' THEN 'returns'
+                   WHEN e.source_table='vouchers' AND v.kind='payment'
+                        THEN 'paid'
+                   WHEN e.source_table='vouchers' AND v.kind='receipt'
+                        THEN 'paysale'
+                   {whens}"""
+        subs = (f"WHEN e.source_table='invoices' AND NOT {buy}"
+                " THEN 'sold:' || i.kind"
+                # التسكير بأثره: ما صار لهم مشتريات، وما سقط عنّا سداد
+                " WHEN e.source_table='fixing_ops' THEN CASE WHEN"
+                " l.gold_credit>l.gold_debit OR l.cash_credit>l.cash_debit"
+                " THEN 'fix:+' ELSE 'fix:-' END")
+        doc = bought
+    else:
+        joins = ""
+        cats = f"""WHEN e.source_table='invoices' AND {buy}
+                        THEN 'other'
+                   WHEN e.source_table='invoices' AND i.kind='sale'
+                        THEN 'sales'
+                   WHEN e.source_table='invoices' AND i.kind='sale_return'
+                        THEN 'returns'
+                   WHEN e.source_table='vouchers' AND v.kind='receipt'
+                        THEN 'paid'
+                   WHEN e.source_table='vouchers' AND v.kind='payment'
+                        THEN 'paysale'"""
+        subs = (f"WHEN e.source_table='invoices' AND {buy}"
+                " THEN 'purchase:' || i.kind")
+        doc = f"(e.source_table='invoices' AND i.kind='sale' AND NOT {buy})"
     # تجميعٌ واحد: الحساب × الفئة × (قبل الفترة؟) × المصدر. والقيد
     # المقروء بحساباته يبقى قيداً قيداً (`reid`) ليُقسَّم بحصصه.
     q = f"""
@@ -284,16 +438,7 @@ def board(conn, date_from=None, date_to=None):
                    WHEN {open_cond} THEN 'open'
                    WHEN e.source_table='invoices' AND {cancelled}
                         THEN 'other'
-                   WHEN e.source_table='invoices' AND {buy}
-                        THEN 'other'
-                   WHEN e.source_table='invoices' AND i.kind='sale'
-                        THEN 'sales'
-                   WHEN e.source_table='invoices' AND i.kind='sale_return'
-                        THEN 'returns'
-                   WHEN e.source_table='vouchers' AND v.kind='receipt'
-                        THEN 'paid'
-                   WHEN e.source_table='vouchers' AND v.kind='payment'
-                        THEN 'paysale'
+                   {cats}
                    WHEN e.source_table='fixing_ops' THEN 'fixing'
                    WHEN COALESCE(e.source_table,'') IN ('', {read_src})
                         THEN 'read'
@@ -301,8 +446,7 @@ def board(conn, date_from=None, date_to=None):
                  END cat,
                  CASE WHEN e.source_table='invoices' AND {cancelled}
                       THEN 'cancelled:'
-                      WHEN e.source_table='invoices' AND {buy}
-                      THEN 'purchase:' || i.kind
+                      {subs}
                       ELSE COALESCE(e.source_table,'') || ':'
                            || COALESCE(v.kind,'') END sub,
                  CASE WHEN e.entry_date < ? THEN 1 ELSE 0 END before,
@@ -314,6 +458,7 @@ def board(conn, date_from=None, date_to=None):
                               AND i.id=e.source_id
           LEFT JOIN vouchers v ON e.source_table='vouchers'
                               AND v.id=e.source_id
+          {joins}
           WHERE e.is_deleted=0 AND l.account_id IN ({marks})
             AND e.entry_date <= ?)
         GROUP BY aid, cat, before, sub, reid"""
@@ -339,17 +484,20 @@ def board(conn, date_from=None, date_to=None):
                               date_from, *ids, date_to)).fetchall():
         a = agg[r["aid"]]
         g, c = float(r["g"] or 0), float(r["c"] or 0)
+        if buying:                      # من جهتهم: الدائن لهم هو الموجب
+            g, c = -g, -c
         if r["before"]:
             _add(a, "open", g, c)
             continue
         cat = r["cat"]
         if cat == "read":
             # القيد يُقسَّم بحساباته المقابلة — والمجموع كما هو
-            sp = kinds.split(r["reid"], [r["aid"]])
+            sp = kinds.split(r["reid"], [r["aid"]], buying)
+            m = -1.0 if buying else 1.0
             cats = set(sp["gold"]) | set(sp["cash"])
             for k in cats:
-                _add(a, k, sp["gold"].get(k, 0.0), sp["cash"].get(k, 0.0),
-                     "manual:")
+                _add(a, k, m * sp["gold"].get(k, 0.0),
+                     m * sp["cash"].get(k, 0.0), "manual:")
             if "sales" in cats:
                 a["n_sales"] += 1
                 a["ls"] = max(a["ls"], r["d"] or "")
@@ -361,6 +509,14 @@ def board(conn, date_from=None, date_to=None):
             # تصير عليه الفاتورة — فيُحسب في «المبيعات» لا في «حركات
             # أخرى». وليس فاتورةً فلا يُعدّ في عدد الفواتير ولا آخر بيع.
             _add(a, "sales", g, c)
+            continue
+        if cat == "fixing" and buying:
+            plus = (r["sub"] or "").endswith("+")
+            _add(a, "sales" if plus else "paid", g, c)
+            if plus:
+                a["fix_cash"] += c
+            else:
+                a["lp"] = max(a["lp"], r["d"] or "")
             continue
         if cat == "fixing":
             # **التسكير سداد**: ذهبُ العميل سُوّي بسعره فانطفأ دينُه
@@ -380,15 +536,16 @@ def board(conn, date_from=None, date_to=None):
         elif cat == "paid":
             a["lp"] = max(a["lp"], r["d"] or "")
 
+    paid_kind = "payment" if buying else "receipt"
     # آخر بيعٍ وآخر سدادٍ حتى نهاية الفترة — من أي تاريخ (وما قبل
     # الفترة يُحمل رصيداً، فتاريخه يُقرأ هنا من المستندات)
     for r in conn.execute(
             f"""SELECT l.account_id aid,
-                   MAX(CASE WHEN e.source_table='invoices' AND i.kind='sale'
-                                 AND NOT {cancelled} AND NOT {buy}
+                   MAX(CASE WHEN {doc} AND NOT (e.source_table='invoices'
+                                                AND {cancelled})
                             THEN e.entry_date END) ls,
                    MAX(CASE WHEN (e.source_table='vouchers'
-                                  AND v.kind='receipt')
+                                  AND v.kind='{paid_kind}')
                               OR e.source_table='fixing_ops'
                             THEN e.entry_date END) lp
             FROM journal_lines l
@@ -397,6 +554,7 @@ def board(conn, date_from=None, date_to=None):
                                 AND i.id=e.source_id
             LEFT JOIN vouchers v ON e.source_table='vouchers'
                                 AND v.id=e.source_id
+            {joins}
             WHERE e.is_deleted=0 AND l.account_id IN ({marks})
               AND e.entry_date <= ?
             GROUP BY aid""", (*ids, date_to)).fetchall():
@@ -444,14 +602,15 @@ def board(conn, date_from=None, date_to=None):
     return {"rows": by_paid(rows, "gold"),
             "totals": {"gold": _side(tot["gold"], "gold"),
                        "cash": _side(tot["cash"], "cash")},
-            "date_from": date_from, "date_to": date_to}
+            "date_from": date_from, "date_to": date_to,
+            "etype": etype, "mode": mode}
 
 
 # ══════════════════════════════════════════════════════════════════
 #  تفصيل الحركة — لماذا وقع كل قيدٍ في عموده؟
 # ══════════════════════════════════════════════════════════════════
 
-def detail(conn, account_id, date_from=None, date_to=None):
+def detail(conn, account_id, date_from=None, date_to=None, mode=SALE):
     """حركة الحساب قيداً قيداً، ومع كل قيدٍ العمودُ الذي حُسب فيه.
 
     **لماذا**: اللوحة أرقامٌ مجمّعة، ومن رأى «مرتجع ٥ جم» لعميلٍ لم
@@ -465,6 +624,9 @@ def detail(conn, account_id, date_from=None, date_to=None):
     date_to = date_to or _today().isoformat()
     rows = journal.statement(conn, [int(account_id)], date_from or None,
                              date_to)
+    buying = mode == BUY
+    m = -1.0 if buying else 1.0
+    labels = _ek.BUY_LABELS if buying else _ek.LABELS
     kinds = _ek.Kinds(conn)
     open_ids = _opening.entry_ids(conn, [r["eid"] for r in rows
                                          if r["op"] != "رصيد سابق"],
@@ -495,22 +657,22 @@ def detail(conn, account_id, date_from=None, date_to=None):
                     "doc_no": r.get("doc_no") or "",
                     "name": r.get("name") or "—",
                     "desc": r.get("desc") or "", "eid": r["eid"],
-                    "cat": cat, "cat_label": _ek.LABELS[cat],
+                    "cat": cat, "cat_label": labels[cat],
                     "gold": round(g, 3), "cash": round(c, 2), "why": why})
 
     for r in rows:
-        g = float(r["gd"] or 0) - float(r["gc"] or 0)
-        c = float(r["cd"] or 0) - float(r["cc"] or 0)
+        g = m * (float(r["gd"] or 0) - float(r["gc"] or 0))
+        c = m * (float(r["cd"] or 0) - float(r["cc"] or 0))
         if r["op"] == "رصيد سابق":
-            _put(r, "open", float(r["gbal"] or 0), float(r["cbal"] or 0),
-                 "رصيد الحساب قبل بداية الفترة")
+            _put(r, "open", m * float(r["gbal"] or 0),
+                 m * float(r["cbal"] or 0), "رصيد الحساب قبل بداية الفترة")
             continue
         src = r.get("src") or ""
         if r["eid"] in open_ids:
             _put(r, "open", g, c, "قيدٌ افتتاحي بمصدره")
             continue
         if _ek.is_read_source(src):
-            sp = kinds.split(r["eid"], [int(account_id)])
+            sp = kinds.split(r["eid"], [int(account_id)], buying)
             for cat in KINDS:
                 pg = pc = 0.0
                 for dim, v in (("gold", g), ("cash", c)):
@@ -521,19 +683,42 @@ def detail(conn, account_id, date_from=None, date_to=None):
                             pg = amt
                         else:
                             pc = amt
-                _put(r, cat, pg, pc, _why(cat, pg or pc))
+                _put(r, cat, pg, pc, (_why_buy if buying else _why)(
+                    cat, pg or pc))
             continue
         if src == "invoices" and inv_of.get(r["eid"]) in dead:
             cat = "other"
             why = ("فاتورة ملغاة بعكس (نقلٌ أو تعديلٌ أو إلغاء) — لا بيعٌ"
                    " ولا مرتجع")
-        elif src == "invoices":
-            cat = "returns" if "مرتجع" in (r["op"] or "") else "sales"
-            why = "فاتورة " + ("مرتجع" if cat == "returns" else "بيع")
+        elif src == "invoices" and buying != ("مشتريات" in (r["op"] or "")):
+            # فاتورةٌ في غير نشاط الجهة — كما تضعها اللوحة نفسها
+            cat = "other"
+            why = f"فاتورة {r['op'] or 'مبيعات'} — في «حركات أخرى»"
+        elif src == "invoices" or (buying and src in (
+                "set_purchases", "purchases", "work_orders")):
+            if src == "purchases":
+                cat = ("returns" if _is_return(conn, r["eid"]) else "sales")
+            elif src == "work_orders":
+                cat = "sales" if (g or c) > 0 else "returns"
+            else:
+                cat = "returns" if "مرتجع" in (r["op"] or "") else "sales"
+            why = "فاتورة " + ("مرتجع" if cat == "returns" else
+                               "شراء" if buying else "بيع")
+        elif buying and src == "vouchers":
+            cat, why = (("paid", "سند صرف — سدادٌ له") if r["op"] == "صرف"
+                        else ("sales", "سند قبض — استلمنا منه فصار له:"
+                                       " مشتريات"))
         elif src == "vouchers" and r["op"] == "قبض":
             cat, why = "paid", "سند قبض"
         elif src == "vouchers" and r["op"] == "صرف":
             cat, why = "sales", "سند صرف — صُرف له فصار عليه: مبيعات"
+        elif src == "fixing_ops" and buying:
+            for pg, pc in ((g, 0.0), (0.0, c)):
+                plus = pg + pc > 0
+                _put(r, "sales" if plus else "paid", pg, pc,
+                     "تسكير: صار له — مشتريات" if plus
+                     else "تسكير: سقط عنّا — سدادٌ له")
+            continue
         elif src == "fixing_ops":
             _put(r, "paid", g, 0.0, "تسكير: ذهبٌ سُوّي بسعره — سداد")
             _put(r, "sales", 0.0, c, "تسكير: قيمة الذهب المسكَّر نقداً")
@@ -550,6 +735,29 @@ def detail(conn, account_id, date_from=None, date_to=None):
         totals[k] = {"gold": round(totals[k]["gold"], 3),
                      "cash": round(totals[k]["cash"], 2)}
     return {"rows": out, "totals": totals}
+
+
+def _is_return(conn, entry_id):
+    """هل القيد مرتجعٌ من «المشتريات العامة»؟"""
+    if "is_return" not in _cols_of(conn, "purchases"):
+        return False
+    r = conn.execute(
+        "SELECT COALESCE(p.is_return,0) x FROM journal_entries e"
+        " JOIN purchases p ON p.id=e.source_id WHERE e.id=?",
+        (entry_id,)).fetchone()
+    return bool(r and r["x"])
+
+
+def _why_buy(cat, v):
+    """سبب تصنيف القيد اليومي للجهة التي نشتري منها."""
+    return {
+        "open": "قيدٌ يومي مقابل «الأرصدة الافتتاحية»",
+        "sales": ("قيدٌ يومي: صار دائناً مقابل جهةٍ أو بضاعةٍ أو مصروفٍ أو"
+                  " استلمنا منه في الصندوق"),
+        "returns": "قيدٌ يومي: صار مديناً مقابل جهةٍ أو بضاعةٍ",
+        "paid": "قيدٌ يومي: صار مديناً مقابل صندوقٍ أو خزينةٍ أو خصم",
+        "other": "قيدٌ يومي مقابل حسابٍ لا يُصنَّف",
+    }.get(cat, "")
 
 
 def _why(cat, v):
@@ -594,7 +802,7 @@ def set_late_days(conn, days, username=None):
     return d
 
 
-def late_payers(conn, days=None, today=None):
+def late_payers(conn, days=None, today=None, etype="customer"):
     """[{name, account_id, code, gold, cash, last_paid, last_sale, days, never}]
     — الأطول تأخراً أولاً. `gold`/`cash` ما على العميل الآن (موجب)."""
     days = int(days or late_days(conn))
@@ -604,7 +812,9 @@ def late_payers(conn, days=None, today=None):
     except Exception:
         end = _today()
     out = []
-    for r in board(conn, None, to)["rows"]:
+    if mode_of(conn, etype) == BUY:       # ما علينا لهم ليس تأخّراً منهم
+        return []
+    for r in board(conn, None, to, etype)["rows"]:
         g, c = r["gold"]["remaining"], r["cash"]["remaining"]
         if g <= 0.005 and c <= 0.005:
             continue

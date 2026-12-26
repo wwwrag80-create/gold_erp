@@ -32,6 +32,9 @@
 from models import opening as _opening
 
 CATS = ("open", "sales", "returns", "paid", "other")
+# 5.12.102: وللجهة التي نشتري منها — العملية معكوسة
+BUY_LABELS = {"open": "رصيد سابق", "sales": "مشتريات",
+              "returns": "مرتجع مشتريات", "paid": "سداد", "other": "أخرى"}
 LABELS = {"open": "رصيد سابق", "sales": "مبيعات", "returns": "مرتجع",
           "paid": "سداد", "other": "أخرى"}
 # وصف القيد اليومي في كشف الحساب بتصنيفه — «قيد يومي · مبيعات»
@@ -115,8 +118,12 @@ class Kinds:
                 " WHERE entry_id=?", (entry_id,))]
         return self._lines[entry_id]
 
-    def split(self, entry_id, account_ids):
+    def split(self, entry_id, account_ids, buy=False):
         """أثر القيد على الحساب (أو مجموعة حسابات) مقسوماً بالتصنيف.
+
+        `buy` (5.12.102): الجهة نشتري منها — فالدائن لها مشتريات والمدين
+        عليها سدادٌ أو مرتجع، و«sales» هنا المشتريات؛ والأرقام بإشارة
+        الدفتر نفسها (مدين − دائن).
 
         يُرجع {"gold": {cat: صافي مدين−دائن}, "cash": {...}}. المجموع
         في كل بُعد = صافي حركة الحساب في القيد تماماً — فلا يضيع شيء.
@@ -144,7 +151,10 @@ class Kinds:
                 out[dim]["other"] = out[dim].get("other", 0.0) + s
                 continue
             for acc, w in cps:
-                cat = self.cat_for(self.kind_of(acc), debit, dim)
+                k = self.kind_of(acc)
+                if buy and k == "other" and self.types.get(acc) == "asset":
+                    k = "goods"      # أصلٌ أو ضريبة مدخلات اشتُريت منها
+                cat = self.cat_for(k, debit != buy, dim)
                 out[dim][cat] = out[dim].get(cat, 0.0) + s * w / total
         return out
 

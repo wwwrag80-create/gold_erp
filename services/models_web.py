@@ -2721,7 +2721,7 @@ def page_html(conn, query, base):
     cols_bar = ("" if board else
                 f'<div class="cols">الصور في الصف: {cols}</div>')
     hint = ("ابحث في حسابات اللوحة…" if tab == "pnl" else
-            "ابحث باسم العميل أو رقم حسابه…" if board else
+            "ابحث بالاسم أو رقم الحساب…" if board else
             "ابحث برقم الموديل أو الباركود أو اسم الجهة…")
     # 5.12.95: سنة البرنامج في رأس الدليل والعملاء والأرباح كبقية اللوحات
     yr = _mweb.year_now()
@@ -2733,7 +2733,7 @@ def page_html(conn, query, base):
                if tab == "pnl" else "")
     again = (_link(base, tab=tab, side=query.get("side"),
                    **{k: query.get(k)
-                      for k in ("from", "to", "all", "f", "dim", "per",
+                      for k in ("from", "to", "all", "f", "party", "dim", "per",
                                 "m", "pv")})
              if board else
              _link(base, tab=tab, view=view, sort=sort,
@@ -3082,7 +3082,14 @@ def _board(conn, query, base):
     side = query.get("side") if query.get("side") in (
         "gold", "cash", "aging") else "gold"
     d_from, frm, to, all_ = _board_period(query)
-    res = cb.board(conn, d_from, to)
+    # 5.12.102: الجهة كما في الشاشة — العملاء أو الموردون أو أي نوعٍ أنشأه
+    # المستخدم، ومن نشتري منهم بأسماء الشراء
+    parties = cb.party_types()
+    party = query.get("party") if query.get("party") in dict(
+        parties) else "customer"
+    res = cb.board(conn, d_from, to, party)
+    trm = cb.terms(party, res["mode"])
+    buy = trm["buy"]
     rows = res["rows"]
 
     def fmt(sd, v):
@@ -3102,7 +3109,8 @@ def _board(conn, query, base):
         "remaining", "paid", "sales", "name") else "remaining"
     keep = {"from": None if all_ else frm, "to": to,
             "all": "1" if all_ else None, "f": "1",
-            "sort": None if srt == "remaining" else srt}
+            "sort": None if srt == "remaining" else srt,
+            "party": None if party == "customer" else party}
     seg = "".join(
         f'<a class="{"on" if side == k else ""}" href="'
         f'{_e(_link(base, tab="customers", side=k, **keep))}">{t}</a>'
@@ -3113,6 +3121,9 @@ def _board(conn, query, base):
         '<input type="hidden" name="tab" value="customers">'
         f'<input type="hidden" name="side" value="{_e(side)}">'
         '<input type="hidden" name="f" value="1">'
+        '<label>الجهة <select name="party" data-auto>' + "".join(
+            f'<option value="{_e(k)}"{" selected" if party == k else ""}>'
+            f'{_e(t)}</option>' for k, t in parties) + '</select></label>'
         f'<label>من <input type="date" name="from" value="{_e(frm)}"></label>'
         f'<label>إلى <input type="date" name="to" value="{_e(to)}"></label>'
         f'<label><input type="checkbox" name="all" value="1"'
@@ -3121,11 +3132,12 @@ def _board(conn, query, base):
             f'<option value="{k}"{" selected" if srt == k else ""}>{t}</option>'
             for k, t in (("remaining", "الأعلى رصيداً"),
                          ("paid", "الأعلى سداداً"),
-                         ("sales", "الأعلى مبيعات"), ("name", "بالاسم")))
+                         ("sales", "الأعلى مشتريات" if buy
+                          else "الأعلى مبيعات"), ("name", "بالاسم")))
         + '</select></label>'
         '<button type="submit">عرض</button></form>')
     if side == "aging":
-        return _aging(conn, query, base, to, keep, tools, seg)
+        return _aging(conn, query, base, to, keep, tools, seg, party)
 
     # اللوحات: كالشاشة — الذهب إلا في قسم النقد
     ps = "cash" if side == "cash" else "gold"
@@ -3135,18 +3147,19 @@ def _board(conn, query, base):
     active = sum(1 for r in rows if r["active"])
     owing = sum(1 for r in rows if r[ps]["remaining"] > 0.005)
     summary = (
-        f'<div>العملاء<b>{len(rows):,}</b>{active:,} بحركة</div>'
-        f'<div>المبيعات<b>{fmt(ps, s["sales"])}</b>{u} · صافيها '
+        f'<div>{_e(trm["plural"])}<b>{len(rows):,}</b>{active:,} بحركة</div>'
+        f'<div>{trm["sales"]}<b>{fmt(ps, s["sales"])}</b>{u} · صافيها '
         f'{fmt(ps, s["net"])}</div>'
         f'<div class="out">المرتجع<b>{fmt(ps, s["returns"])}</b>{u} · '
         f'{pct(s["ret_pct"])}</div>'
         f'<div class="in">السداد<b>{fmt(ps, s["paid"])}</b>{u} · '
         f'{pct(s["paid_pct"])} من المستحق</div>'
-        f'<div>الباقي<b>{fmt(ps, s["remaining"])}</b>{u} · على '
-        f'{owing:,} عميلاً</div>')
+        f'<div>الباقي<b>{fmt(ps, s["remaining"])}</b>{u} · '
+        + (f'لهم رصيد: {owing:,}</div>' if buy else f'على {owing:,} '
+           + ("عميلاً</div>" if party == "customer" else "جهة</div>")))
     # 5.11.19: المتأخرون في السداد — كتنبيه البرنامج
     try:
-        late = cb.late_payers(conn)
+        late = cb.late_payers(conn, etype=party)
         if late:
             summary += (f'<div class="out">⚠ متأخرون في السداد<b>{len(late):,}'
                         f'</b>لم يسدّدوا منذ أكثر من {cb.late_days(conn)} يوماً'
@@ -3165,14 +3178,15 @@ def _board(conn, query, base):
     # المبيعات − السداد + حركات أخرى)، فما كان على العميل قبل الفترة في
     # باقيه مباشرةً. و«حركات أخرى» تُخفى إن خلَت
     show_other = any(abs(r[side]["other"]) > 0.005 for r in rows)
-    cols = [("العميل", None),
-            ("المبيعات", "sales"), ("المرتجع", "returns"),
-            ("صافي المبيعات", "net"), ("السداد", "paid"),
+    cols = [(trm["one"], None),
+            (trm["sales"], "sales"), ("المرتجع", "returns"),
+            (trm["net"], "net"), ("السداد", "paid"),
             ("حركات أخرى", "other"), ("الباقي", "remaining"),
             ("نسبة المرتجع", "ret_pct"), ("نسبة السداد", "paid_pct"),
             ("آخر سداد", "last"), ("التقدير", "grade")]
     cols = [c for c in cols
-            if c[1] != "other" or show_other]
+            if (c[1] != "other" or show_other)
+            and not (buy and c[1] == "grade")]
     head = [c[0] for c in cols]
 
     def cell(r, key, x):
@@ -3207,7 +3221,7 @@ def _board(conn, query, base):
     foot = ('<tr class="tot">' + "".join(tcell(k) for _t, k in cols)
             + "</tr>")
     if not rows:
-        return ('<div class="empty">لا عملاء في هذه الفترة</div>', summary,
+        return ('<div class="empty">لا أسماء في هذه الفترة</div>', summary,
                 tools, seg)
     body = ("<table><thead><tr>"
             + "".join(f"<th>{_e(h)}</th>" for h in head)
@@ -3216,14 +3230,14 @@ def _board(conn, query, base):
     return body, summary, tools, seg
 
 
-def _aging(conn, query, base, to, keep, tools, seg):
+def _aging(conn, query, base, to, keep, tools, seg, party="customer"):
     """أعمار الديون كما في البرنامج (`models.aging`): رصيد كل عميلٍ
     موزَّعاً على فئاته العمرية حتى تاريخ «إلى» — الذهب أولاً ثم الأجور."""
     from models import aging
     from services import karat_view as kv
     dim = query.get("dim") if query.get("dim") in (
         "both", "gold", "cash") else "both"
-    rows = aging.report(conn, "customer", to)
+    rows = aging.report(conn, party, to)
     t = aging.totals(rows)
     dims = "".join(
         f'<a class="{"on" if dim == k else ""}" href="'
@@ -3245,7 +3259,8 @@ def _aging(conn, query, base, to, keep, tools, seg):
         return (od is None, -(od or 0), -abs(r["cash"]), -abs(r["gold"]))
     rows = sorted(rows, key=_oldest)
     both = dim == "both"
-    head = ["العميل", "الجوال", "أحدث دين", "أقدم دين"]
+    from models import customer_board as cb
+    head = [cb.terms(party)["one"], "الجوال", "أحدث دين", "أقدم دين"]
     if dim in ("both", "gold"):
         head += [(f"ذهب {b}" if both else b) for b in labels] + [
             "إجمالي الذهب"]
@@ -3286,7 +3301,7 @@ def _aging(conn, query, base, to, keep, tools, seg):
         trs.append(f'<tr class="crow" data-s="{s_}"{tone}>'
                    + "".join(cells) + "</tr>")
     if not rows:
-        return ('<div class="empty">لا أرصدة قائمة على العملاء</div>',
+        return ('<div class="empty">لا أرصدة قائمة</div>',
                 summary, tools, seg)
     tot = ['<td class="n">الإجمالي</td>', "<td>—</td>", "<td>—</td>",
            "<td>—</td>"]

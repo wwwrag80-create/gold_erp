@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 """العملاء — المبيعات والمرتجع والسداد والباقي لكل عميل.
 
+5.12.102: وفوقها **الجهة**: العملاء · الموردون · الجهات الأخرى · وكل نوعٍ
+أنشأه المستخدم. ومن نشتري منهم تنعكس شاشتهم: مشترياتنا منهم ومرتجعنا وما
+سدّدناه لهم والباقي لهم (`customer_board.mode_of`).
+
 شاشةٌ تجيب عن سؤال الإدارة: **من يسدّد ومن يتأخّر؟**
 
 ┌ شريطٌ واحد: الفترة (أو منذ البداية) · بحث · إخفاء من لا حركة له
@@ -53,6 +57,29 @@ OVER_COLS = ["العميل", "الجوال", "عدد الفواتير", "آخر 
              "الباقي نقداً", "تقدير النقد"]
 OVER_W = [19, 10, 7, 11, 11, 8, 9, 8, 9, 8]
 
+C_GRADE = 11                      # «التقدير» — حكمٌ على سدادهم لنا
+OG_GOLD, OG_CASH = 7, 9           # والتقديران في «نظرة عامة»
+
+# 5.12.102: شرح الأعمدة حين نشتري من الجهة — العملية معكوسة
+BUY_HINTS = {
+    "رصيد سابق": "ما كان لهم قبل بداية الفترة، ومعه الرصيد الافتتاحي",
+    "المشتريات": "ما اشتريناه منهم في الفترة: فواتير المشتريات (العادية "
+                 "والضريبية والتشغيلية)، وسندات القبض (ما استلمناه منهم فصار "
+                 "لهم)، وقيودٌ يومية جعلتهم دائنين مقابل جهةٍ أو بضاعةٍ أو "
+                 "مصروف",
+    "المرتجع": "ما أرجعناه لهم بفواتير مرتجع المشتريات",
+    "صافي المشتريات": "المشتريات − المرتجع: صافي ما اشتريناه في الفترة",
+    "السداد": "ما سدّدناه لهم: سندات الصرف (ومعها خصم السند)، والتسكير، "
+              "وما سُدّد بقيدٍ يومي",
+    "حركات أخرى": "تسويةٌ أو قيدٌ لا يُصنَّف أو فاتورة بيعٍ لهم — (+) تزيد "
+                  "ما لهم و(−) تنقصه",
+    "الباقي": "رصيدٌ سابق + صافي المشتريات − السداد + حركاتٌ أخرى = رصيد "
+              "الحساب في دفتر الأستاذ: موجبٌ لهم علينا، وسالبٌ لنا عليهم",
+    "نسبة المرتجع": "المرتجع ÷ (رصيد سابق + المشتريات)",
+    "نسبة السداد": "السداد ÷ المستحق لهم (رصيد سابق + صافي المشتريات)",
+    "آخر سداد": "تاريخ آخر ما سدّدناه لهم حتى نهاية الفترة",
+}
+
 HINTS = {
     "رصيد سابق": "الرصيد قبل بداية الفترة، ومعه الرصيد الافتتاحي للعميل: "
                  "بطاقته، وأرصدة أول المدة، والقيد اليومي الذي طرفه "
@@ -63,7 +90,7 @@ HINTS = {
     "المرتجع": "ما رجع من العميل بفواتير المرتجع",
     "صافي المبيعات": "المبيعات − المرتجع: صافي ما بِيع له في الفترة "
                      "(والرصيد السابق يُضاف إلى الباقي)",
-    "السداد": "ما قبضه المصنع من العميل: سندات القبض (ومعها خصم السند)،"
+    "السداد": "ما قبضناه من العميل: سندات القبض (ومعها خصم السند)،"
               " والتسكير (ذهبٌ سُوّي بسعره)، وما سُدّد بقيدٍ يومي"
               " — والجدول مرتّبٌ بالأعلى سداداً",
     "حركات أخرى": "تسويةٌ أو قيدٌ يومي لا يُصنَّف — (+) تزيد ما على "
@@ -93,6 +120,21 @@ class CustomersScreen(QtWidgets.QWidget):
         self.res = None
         self._sorters = {}
 
+        # ── الجهة ونشاطها (5.12.102) ──
+        self.party = kit.ComboBox()
+        self.party.setMinimumWidth(170)
+        self.party.setToolTip(
+            "أي الجهات تعرض: العملاء، الموردين، أو أي نوعٍ أنشأته — يُحفظ"
+            " اختيارك")
+        self.mode = kit.ComboBox()
+        self.mode.addItem("نبيع لهم (مبيعات)", cb.SALE)
+        self.mode.addItem("نشتري منهم (مشتريات)", cb.BUY)
+        self.mode.setToolTip("نشاط هذه الجهات — يُحفظ لكل نوعٍ وحده")
+        self.mode_lbl = QtWidgets.QLabel("نشاطهم:")
+        self._fill_parties(load_pref("customers.party", "customer"))
+        self.party.currentIndexChanged.connect(self._party_changed)
+        self.mode.activated.connect(self._mode_changed)
+
         # ── الشريط ──
         self.since_start = kit.CheckBox("منذ البداية")
         self.since_start.setToolTip(
@@ -102,7 +144,7 @@ class CustomersScreen(QtWidgets.QWidget):
             _wy.qstart())
         self.d_to = date_edit()
         self.search = kit.LineEdit()
-        self.search.setPlaceholderText("🔍 ابحث باسم العميل أو رقم حسابه…")
+        self.search.setPlaceholderText("🔍 ابحث بالاسم أو رقم الحساب…")
         self.search.setClearButtonEnabled(True)
         self.hide_idle = kit.CheckBox("إخفاء من لا حركة له")
         # 5.11.18: الترتيب باختيار المستخدم — الأعلى رصيداً أو الأعلى سداداً
@@ -111,7 +153,7 @@ class CustomersScreen(QtWidgets.QWidget):
                          ("الأعلى رصيداً (الباقي)", "remaining"),
                          ("الأعلى مبيعات", "sales"), ("بالاسم", "name")):
             self.sort_by.addItem(lbl, key)
-        self.sort_by.setToolTip("ترتيب العملاء في الجداول والطباعة")
+        self.sort_by.setToolTip("ترتيب الأسماء في الجداول والطباعة")
         i = self.sort_by.findData(load_pref("customers.sort", "paid"))
         self.sort_by.setCurrentIndex(max(i, 0))
         self.sort_by.currentIndexChanged.connect(self._sort_changed)
@@ -181,14 +223,14 @@ class CustomersScreen(QtWidgets.QWidget):
             "يُخرج الحساب المحدّد من اللوحة (للحسابات المضافة وحدها)")
         self.btn_remove.clicked.connect(self.remove_account)
         self.btn_remove.setEnabled(False)
-        btn_ledger = kit.PushButton("📄 كشف حساب العميل")
+        btn_ledger = kit.PushButton("📄 كشف الحساب")
         btn_ledger.setObjectName("ghost")
         btn_ledger.clicked.connect(self.open_ledger)
         btn_detail = kit.PushButton("🔍 تفصيل الحركة")
         btn_detail.setObjectName("ghost")
         btn_detail.setToolTip(
-            "كل قيدٍ للعميل المحدد، والعمود الذي حُسب فيه ولماذا —\n"
-            "فالقيد اليومي يُقرأ بحسابه المقابل: مبيعات أو مرتجع أو "
+            "كل قيدٍ للاسم المحدد، والعمود الذي حُسب فيه ولماذا —\n"
+            "فالقيد اليومي يُقرأ بحسابه المقابل: مبيعات (أو مشتريات) أو مرتجع أو "
             "سداد أو رصيد سابق")
         btn_detail.clicked.connect(self.show_detail)
         btn_print = kit.PushButton("🖨 معاينة وطباعة")
@@ -206,7 +248,7 @@ class CustomersScreen(QtWidgets.QWidget):
         tools.addWidget(btn_export)
         tools.addWidget(btn_print)
 
-        self.detail = big_label("اختر عميلاً لترى تفاصيله.")
+        self.detail = big_label("اختر اسماً لترى تفاصيله.")
         self.detail.setWordWrap(True)
 
         # ══ أقسام الشاشة (4.31) ══ «المبيعات والسداد» كما كانت، ومعها
@@ -216,13 +258,18 @@ class CustomersScreen(QtWidgets.QWidget):
         lay = QtWidgets.QVBoxLayout(self._main_page)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
-        intro = QtWidgets.QLabel(
-            "لكل عميلٍ ما اشترى وما أرجع وما سدّد وما بقي عليه — الذهب "
-            "وحده والنقد وحده، ونسبتان تقولان من يسدّد ومن يتأخّر. "
-            "نقرةٌ مزدوجة على عميل تفتح كشف حسابه.")
-        intro.setObjectName("cardSub")
-        intro.setWordWrap(True)
-        lay.addWidget(intro)
+        self.intro = QtWidgets.QLabel("")
+        self.intro.setObjectName("cardSub")
+        self.intro.setWordWrap(True)
+        who = QtWidgets.QHBoxLayout()
+        who.setSpacing(6)
+        who.addWidget(QtWidgets.QLabel("الجهة:"))
+        who.addWidget(self.party)
+        who.addWidget(self.mode_lbl)
+        who.addWidget(self.mode)
+        who.addSpacing(8)
+        who.addWidget(self.intro, 1)
+        lay.addLayout(who)
         lay.addLayout(bar)
         # 5.11.19: شريط المتأخرين في السداد — لا يظهر إلا إن وُجدوا
         self.late_bar = kit.PushButton("")
@@ -237,15 +284,10 @@ class CustomersScreen(QtWidgets.QWidget):
         lay.addWidget(self.tabs, 1)
         lay.addWidget(self.detail)
         lay.addLayout(tools)
-        note = QtWidgets.QLabel(
-            "صافي المبيعات = المبيعات − المرتجع · الباقي = رصيدٌ سابق + "
-            "صافي المبيعات − السداد + حركاتٌ أخرى، وهو رصيد الحساب في دفتر "
-            "الأستاذ نفسه. ونسبة السداد من المستحق (رصيد سابق + صافي المبيعات)؛ ونسبة المرتجع من "
-            "(رصيد سابق + المبيعات). الترتيب: الأعلى سداداً أولاً، ويتغيّر بالنقر على "
-            "أي عمود.")
-        note.setObjectName("cardSub")
-        note.setWordWrap(True)
-        lay.addWidget(note)
+        self.foot_note = QtWidgets.QLabel("")
+        self.foot_note.setObjectName("cardSub")
+        self.foot_note.setWordWrap(True)
+        lay.addWidget(self.foot_note)
 
         self._built = {}
         self.sections = tab_widget()
@@ -261,8 +303,97 @@ class CustomersScreen(QtWidgets.QWidget):
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(6, 4, 6, 4)
         outer.setSpacing(4)
-        outer.addWidget(title_label("العملاء — المبيعات والسداد"))
+        self.title = title_label("العملاء — المبيعات والسداد")
+        outer.addWidget(self.title)
         outer.addWidget(self.sections, 1)
+        self._apply_terms()
+
+    # ══════════ الجهة ونشاطها (5.12.102) ══════════
+    def etype(self):
+        return self.party.currentData() or "customer"
+
+    def _fill_parties(self, keep=None):
+        """الأنواع كما هي الآن — فالنوع الذي أُنشئ للتوّ يظهر بلا إعادة فتح."""
+        keep = keep or self.etype()
+        try:
+            items = cb.party_types()
+        except Exception:                            # noqa: BLE001
+            items = [("customer", "العملاء")]
+        now = [(self.party.itemData(i), self.party.itemText(i))
+               for i in range(self.party.count())]
+        self.party.blockSignals(True)
+        if now != items:
+            self.party.clear()
+            for k, t in items:
+                self.party.addItem(t, k)
+        self.party.setCurrentIndex(max(self.party.findData(keep), 0))
+        self.party.blockSignals(False)
+        self._sync_mode()
+
+    def _sync_mode(self):
+        et = self.etype()
+        try:
+            with db(readonly=True) as conn:
+                m = cb.mode_of(conn, et)
+        except Exception:                            # noqa: BLE001
+            m = cb.FIXED_MODE.get(et, cb.SALE)
+        self.t = cb.terms(et, m)
+        self.mode.blockSignals(True)
+        self.mode.setCurrentIndex(max(self.mode.findData(m), 0))
+        self.mode.blockSignals(False)
+        # العميل بيعٌ والمورد شراءٌ دائماً — والباقي يُختار نشاطه
+        for w in (self.mode, self.mode_lbl):
+            w.setVisible(et not in cb.FIXED_MODE)
+
+    def _party_changed(self, *_):
+        save_pref("customers.party", self.etype(), self.user.get("username"))
+        self._sync_mode()
+        self._apply_terms()
+        self.refresh()
+
+    def _mode_changed(self, *_):
+        try:
+            with db() as conn:
+                cb.set_mode(conn, self.etype(), self.mode.currentData(),
+                            self.user.get("username"))
+        except Exception as e:                       # noqa: BLE001
+            err(self, e)
+        self._sync_mode()
+        self._apply_terms()
+        self.refresh()
+
+    def _apply_terms(self):
+        """أسماء الشاشة بحسب الجهة ونشاطها."""
+        t, buy = self.t, self.t["buy"]
+        self.title.setText(t["title"])
+        self.sections.setTabText(0, f"{t['sales']} والسداد")
+        self.c_count.title_lbl.setText(t["plural"])
+        self.c_sales.title_lbl.setText(t["sales"])
+        self.c_rem.title_lbl.setText(t["rem_card"])
+        self.sort_by.setItemText(self.sort_by.findData("sales"),
+                                 "الأعلى مشتريات" if buy else "الأعلى مبيعات")
+        self.intro.setText(
+            "ما اشتريناه منهم وأرجعناه وسدّدناه وما بقي لهم — "
+            "نقرةٌ مزدوجة تفتح كشف الحساب." if buy else
+            "ما اشتروه وأرجعوه وسدّدوه وما بقي عليهم — "
+            "نقرةٌ مزدوجة تفتح كشف الحساب.")
+        net = t["net"]
+        self.foot_note.setText(
+            f"{net} = {t['sales']} − المرتجع · الباقي = رصيدٌ سابق + "
+            f"{net} − السداد + حركاتٌ أخرى، وهو رصيد الحساب في دفتر "
+            f"الأستاذ نفسه. ونسبة السداد من المستحق (رصيد سابق + {net})؛ "
+            f"ونسبة المرتجع من (رصيد سابق + {t['sales']}). الترتيب: الأعلى "
+            "سداداً أولاً، ويتغيّر بالنقر على أي عمود.")
+
+    def side_cols(self):
+        t = self.t
+        return [{"العميل": t["one"], "المبيعات": t["sales"],
+                 "صافي المبيعات": t["net"]}.get(c, c) for c in SIDE_COLS]
+
+    def over_cols(self):
+        t = self.t
+        return [{"العميل": t["one"], "آخر بيع": t["last_sale"]}.get(c, c)
+                for c in OVER_COLS]
 
     # ══════════ الأقسام المنقولة ══════════
     def _ensure_section(self, index):
@@ -356,9 +487,12 @@ class CustomersScreen(QtWidgets.QWidget):
                     err(self, e)
             return
         try:
+            self._fill_parties()
+            self._apply_terms()
             d_from = None if self.since_start.isChecked() else dstr(self.d_from)
             with db(readonly=True) as conn:
-                self.res = cb.board(conn, d_from, dstr(self.d_to))
+                self.res = cb.board(conn, d_from, dstr(self.d_to),
+                                    self.etype())
             self._update_late()
             self._render()
         except Exception as e:
@@ -384,19 +518,25 @@ class CustomersScreen(QtWidgets.QWidget):
         try:
             with db(readonly=True) as c:
                 self._late_days = cb.late_days(c)
-                self._late = cb.late_payers(c, self._late_days)
+                self._late = cb.late_payers(c, self._late_days,
+                                            etype=self.etype())
         except Exception:
             self._late = []
         n = len(self._late)
         self.late_bar.setVisible(bool(n))
         if n:
             self.late_bar.setText(
-                f"⚠ {n} عميلاً عليهم رصيد ولم يسدّدوا منذ أكثر من "
+                f"⚠ {n} {self._count_word()} عليهم رصيد ولم يسدّدوا منذ أكثر من "
                 f"{self._late_days} يوماً — عرض القائمة")
+
+    def _count_word(self):
+        return {"customer": "عميلاً", "supplier": "مورداً"}.get(
+            self.etype(), "جهة")
 
     def show_late(self):
         try:
-            dlg = LatePayersDialog(self, self.user, self.open_ledger_account)
+            dlg = LatePayersDialog(self, self.user, self.open_ledger_account,
+                                   self.etype())
             dlg.exec_()
             self._update_late()
             self._render()
@@ -485,8 +625,9 @@ class CustomersScreen(QtWidgets.QWidget):
                 self._fmt(side, x["other"]), self._fmt(side, x["remaining"]),
                 self._pct(x["ret_pct"]), self._pct(x["paid_pct"]),
                 r["last_paid"] or "—", x["grade"]))
-        fill(t, SIDE_COLS, data)
+        fill(t, self.side_cols(), data)
         self._headers(t)
+        buy = self.t["buy"]
         p = _pal()
         bold = QtGui.QFont(t.font())
         bold.setBold(True)
@@ -499,7 +640,8 @@ class CustomersScreen(QtWidgets.QWidget):
             rem.setFont(bold)
             if x["remaining"] < -0.005:
                 rem.setForeground(QtGui.QBrush(QtGui.QColor(p["green"])))
-                rem.setToolTip("دائن: للعميل على المصنع")
+                rem.setToolTip("لنا عليهم: سدّدنا أكثر مما لهم" if buy
+                               else "دائن: له علينا")
             if x["ret_pct"] is not None and x["ret_pct"] >= 20:
                 t.item(i, 8).setForeground(
                     QtGui.QBrush(QtGui.QColor(p["redText"])))
@@ -529,6 +671,8 @@ class CustomersScreen(QtWidgets.QWidget):
             abs(r[side]["open"]) > 0.005 for r in rows))
         t.setColumnHidden(C_OTHER, not any(
             abs(r[side]["other"]) > 0.005 for r in rows))
+        # التقدير حكمٌ على سدادهم لنا — لا معنى له فيمن نسدّد نحن له
+        t.setColumnHidden(C_GRADE, buy)
         self._fit(t)
         self._mark_sorted(t, self._SORT_COL.get(
             self.sort_by.currentData() or "paid", 5))
@@ -546,7 +690,7 @@ class CustomersScreen(QtWidgets.QWidget):
                 r["gold"]["grade"],
                 self._fmt("cash", r["cash"]["remaining"]),
                 r["cash"]["grade"]))
-        fill(t, OVER_COLS, data)
+        fill(t, self.over_cols(), data)
         p = _pal()
         for i, r in enumerate(rows):
             self._name_item(t, i, r)
@@ -560,14 +704,18 @@ class CustomersScreen(QtWidgets.QWidget):
             if owes and (d is None or d > 60):
                 t.item(i, 5).setForeground(
                     QtGui.QBrush(QtGui.QColor(p["redText"])))
-                t.item(i, 5).setToolTip("عليه رصيدٌ ولم يسدّد منذ أكثر من "
-                                        "٦٠ يوماً")
+                t.item(i, 5).setToolTip(
+                    "له رصيدٌ علينا ولم نسدّد له منذ أكثر من ٦٠ يوماً"
+                    if self.t["buy"] else
+                    "عليه رصيدٌ ولم يسدّد منذ أكثر من ٦٠ يوماً")
         g = sum(r["gold"]["remaining"] for r in rows)
         c = sum(r["cash"]["remaining"] for r in rows)
         fr = total_row(t, {0: f"الإجمالي ({len(rows)})",
                            2: f"{sum(r['n_sales'] for r in rows):,}",
                            6: self._fmt("gold", g), 8: self._fmt("cash", c)})
         self._paint_total(t, fr)
+        for col in (OG_GOLD, OG_CASH):
+            t.setColumnHidden(col, self.t["buy"])
         self._fit(t)
         self._mark_sorted(t, -1)
 
@@ -585,10 +733,11 @@ class CustomersScreen(QtWidgets.QWidget):
                                 QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
 
     def _headers(self, t):
+        hints = BUY_HINTS if self.t["buy"] else HINTS
         for c in range(t.columnCount()):
             h = t.horizontalHeaderItem(c)
-            if h is not None and h.text() in HINTS:
-                h.setToolTip(HINTS[h.text()])
+            if h is not None and h.text() in hints:
+                h.setToolTip(hints[h.text()])
 
     def _fit(self, t):
         # الأعمدة المخفية لا تأخذ حصّة — المُحجِّم يتخطّاها
@@ -610,12 +759,15 @@ class CustomersScreen(QtWidgets.QWidget):
         self.c_sales.set_value(self._fmt(side, s["sales"]),
                                f"{u} · صافيها {self._fmt(side, s['net'])}")
         self.c_ret.set_value(self._fmt(side, s["returns"]),
-                             f"{u} · {self._pct(s['ret_pct'])} من السابق والمبيعات")
+                             f"{u} · {self._pct(s['ret_pct'])} من السابق "
+                             f"و{self.t['sales']}")
         self.c_paid.set_value(self._fmt(side, s["paid"]),
                               f"{u} · {self._pct(s['paid_pct'])} من الصافي")
         owing = sum(1 for r in rows if r[side]["remaining"] > 0.005)
         self.c_rem.set_value(self._fmt(side, s["remaining"]),
-                             f"{u} {tag} · على {owing:,} عميلاً")
+                             f"{u} {tag} · " + (
+                                 f"لهم رصيد: {owing:,}" if self.t["buy"] else
+                                 f"على {owing:,} {self._count_word()}"))
 
     # ══════════ التحديد ══════════
     def _selected(self):
@@ -636,7 +788,7 @@ class CustomersScreen(QtWidgets.QWidget):
         r = self._selected()
         self.btn_remove.setEnabled(bool(r and r["added"]))
         if not r:
-            self.detail.setText("اختر عميلاً لترى تفاصيله — ونقرةٌ مزدوجة "
+            self.detail.setText("اختر اسماً لترى تفاصيله — ونقرةٌ مزدوجة "
                                 "تفتح كشف حسابه.")
             return
         g, c = r["gold"], r["cash"]
@@ -647,9 +799,10 @@ class CustomersScreen(QtWidgets.QWidget):
                 f"{_nf.f2(kv.g(r['avg_sale_gold']))} {kv.unit()} و"
                 f"{_nf.f2(r['avg_sale_cash'])} ريال")
         if r["last_sale"]:
-            parts.append(f"آخر بيع {r['last_sale']}")
+            parts.append(f"{self.t['last_sale']} {r['last_sale']}")
         d = r["days_since_paid"]
-        parts.append("لم يسدّد بعد" if d is None else
+        parts.append(("لم نسدّد له بعد" if self.t["buy"] else
+                      "لم يسدّد بعد") if d is None else
                      f"آخر سداد قبل {d:,} يوماً")
         lim = []
         if r["limit_gold"] > 0:
@@ -668,21 +821,23 @@ class CustomersScreen(QtWidgets.QWidget):
         """نافذةٌ بحركة العميل قيداً قيداً وعمود كل قيد — لماذا هنا؟"""
         r = self._selected()
         if not r:
-            err(self, "اختر عميلاً من الجدول أولاً")
+            err(self, "اختر اسماً من الجدول أولاً")
             return
         try:
             d_from = (None if self.since_start.isChecked()
                       else dstr(self.d_from))
             with db(readonly=True) as conn:
                 res = cb.detail(conn, r["account_id"], d_from,
-                                dstr(self.d_to))
+                                dstr(self.d_to),
+                                cb.BUY if self.t["buy"] else cb.SALE)
         except Exception as e:
             err(self, e)
             return
         dlg = MovementDetailDialog(self, r["name"], res,
                                    self.on_drill_account and
                                    (lambda: self.on_drill_account(
-                                       r["account_id"])))
+                                       r["account_id"])),
+                                   buy=self.t["buy"])
         self._detail_dlg = dlg
         dlg.exec_()
 
@@ -707,8 +862,9 @@ class CustomersScreen(QtWidgets.QWidget):
                 combo.addItem(f"{a['code']} — {a['name']}", a["id"])
             combo.clear_selection()
             note = QtWidgets.QLabel(
-                "يظهر الحساب سطراً في اللوحة بمبيعاته ومرتجعه وسداده "
-                "كأي عميل، ويبقى مضافاً حتى تُخرجه.")
+                f"يظهر الحساب سطراً مع «{self.t['plural']}» "
+                f"ب{self.t['sales'][2:]}ه ومرتجعه وسداده، ويبقى مضافاً حتى "
+                "تُخرجه.")
             note.setObjectName("cardSub")
             note.setWordWrap(True)
             box = QtWidgets.QDialogButtonBox(
@@ -731,10 +887,11 @@ class CustomersScreen(QtWidgets.QWidget):
                 raise ValueError("اختر حساباً من القائمة")
             with db() as conn:
                 name = cb.add_account(conn, int(aid),
-                                      self.user.get("username"))
+                                      self.user.get("username"),
+                                      self.etype())
             self.refresh()
             self._select_account(int(aid))
-            info(self, f"أُضيف «{name}» إلى لوحة العملاء.")
+            info(self, f"أُضيف «{name}» إلى {self.t['plural']}.")
         except Exception as e:
             err(self, e)
 
@@ -743,12 +900,12 @@ class CustomersScreen(QtWidgets.QWidget):
             r = self._selected()
             if not r or not r["added"]:
                 raise ValueError("اختر حساباً مضافاً من الجدول")
-            if not ask(self, f"إخراج «{r['name']}» من لوحة العملاء؟\n"
+            if not ask(self, f"إخراج «{r['name']}» من هذه اللوحة؟\n"
                              "الحساب نفسه وحركته لا يُمسّان."):
                 return
             with db() as conn:
                 cb.remove_account(conn, r["account_id"],
-                                  self.user.get("username"))
+                                  self.user.get("username"), self.etype())
             self.refresh()
         except Exception as e:
             err(self, e)
@@ -764,10 +921,11 @@ class CustomersScreen(QtWidgets.QWidget):
                 return
 
     def _export_current(self):
-        names = {0: "العملاء — الذهب", 1: "العملاء — النقد",
-                 2: "العملاء — نظرة عامة"}
+        p = self.t["plural"]
+        names = {0: f"{p} — الذهب", 1: f"{p} — النقد",
+                 2: f"{p} — نظرة عامة"}
         export_csv(self, self._current_table(),
-                   names.get(self.tabs.currentIndex(), "العملاء"))
+                   names.get(self.tabs.currentIndex(), p))
 
     def _shown_ids(self, t):
         out = []
@@ -789,7 +947,7 @@ class CustomersScreen(QtWidgets.QWidget):
                 date_from=(None if self.since_start.isChecked()
                            else dstr(self.d_from)),
                 date_to=dstr(self.d_to), side=side,
-                account_ids=self._shown_ids(t))
+                account_ids=self._shown_ids(t), etype=self.etype())
         except Exception as e:
             err(self, e)
 
@@ -798,10 +956,14 @@ class LatePayersDialog(QtWidgets.QDialog):
     """العملاء المتأخرون في السداد (5.11.19) — المدة يحددها المدير."""
     COLS = ["العميل", "الجوال", "آخر سداد", "الأيام", "عليه ذهب", "عليه نقد"]
 
-    def __init__(self, parent, user, on_ledger=None):
+    def __init__(self, parent, user, on_ledger=None, etype="customer"):
         super().__init__(parent)
-        self.user, self.on_ledger = user, on_ledger
-        self.setWindowTitle("العملاء المتأخرون في السداد")
+        self.user, self.on_ledger, self.etype = user, on_ledger, etype
+        one = {"customer": "العملاء"}.get(
+            etype, cb.terms(etype)["plural"])
+        self.heading = (f"{one} المتأخرون في السداد" if etype == "customer"
+                        else f"المتأخرون في السداد — {one}")
+        self.setWindowTitle(self.heading)
         self.setLayoutDirection(QtCore.Qt.RightToLeft)
         self.resize(900, 560)
         with db(readonly=True) as c:
@@ -822,7 +984,7 @@ class LatePayersDialog(QtWidgets.QDialog):
         top.addWidget(self.note)
         self.table = make_table()
         self.table.doubleClicked.connect(self._ledger)
-        b_led = kit.PushButton("📄 كشف حساب العميل")
+        b_led = kit.PushButton("📄 كشف الحساب")
         b_led.clicked.connect(self._ledger)
         b_print = kit.PushButton("🖨 طباعة القائمة")
         b_print.clicked.connect(self._print)
@@ -851,7 +1013,8 @@ class LatePayersDialog(QtWidgets.QDialog):
 
     def load(self):
         with db(readonly=True) as c:
-            self._rows = cb.late_payers(c, self.days.value())
+            self._rows = cb.late_payers(c, self.days.value(),
+                                        etype=self.etype)
         data = [(r["name"], r["phone"] or "—",
                  r["last_paid"] or "لم يسدّد أبداً",
                  f"{r['days']:,}" + (" (منذ آخر بيع)" if r["never"] else ""),
@@ -861,7 +1024,8 @@ class LatePayersDialog(QtWidgets.QDialog):
         fill(self.table, self.COLS, data)
         g = sum(r["gold"] for r in self._rows)
         c = sum(r["cash"] for r in self._rows)
-        self.note.setText(f"{len(self._rows)} عميلاً · عليهم {_nf.f2(kv.g(g))} "
+        word = "عميلاً" if self.etype == "customer" else "جهة"
+        self.note.setText(f"{len(self._rows)} {word} · عليهم {_nf.f2(kv.g(g))} "
                           f"{kv.unit()} و{_nf.f2(c)} ريال")
 
     def _ledger(self, *_):
@@ -881,7 +1045,7 @@ class LatePayersDialog(QtWidgets.QDialog):
                                           for j in range(len(self.COLS))],
                                 "num": [False, True, True, True, True, True]}
                                for i in range(self.table.rowCount())]},
-                title=f"العملاء المتأخرون في السداد — أكثر من {self.days.value()} يوماً",
+                title=f"{self.heading} — أكثر من {self.days.value()} يوماً",
                 note=self.note.text())
         except Exception as e:
             err(self, e)
@@ -896,8 +1060,9 @@ class MovementDetailDialog(QtWidgets.QDialog):
     COLS = ["التاريخ", "العملية", "رقم المستند", "الحساب المقابل",
             "يُحسب في", "ذهب", "نقد", "لماذا", "البيان"]
 
-    def __init__(self, parent, name, res, on_ledger=None):
+    def __init__(self, parent, name, res, on_ledger=None, buy=False):
         super().__init__(parent)
+        self.buy = buy
         self.setWindowTitle(f"تفصيل الحركة — {name}")
         self.setLayoutDirection(QtCore.Qt.RightToLeft)
         self.resize(1180, 640)
@@ -905,7 +1070,7 @@ class MovementDetailDialog(QtWidgets.QDialog):
         self.filter = kit.ComboBox()
         self.filter.addItem("كل الأعمدة", "")
         for k in cb.KINDS:
-            self.filter.addItem(_ek_label(k), k)
+            self.filter.addItem(_ek_label(k, buy), k)
         self.filter.currentIndexChanged.connect(self._render)
         self.table = make_table()
         enhance(self.table, key="customers_detail")
@@ -922,6 +1087,10 @@ class MovementDetailDialog(QtWidgets.QDialog):
             b.clicked.connect(lambda: (self.accept(), on_ledger()))
             head.addWidget(b)
         note = QtWidgets.QLabel(
+            "القيد اليومي يُقرأ بحسابه المقابل: دائنٌ مقابل جهةٍ أو بضاعةٍ أو "
+            "مصروف = مشتريات · مدينٌ مقابل جهةٍ أو بضاعة = مرتجع · مدينٌ مقابل "
+            "صندوقٍ أو خزينةٍ أو خصم = سداد · مقابل «الأرصدة الافتتاحية» = رصيد "
+            "سابق. والقيد المقسوم بين حسابين يظهر سطرين." if buy else
             "القيد اليومي يُقرأ بحسابه المقابل: مدينٌ مقابل جهةٍ أو بضاعةٍ = "
             "مبيعات · دائنٌ مقابل جهةٍ أو بضاعة = مرتجع · دائنٌ مقابل صندوقٍ "
             "أو خزينةٍ أو خصم = سداد · مقابل «الأرصدة الافتتاحية» = رصيد "
@@ -963,12 +1132,12 @@ class MovementDetailDialog(QtWidgets.QDialog):
         t = self.res["totals"]
         u = kv.unit()
         self.totals.setText("   ·   ".join(
-            f"{_ek_label(c)}: {_nf.f2(kv.g(t[c]['gold']))} {u}"
+            f"{_ek_label(c, self.buy)}: {_nf.f2(kv.g(t[c]['gold']))} {u}"
             f" / {_nf.f2(t[c]['cash'])} ريال"
             for c in cb.KINDS if abs(t[c]["gold"]) > 0.005
             or abs(t[c]["cash"]) > 0.005))
 
 
-def _ek_label(cat):
-    from models.entry_kind import LABELS
-    return LABELS.get(cat, cat)
+def _ek_label(cat, buy=False):
+    from models.entry_kind import BUY_LABELS, LABELS
+    return (BUY_LABELS if buy else LABELS).get(cat, cat)
