@@ -257,11 +257,40 @@ def reverse_vat(conn, entry_id, username):
 #  للبرنامج المكتبي — بمعاملةٍ مستقلة
 # ══════════════════════════════════════════════════════════════════
 
+def _op_name(conn, entry_id):
+    """«توريد 00012» — اسم العملية ورقمها لما ليس من `KINDS`."""
+    from models import journal
+    e = conn.execute("SELECT * FROM journal_entries WHERE id=?",
+                     (int(entry_id),)).fetchone()
+    if not e:
+        return "العملية"
+    if journal.is_wo_adjust(e["source_table"], e["description"]):
+        return f"تسوية «{e['description']}»"
+    no, label = journal._doc_info(conn, e["source_table"], e["source_id"], {})
+    return f"{label or 'العملية'} {no or e['doc_no'] or ''}".strip()
+
+
+def _depreciated(conn, purchase_id):
+    """هل أُهلك شيءٌ من أصلٍ أنشأته فاتورة الشراء؟ (حذفها يتركه بلا أصل)"""
+    try:
+        return bool(conn.execute(
+            "SELECT 1 FROM depreciation_lines d WHERE d.asset_id IN (SELECT"
+            " asset_id FROM purchases WHERE id=? UNION SELECT asset_id FROM"
+            " purchase_lines WHERE purchase_id=?) LIMIT 1",
+            (purchase_id, purchase_id)).fetchone())
+    except Exception:                            # noqa: BLE001 — قاعدةٌ أقدم
+        return False
+
+
 def confirm_text(entry_id):
-    """نصّ التأكيد قبل الحذف بحسب نوع المستند."""
+    """نصّ التأكيد قبل الحذف بحسب نوع المستند — وما لا يُحذف يُقال سببه
+    (ValueError) بدل سؤالٍ جوابه الرفض."""
     from database.database import db
     with db(readonly=True) as conn:
         d = describe(conn, entry_id)
+        name = _op_name(conn, entry_id)
+    if d.get("deleted"):
+        raise ValueError(d.get("why") or "المستند محذوف مسبقاً")
     if d.get("can_delete"):
         return (f"حذف {d['label']} {d.get('no') or ''} نهائياً؟\n\n"
                 "يُعكس قيده كاملاً (الأرصدة والأطقم وصندوق الكسر)، ويختفي من"
@@ -270,25 +299,42 @@ def confirm_text(entry_id):
     if d.get("can_reverse"):
         return (f"{d['label']} {d.get('no') or ''} ضريبية — لا تُحذف نظاماً."
                 "\n\nعكسها بمرتجعٍ يشير إليها؟ (تبقى برقمها ويُلغى أثرها)")
-    return (f"إلغاء العملية (القيد {entry_id})؟\n\n"
-            + (d.get("why") or "تُلغى بأثرها كما في شاشتها."))
+    if d.get("kind") in KINDS:
+        raise ValueError(d.get("why") or "لا يُحذف هذا المستند")
+    return (f"حذف {name} نهائياً؟\n\nيُعكس قيدها كاملاً بأثرها في الأرصدة"
+            " والمخزون، وتختفي من الكشوف.")
 
 
 def delete_document(entry_id, username, reason=""):
     """حذف من شاشات البرنامج: النوع المدعوم يُحذف ويتحرّر رقمه، والفاتورة
     الضريبية تُعكس بمرتجع، وما سواهما يُلغى كما كان (`soft_delete_entry`)."""
     from database.database import db
+    from services import desk_guard
     from services.audit import soft_delete_entry
     with db(readonly=True) as conn:
         d = describe(conn, entry_id)
+        name = _op_name(conn, entry_id)
+        if d.get("src") == "purchases" and _depreciated(conn, d.get("sid")):
+            raise ValueError("أصل هذه الفاتورة سُجّل عليه إهلاك — احذف قيود"
+                             " إهلاكه أولاً ثم احذفها")
+        # 5.12.107: رمز المدير لكل حذفٍ من هنا — كان يُسأل للفواتير والسندات
+        # والقيود وحدها، ويمرّ التوريد والصب والرواتب وغيرها بلا سؤال
+        desk_guard.require(conn, "حذف المستندات")
     if d.get("kind") in KINDS and not d.get("can_delete") \
             and not d.get("can_reverse"):
         raise ValueError(d.get("why") or "لا يُحذف هذا المستند")
     if d.get("can_reverse"):
         with db() as conn:
             return reverse_vat(conn, entry_id, username)["msg"]
+    if d.get("src") == "workshop_losses" and d.get("sid"):
+        # بدالّتها: يُكتب من حذفها ومتى فتظهر في «المحذوفة» وتُستعاد
+        from models import workshop_losses
+        with db() as conn:
+            workshop_losses.delete_loss(conn, d["sid"], username, reason)
+        return f"حُذف {name} وعُكس أثره كاملاً."
     if not d.get("can_delete"):
-        return soft_delete_entry(int(entry_id), username)
+        soft_delete_entry(int(entry_id), username)
+        return f"حُذف {name} وعُكس أثره كاملاً."
     with db() as conn:
         res = delete(conn, entry_id, username, reason)
     if res["src"] == "invoices" and res["sid"]:

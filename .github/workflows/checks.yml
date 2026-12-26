@@ -134,6 +134,9 @@ jobs:
       - name: 4.75) كشف الحساب — «عرض» ما بقي عند الجهة صوراً أو تقريراً (5.12.57)
         run: python tools/check_statement_scroll.py
 
+      - name: 4.75ب) كشف الحساب — «حذف» يعيد الدفاتر كما كانت لكل نوع عملية (5.12.107)
+        run: python tools/check_statement_delete.py
+
       - name: 4.76) القيد اليومي بعيار الذهب المُدخل ومكافئه · الرصيد بعد القيد (5.12.59)
         run: python tools/check_journal_karat.py
 

@@ -115,6 +115,8 @@ _btns = [b.text() for b in gl.findChildren(QtWidgets.QPushButton)]
 check("5.12.104: لا زرّ «عكس بمستند جديد» في الكشف، و«تعديل» باقٍ",
       not any("بمستند" in b for b in _btns)
       and any("تعديل" in b for b in _btns), _btns)
+check("5.12.107: و«🗑 حذف» فيه زرٌّ واحد",
+      sum("حذف" in b for b in _btns) == 1, _btns)
 app.setStyleSheet(_was)
 pump(200)
 check("شريط السحب داخل الكشف ظاهرٌ دائماً",
@@ -129,6 +131,18 @@ pump(300)
 check("شاشةٌ قصيرة: يظهر شريط سحبٍ للصفحة كلها",
       host.verticalScrollBar().maximum() > 0, host.verticalScrollBar().maximum())
 check("ويبقى الكشف بارتفاعه لا ينضغط", t.height() >= 300, t.height())
+
+host.resize(1130, 700)
+pump(400)
+from PyQt5 import QtGui as _qg  # noqa: E402
+_it = [t.item(i, 2) for i in range(t.rowCount()) if t.item(i, 2)
+       and "-0" in t.item(i, 2).text()]
+_f = _qg.QFont(t.font())
+_f.setBold(True)
+_w = max(_qg.QFontMetrics(_f).horizontalAdvance(x.text()) for x in _it)
+check("5.12.107: رقم السند كاملاً في عموده ولو ضاقت الشاشة (لا «S-0…»)",
+      len(_it) >= N and t.columnWidth(2) >= _w + 14,
+      (t.columnWidth(2), _w))
 
 print("── 2) فتح جهةٍ أخرى ثم العودة")
 gl.open_for_code("1400")

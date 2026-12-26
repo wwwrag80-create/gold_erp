@@ -25,6 +25,151 @@ def _advance_outstanding(conn, employee_id):
     return round(r["v"], 2)
 
 
+def _undo_wo_adjust(conn, e, username):
+    """يعكس قيد «تسوية وزن طقم» (زيادة · نقص · حذف من شاشته): يعود وزن بطاقته
+    — أو يعود الطقم نفسه — كما كان قبلها. يعيد False إن لم يكن القيد تسوية.
+
+    5.12.107: قيد التسوية مصدره `work_orders` كقيد التوريد، فكان حذفه يُعامَل
+    حذفَ توريد: يختفي الطقم كله وقيدُ توريده باقٍ."""
+    import re
+    from models import inventory as inv, wo_moves
+    from models.accounts import acc_id
+    from services import gold_math
+    src, sid, eid = e["source_table"], e["source_id"], e["id"]
+    wo = conn.execute("SELECT * FROM work_orders WHERE id=?",
+                      (sid,)).fetchone() if sid else None
+    if not wo or wo["entry_id"] == eid or conn.execute(
+            "SELECT 1 FROM wo_batch_lines WHERE entry_id=? UNION ALL"
+            " SELECT 1 FROM work_orders WHERE entry_id=? LIMIT 1",
+            (eid, eid)).fetchone():
+        return False
+    adj = acc_id(conn, inv.ADJUST_ACCOUNT)
+    rows = conn.execute("SELECT account_id a, gold_debit-gold_credit g FROM"
+                        " journal_lines WHERE entry_id=?", (eid,)).fetchall()
+    if src == "work_orders" and all(r["a"] != adj for r in rows):
+        return False
+    if src == "work_orders":
+        diff = -round(sum(r["g"] for r in rows if r["a"] == adj), 3)
+    else:
+        from models import stock_home
+        home = stock_home.home_account(conn, wo)
+        diff = round(sum(r["g"] for r in rows if r["a"] == home), 3)
+    no, desc = wo["work_order_no"], e["description"] or ""
+    if desc.startswith("فرق وزن توريد"):
+        raise ValueError(f"فرق وزن توريد الطقم {no} تابعٌ لتعديل توريده —"
+                         " صحّح الوزن من «الوارد من التصنيع»")
+    newer = conn.execute(
+        "SELECT j.id FROM journal_entries j WHERE j.is_deleted=0 AND j.id>?"
+        " AND j.source_id=? AND j.source_table IN ('work_orders','wo_adjust')"
+        " AND NOT EXISTS (SELECT 1 FROM wo_batch_lines b WHERE"
+        " b.entry_id=j.id) AND NOT EXISTS (SELECT 1 FROM work_orders w WHERE"
+        " w.entry_id=j.id) LIMIT 1", (eid, sid)).fetchone()
+    if newer:
+        raise ValueError(f"على الطقم {no} تسويةٌ أحدث من هذه — احذفها أولاً")
+    if desc.startswith("حذف "):
+        if conn.execute("SELECT 1 FROM work_orders WHERE work_order_no=? AND"
+                        " is_deleted=0 AND id<>?", (no, sid)).fetchone():
+            raise ValueError(f"الباركود {no} صار لطقمٍ آخر — لا يعود الطقم"
+                             " المحذوف برقمه")
+        conn.execute("UPDATE work_orders SET is_deleted=0 WHERE id=?", (sid,))
+        what = f"عاد الطقم {no} إلى الخزنة"
+    else:
+        if wo["is_deleted"]:
+            raise ValueError(f"الطقم {no} محذوف — احذف عملية حذفه أولاً")
+        if wo["status"] != "in_stock" and not wo_moves.numeric():
+            raise ValueError(f"الطقم {no} خرج بفاتورةٍ بعد هذه التسوية —"
+                             " احذف فاتورته أولاً")
+        rate = wo["discount_rate"]
+        g, s, b = (round(float(wo["gold_weight"] or 0) - diff, 3),
+                   float(wo["small_stones"] or 0),
+                   float(wo["big_stones"] or 0))
+        # أوزانه قبل التسوية كما حُفظت معها — وإلا فالفرق كله من ذهبه
+        a = conn.execute(
+            "SELECT details FROM audit_log WHERE action='adjust' AND"
+            " table_name='work_orders' AND record_id=? AND details LIKE ?"
+            " ORDER BY id DESC LIMIT 1", (sid, f"%| قيد {eid} |%")).fetchone()
+        m = re.search(r"كان ([\d.]+)/([\d.]+)/([\d.]+)",
+                      a["details"] if a else "")
+        if m:
+            # ما لم يتغيّر وزنه بعدها بطريقٍ آخر (تعديل توريده): فيُنزَع
+            # فرقُ هذه التسوية وحده ويبقى ما بعدها
+            old = tuple(float(x) for x in m.groups())
+            want = float(wo["registered_weight"] or 0) - diff
+            if abs(gold_math.registered_weight(*old, rate) - want) < .0015:
+                g, s, b = old
+        if g < 0 or g + s + b <= 0:
+            raise ValueError(f"وزن الطقم {no} تغيّر بعد هذه التسوية — صحّحه"
+                             " من بطاقته في لوحة التحكم")
+        stand = gold_math.standing_gold(g, s, b)
+        conn.execute("DELETE FROM wo_weight_edits WHERE work_order_id=? AND"
+                     " entry_id=?", (sid, eid))
+        conn.execute(
+            "UPDATE work_orders SET gold_weight=?, small_stones=?,"
+            " big_stones=?, stones_after_discount=?, standing_gold=?,"
+            " gross_weight=?, stones_weight=?, registered_weight=?,"
+            " item_type=? WHERE id=?",
+            (g, s, b, gold_math.stones_after_discount(b, rate), stand, stand,
+             round(s + b, 3), gold_math.registered_weight(g, s, b, rate),
+             inv.classify_item(no, g, s, b), sid))
+        what = f"عاد وزن الطقم {no} كما كان قبل التسوية"
+    wo_moves.resync(conn, [sid], username)
+    log_action(conn, username, "adjust_undo", "work_orders", sid,
+               f"{what} | حذف القيد {eid}")
+    return True
+
+
+def _undo_linked(conn, e, username):
+    """ما يتبع قيوداً لا مستند لها في جداول المستندات (5.12.107) — كان يبقى
+    بعد حذف قيده: سند الفاقد، وشهر الإهلاك، والمصروف المقدّم، وعكس
+    الاستحقاق، وزوج الإغلاق والافتتاح الدفتري."""
+    src, sid, eid = e["source_table"], e["source_id"], e["id"]
+    if src == "workshop_losses":
+        conn.execute("UPDATE workshop_losses SET is_deleted=1 WHERE"
+                     " entry_id=?", (eid,))
+    elif src == "depreciation":
+        # الشهر يعود كأنه لم يُهلَك فيُحسب من جديد
+        conn.execute("DELETE FROM depreciation_lines WHERE run_id IN (SELECT"
+                     " id FROM depreciation_runs WHERE entry_id=?)", (eid,))
+        conn.execute("DELETE FROM depreciation_runs WHERE entry_id=?", (eid,))
+    elif src == "prepaid":
+        from models import period_end
+        if abs(period_end._amortized(conn, sid)) >= 0.005:
+            raise ValueError("أُطفئ من هذا المصروف المقدّم جزءٌ بقيود — احذف"
+                             " قيود إطفائه أولاً")
+        conn.execute("UPDATE prepaid_items SET is_deleted=1 WHERE id=?",
+                     (sid,))
+    elif src == "accrual":
+        _drop_with(conn, conn.execute(
+            "SELECT * FROM journal_entries WHERE is_deleted=0 AND"
+            " source_table='accrual_rev' AND source_id=?", (eid,)).fetchall(),
+            eid, username)
+    elif src == "year_open" or (src == "year_close" and (
+            e["description"] or "").startswith("إغلاق دفتري")):
+        # الإغلاق والافتتاح الدفتري متعاكسان: حذف أحدهما وحده يضاعف
+        # الأرصدة أو يصفّرها
+        y = int(str(e["entry_date"])[:4]) - (src == "year_open")
+        _drop_with(conn, conn.execute(
+            "SELECT * FROM journal_entries WHERE is_deleted=0 AND id<>? AND"
+            " ((source_table='year_open' AND entry_date=?) OR"
+            " (source_table='year_close' AND entry_date=? AND description"
+            " LIKE 'إغلاق دفتري%'))",
+            (eid, f"{y + 1}-01-01", f"{y}-12-31")).fetchall(), eid, username)
+
+
+def _drop_with(conn, entries, eid, username):
+    """يحذف قيوداً لا تقوم وحدها مع القيد `eid`."""
+    from models import fiscal
+    for r in entries:
+        fiscal.assert_open(conn, r["entry_date"])
+        conn.execute(
+            "UPDATE journal_entries SET is_deleted=1, deleted_by=?,"
+            " deleted_at=datetime('now','localtime') WHERE id=?",
+            (username, r["id"]))
+        log_action(conn, username, "soft_delete", "journal_entries", r["id"],
+                   f"source={r['source_table']}/{r['source_id']} مع القيد"
+                   f" {eid}")
+
+
 def reverse_entry(conn, entry_id: int, username: str) -> str:
     """
     حذف منطقي لقيد ومستنده المصدر مع عكس الآثار الجانبية:
@@ -46,8 +191,12 @@ def reverse_entry(conn, entry_id: int, username: str) -> str:
         from models import fiscal
         fiscal.assert_open(conn, e["entry_date"])
         src, sid = e["source_table"], e["source_id"]
+        _undo_linked(conn, e, username)
 
-        if src == "work_orders":
+        if src in ("work_orders", "wo_adjust") and _undo_wo_adjust(
+                conn, e, username):
+            pass
+        elif src == "work_orders":
             # القيد قد يكون فردياً (source_id) أو مجمّعاً لدفعة (entry_id
             # مشترك على أكثر من طقم) — نجمع الطرفين لضمان التوافق الرجعي.
             wos = conn.execute(

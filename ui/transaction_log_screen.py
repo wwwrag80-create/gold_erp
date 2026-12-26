@@ -187,7 +187,7 @@ class TransactionLogScreen(QtWidgets.QWidget):
         head.addWidget(btn)
 
         self.table = LedgerView()
-        self.btn_del = kit.PushButton("↩ عكس العملية المحددة بمستندٍ جديد")
+        self.btn_del = kit.PushButton("🗑 حذف العملية المحددة")
         self.btn_del.setObjectName("danger")
         self.btn_del.clicked.connect(self.delete_selected)
         if user["role"] != "accountant":

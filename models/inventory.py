@@ -1797,8 +1797,12 @@ def adjust_or_delete_wo(conn, wo_id, username, new_gold=None,
             (g, sm, bg, after, standing, standing, round(sm + bg, 3),
              new_reg, classify_item(wo_no, g, sm, bg), wo_id))
 
+    # «قيد … كان …»: منها تعود أوزانه بالضبط إن حُذفت التسوية (5.12.107)
     log_action(conn, username, "adjust", "work_orders", wo_id,
-               f"{label} | فرق {_nf.f2(diff, sep=False, sign=True)} جم")
+               f"{label} | فرق {_nf.f2(diff, sep=False, sign=True)} جم"
+               f" | قيد {entry_id} | كان " + "/".join(
+                   str(round(float(wo[k] or 0), 3))
+                   for k in ("gold_weight", "small_stones", "big_stones")))
     from models import wo_moves as _wm
     _wm.resync(conn, [wo_id], username)
     return {"wo_no": wo_no, "old_reg": old_reg,

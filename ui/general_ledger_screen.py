@@ -49,6 +49,8 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         self.on_edit_doc = on_edit_doc
         self.accounts = []
         self.rows = []
+        # (الصف، موضع التمرير) — يبقى عليهما الكشف بعد حذفٍ أو تعديل
+        self._stay = None
 
         self.account = search_combo("اكتب رقم الحساب أو اسمه…")
         # عرض **ثابت**: القائمة لا تتمدد بطول اسم الحساب فتدفع الأزرار
@@ -201,6 +203,14 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
             " نفسها وأوزانها وأجورها — للجهة نفسها أو لغيرها — فتتبعها حركة"
             " الأطقم كأي عملية. والفاتورة الأصلية تبقى كما هي")
         btn_resell.clicked.connect(self.resell_doc)
+        # 5.12.107: عاد الحذف باسمه — كان خلف زرّ «عكس بمستندٍ جديد» الذي
+        # أُزيل في 5.12.104 فذهب معه
+        btn_del = kit.PushButton("🗑 حذف")
+        btn_del.setObjectName("danger")
+        btn_del.setToolTip(
+            "يحذف العملية المحددة: يُعكس قيدها كاملاً (الأرصدة والأطقم وصندوق"
+            " الكسر) وتختفي من الكشوف، ورقمها يأخذه أول مستندٍ جديد من نوعها")
+        btn_del.clicked.connect(self.delete_doc)
         # 5.11.18: رصيدٌ بقي فيه كسر (0.01 لا يُصفَّر بخصم) — يُصفَّر تماماً
         btn_frac = kit.PushButton("⚖ تصفير الكسور")
         btn_frac.setToolTip(
@@ -220,6 +230,7 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         actions.addWidget(btn_merge)
         actions.addWidget(btn_combo)
         actions.addWidget(btn_resell)
+        actions.addWidget(btn_del)
         actions.addWidget(btn_frac)
         actions.addStretch(1)
         actions.addWidget(btn_print)
@@ -246,7 +257,8 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         lay.addLayout(actions)
         note = QtWidgets.QLabel(
             "التعديل يفتح الشاشة الأصلية معبّأة بالبيانات؛ عند الحفظ يُلغى "
-            "أثر القيد القديم ويُرحَّل قيد جديد داخل معاملة واحدة.")
+            "أثر القيد القديم ويُرحَّل قيد جديد داخل معاملة واحدة. الحذف "
+            "يعكس الأثر المالي والمخزني بالكامل.")
         note.setObjectName("cardSub")
         note.setWordWrap(True)
         lay.addWidget(note)
@@ -736,9 +748,30 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         """
         try:
             from ui.widgets.common import scroll_to_latest
+            keep, self._stay = self._stay, None
+            if keep is not None and self.rows:
+                # بعد الحذف (على العملية التي تليها) أو بعد تعديل مستندٍ
+                # والعودة: يبقى الكشف في موضعه لا يقفز إلى آخره
+                self._go_row(min(keep[0], len(self.rows) - 1), keep[1])
+                return
             scroll_to_latest(self.table)      # 5.11.3: بعد الرسم لا قبله
         except Exception:
             pass          # التمرير رفاهية عرض لا تُفشل الكشف
+
+    def _go_row(self, r, pos):
+        def go():
+            try:
+                sb = self.table.verticalScrollBar()
+                self.table.setCurrentCell(r, 0)
+                sb.setValue(min(pos, sb.maximum()))
+                it = self.table.item(r, 0)
+                if it is not None:
+                    self.table.scrollToItem(it)      # ظاهرٌ على الأقل
+            except Exception:
+                pass
+        go()
+        for ms in (0, 120):
+            QtCore.QTimer.singleShot(ms, go)
 
     def _selected(self):
         r = self.table.currentRow()
@@ -763,12 +796,7 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                 return
             src, sid = "manual", eid
         # قيد تسوية وزن طقم يُفتح بحواره لا بشاشة التوريد
-        if src == "work_orders" and (row.get("desc") or "").startswith(
-                ("حذف الباركود", "زيادة في الباركود",
-                 "تعديل وزن الباركود",
-                 # 5.12.100: والقيود الأقدم بالاسم السابق «رقم التشغيل»
-                 "حذف رقم التشغيل", "زيادة في رقم التشغيل",
-                 "تعديل وزن رقم التشغيل")):
+        if journal.is_wo_adjust(src, row.get("desc")):
             src = "wo_adjust"
         if src not in EDITABLE:
             # لا نمنع المستخدم: نفتح القيد نفسه للتعديل اليدوي، فيُعكس
@@ -1080,6 +1108,50 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         except Exception as e:
             err(self, e)
 
+    def delete_doc(self):
+        """يحذف عملية السطر المحدد (5.12.107).
+
+        البيع والمرتجع والقبض والصرف والقيد والتسكير تُحذف ويتحرّر رقمها
+        للمستند التالي، والفاتورة الضريبية تُعكس بمرتجع (لا تُحذف نظاماً)،
+        وما سواها يُحذف بأثره كاملاً — وما لا يُحذف يُقال سببه."""
+        row = self._selected()
+        if not row:
+            err(self, "اختر سطر العملية من الكشف أولاً")
+            return
+        from models import doc_delete
+        try:
+            text = doc_delete.confirm_text(int(row["eid"]))
+            if not ask(self, self._row_line(row) + "\n\n" + text,
+                       "حذف العملية"):
+                return
+            at = (self.table.currentRow(),
+                  self.table.verticalScrollBar().value())
+            msg = doc_delete.delete_document(int(row["eid"]),
+                                             self.user["username"])
+            self._stay = at
+            self.load()
+            self._stay = None
+            info(self, msg)
+        except Exception as e:
+            err(self, e)
+
+    def _row_line(self, row):
+        """«2026-12-26 · مبيعات S-00012 · محل الياسمين · ذهب 12.40 · نقد …» —
+        أي عمليةٍ ستُحذف بالضبط، قبل التأكيد."""
+        g = (abs(float(row.get("gd") or 0) - float(row.get("gc") or 0))
+             or float(row.get("gold") or 0))
+        c = (abs(float(row.get("cd") or 0) - float(row.get("cc") or 0))
+             or float(row.get("cash") or 0))
+        who = str(row.get("name") or row.get("accounts") or "").strip()
+        op = f"{row.get('op') or ''} {row.get('doc_no') or ''}".strip()
+        if journal.is_wo_adjust(row.get("src"), row.get("desc")):
+            op = str(row.get("desc") or op)
+        return " · ".join(p for p in (
+            str(row.get("date") or "")[:10], op,
+            who if who != "—" else "",
+            f"ذهب {_nf.f2(self._g(g))}" if g >= 0.0005 else "",
+            f"نقد {_nf.f2(c)}" if c >= 0.005 else "") if p)
+
     def preview_selected(self):
         from services import print_manager
         """يعاين مستند الصف المحدد (نقر مزدوج أو زر المعاينة)."""
@@ -1215,12 +1287,14 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
 
     def _reload_keep_place(self):
         try:
-            sb = self.table.verticalScrollBar()
-            pos, row = sb.value(), self.table.currentRow()
+            # 5.12.107: كان النزول إلى آخر الكشف (بعد الرسم) يغلب العودة إلى
+            # الموضع — فيُطلب الموضع من `load` نفسها. ومن كان في آخره
+            # (سطر الإجمالي) يبقى في آخره
+            row = self.table.currentRow()
+            if 0 <= row < len(self.rows):
+                self._stay = (row, self.table.verticalScrollBar().value())
             self.load()
-            if 0 <= row < self.table.rowCount():
-                self.table.setCurrentCell(row, 0)
-            sb.setValue(min(pos, sb.maximum()))
+            self._stay = None
         except Exception:
             pass
 

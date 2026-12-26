@@ -9,6 +9,8 @@
 بأوزان نسبية، ويُعيد الحساب تلقائياً عند أي تغيّر في حجم النافذة —
 فيظهر الجدول كاملاً على أي جهاز بلا تمرير أفقي.
 """
+import re
+
 from PyQt5 import QtCore, QtWidgets
 
 
@@ -328,8 +330,14 @@ def _is_number(txt):
         ch in _NUMERIC for ch in txt)
 
 
+# رقم مستند: «S-00012» · «PRV-00003» — مقصوصاً «S-0…» لا يُعرف به شيء
+_DOC_NO = re.compile(r"[A-Z]{1,5}-\d[\d/-]*")
+
+
 def _content_need(t, shown, avail, sample=80):
     """العرض الذي يحتاجه أعرضُ رقمٍ في كل عمود — من عيّنة صفوف.
+
+    5.12.107: ورقمُ المستند رقمٌ كذلك (كان يُقصّ في كشف الحساب وبجانبه فراغ).
 
     الأعمدة الرقمية وحدها: رقمٌ مقصوص يُقرأ خطأً، والنصّ يحتمل القصّ.
     والعيّنة أول الجدول وآخره (حيث صفُّ الإجمالي) فلا يُقاس جدولٌ كبير
@@ -360,7 +368,7 @@ def _content_need(t, shown, avail, sample=80):
                 if it is None:
                     continue
                 txt = (it.text() or "").strip()
-                if not _is_number(txt):
+                if not _is_number(txt) and not _DOC_NO.fullmatch(txt):
                     continue
                 m = fmb if it.font().bold() else fm
                 best = max(best, m.horizontalAdvance(txt))

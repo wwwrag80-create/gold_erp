@@ -116,7 +116,7 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
         btn_view = kit.PushButton("عرض أسطر القيد المحدد")
         btn_view.setObjectName("ghost")
         btn_view.clicked.connect(self.view_entry)
-        btn_del = kit.PushButton("↩ عكس القيد المحدد")
+        btn_del = kit.PushButton("🗑 حذف القيد المحدد")
         btn_del.setObjectName("danger")
         btn_del.clicked.connect(self.delete_entry)
         # سجل القيود مخفيّ افتراضياً: بناء مئات الصفوف عند كل فتح

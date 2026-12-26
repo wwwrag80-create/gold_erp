@@ -190,6 +190,18 @@ OP_LABELS = {
     None: "قيد يومي",
 }
 
+# قيد تسوية وزن طقم (أو حذفه من بطاقته) يحمل مصدر التوريد نفسه — ويُعرف
+# ببيانه. وبعد 5.12.100: والأقدم بالاسم السابق «رقم التشغيل»
+_ADJ_DESC = tuple(f"{v} {n}" for n in ("الباركود", "رقم التشغيل")
+                  for v in ("حذف", "زيادة في", "تعديل وزن"))
+
+
+def is_wo_adjust(src, desc):
+    """أهذا القيد تسويةُ وزنٍ أو حذفُ طقمٍ لا توريد؟"""
+    return src == "wo_adjust" or (
+        src == "work_orders" and str(desc or "").startswith(_ADJ_DESC))
+
+
 # رقم المستند لكل نوع عملية (جدول المصدر → عمود الرقم)
 DOC_NO_COL = {
     "invoices": "invoice_no", "vouchers": "voucher_no",
@@ -560,7 +572,7 @@ def statement(conn, account_id, date_from=None, date_to=None,
                      "gd": 0, "gc": 0, "gbal": gb,
                      "cd": 0, "cc": 0, "cbal": cb})
     q = ("SELECT e.entry_date d, e.id eid, e.user_note un,"
-         " e.source_table st, e.source_id sid,"
+         " e.description dsc, e.source_table st, e.source_id sid,"
          " l.gold_debit gd, l.gold_credit gc, l.cash_debit cd, l.cash_credit cc,"
          " l.line_desc ld, e.doc_no jdoc, l.account_id aid,"
          " (SELECT i.kind FROM invoices i WHERE i.id=e.source_id) _kind"
@@ -608,6 +620,7 @@ def statement(conn, account_id, date_from=None, date_to=None,
                        "un": (r["un"] or "").strip(),
                        "st": r["st"], "sid": r["sid"],
                        "_kind": r["_kind"], "_ld": (r["ld"] or "").strip(),
+                       "dsc": r["dsc"],
                        "jdoc": r["jdoc"], "aid": r["aid"],
                        "gd": r["gd"], "gc": r["gc"],
                        "cd": r["cd"], "cc": r["cc"]})
@@ -644,12 +657,7 @@ def statement(conn, account_id, date_from=None, date_to=None,
             except Exception:
                 cat = None
         # قيود التسوية تُميَّز عن التوريد بوصف القيد نفسه
-        if r["st"] == "work_orders" and (r["un"] or "").startswith(
-                ("حذف الباركود", "زيادة في الباركود",
-                 "تعديل وزن الباركود",
-                 # 5.12.100: والقيود الأقدم بالاسم السابق «رقم التشغيل»
-                 "حذف رقم التشغيل", "زيادة في رقم التشغيل",
-                 "تعديل وزن رقم التشغيل")):
+        if is_wo_adjust(r["st"], r["dsc"]) or is_wo_adjust(r["st"], r["un"]):
             label = "تسوية"
         rows.append({"date": r["d"], "eid": r["eid"], "op": label,
                      "doc_no": doc_no or r.get("jdoc") or f"#{r['eid']}",
@@ -713,6 +721,8 @@ def day_book(conn, date_from=None, date_to=None, kind=None, limit=3000):
     out = []
     for r in conn.execute(q, params):
         doc_no, label = _doc_info(conn, r["st"], r["sid"], dcache)
+        if is_wo_adjust(r["st"], r["dsc"]):     # 5.12.107: كما في الكشف
+            label = "تسوية"
         if kind and not op_matches(kind, label):
             continue
         # الحسابات التي مسّها القيد — مختصرةً فتُقرأ في سطر
