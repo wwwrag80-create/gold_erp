@@ -281,7 +281,7 @@ check("المفتاح المحفوظ مفتاح خدمة: يُرفض", r3 is Non
       and "سري" in MSG[0][1], MSG)
 
 print("── 6) الرابط القصير (5.12.103)")
-SKEY = "sb_secret_service_only"
+SKEY = "svc-key-for-test"
 STORE, PUTS = {}, []
 
 
