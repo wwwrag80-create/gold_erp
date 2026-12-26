@@ -191,7 +191,7 @@ with db(readonly=True) as c:
     sup = c.execute("SELECT e.id FROM journal_entries e JOIN wo_batch_lines l"
                     " ON l.entry_id=e.id WHERE l.wo_no='301'").fetchone()
     not_op = od.is_operation(c, sup[0]) if sup else None
-check("ثلاث عمليات: الحسابات · أرقام التشغيل · دفعة 0010 — والتوريد العادي"
+check("ثلاث عمليات: الحسابات · أرقام الباركود · دفعة 0010 — والتوريد العادي"
       " ليس منها", len(O) == 3 and not_op is False
       and [len(o["sets"]) for o in O] == [0, 4, 1], [
           (o["no"], o["label"], len(o["sets"])) for o in O])

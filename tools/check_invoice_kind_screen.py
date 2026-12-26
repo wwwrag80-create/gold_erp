@@ -5,7 +5,7 @@
     python3 tools/check_invoice_kind_screen.py [مجلد_الصور]
 
 طلب صاحب النظام: «ونوع الفاتورة عادية أو تفصيلية في شاشة المبيعات والمرتجع
-والمشتريات والمرتجع ويحفظ آخر اختيار». العادية: رقم التشغيل والوزن المقيد
+والمشتريات والمرتجع ويحفظ آخر اختيار». العادية: الباركود والوزن المقيد
 والأجر (كقالبها المطبوع)، والتفصيلية: كل الخانات والأعمدة. بلا تمدّد.
 """
 import os
@@ -119,17 +119,17 @@ if OUT:
     s.grab().save(f"{OUT}/sale_full.png")
 b.b_simple.click()
 app.processEvents()
-check("عادية: رقم التشغيل والوزن المقيد والأجر فقط",
+check("عادية: الباركود والوزن المقيد والأجر فقط",
       shown(s) == [s.barcode, s.line_reg, s.line_wage],
       [c[3].text() for c in s._entry_cols if c[1].isVisibleTo(s)])
-check("والجدول: رقم التشغيل والوزن المقيد والأجر/جم والأجرة",
+check("والجدول: الباركود والوزن المقيد والأجر/جم والأجرة",
       cols(s) == list(s.SIMPLE_COLS), cols(s))
-check("وعرض خانة رقم التشغيل لم يتمدّد", abs(s.barcode.width() - w_bar)
+check("وعرض خانة الباركود لم يتمدّد", abs(s.barcode.width() - w_bar)
       <= 14, (w_bar, s.barcode.width()))
 check("والاختيار محفوظ", pref(b.key) == "simple", pref(b.key))
 s.edit_item(0)
 check("تعديل السطر في «عادية»: الرقم والوزن والأجر فقط",
-      DLG and DLG[-1] == ["رقم التشغيل:", "الوزن المقيد:", "الأجر/جم:"],
+      DLG and DLG[-1] == ["الباركود:", "الوزن المقيد:", "الأجر/جم:"],
       DLG[-1:])
 s.barcode.setText("K2")
 s._wo_lookup()

@@ -214,7 +214,7 @@ sup.add_row()
 b = bars()
 check("الوارد: يظهر فور إضافة السطر باسم من طلبه", len(b) == 1
       and WANT in b[0], b)
-check("والسطر أُضيف والمؤشر عاد إلى رقم التشغيل (لا يوقف العمل)",
+check("والسطر أُضيف والمؤشر عاد إلى الباركود (لا يوقف العمل)",
       len(sup.batch) == 1 and sup.wo_no.text() == "")
 sup.wo_no.setText("951")
 sup.gold.setValue(11)

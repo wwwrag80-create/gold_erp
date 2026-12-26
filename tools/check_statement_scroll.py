@@ -180,7 +180,7 @@ check("حساب جهة: زرّ «عرض ▾» في لوحة رصيد الذهب"
       and gl.btn_gview.parent() is gl.g_bal)
 check("وفيه خياران: صور · تقرير",
       [a.text() for a in gl.btn_gview.menu().actions()]
-      == ["🖼 صور ما بقي عنده", "📋 تقرير بأرقام التشغيل المتبقية"])
+      == ["🖼 صور ما بقي عنده", "📋 تقرير بأرقام الباركود المتبقية"])
 CALLS = []
 import ui.widgets.common as _cmn  # noqa: E402
 from services import print_manager as _pm  # noqa: E402
@@ -204,7 +204,7 @@ _html_p = _pm.build_html("panel_photos", H, panel="net_sold", merged=True,
 _html_r = _pm.build_html("customer_analytics", H, visible=["net_sold"],
                          expanded=["net_sold"], merged=["net_sold"],
                          mode="detail")
-check("والقالبان فيهما أرقام التشغيل المتبقية (HB1 · HB2)",
+check("والقالبان فيهما أرقام الباركود المتبقية (HB1 · HB2)",
       "HB1" in _html_p and "HB2" in _html_p and "HB1" in _html_r
       and "HB2" in _html_r)
 gl.open_for_code(H_CODE)

@@ -2,9 +2,8 @@
 """لوحة تحليل مبيعات العملاء — أداة رقابة إدارية.
 
 أربع لوحات علوية (المبيعات · المرتجعات · المباع الفعلي · التحصيل)
-لعميل مختار خلال فترة، وتحت كل لوحة جدولها التفصيلي المستقل (رقم
-التشغيل والوزن المقيد) مع زر إخفاء/إظهار لطيّه أو فرده، وزر لطباعة
-تقرير العميل. وزر «فرز» يعرض أرقام تشغيل اللوحات المختارة بلا تكرار
+لعميل مختار خلال فترة، وتحت كل لوحة جدولها التفصيلي المستقل (الباركود والوزن المقيد) مع زر إخفاء/إظهار لطيّه أو فرده، وزر لطباعة
+تقرير العميل. وزر «فرز» يعرض أرقام باركود اللوحات المختارة بلا تكرار
 بأوزانها، والورقة تطبعها كما تُرى.
 """
 from PyQt5 import QtCore, QtGui, QtWidgets
@@ -26,7 +25,7 @@ from services import work_year as _wy
 PANELS = [("sales", "إجمالي المبيعات"), ("returns", "إجمالي المرتجعات"),
           ("net_sold", "إجمالي المباع الفعلي"), ("collection", "إجمالي التحصيل")]
 MERGE_PREF = "sales_analytics_merged"
-WO_UNIQUE = "رقم التشغيل (بلا تكرار)"
+WO_UNIQUE = "الباركود (بلا تكرار)"
 
 
 class _StayOpenMenu(QtWidgets.QMenu):
@@ -76,11 +75,11 @@ class PanelColumn(QtWidgets.QFrame):
             self.photos = kit.PushButton("🖨  طباعة صور اللوحة")
             self.photos.setMinimumHeight(34)
             self.photos.setToolTip(
-                "ورقة صور الموديلات، وتحت كل صورة أرقام تشغيلها — لأرقام جدول"
+                "ورقة صور الموديلات، وتحت كل صورة أرقام باركودها — لأرقام جدول"
                 " هذه اللوحة وحدها، ومعها اسم العميل واسم اللوحة وإجماليها")
             lay.addWidget(self.photos)
         else:
-            # لوحة التحصيل نقدٌ بلا أرقام تشغيل: مكانٌ فارغ بالارتفاع نفسه
+            # لوحة التحصيل نقدٌ بلا أرقام باركود: مكانٌ فارغ بالارتفاع نفسه
             # فتبقى الجداول الأربعة على خطٍّ واحد
             spacer = QtWidgets.QWidget()
             spacer.setFixedHeight(34)
@@ -94,7 +93,7 @@ class PanelColumn(QtWidgets.QFrame):
         self.table = make_table()
         _enhance(self.table, key="sales_analytics")
         self.table.setColumnCount(2)
-        self.table.setHorizontalHeaderLabels(["رقم التشغيل", "الوزن المقيد"])
+        self.table.setHorizontalHeaderLabels(["الباركود", "الوزن المقيد"])
         lay.addWidget(self.table, 1)
         # حشوةٌ تظهر في «تقرير» وحده: اللوحات بلا جداول تبقى في أعلى
         # الشاشة لا في وسطها
@@ -116,9 +115,9 @@ class PanelColumn(QtWidgets.QFrame):
         self.title.setText(text)
 
     def set_rows(self, rows, headers=None):
-        fill(self.table, headers or ["رقم التشغيل", "الوزن المقيد"], rows)
+        fill(self.table, headers or ["الباركود", "الوزن المقيد"], rows)
         # «00010/0010» (5.0.2): سطر الرقمين التجميعيين معاً — بارزٌ في
-        # آخره، واسمه بخطٍّ أصغر يتّسع له عمود رقم التشغيل (5.0.3)
+        # آخره، واسمه بخطٍّ أصغر يتّسع له عمود الباركود (5.0.3)
         self._bulk_row = None
         for r, row in enumerate(rows):
             if row and row[0] == sa.ITALIAN_LABEL:
@@ -178,17 +177,17 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
         self.karat.currentIndexChanged.connect(self._karat_changed)
         # «تحديث اللوحات» بخيارين (4.50): تفصيلي — اللوحات وتحتها أرقام
         # التشغيل وأوزانها كما كان · تقرير — اللوحات وحدها بالمعادلة:
-        # المصروف − المرتجع = المباع الفعلي، بلا أرقام تشغيل
+        # المصروف − المرتجع = المباع الفعلي، بلا أرقام باركود
         self.mode = "detail"
         btn_run = kit.PushButton("تحديث اللوحات ▾")
         menu = QtWidgets.QMenu(btn_run)
-        menu.addAction("تفصيلي — اللوحات وأرقام التشغيل والأوزان",
+        menu.addAction("تفصيلي — اللوحات وأرقام الباركود والأوزان",
                        lambda: self.run_mode("detail"))
         menu.addAction("تقرير — المصروف والمرتجع والصافي بأرقامها فقط",
                        lambda: self.run_mode("report"))
         btn_run.setMenu(menu)
         self.btn_run = btn_run
-        # «فرز» (4.72): لوحةٌ أو أكثر تُعرض أرقام تشغيلها بلا تكرار —
+        # «فرز» (4.72): لوحةٌ أو أكثر تُعرض أرقام باركودها بلا تكرار —
         # كل رقمٍ سطرٌ واحد بمجموع وزنه. الاختيار يُحفظ للمرة القادمة
         saved = str(load_pref(MERGE_PREF, "") or "")
         self.merged = {k for k in saved.split(",") if k in sa.MERGEABLE}
@@ -255,12 +254,12 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
             "المصروف (المبيعات)" if report else "إجمالي المبيعات")
         self.columns["net_sold"].set_title(
             "المباع الصافي" if report else "إجمالي المباع الفعلي")
-        # التقرير بلا جداول أرقام تشغيل — فلا شيء يُفرز
+        # التقرير بلا جداول أرقام باركود — فلا شيء يُفرز
         self.btn_sort.setEnabled(not report)
         self.reload_panels()
 
     # ══════════════════════════════════════════════════════════════
-    #  الفرز: أرقام التشغيل بلا تكرار بأوزانها وحدها (4.72)
+    #  الفرز: أرقام الباركود بلا تكرار بأوزانها وحدها (4.72)
     # ══════════════════════════════════════════════════════════════
 
     def set_merged(self, keys):
@@ -289,9 +288,9 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
         self.btn_sort.setText(f"فرز ({n}) ▾" if n else "فرز ▾")
         titles = dict(PANELS)
         self.btn_sort.setToolTip(
-            "أرقام التشغيل بلا تكرار في: "
+            "أرقام الباركود بلا تكرار في: "
             + "، ".join(titles[k] for k in sa.MERGEABLE if k in self.merged)
-            if n else "اختر لوحةً أو أكثر لعرض أرقام تشغيلها بلا تكرار")
+            if n else "اختر لوحةً أو أكثر لعرض أرقام باركودها بلا تكرار")
 
     def _merged_panels(self):
         """اللوحات المفروزة بترتيب الشاشة — ليطبعها القالب كما تُرى."""
@@ -378,7 +377,7 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
                     col = self.columns[key]
                     col.set_rows(
                         rows, [WO_UNIQUE if key in self.merged
-                               else "رقم التشغيل",
+                               else "الباركود",
                                f"الوزن المقيد (جم {k})", "الآن"])
                     for i, r_ in enumerate(rows):
                         it = col.table.item(i, 2)
@@ -395,7 +394,7 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
                         rows, ["رقم السند", f"الذهب (جم {k})",
                                "المبلغ (ريال)"])
                 elif key in self.merged:
-                    # مفروزة: رقم التشغيل مرةً واحدة ووزنه وحده
+                    # مفروزة: الباركود مرةً واحدة ووزنه وحده
                     rows = [(d["wo"], f"{_nf.f2(self._g(d['weight']))}")
                             for d in details[key]]
                     self.columns[key].set_rows(
@@ -403,17 +402,17 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
                                f"الوزن (جم {k})" if key == "net_sold"
                                else f"الوزن المقيد (جم {k})"])
                 elif key == "net_sold":
-                    # 5.0.4: رقم التشغيل ووزنه (الصافي) وحده — بلا عمودَي
+                    # 5.0.4: الباركود ووزنه (الصافي) وحده — بلا عمودَي
                     # المباع والمرتجع
                     rows = [(d["wo"], f"{_nf.f2(self._g(d['weight']))}")
                             for d in details[key]]
                     self.columns[key].set_rows(
-                        rows, ["رقم التشغيل", f"الوزن (جم {k})"])
+                        rows, ["الباركود", f"الوزن (جم {k})"])
                 else:
                     rows = [(d["wo"], f"{_nf.f2(self._g(d['weight']))}")
                             for d in details[key]]
                     self.columns[key].set_rows(
-                        rows, ["رقم التشغيل", f"الوزن المقيد (جم {k})"])
+                        rows, ["الباركود", f"الوزن المقيد (جم {k})"])
         except Exception as e:
             err(self, e)
 
@@ -439,7 +438,7 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
 
     def print_panel_photos(self, key):
         """ورقة صور لوحةٍ واحدة: العميل واللوحة وإجماليها، ثم صور موديلات
-        أرقام تشغيل جدولها وحده بأوزانها (كما تظهر: مفروزةً أو لا)."""
+        أرقام باركود جدولها وحده بأوزانها (كما تظهر: مفروزةً أو لا)."""
         if self.customer_id is None:
             err(self, ValueError("اختر العميل أولاً"))
             return

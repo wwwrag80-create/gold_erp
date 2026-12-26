@@ -6,12 +6,12 @@
 أربعٌ وثلاثون، فتذكّر أيّها يحمل الجواب عبءٌ بذاته.
 
 **الحل**: نافذة واحدة تُفتح بـ`Ctrl+K` من أي مكان. تكتب فيها ما تعرفه
-— اسم عميل، رقم تشغيل، رقم فاتورة، اسم شاشة — فتظهر النتائج مصنَّفةً
+— اسم عميل، باركود، رقم فاتورة، اسم شاشة — فتظهر النتائج مصنَّفةً
 وتنتقل بـ`Enter` إلى موضعها مباشرةً. لا تذكّر ولا تنقّل: ما تعرفه
 يكفي للوصول.
 
 **الأداء**: فهرس الأسماء والشاشات يُبنى مرة واحدة ويُمرَّر جاهزاً.
-وأرقام التشغيل والفواتير لا تُحمَّل إطلاقاً — تُستعلَم عند الكتابة
+وأرقام الباركود والفواتير لا تُحمَّل إطلاقاً — تُستعلَم عند الكتابة
 وحدها وبحدٍّ أعلى ثابت، فالنافذة تفتح فوراً مهما كبرت القاعدة.
 """
 from PyQt5 import QtCore, QtGui, QtWidgets
@@ -24,7 +24,7 @@ from ui.widgets.common import _norm
 SCREEN, ACCOUNT, WORK_ORDER, INVOICE = "screen", "account", "wo", "invoice"
 
 KIND_ICON = {SCREEN: "▸", ACCOUNT: "👤", WORK_ORDER: "🏷", INVOICE: "🧾"}
-KIND_NAME = {SCREEN: "شاشة", ACCOUNT: "حساب", WORK_ORDER: "رقم تشغيل",
+KIND_NAME = {SCREEN: "شاشة", ACCOUNT: "حساب", WORK_ORDER: "باركود",
              INVOICE: "فاتورة"}
 
 MAX_PER_KIND = 8
@@ -52,7 +52,7 @@ class CommandPalette(QtWidgets.QDialog):
         """`static_items`: [(kind, label, hint, payload)] جاهزة في الذاكرة.
 
         `db_search(text)` اختيارية: تُستدعى عند الكتابة لجلب ما لا
-        يُفهرَس مسبقاً (أرقام التشغيل والفواتير) وتُرجع نفس البنية.
+        يُفهرَس مسبقاً (أرقام الباركود والفواتير) وتُرجع نفس البنية.
         """
         super().__init__(parent)
         self.setObjectName("palette")
@@ -68,7 +68,7 @@ class CommandPalette(QtWidgets.QDialog):
         self.input = kit.LineEdit()
         self.input.setObjectName("paletteInput")
         self.input.setPlaceholderText(
-            "اكتب اسم عميل أو حساب · رقم تشغيل · رقم فاتورة · اسم شاشة…")
+            "اكتب اسم عميل أو حساب · باركود · رقم فاتورة · اسم شاشة…")
         self.list = QtWidgets.QListWidget()
         self.list.setObjectName("paletteList")
         hint = QtWidgets.QLabel(
@@ -189,7 +189,7 @@ class CommandPalette(QtWidgets.QDialog):
 
 
 def db_lookup(conn, text, limit=MAX_PER_KIND):
-    """أرقام التشغيل والفواتير المطابقة — استعلامان محدودان لا أكثر.
+    """أرقام الباركود والفواتير المطابقة — استعلامان محدودان لا أكثر.
 
     يُستدعى عند الكتابة فقط. الحدّ الأعلى ثابت: نتيجةٌ تاسعة لا تُقرأ
     أصلاً، وجلبها يُبطئ ما يجب أن يكون فورياً.
@@ -211,7 +211,7 @@ def db_lookup(conn, text, limit=MAX_PER_KIND):
                 bits.append(f"موديل {r['model_no']}")
             if r["status"]:
                 bits.append(status_ar.get(str(r["status"]), str(r["status"])))
-            out.append((WORK_ORDER, f"رقم تشغيل {r['wo']}",
+            out.append((WORK_ORDER, f"باركود {r['wo']}",
                         " · ".join(bits), str(r["wo"])))
     except Exception:
         pass

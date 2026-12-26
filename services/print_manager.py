@@ -671,7 +671,7 @@ def _model_thumb(model_no, h=44, path=None):
 
 def _tpl_invoice(conn, invoice_id):
     """فاتورة المبيعات/المرتجعات — الأعمدة تطابق شاشة إدخال الطقم حرفياً:
-    م · رقم التشغيل · الوزن القائم · وزن الفصوص · وزن الأحجار ·
+    م · الباركود · الوزن القائم · وزن الفصوص · وزن الأحجار ·
     الأحجار بعد الخصم · الوزن الصافي · الأجر · الإجمالي.
     """
     from models import invoices
@@ -710,13 +710,13 @@ def _tpl_invoice(conn, invoice_id):
                     (edoc["kind"], edoc["subtype"]), kind)
 
     # الأعمدة تطابق شاشة المبيعات تماماً، والجدول يبدأ من اليمين:
-    # رقم التشغيل ← الذهب ← الفصوص ← الأحجار ← الأحجار بعد الخصم ←
+    # الباركود ← الذهب ← الفصوص ← الأحجار ← الأحجار بعد الخصم ←
     # الوزن المقيد ← الذهب القائم ← الأجر ← الإجمالي
-    # الترتيب المعتمد من اليمين لليسار: رقم التشغيل · الوزن المقيد ·
+    # الترتيب المعتمد من اليمين لليسار: الباركود · الوزن المقيد ·
     # الوزن القائم · الذهب · الفصوص · الأحجار · الأحجار بعد الخصم ·
     # الأجر · الأجور
     body_rows = ""
-    # 5.12.74: الفاتورة المختصرة — رقم التشغيل والوزن المقيد والأجر والأجور
+    # 5.12.74: الفاتورة المختصرة — الباركود والوزن المقيد والأجر والأجور
     # فقط. تُبنى مع المفصّلة في صفحة المتصفح، وزرٌّ في شريط العارض يبدّل
     # بينهما (`browser_print`) — وتُفتح على نوعها المختار (`_by_layout`)
     simple_rows = ""
@@ -810,7 +810,7 @@ def _tpl_invoice(conn, invoice_id):
     if _dia_on:
         # بالماس أحد عشر عموداً — ومجموعها 100 كما بدونه
         head_cells = cells(
-            _th("الموديل", 9), _th("رقم<br/>التشغيل", 10),
+            _th("الموديل", 9), _th("الباركود", 10),
             _th(f"الوزن المقيد<br/>{_u}", 10),
             _th(f"الوزن القائم<br/>{_u}", 9),
             _th("الذهب", 8), _th("الفصوص", 7), _th("الأحجار", 7),
@@ -818,7 +818,7 @@ def _tpl_invoice(conn, invoice_id):
             _th("الأجر", 9), _th("الأجور", 14))
     else:
         head_cells = cells(
-            _th("الموديل", 10), _th("رقم<br/>التشغيل", 11),
+            _th("الموديل", 10), _th("الباركود", 11),
             _th(f"الوزن المقيد<br/>{_u}", 10),
             _th(f"الوزن القائم<br/>{_u}", 10),
             _th("الذهب", 9), _th("الفصوص", 8), _th("الأحجار", 8),
@@ -886,7 +886,7 @@ def _tpl_invoice(conn, invoice_id):
 
     items_tbl = (f"{TBL}<tr>{head_cells}</tr>{body_rows}"
                  f"<tr>{total_cells}</tr></table>")
-    s_head = cells(_th("رقم<br/>التشغيل", 34),
+    s_head = cells(_th("الباركود", 34),
                    _th(f"الوزن<br/>{_u}", 24),
                    _th("الأجر", 18), _th("الأجور", 24))
     s_total = cells(thw("الإجمالي"), thw(_gw(t_reg)), thw("—"),
@@ -1086,8 +1086,7 @@ def _tpl_tax_invoice(conn, inv, items, cust):
     """الفاتورة الضريبية/المبسطة بالأطقم (5.5) — أو مرتجعها «إشعار دائن».
 
     5.5.1: ترويسةٌ مرتّبة — جدول تفاصيل صغير واحد (الرقم والتاريخ والمشتري
-    والأرقام الضريبية والتسعير والدفع) وبجانبه رمز QR، ثم الأسطر: رقم
-    التشغيل · العدد · الوزن · العيار · سعر الجرام · الأجر (أو سعر الطقم) ·
+    والأرقام الضريبية والتسعير والدفع) وبجانبه رمز QR، ثم الأسطر: الباركود · العدد · الوزن · العيار · سعر الجرام · الأجر (أو سعر الطقم) ·
     قيمة الذهب · الصافي — ثم الإجماليات في مربعٍ صغير.
     5.5.2: لا عمود «مصنعية» (الصافي يغني عنه)، وسعر الجرام لكل سطرٍ بعياره."""
     from models import tax_invoices as _ti
@@ -1946,7 +1945,7 @@ def _tpl_tax_sale(conn, sid):
                 tdw(en(f"{rate:g}%")), tdw(_w(li["vat"], 2)),
                 tdw(_w(li["total"], 2))) + "</tr>"
     if wo_mode:
-        head = cells(thw("م"), thw("رقم الموديل"), thw("رقم التشغيل"),
+        head = cells(thw("م"), thw("رقم الموديل"), thw("الباركود"),
                      thw("العدد"), thw("الوزن<br/>جم"), thw("العيار"),
                      thw("الأجر/جم"),
                      *((thw("الأجور"), thw("الخصم")) if has_disc else ()),
@@ -2306,7 +2305,7 @@ def _tpl_customer_analytics(conn, customer_id, date_from=None,
 
     يحاكي الشاشة تماماً: اللوحة المخفية لا تُطبع، والجدول المطويّ
     يُطبع بإجمالياته بلا تفاصيله، واللوحة المفروزة (`merged`) تُطبع
-    بأرقام تشغيلها بلا تكرار وأوزانها وحدها، وجدول المباع الفعلي غير
+    بأرقام باركودها بلا تكرار وأوزانها وحدها، وجدول المباع الفعلي غير
     المفروز بأعمدته الأربعة كما على الشاشة — فالورقة تطابق ما يُرى.
 
     مسمّيات الورقة مسمّيات كشف الحساب لا مسمّيات الشاشة: ما يخرج
@@ -2353,7 +2352,7 @@ def _tpl_customer_analytics(conn, customer_id, date_from=None,
         exp = set()
     panels = [x for x in panels if x[2] in vis]
     mrg = set(merged or ()) & set(sa.MERGEABLE)
-    wo_head = thw("رقم التشغيل<br/>(بلا تكرار)")
+    wo_head = thw("الباركود<br/>(بلا تكرار)")
 
     head_cells, detail_cells = [], []
 
@@ -2363,7 +2362,7 @@ def _tpl_customer_analytics(conn, customer_id, date_from=None,
                 if r.get("wo") == sa.ITALIAN_LABEL else "<tr>")
 
     def _wo_td(r):
-        # واسمه بخطٍّ أصغر يتّسع له عمود رقم التشغيل (5.0.3)
+        # واسمه بخطٍّ أصغر يتّسع له عمود الباركود (5.0.3)
         if r.get("wo") == sa.ITALIAN_LABEL:
             return (f'<td style="font-size:78%; white-space:nowrap;">'
                     f'{en(r["wo"])}</td>')
@@ -2376,7 +2375,7 @@ def _tpl_customer_analytics(conn, customer_id, date_from=None,
         rows = (sa.panel_details(conn, key, customer_id, date_from, date_to,
                                  merged=key in mrg)
                 if key in exp else [])
-        # 5.0.4: المباع الفعلي برقم التشغيل ووزنه (الصافي) وحده — كالشاشة
+        # 5.0.4: المباع الفعلي بالباركود ووزنه (الصافي) وحده — كالشاشة
         if key == "collection":
             body_rows = "".join(
                 "<tr>" + cells(
@@ -2406,12 +2405,12 @@ def _tpl_customer_analytics(conn, customer_id, date_from=None,
                 f'<td>{_w(coll["cash"], 2)}</td>') + "</tr>")
         else:
             head = ("<tr>" + cells(
-                wo_head if key in mrg else thw("رقم التشغيل"),
+                wo_head if key in mrg else thw("الباركود"),
                 thw(f"الوزن {en(k)}")) + "</tr>")
             foot = ("<tr class=\"total\">" + cells(
                 f'<td>الإجمالي</td>', f'<td>{_w(_g(total))}</td>')
                 + "</tr>")
-        if not report:          # التقرير لوحاتٌ بلا جداول أرقام التشغيل
+        if not report:          # التقرير لوحاتٌ بلا جداول أرقام الباركود
             detail_cells.append(
                 f'<td class="ca-detail"><table class="ca-tbl">'
                 f'{head}{body_rows}{foot}</table></td>')
@@ -2846,7 +2845,7 @@ def _tpl_turnover(conn, _id=0, date_from=None, date_to=None):
     </table>
     <div class="note">{hint}</div>
     {TBL}
-      <tr>{cells(thw("رقم التشغيل"),
+      <tr>{cells(thw("الباركود"),
                  thw("المُرجِع" if _ret else "البائع"),
                  thw("الوزن المقيد"), thw("الوزن القائم"))}</tr>
       {rows_html}
@@ -2862,7 +2861,7 @@ def _tpl_turnover(conn, _id=0, date_from=None, date_to=None):
           <th>تاريخ الطباعة</th><td>{en(today)}</td></tr>
     </table><br/>
     {blocks}'''
-    return (_header("تقرير دوران المخزون — تتبّع أرقام التشغيل",
+    return (_header("تقرير دوران المخزون — تتبّع أرقام الباركود",
                     "—", today, show_meta=False) + body + _footer(""))
 
 
@@ -3258,7 +3257,7 @@ def _body(conn, doc_type, doc_id, **kw):
 
 
 # ══ 5.12.90: قالب الأرصدة الافتتاحية — لكل عملية ولكل حساب ══
-# كانت أرقام التشغيل الافتتاحية تُطبع «سند توريد»، وأرصدة الجهات «قيد
+# كانت أرقام الباركود الافتتاحية تُطبع «سند توريد»، وأرصدة الجهات «قيد
 # يومية». هنا ورقةٌ واحدة لهما (`opening_docs`).
 # 5.12.91 (بطلب صاحب النظام): «طابعٌ بسيط بلا تفاصيل كثيرة ولا نصوص ولا
 # توضيحات»: العنوان «أرصدة افتتاحية»، ثم الحساب والعملية، ثم جدول ما أُدخل —
@@ -3304,7 +3303,7 @@ def _opening_sets(sets, no_of=None):
     if no_of:
         cols.append(("العملية", lambda _i, s: en(_x(str(
             no_of.get(s["eid"], "")))), None, None))
-    cols += [("رقم التشغيل", lambda _i, s: f'<b>{en(_x(s["wo_no"]))}</b>',
+    cols += [("الباركود", lambda _i, s: f'<b>{en(_x(s["wo_no"]))}</b>',
               None, None),
              ("الموديل", lambda _i, s: "" if s["bulk"] else _x(s["model"]),
               None, None)]
@@ -3391,7 +3390,7 @@ def _opening_page(body):
 def _tpl_opening_entry(conn, entry_id, entries=None):
     """**ورقة العملية**: ما رُحّل في عملية افتتاحٍ واحدة.
 
-    `entries`: قيود الدفعة نفسها حين تُرحَّل معاً (أرصدة جهاتٍ وأرقام تشغيل
+    `entries`: قيود الدفعة نفسها حين تُرحَّل معاً (أرصدة جهاتٍ وأرقام باركود
     لأكثر من حساب) — في ورقةٍ واحدة، كلٌّ باسم حسابه وعمليته."""
     from models import opening_docs as od
     ids = list(dict.fromkeys(int(i) for i in (entries or [entry_id]) if i))
@@ -3441,12 +3440,12 @@ def _tpl_work_order(conn, wo_id, entry_id=None):
     wo = conn.execute("SELECT * FROM work_orders WHERE id=?",
                       (wo_id,)).fetchone()
     if not wo:
-        raise ValueError("رقم التشغيل غير موجود")
+        raise ValueError("الباركود غير موجود")
     if entry_id and conn.execute(
             "SELECT 1 FROM wo_batch_lines WHERE entry_id=? LIMIT 1",
             (int(entry_id),)).fetchone():
         wo = dict(wo, entry_id=int(entry_id))
-    # 5.12.90: أرقام تشغيلٍ دخلت رصيداً افتتاحياً — بقالبها لا «سند توريد»
+    # 5.12.90: أرقام باركودٍ دخلت رصيداً افتتاحياً — بقالبها لا «سند توريد»
     from models import opening_docs as _od
     if _od.is_operation(conn, wo["entry_id"]):
         return _tpl_opening_entry(conn, wo["entry_id"])
@@ -3503,7 +3502,7 @@ def _tpl_work_order(conn, wo_id, entry_id=None):
     if not body:
         body = f'<tr><td {TD} colspan="7">لا توجد أطقم</td></tr>'
 
-    head = cells(thw("رقم التشغيل"), thw("الذهب"), thw("الفصوص"),
+    head = cells(thw("الباركود"), thw("الذهب"), thw("الفصوص"),
                  thw("الأحجار"), thw("بعد الخصم"), thw("الذهب القائم"),
                  thw("الوزن المقيد"))
     foot = cells(thw("الإجمالي"), thw(_gw(t_gold)), thw(_gw(t_small)),
@@ -3534,7 +3533,7 @@ def _tpl_work_order(conn, wo_id, entry_id=None):
 
 
 # ══ 5.12.27: بطاقة الطقم — صورته كبيرةً بارزة وتحتها لوحة بياناته ══
-# من «حركة الطقم»: ورقةٌ واحدة كبطاقة منتجٍ عالمية — رقم التشغيل بارزاً،
+# من «حركة الطقم»: ورقةٌ واحدة كبطاقة منتجٍ عالمية — الباركود بارزاً،
 # ثم صورة الطقم بأكبر ما تتسع له الصفحة، ثم لوحة البيانات نفسها التي على
 # الشاشة (الأوزان · الذهب · الفصوص · الأحجار · الموديل · مكانه الآن · دفعة
 # التوريد ومرجعها). ألوانٌ فاتحة هادئة، وتخطيطٌ بالجداول فيصحّ في المحرّكين.
@@ -3627,7 +3626,7 @@ def _tpl_set_card(conn, wo_id=0, wo_no=""):
         from models import inventory as _inv
         wo = _inv.get_wo_by_no(conn, wo_no)
     if wo is None:
-        raise ValueError("رقم التشغيل غير موجود")
+        raise ValueError("الباركود غير موجود")
     from models import set_lookup
     d = set_lookup.details(conn, wo)
     bi = None
@@ -3657,7 +3656,7 @@ def _tpl_set_card(conn, wo_id=0, wo_no=""):
         if val)
     hero = (f'<table class="sc-hero"><tr>'
             f'<td align="right" style="text-align:right;">'
-            f'<div class="sc-k">رقم التشغيل</div>'
+            f'<div class="sc-k">الباركود</div>'
             f'<div class="sc-no">{en(_esc(d["work_order_no"]))}</div></td>'
             f'<td align="left" style="text-align:left;">{chips}</td>'
             f'</tr></table>')
@@ -4693,7 +4692,7 @@ def _tpl_models_catalog(conn, _id=0, mode="all", sort="az",
 
     tin = sum(m["in_weight"] for m in models)
     tout = sum(m["out_weight"] for m in models)
-    head = cells(thw("الموديل / رقم التشغيل", 40), thw("العدد", 12),
+    head = cells(thw("الموديل / الباركود", 40), thw("العدد", 12),
                  thw("الوزن المقيد (جم)", 22), thw("الجهة / التاريخ", 26))
     foot = cells(thw(f"الإجمالي — {len(models)} موديل"), thw(""),
                  thw(_gw(tin + tout if mode == "all"
@@ -4775,7 +4774,7 @@ def _tpl_models_received(conn, _id=0, date_from=None, date_to=None,
     n_in = sum(m["in_count"] for m in models)
     span = (res["date_from"] if res["date_from"] == res["date_to"]
             else f'{en(res["date_from"])} ← {en(res["date_to"])}')
-    head = cells(thw("الموديل / رقم التشغيل", 38), thw("العدد", 10),
+    head = cells(thw("الموديل / الباركود", 38), thw("العدد", 10),
                  thw("الوزن المقيد (جم)", 22),
                  thw("مع من الآن · تاريخ الوارد", 30))
     foot = cells(thw(f"الإجمالي — {en(len(models))} موديل"),
@@ -4822,7 +4821,7 @@ def _img_uri(path, cell_mm=None):
 
 
 # شبكة صور الوارد: خليةٌ ثابتة الارتفاع، لا تتمدّد بعدد القطع.
-# **لماذا ثابتة**: لو تُرك الجدول يطول بطول قائمة أرقام التشغيل
+# **لماذا ثابتة**: لو تُرك الجدول يطول بطول قائمة أرقام الباركود
 # لدفع الموديلَ التالي إلى نصف صفحة، فتخرج الورقة بثلاث صورٍ وربع
 # وينتقل الباقي بلا نظام. فالخلية تأخذ مساحتها كاملةً، والزائد عن
 # سعتها يُختصر بسطر «+ كذا قطعة» — فتبقى الأربع صور في كل صفحة.
@@ -4937,8 +4936,7 @@ def _tpl_models_received_photos(conn, _id=0, date_from=None, date_to=None,
                                 stones=False):
     """صور الوارد من التصنيع — أربع في كل صفحة A4، وتحتها بياناتها.
 
-    تحت كل صورة: اسم الموديل وعددُ قطعه ووزنُها، ثم جدولٌ بأرقام
-    التشغيل ووزن كلٍّ ومَن هي عنده الآن.
+    تحت كل صورة: اسم الموديل وعددُ قطعه ووزنُها، ثم جدولٌ بأرقام الباركود ووزن كلٍّ ومَن هي عنده الآن.
 
     **الموديل بلا صورة يُطبع أيضاً** بإطارٍ فارغ: الورقة تقرير وارد
     قبل أن تكون ألبوم صور، وإسقاطُ موديلٍ لأن صورته ناقصة يجعل
@@ -4986,7 +4984,7 @@ def _tpl_models_received_photos(conn, _id=0, date_from=None, date_to=None,
                   + '</div>')
 
     # يومٌ واحد؟ فلا داعي لعمود تاريخٍ يكرّر ما في العنوان — تُوسَّع
-    # به أعمدةُ رقم التشغيل والجهة، وهي ما جاء القارئ من أجله.
+    # به أعمدةُ الباركود والجهة، وهي ما جاء القارئ من أجله.
     one_day = len({i["date"] for m in picked for i in m["items"]}) <= 1
     per_page, cols, grid_css, nrows = _recv_grid(per_page)
 
@@ -5013,10 +5011,10 @@ def _tpl_models_received_photos(conn, _id=0, date_from=None, date_to=None,
         if out_n:
             where.append(f'عند الجهات {en(out_n)}')
         table = ('<table class="wos"><tr>'
-                 + ('<th style="width:32%">رقم التشغيل</th>'
+                 + ('<th style="width:32%">الباركود</th>'
                     '<th style="width:22%">الوزن</th>'
                     '<th style="width:46%">مع من</th>' if one_day else
-                    '<th style="width:26%">رقم التشغيل</th>'
+                    '<th style="width:26%">الباركود</th>'
                     '<th style="width:20%">الوزن</th>'
                     '<th style="width:32%">مع من</th>'
                     '<th style="width:22%">الوارد</th>')
@@ -5043,7 +5041,7 @@ def _tpl_models_received_photos(conn, _id=0, date_from=None, date_to=None,
 
 
 # ══════════════════════════════════════════════════════════════════
-#  5.11: صور لوحة «تحليل مبيعات العملاء» — أرقام تشغيل جدول اللوحة وحده
+#  5.11: صور لوحة «تحليل مبيعات العملاء» — أرقام باركود جدول اللوحة وحده
 # ══════════════════════════════════════════════════════════════════
 
 PANEL_PHOTO_CSS = """
@@ -5094,8 +5092,8 @@ def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
     """صور موديلات لوحةٍ من «تحليل مبيعات العملاء» (5.11).
 
     في رأس الورقة: اسم العميل واسم اللوحة وإجماليها كما على الشاشة والفترة؛
-    وتحته صورة كل موديل وتحتها أرقام تشغيل **جدول هذه اللوحة وحده** بأوزانها
-    (بالعيار المعروض)، مفروزةً كما على الشاشة إن فُرزت. وما ليس رقم تشغيلٍ
+    وتحته صورة كل موديل وتحتها أرقام باركود **جدول هذه اللوحة وحده** بأوزانها
+    (بالعيار المعروض)، مفروزةً كما على الشاشة إن فُرزت. وما ليس باركودٍ
     لطقمٍ بموديل (رصيدٌ افتتاحي · الرقمان التجميعيان) يُجمع في «بلا موديل».
     """
     from models import models_catalog as mc
@@ -5155,7 +5153,7 @@ def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
         return (_slim_title(f"صور {title or panel}", today) + PANEL_PHOTO_CSS
                 + head + '<div style="text-align:center;padding:30px">'
                 + ('لا موديلات تبلغ الحدّ المطلوب' if n_all else
-                   'لا أرقام تشغيل في جدول هذه اللوحة') + '</div>')
+                   'لا أرقام باركود في جدول هذه اللوحة') + '</div>')
     per_page, cols, grid_css, _fit = _panel_grid(per_page)
     geo = _panel_geom(per_page)
     cards = []
@@ -5164,7 +5162,7 @@ def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
         path = (None if g["model"].startswith("—")
                 else mc.image_for(g["model"], with_bg))
         uri = _img_uri(path, 90) if path else ""
-        # (5.12.18) كل أرقام التشغيل بأوزانها تحت الصورة — تصغر الصورة
+        # (5.12.18) كل أرقام الباركود بأوزانها تحت الصورة — تصغر الصورة
         # ثم خط الأرقام حتى تتسع كلها؛ كانت تُختصر إلى «+ رقمٍ آخر» حين
         # تكثر الصور في الصفحة فلا يظهر إلا رقمٌ واحد
         img_h, fz, n_show, tight = _panel_fit(len(g["items"]), geo,
@@ -5188,7 +5186,7 @@ def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
         cards.append(
             '<td class="cell"><div class="pcard">'
             f'<div class="imgbox" style="height:{img_h:.1f}mm">{img}</div>'
-            # 5.12.15: تحت الصورة «A1 (3 طقم)» ثم أرقام التشغيل بأوزانها
+            # 5.12.15: تحت الصورة «A1 (3 طقم)» ثم أرقام الباركود بأوزانها
             f'<div class="cap"><bdi>{_esc(g["model"])}</bdi>'
             f' ({en(len(g["items"]))} طقم)</div>'
             f'<div class="wos{" t" if tight else ""}"'
@@ -5201,7 +5199,7 @@ def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
     # وأرقامٌ كثيرة للموديل) يُكمَل هنا بأوزانه
     tail = ""
     if rest:
-        tail = ('<div class="prest"><div class="prh">تتمة أرقام التشغيل</div>'
+        tail = ('<div class="prest"><div class="prh">تتمة أرقام الباركود</div>'
                 + "".join(
                     f'<div class="prm"><b><bdi>{_esc(g["model"])}</bdi></b>'
                     f' — {en(len(items))} من {en(len(g["items"]))}</div>'
@@ -5228,13 +5226,13 @@ def _panel_geom(per_page):
             "cap_h": (1 if cw >= 70 else 2) * 5.4 * s + 3.5 * s}
 
 
-# خط أرقام التشغيل تحت الصورة: كاملٌ ثم أصغر فأصغر حتى تتسع كلها
+# خط أرقام الباركود تحت الصورة: كاملٌ ثم أصغر فأصغر حتى تتسع كلها
 PANEL_WOS_SCALES = (1.0, 0.9, 0.8, 0.72, 0.65)
 
 
 def _panel_fit(n, geo, places=False):
     """(ارتفاع الصورة بالملم، مقياس خط الأرقام، كم رقماً يظهر) لبطاقةٍ
-    تحتها n رقم تشغيل (5.12.18).
+    تحتها n باركود (5.12.18).
 
     تصغر الصورة أولاً (حتى نحو ثلث البطاقة) ثم خط الأرقام، ثم الصورة حتى
     ١٤ ملم — فتظهر كل الأرقام بأوزانها. لا يُختصر إلى «+ كذا رقمٍ آخر» إلا
@@ -5274,7 +5272,7 @@ def _panel_grid(per_page):
     """شبكة ورقة صور اللوحة (5.12.7): (صور الصفحة، أعمدة، CSS، (أسطر
     الأرقام تحت الصورة، أرقامٌ في السطر، وبمكانها الآن في السطر)).
 
-    المقاسات من رسم المتصفح نفسه: رقم التشغيل بوزنه ٢٥ ملم عرضاً و٦٫٧
+    المقاسات من رسم المتصفح نفسه: الباركود بوزنه ٢٥ ملم عرضاً و٦٫٧
     ارتفاعاً عند الخط الكامل (١٠ نقاط) — فسطره بهامشه نحو ٨ ملم —
     والتعليق ٥٫٤ ملم للسطر."""
     geo = _panel_geom(per_page)
@@ -5301,8 +5299,7 @@ def _panel_grid(per_page):
     return per_page, cols, css, (lines, pl_plain, pl_place)
 
 def _model_photo_pages(models, per_page=4, with_bg=False):
-    """شبكة صور الموديلات: خليةٌ لكل رقم موديل — صورته، وتحتها أرقام
-    التشغيل بوزنها وحركتها. تُعيد (CSS الشبكة + الصفحات، عددها)."""
+    """شبكة صور الموديلات: خليةٌ لكل رقم موديل — صورته، وتحتها أرقام الباركود بوزنها وحركتها. تُعيد (CSS الشبكة + الصفحات، عددها)."""
     from models import models_catalog as mc
     per_page, cols, grid_css, nrows = _recv_grid(per_page)
     cards = []
@@ -5324,7 +5321,7 @@ def _model_photo_pages(models, per_page=4, with_bg=False):
         if m["returned"]:
             sub += f'  ·  رجع {en(m["returned"])}'
         table = ('<table class="wos"><tr>'
-                 '<th style="width:30%">رقم التشغيل</th>'
+                 '<th style="width:30%">الباركود</th>'
                  '<th style="width:22%">الوزن</th>'
                  '<th style="width:20%">الحركة</th>'
                  '<th style="width:28%">التاريخ</th></tr>'
@@ -5340,7 +5337,7 @@ def _model_photo_pages(models, per_page=4, with_bg=False):
 
 
 def _group_models(rows):
-    """أسطرٌ (موديل، رقم تشغيل، وزن، نوع، تاريخ) ← موديلات بقطعها."""
+    """أسطرٌ (موديل، باركود، وزن، نوع، تاريخ) ← موديلات بقطعها."""
     out = {}
     for r in rows:
         m = out.setdefault(r["m"], {"model": r["m"], "items": [],
@@ -5362,8 +5359,7 @@ def _group_models(rows):
 
 def _tpl_dossier_models(conn, entity_id=0, date_from=None, date_to=None,
                         per_page=4, with_bg=False, min_count=1):
-    """صور موديلات الجهة في الفترة: صورةٌ لكل رقم موديل، وتحتها أرقام
-    التشغيل بوزنها وحركتها (بيع/مرتجع) — على شبكة ورقة الوارد نفسها."""
+    """صور موديلات الجهة في الفترة: صورةٌ لكل رقم موديل، وتحتها أرقام الباركود بوزنها وحركتها (بيع/مرتجع) — على شبكة ورقة الوارد نفسها."""
     from models import dossier as ds
     from models import models_catalog as mc
     ent = conn.execute("SELECT name FROM entities WHERE id=?",
@@ -5435,7 +5431,7 @@ GALLERY_CSS = """
 
 
 def _invoice_model_sets(conn, ids):
-    """{الموديل: [(رقم التشغيل، الوزن المقيد، الوزن القائم)]} لأطقم هذه
+    """{الموديل: [(الباركود، الوزن المقيد، الوزن القائم)]} لأطقم هذه
     الفواتير — تُكتب داخل إطار صورة الموديل في المعاينة المجمّعة (5.3.3)،
     والقائم معها (5.3.9). المقيد وزن السطر في الفاتورة، والقائم من بطاقة
     الطقم (والرقم التجميعي قائمه مقيده) — كما في الفاتورة المجمّعة."""
@@ -5481,7 +5477,7 @@ def _invoice_model_groups(conn, ids):
 def _gallery(models, per_row=3, sets=None, per_page=None, with_bg=False,
              min_count=1):
     """شبكة صور: تحت كل صورة عدد الأطقم ثم اسم الموديل — ومع `sets`
-    (5.3.3) أرقام تشغيل أطقمه بوزن كلٍّ منها داخل إطاره.
+    (5.3.3) أرقام باركود أطقمه بوزن كلٍّ منها داخل إطاره.
 
     5.12.7: ومن نافذة خيارات الطباعة: `per_page` صورٌ في الصفحة (أنسب
     شبكةٍ لها)، و`with_bg` الصورة بخلفيتها، و`min_count` الموديلات التي
@@ -5523,7 +5519,7 @@ def _gallery(models, per_row=3, sets=None, per_page=None, with_bg=False,
                 f'<td class="gww">{_gw(it[2] if len(it) > 2 else it[1])}'
                 f'</td></tr>' for it in its)
             wos = (f'<table class="gwos" cellspacing="0" cellpadding="0">'
-                   f'<tr><th>رقم التشغيل</th><th>الوزن المقيد</th>'
+                   f'<tr><th>الباركود</th><th>الوزن المقيد</th>'
                    f'<th>الوزن القائم</th></tr>{trs}</table>')
         cells_.append(
             f'<td class="g"><div class="gimg">{img}</div>'
@@ -5570,8 +5566,7 @@ def _tpl_invoice_models(conn, invoice_id=0, per_page=None, with_bg=False,
     """صور موديلات فاتورةٍ واحدة — تُفتح من معاينة كشف الحساب.
 
     5.5.2: بقالب المعاينة المجمّعة نفسه — اسم العملية بارزاً، ثم العميل
-    والوزن والأجور، ثم قسم الفاتورة وفيه صورة كل موديل وداخل إطارها أرقام
-    تشغيل أطقمه بوزن كلٍّ منها (المقيد والقائم)."""
+    والوزن والأجور، ثم قسم الفاتورة وفيه صورة كل موديل وداخل إطارها أرقام باركود أطقمه بوزن كلٍّ منها (المقيد والقائم)."""
     inv = conn.execute(
         "SELECT i.id, i.invoice_no, i.invoice_date, i.kind, i.buyer_name,"
         " i.tax_subtype, i.pricing, i.gold_value, i.total_wages, e.name"
@@ -5625,13 +5620,13 @@ def _tpl_invoice_models(conn, invoice_id=0, per_page=None, with_bg=False,
 def _tpl_supply_models(conn, wo_id=0, per_page=None, with_bg=False,
                        min_count=1):
     """صور موديلات دفعة توريد (5.6.0) — بقالب المعاينة المجمّعة: كل موديلٍ
-    بصورته وداخل إطاره أرقام تشغيل أطقمه بوزنها. `wo_id` أيُّ طقمٍ في
+    بصورته وداخل إطاره أرقام باركود أطقمه بوزنها. `wo_id` أيُّ طقمٍ في
     الدفعة (كما يحمله القيد)."""
     from models import models_catalog as mc
     wo = conn.execute("SELECT entry_id, created_at FROM work_orders WHERE"
                       " id=?", (wo_id,)).fetchone()
     if not wo:
-        raise ValueError("رقم التشغيل غير موجود")
+        raise ValueError("الباركود غير موجود")
     eid = wo["entry_id"]
     ent = conn.execute("SELECT entry_date, doc_no FROM journal_entries"
                        " WHERE id=?", (eid,)).fetchone()
@@ -5697,7 +5692,7 @@ def _has_cols(conn, table, cols):
 def _tpl_set_purchase_models(conn, doc_id=0, per_page=None, with_bg=False,
                              min_count=1):
     """صور موديلات فاتورة مشتريات ضريبية (أو مرتجعها) — بقالب المعاينة
-    المجمّعة (5.5.2): كل موديلٍ بصورته وداخل إطاره أرقام تشغيل أطقمه
+    المجمّعة (5.5.2): كل موديلٍ بصورته وداخل إطاره أرقام باركود أطقمه
     بوزنها."""
     from models import models_catalog as mc
     from models import set_purchases as _sp
@@ -5997,7 +5992,7 @@ def _tpl_dash_panel(conn, _id=0, title="", kind="accounts", codes=None,
         if not body:
             body = f'<tr><td {TD} colspan="8">لا أطقم متاحة للبيع</td></tr>'
         u = karat_view.unit()
-        head = cells(thw("رقم التشغيل", 14), thw("الموديل", 16),
+        head = cells(thw("الباركود", 14), thw("الموديل", 16),
                      thw(f"الذهب ({u})", 11), thw(f"الفصوص ({u})", 10),
                      thw(f"الأحجار ({u})", 10),
                      thw(f"بعد الخصم ({u})", 11),
@@ -6358,7 +6353,7 @@ def _tpl_model_order(conn, order_id=0, per_page=4, show_stock=False,
     per_page = max(1, min(int(per_page or 4), 60))
     cols, rows, cw, ch = photo_grid(per_page, height_mm=240.0)
     fs = max(8.5, min(13.0, cw / 6.0))
-    # 5.12.45: تحت كل موديل أرقام تشغيله بالخزنة — بعدد المطلوب منه
+    # 5.12.45: تحت كل موديل أرقام باركوده بالخزنة — بعدد المطلوب منه
     cap_mm = max(12.0, fs * 1.5) + (4.0 if show_stock else 0.0) + 5.0
     img_h = max(15.0, ch - cap_mm - 4)
     try:
@@ -6370,9 +6365,9 @@ def _tpl_model_order(conn, order_id=0, per_page=4, show_stock=False,
         c = _cat.get(model) or _cat.get(str(model).strip()) or {}
         items = list(c.get("in_stock") or [])[:max(0, int(qty or 0))]
         if not items:
-            return ('<br/><span class="wo">أرقام التشغيل: لا يوجد بالخزنة'
+            return ('<br/><span class="wo">أرقام الباركود: لا يوجد بالخزنة'
                     '</span>')
-        return ('<br/><span class="wo">أرقام التشغيل: '
+        return ('<br/><span class="wo">أرقام الباركود: '
                 + " · ".join(f'<b>{_x(str(i["wo"]))}</b>' for i in items)
                 + '</span>')
 
@@ -6841,7 +6836,7 @@ def _tpl_stock_aging(conn, _id=0, as_of=None, model=None, detail=False):
     """أعمار الموديلات — ورقةٌ تُرفق بالجرد أو تُسلَّم للإدارة.
 
     صفٌّ لكل موديل كما في الشاشة (5.12.88): عدده وأكثر عمرٍ وأقله ووزنه،
-    وتحته أرقام تشغيله كلها — كل رقمٍ وعمره بين قوسين — فلا يتكرّر الموديل
+    وتحته أرقام باركوده كلها — كل رقمٍ وعمره بين قوسين — فلا يتكرّر الموديل
     ولا تضيع القطعة. قسمان: ما في الخزنة، وما في الخارج.
     """
     from models import stock_aging
@@ -6909,7 +6904,7 @@ def _tpl_stock_aging(conn, _id=0, as_of=None, model=None, detail=False):
     </table>
 
     <div class="note"><b>في الخزنة</b> — العمر من آخر دخول (التوريد أو
-      آخر مرتجع). وتحت كل موديل: رقم التشغيل (عمره بالأيام)</div>
+      آخر مرتجع). وتحت كل موديل: الباركود (عمره بالأيام)</div>
     {TBL}
       <tr>{head}</tr>
       {body}
@@ -6917,7 +6912,7 @@ def _tpl_stock_aging(conn, _id=0, as_of=None, model=None, detail=False):
 
     <div class="note"><b>في الخارج</b> — {en(f"{ot['count']:,}")} طقم ·
       {en(_g(ot["weight"]))} {u} — المدّة من آخر خروج. وتحت كل موديل:
-      رقم التشغيل (أيامه في الخارج — وعند من)</div>
+      الباركود (أيامه في الخارج — وعند من)</div>
     {TBL}
       <tr>{head}</tr>
       {obody}
@@ -7483,7 +7478,7 @@ def _tpl_sales_sets(conn, _id=0, invoice_ids=None, title=None, per_page=4,
                     with_bg=False, min_count=1):
     """«المبيعات» (5.2.4 · 5.2.5): أطقم فواتير بيعٍ مختارة على شبكة صور
     الموديلات نفسها (كـ«موديلات الجهة»): صورةٌ لكل موديل، وتحتها أطقمه —
-    رقم التشغيل والوزن والحال (مباع معه / مرتجع) ومَن هو عنده الآن
+    الباركود والوزن والحال (مباع معه / مرتجع) ومَن هو عنده الآن
     (المشتري، أو الخزنة، أو المندوب الذي أخذه بعد رجوعه)."""
     from models import models_catalog as mc
     from models import sales_sets
@@ -7556,7 +7551,7 @@ def _tpl_sales_sets(conn, _id=0, invoice_ids=None, title=None, per_page=4,
             f'  ·  {_gw(w)} {_kunit()}{" (تابع)" if k0 else ""}</div>'
             f'<div class="sub">{sub}</div>'
             '<table class="wos"><tr>'
-            '<th style="width:20%">رقم التشغيل</th>'
+            '<th style="width:20%">الباركود</th>'
             '<th style="width:16%">الوزن</th>'
             '<th style="width:16%">الحال</th>'
             '<th style="width:48%">عند مَن الآن</th></tr>'
@@ -7695,7 +7690,7 @@ def _tpl_invoices_combined(conn, _id=0, invoice_ids=None):
                 if "disc_gold" in _keys else 0.0,
                 "grand_total": grand, "total_weight": t["reg"]}
         head = cells(
-            _th("الموديل", 10), _th("رقم<br/>التشغيل", 11),
+            _th("الموديل", 10), _th("الباركود", 11),
             _th(f"الوزن المقيد<br/>{_u}", 10),
             _th(f"الوزن القائم<br/>{_u}", 10),
             _th("الذهب", 9), _th("الفصوص", 8), _th("الأحجار", 8),
@@ -7706,7 +7701,7 @@ def _tpl_invoices_combined(conn, _id=0, invoice_ids=None):
             thw(_gw(t["g"])), thw(_gw(t["sm"])), thw(_gw(t["bg"])),
             thw(_gw(t["af"])), thw("—"), thw(_w(wg, 2)))
         tbl = f"{TBL}<tr>{head}</tr>{body_rows}<tr>{tot}</tr></table>"
-        s_head = cells(_th("رقم<br/>التشغيل", 34),
+        s_head = cells(_th("الباركود", 34),
                        _th(f"الوزن<br/>{_u}", 24),
                        _th("الأجر", 18), _th("الأجور", 24))
         s_tot = cells(thw("الإجمالي"), thw(_gw(t["reg"])), thw("—"),

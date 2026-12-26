@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """دليل الموديلات — تصنيف الأطقم بتصميمها.
 
-**الفكرة المحاسبية**: رقم الموديل تصنيف **وصفي** لا مالي — يجمع أرقام
-التشغيل التي تشترك في التصميم نفسه. فلا يُنشأ له حساب في الدليل ولا
+**الفكرة المحاسبية**: رقم الموديل تصنيف **وصفي** لا مالي — يجمع أرقام الباركود التي تشترك في التصميم نفسه. فلا يُنشأ له حساب في الدليل ولا
 يدخل في أي قيد، لكنه يجيب سؤالاً إدارياً مهماً:
 
     «موديل الخاتم رقم 55: كم قطعة منه بيعت وأين، وكم بقي بالخزنة؟»
@@ -11,9 +10,9 @@
 
     ◄ الموديل 55                    (الإجمالي)
         ├─ المبيعات                 (خرجت وعند العملاء)
-        │    └─ رقم التشغيل + العميل
+        │    └─ الباركود + العميل
         └─ الموجود                  (متاح للبيع في الذهب المشغول)
-             └─ رقم التشغيل + الوزن
+             └─ الباركود + الوزن
 """
 import os
 import re
@@ -84,7 +83,7 @@ def merge_models(rows, sums, key="model", rank=None):
     return list(out.values())
 
 
-# 5.12.41: رقم تشغيلٍ «فيه أحجار» = خانة الأحجار **و**خانة الأحجار بعد الخصم
+# 5.12.41: باركودٍ «فيه أحجار» = خانة الأحجار **و**خانة الأحجار بعد الخصم
 # كلتاهما بوزنٍ حقيقي (0.01 فأكثر) — الفصوص وحدها، أو كسرٌ من التقريب، لا يُعدّ
 STONES_SQL = ("(COALESCE(w.big_stones,0)>=0.005"
               " AND COALESCE(w.stones_after_discount,0)>=0.005)")
@@ -109,7 +108,7 @@ def all_stones(items):
 
 
 def stone_wo_ids(conn):
-    """أرقام التشغيل (المعرّفات) التي فيها أحجار وأحجار بعد الخصم."""
+    """أرقام الباركود (المعرّفات) التي فيها أحجار وأحجار بعد الخصم."""
     return {r[0] for r in conn.execute(
         "SELECT w.id FROM work_orders w WHERE w.is_deleted=0 AND "
         + STONES_SQL)}
@@ -321,7 +320,7 @@ def full_catalog(conn):
     dates.update(_last_moves(conn, [r["id"] for r in rows
                                     if r["st"] != "sold"], "sale_return"))
     named, out = namer(conn), {}
-    for r in rows:                       # بترتيب رقم التشغيل
+    for r in rows:                       # بترتيب الباركود
         g = out.setdefault(named(r["mno"]), {"sold": [], "in_stock": []})
         sold = r["st"] == "sold"
         g["sold" if sold else "in_stock"].append({
@@ -688,7 +687,7 @@ def assign_model(conn, wo_id, model_no, username):
     if wo["is_bulk"] or is_bulk_no(wo["work_order_no"]):
         if m != ITALIAN_MODEL:
             raise ValueError(
-                f"رقم التشغيل {wo['work_order_no']} موديله «{ITALIAN_MODEL}»"
+                f"الباركود {wo['work_order_no']} موديله «{ITALIAN_MODEL}»"
                 " دائماً — لا يقبل موديلاً آخر.")
     else:
         m = model_for(wo["work_order_no"], m)

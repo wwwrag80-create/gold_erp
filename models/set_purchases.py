@@ -2,7 +2,7 @@
 """المشتريات الضريبية بالأطقم (5.5) — يشتري المحلّ أطقماً من شركةٍ أو مصنع
 أو عميل بفاتورةٍ ضريبية، فتدخل خزنته وتُباع من شاشة المبيعات الضريبية.
 
-**الأطقم تُولد في الخزنة بهذه الفاتورة** — برقم تشغيلها في فاتورة المورد
+**الأطقم تُولد في الخزنة بهذه الفاتورة** — بباركودها في فاتورة المورد
 ووزنيها المقيد والقائم وعدد قطعها — كما يولدها «الوارد من التصنيع» في
 المصنع تماماً: بطاقتها، وبيتها (الذهب المشغول 1200، والرقمان
 التجميعيان 0010 · 00010 في «ايطالي / نواعم» 1210)، وقيدها. فحارس
@@ -154,7 +154,7 @@ def _prepare_line(conn, i, x, tx, seen, free=False):
                 "notes": str(x.get("notes") or "").strip()}
     if not wo_no:
         if not plain:
-            raise ValueError(f"السطر {i}: اكتب رقم التشغيل كما في فاتورة"
+            raise ValueError(f"السطر {i}: اكتب الباركود كما في فاتورة"
                              " المورد")
         if w0 <= 0:
             raise ValueError(f"السطر {i}: اكتب الوزن أو المبلغ")
@@ -170,11 +170,11 @@ def _prepare_line(conn, i, x, tx, seen, free=False):
     if not bulk and not free:
         assert_not_legacy(wo_no)
         if wo_no in seen:
-            raise ValueError(f"رقم التشغيل {wo_no} مكرّر في الفاتورة")
+            raise ValueError(f"الباركود {wo_no} مكرّر في الفاتورة")
         seen.add(wo_no)
         if conn.execute("SELECT 1 FROM work_orders WHERE work_order_no=?"
                         " AND is_deleted=0", (wo_no,)).fetchone():
-            raise ValueError(f"رقم التشغيل {wo_no} موجود في خزنتك من قبل —"
+            raise ValueError(f"الباركود {wo_no} موجود في خزنتك من قبل —"
                              " لكل طقمٍ رقمه")
     reg = round(float(x.get("registered") or 0), 3)
     std = x.get("standing")

@@ -81,7 +81,7 @@ with db() as conn:
     n_after = conn.execute("SELECT COUNT(*) FROM invoices WHERE is_deleted=0").fetchone()[0]
 # 5.12.76: فاتورةٌ واحدة طبيعية باسم «المبيعات» — الأطقم والايطالي معاً
 check("المعاينة المجمّعة: فاتورة «المبيعات» واحدة بالأطقم والايطالي معاً",
-      "المبيعات" in combo and "الأطقم — أرقام التشغيل" not in combo
+      "المبيعات" in combo and "الأطقم — أرقام الباركود" not in combo
       and "الايطالي — الرقم التجميعي" not in combo
       and "800" in combo and "0010" in combo)
 check("والمعاينة عرضٌ فقط: لا فاتورة تُنشأ ولا تُحذف", n_before == n_after, (n_before, n_after))

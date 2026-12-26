@@ -997,14 +997,14 @@ def migrate_schema() -> None:
         except Exception:
             pass
 
-        # 6d4) 5.12.52: صورة سطر الفاتورة (بلا موديلٍ ولا رقم تشغيل)
+        # 6d4) 5.12.52: صورة سطر الفاتورة (بلا موديلٍ ولا باركود)
         try:
             from models import line_photos as _lp
             _lp.ensure_schema(conn)
         except Exception:
             pass
 
-        # 6d5) 5.12.53: سطر الذهب بالوزن بلا رقم تشغيل — «وزن N» الظاهرة
+        # 6d5) 5.12.53: سطر الذهب بالوزن بلا باركود — «وزن N» الظاهرة
         #      (5.12.52) تصير مفتاحاً داخلياً «⚖N» لا يُعرض
         try:
             from models import inventory as _inv
@@ -1033,7 +1033,7 @@ def migrate_schema() -> None:
         except Exception:
             pass
 
-        # 6f) تفرّد رقم التشغيل يسري على الأرقام الحية فقط، حتى يمكن
+        # 6f) تفرّد الباركود يسري على الأرقام الحية فقط، حتى يمكن
         #     إعادة استخدام رقم أُلغي منطقياً عند تعديل دفعة توريد.
         wsql = conn.execute(
             "SELECT sql FROM sqlite_master WHERE type='table'"

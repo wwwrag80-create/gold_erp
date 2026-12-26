@@ -46,7 +46,7 @@ class SupplyEditDialog(QtWidgets.QDialog):
         # ── بيانات العملية الأصلية ──
         info_box = QtWidgets.QGroupBox("العملية المسجّلة")
         gl = QtWidgets.QFormLayout(info_box)
-        gl.addRow("رقم التشغيل:",
+        gl.addRow("الباركود:",
                   QtWidgets.QLabel(str(self.wo["work_order_no"])))
         gl.addRow("التاريخ:",
                   QtWidgets.QLabel(str(self.entry.get("entry_date", "—"))))

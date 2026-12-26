@@ -9,10 +9,10 @@
 
 1. الجدول ارتفاع صفّه ثابت بلا لفّ — ملء آلاف الصفوف لا يقيس كل صف.
 2. النقرات المتتالية على لوحات لوحة التحكم تُدمج في تحديثٍ واحد.
-3. لوحة أرقام التشغيل الكبيرة تظهر فوراً وتُكمل صفوفها على دفعات.
+3. لوحة أرقام الباركود الكبيرة تظهر فوراً وتُكمل صفوفها على دفعات.
 4. أرقام اللوحات لا تُعاد قراءتها مع كل نقرة.
 5. البحث الحيّ يُنفَّذ بعد أن تهدأ الكتابة لا مع كل حرف.
-6. دليل الموديلات يبني أرقام التشغيل عند فتح موديلها لا كلها مسبقاً.
+6. دليل الموديلات يبني أرقام الباركود عند فتح موديلها لا كلها مسبقاً.
 7. النقرات السريعة على القائمة الجانبية تفتح آخر شاشةٍ نُقرت وحدها.
 """
 import os
@@ -116,7 +116,7 @@ d.show()
 pump()
 stock = next((i for i, p in enumerate(d.panels) if p.get("kind") == "stock"),
              None)
-check("لوحة أرقام التشغيل موجودة", stock is not None)
+check("لوحة أرقام الباركود موجودة", stock is not None)
 calls = {"n": 0}
 _orig_refresh = d.refresh
 
@@ -251,7 +251,7 @@ def leaves(node):
 
 
 total = sum(leaves(m.model.item(i)) for i in range(m.model.rowCount()))
-check(f"الدليل يُفتح بلا بناء أرقام التشغيل ({total} مبنياً من {N_WO + 1})",
+check(f"الدليل يُفتح بلا بناء أرقام الباركود ({total} مبنياً من {N_WO + 1})",
       total == 0, total)
 n0 = m.model.item(0)
 m.tree.expand(n0.index())
@@ -263,7 +263,7 @@ m.search.setText("1799")
 pump()
 shown = [i for i in range(m.model.rowCount())
          if not m.tree.isRowHidden(i, QtCore.QModelIndex())]
-check("البحث برقم تشغيل يجده وإن لم يُفتح موديله",
+check("البحث بباركود يجده وإن لم يُفتح موديله",
       len(shown) == 1 and "1 طقم" in m.summary.text(), m.summary.text())
 m.search.setText("")
 m.tree.collapseAll()

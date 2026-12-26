@@ -5,7 +5,7 @@
 إجماليٍّ في ذيلها ولوحاتُ ما بعد الفاتورة.
 
 تدعم: عيار إدخالٍ لكل سطر (والقيد بمكافئ 18 دائماً)، والتحويل الداخلي
-(إعادة تشغيل)، والرقمان التجميعيان 00010 و0010 بالوزن الجزئي، والمرتجع لرقم تشغيل
+(إعادة تشغيل)، والرقمان التجميعيان 00010 و0010 بالوزن الجزئي، والمرتجع لباركود
 غير مسجّل، وإشعاراً مديناً ضريبياً لفاتورة سابقة غير ضريبية.
 """
 from PyQt5 import QtCore, QtGui, QtWidgets
@@ -218,7 +218,7 @@ class NewReturnItemDialog(QtWidgets.QDialog):
             w.valueChanged.connect(self._calc)
 
         note = QtWidgets.QLabel(
-            f"رقم التشغيل {wo_no} غير مسجّل في النظام.\n"
+            f"الباركود {wo_no} غير مسجّل في النظام.\n"
             + ("أدخل وزنه ومكوّناته — يُسجَّل في مخزونك ثم يُباع بهذه "
                "الفاتورة مباشرةً (بلا شاشة الوارد)." if sale else
                "أدخل وزنه ومكوّناته لتسجيله وإرجاعه للمخزون."))
@@ -444,7 +444,7 @@ class InvoiceLayoutBox(QtWidgets.QFrame):
     """«نوع الفاتورة: عادية · تفصيلية» (5.12.96، و5.12.100 بالشاشة) — آخر
     اختيارٍ يُحفظ.
 
-    عادية: رقم التشغيل والوزن المقيد والأجر — في سطر الإدخال والجدول
+    عادية: الباركود والوزن المقيد والأجر — في سطر الإدخال والجدول
     والطباعة. وتفصيلية: كل الخانات والأعمدة (الموديل والذهب والفصوص
     والأحجار…). القيد واحدٌ في الحالين."""
     changed = QtCore.pyqtSignal()
@@ -456,7 +456,7 @@ class InvoiceLayoutBox(QtWidgets.QFrame):
         self.key = INVOICE_LAYOUT_KEYS.get(trade, INVOICE_LAYOUT_KEYS["sale"])
         self.username = username or ""
         self.b_simple = kit.RadioButton("عادية")
-        self.b_simple.setToolTip("رقم التشغيل والوزن المقيد والأجر فقط —"
+        self.b_simple.setToolTip("الباركود والوزن المقيد والأجر فقط —"
                                  " في الإدخال والجدول والطباعة")
         self.b_full = kit.RadioButton("تفصيلية")
         self.b_full.setToolTip("كل الخانات والأعمدة: الموديل والصورة والذهب"
@@ -647,7 +647,7 @@ class SalesScreen(QtWidgets.QWidget):
       ① **العملية والطرف** — يُملأ مرةً في أول الفاتورة: النوع، ثم
          مَن، ثم **من أي حساب** يخرج الذهب (والعيار إن كان كسراً).
       ② **سطر الإدخال** — يتكرّر مع كل طقم، بترتيب الورقة نفسه:
-         الموديل ← رقم التشغيل ← المقيد ← القائم ← الأجر ← العيار ←
+         الموديل ← الباركود ← المقيد ← القائم ← الأجر ← العيار ←
          الذهب ← الفصوص ← الأحجار ← بعد الخصم. وEnter والأسهم تنقل
          بين خاناته فلا تُترك لوحة المفاتيح لالتقاط الفأرة.
       ③ **البنود والخلاصة** — الجدول بأعمدة الفاتورة المطبوعة حرفياً،
@@ -661,14 +661,14 @@ class SalesScreen(QtWidgets.QWidget):
 
     # العمود الأول بلا عنوان: فيه زرّا تعديل السطر وحذفه.
     # 4.93: صورة الموديل بعد رقمه، و«الحساب» أُخفي من الجدول (يظهر في
-    # تلميح رقم التشغيل وفي نافذة تأكيد الترحيل)
+    # تلميح الباركود وفي نافذة تأكيد الترحيل)
     # 5.0: «💎 الماس» بعد الأحجار — للعرض، لا يدخل المقيد ولا الأجرة
-    COLS = ["", "الموديل", "الصورة", "رقم التشغيل", "العيار", "الوزن المقيد",
+    COLS = ["", "الموديل", "الصورة", "الباركود", "العيار", "الوزن المقيد",
             "الوزن القائم", "الذهب", "الفصوص", "الأحجار",
             "الأحجار بعد الخصم", "💎 الماس", "الأجر/جم", "الأجرة (ريال)"]
     # 5.0.5: العناوين الطويلة تُعرض سطرين في رأس الجدول — فلا يُقصّ
     # عنوانٌ في الشاشة الضيقة، ويملأ الجدول العرض بلا سحبٍ أفقي
-    HEAD_SHOWN = {"رقم التشغيل": "رقم\nالتشغيل",
+    HEAD_SHOWN = {"الباركود": "الباركود",
                   "الوزن المقيد": "الوزن\nالمقيد",
                   "الوزن القائم": "الوزن\nالقائم",
                   "الأحجار بعد الخصم": "الأحجار\nبعد الخصم",
@@ -910,7 +910,7 @@ class SalesScreen(QtWidgets.QWidget):
         box.setToolTip("Enter ينتقل للخانة التالية · الأسهم ← → تتنقّل · "
                        "وعند خانة الأجر يقف: Enter مرةً ثانية يضيف السطر")
         # رقم الموديل أولاً: يُملأ تلقائياً من دليل الموديلات عند
-        # إدخال رقم تشغيل مسجّل، ويُكتب يدوياً للأطقم الجديدة فيُسجَّل
+        # إدخال باركود مسجّل، ويُكتب يدوياً للأطقم الجديدة فيُسجَّل
         # في الدليل ويبقى مرتبطاً بالطقم.
         self.model_no = kit.ComboBox()
         self.model_no.setEditable(True)
@@ -919,11 +919,11 @@ class SalesScreen(QtWidgets.QWidget):
         self.barcode = kit.LineEdit()
         self.barcode.setPlaceholderText(
             f"امسح الباركود أو اكتب الرقم ({BULK_LABEL} = رصيد تجميعي)")
-        # 5.12.52: حسابا «عميل» و«محلات» يبيعان بالوزن بلا رقم تشغيل
+        # 5.12.52: حسابا «عميل» و«محلات» يبيعان بالوزن بلا باركود
         from services import plan as _plan
         if _plan.free_sets():
             self.barcode.setPlaceholderText(
-                "رقم التشغيل — كلامٌ أو رقم (اختياري: فارغاً يُسجَّل بالوزن)")
+                "الباركود — كلامٌ أو رقم (اختياري: فارغاً يُسجَّل بالوزن)")
         # البحث عند مغادرة الخانة لا عند Enter وحده: الماسح الضوئي
         # يُنهي بـEnter فينتقل التركيز فيقع البحث، ومن ينقر بالفأرة
         # على الخانة التالية يجد البيانات جاهزةً كذلك.
@@ -982,14 +982,14 @@ class SalesScreen(QtWidgets.QWidget):
         self.btn_add_line.clicked.connect(self.add_item)
         # ══ سطر «أجر فقط» ══ أجرٌ على العميل بلا طقم ولا ذهب (تلميع،
         # تعديل مقاس، أجرةٌ فاتت): يدخل أجوره وحدها ولا يمسّ المخزون.
-        # ويُضاف كذلك بكتابة المبلغ في خانة الأجر ورقمُ التشغيل فارغ.
+        # ويُضاف كذلك بكتابة المبلغ في خانة الأجر والباركود فارغ.
         self.btn_wage_only = kit.PushButton("+ أجر فقط")
         self.btn_wage_only.setObjectName("ghost")
         # مدمجٌ: يقف في صفّ العناوين فوق «+ إضافة سطر» فلا يرفعه
         self.btn_wage_only.setProperty("dense", True)
         self.btn_wage_only.setToolTip(
             f"سطر أجرٍ بلا طقم ولا ذهب — يُضاف إلى أجور {self.PARTY} وحدها.\n"
-            "أو: اكتب المبلغ في خانة الأجر ورقم التشغيل فارغ ثم Enter"
+            "أو: اكتب المبلغ في خانة الأجر والباركود فارغ ثم Enter"
             " مرتين.")
         self.btn_wage_only.clicked.connect(self.add_wage_only)
 
@@ -1007,7 +1007,7 @@ class SalesScreen(QtWidgets.QWidget):
         # الإضافة مباشرةً، والأجرُ آخرها: Enter يقف عنده، والثانية تضيف.
         fields = [
             ("رقم الموديل", self.model_no, 2),
-            ("رقم التشغيل", self.barcode, 3),
+            ("الباركود", self.barcode, 3),
             ("الذهب", self.line_gold, 2),
             ("الفصوص", self.line_small, 2),
             ("الأحجار", self.line_big, 2),
@@ -1069,7 +1069,7 @@ class SalesScreen(QtWidgets.QWidget):
             _b.setAutoDefault(True)
 
         # ترتيب التنقّل هو ترتيب الخانات نفسه، وEnter على آخر خانة
-        # يضيف السطر. ورقم التشغيل **إلزامي**: Enter لا يتجاوزه وهو
+        # يضيف السطر. والباركود **إلزامي**: Enter لا يتجاوزه وهو
         # فارغ. وبعد الإضافة يعود المؤشر إليه لا إلى الموديل — فالموديل
         # يُملأ من بطاقة الطقم، والرقم هو ما يُكتب في كل سطر.
         self._chain = [w for _, w, _ in fields]
@@ -1099,13 +1099,13 @@ class SalesScreen(QtWidgets.QWidget):
     def _add_from_enter(self):
         """Enter على خانة الأجر (آخر السطر): **الأولى تقف، والثانية تضيف**.
 
-        طلب صاحب النظام (4.60): Enter من رقم التشغيل يمشي على الخانات حتى
+        طلب صاحب النظام (4.60): Enter من الباركود يمشي على الخانات حتى
         الأجر ثم **يقف عنده** — فيُراجَع الأجر أو يُكتب — ولا يُضاف السطر
         إلا بضغطةٍ ثانية. كانت ضغطةٌ واحدة تضيفه قبل أن تقع العين على
         الأجر. والأولى تعتمد ما كُتب («12+3» تصير 15) فيُرى قبل الإضافة،
         وأي كتابةٍ في الخانة بعدها تعيدها «أولى» من جديد.
 
-        وبعد الإضافة يعود المؤشر لرقم التشغيل. وإن رُفض السطر يبقى حيث
+        وبعد الإضافة يعود المؤشر للباركود. وإن رُفض السطر يبقى حيث
         هو ليُصحَّح — لا يقفز إلى أول السطر فيضيع موضع الخطأ.
         """
         if not self._wage_armed:
@@ -1230,7 +1230,7 @@ class SalesScreen(QtWidgets.QWidget):
             " الحسابات — تُفتح لاحقاً لاستكمالها وإثباتها")
         self.btn_hold.clicked.connect(self.hold_invoice)
         keys = QtWidgets.QLabel(
-            f"⌨ F3 رقم التشغيل  ·  F4 {self.PARTY}  ·  Enter ينتقل ويضيف  ·  "
+            f"⌨ F3 الباركود  ·  F4 {self.PARTY}  ·  Enter ينتقل ويضيف  ·  "
             "F2 ترحيل الفاتورة  ·  Delete حذف السطر المحدد  ·  "
             "Esc إلغاء التعديل   |   سجل الفواتير وحذفها: شاشة "
             "«سجل العمليات».")
@@ -1760,7 +1760,7 @@ class SalesScreen(QtWidgets.QWidget):
             self.remove_item()
 
     def _escape(self):
-        """Esc يلغي وضع التعديل، أو يعيد المؤشر لرقم التشغيل.
+        """Esc يلغي وضع التعديل، أو يعيد المؤشر للباركود.
 
         لا يمسح فاتورةً قيد الإدخال: مفتاحٌ واحد يمحو عمل خمس دقائق
         خطأٌ في التصميم لا تسهيل.
@@ -1906,9 +1906,9 @@ class SalesScreen(QtWidgets.QWidget):
         return int(self.line_karat.currentData() or kv.active())
 
     # ══ نوع الفاتورة: عادية · تفصيلية (5.12.100) ══
-    # «عادية»: رقم التشغيل والوزن المقيد والأجر — في سطر الإدخال والجدول
+    # «عادية»: الباركود والوزن المقيد والأجر — في سطر الإدخال والجدول
     # والطباعة. و«تفصيلية»: كل شيءٍ كما كان. القيد واحدٌ في الحالين.
-    SIMPLE_COLS = ("", "رقم التشغيل", "الوزن المقيد", "الأجر/جم",
+    SIMPLE_COLS = ("", "الباركود", "الوزن المقيد", "الأجر/جم",
                    "الأجرة (ريال)")
 
     def is_simple_kind(self):
@@ -2134,7 +2134,7 @@ class SalesScreen(QtWidgets.QWidget):
         return line_photos.stage(path)
 
     def _wo_lookup(self):
-        """يستدعي بطاقة الطقم من رقم التشغيل ويملأ السطر بها."""
+        """يستدعي بطاقة الطقم من الباركود ويملأ السطر بها."""
         no = self.barcode.text().strip()
         if not no:
             return
@@ -2175,7 +2175,7 @@ class SalesScreen(QtWidgets.QWidget):
         الشاشة — ويعود إن أُعيد إدخال الطقم نفسه."""
         self._clear_held()
         if not self.isVisible():
-            # مغادرة الشاشة تُفقد رقمَ التشغيل التركيز فيُستدعى الطقم —
+            # مغادرة الشاشة تُفقد الباركود التركيز فيُستدعى الطقم —
             # والإشعار لا يُعرض فوق شاشةٍ أخرى
             return None
         try:
@@ -2305,7 +2305,7 @@ class SalesScreen(QtWidgets.QWidget):
     def _karat_changed(self, *_):
         """العيار في آخر السطر — ومعناه يتبع مصدر الأوزان.
 
-        • **أوزانٌ من بطاقة الطقم** (رقم تشغيلٍ مسجّل): هي ذهبٌ فعليٌّ
+        • **أوزانٌ من بطاقة الطقم** (باركودٍ مسجّل): هي ذهبٌ فعليٌّ
           معروف، فتبديل العيار يعيد كتابتها بعياره — ما كان 100 جم
           عيار 18 هو 85.71 جم عيار 21 — والأجر يتحرّك عكسياً فيبقى
           حاصلُ الضرب (مبلغاً نقدياً) كما هو.
@@ -2518,7 +2518,7 @@ class SalesScreen(QtWidgets.QWidget):
 
     @staticmethod
     def _old_year_row(no):
-        """بيانات رقم تشغيلٍ من السنوات السابقة — أو None (5.12.88)."""
+        """بيانات باركودٍ من السنوات السابقة — أو None (5.12.88)."""
         from models import opening_stock
         with db(readonly=True) as conn:
             return opening_stock.prev_row(conn, no)
@@ -2530,12 +2530,12 @@ class SalesScreen(QtWidgets.QWidget):
         from services import plan as _plan
         if not no and _plan.free_sets() and (
                 self.line_reg.value() > 0 or self.line_gold.value() > 0):
-            # 5.12.53: «عميل» و«محلات» — الذهب بالوزن وحده بلا رقم تشغيل:
+            # 5.12.53: «عميل» و«محلات» — الذهب بالوزن وحده بلا باركود:
             # سطرٌ بالوزن لا رقم له يُعرض، وبطاقته الداخلية تُنشأ عند
             # الترحيل وحده (في معاملة الفاتورة نفسها)
             return self._add_weight_line()
         if not no:
-            # رقم تشغيلٍ فارغ ومبلغٌ في خانة الأجر ⇒ سطر «أجر فقط»
+            # باركودٍ فارغ ومبلغٌ في خانة الأجر ⇒ سطر «أجر فقط»
             if self.line_wage.value() > 0:
                 return self._append_wage_only(self.line_wage.value(), "")
             self._focus(self.barcode)
@@ -2555,7 +2555,7 @@ class SalesScreen(QtWidgets.QWidget):
             # (5.12.52: و«محلات» — وبالوزن وحده برقمٍ تلقائي)
             direct_sale = is_sale and not wo and _plan.free_sets()
             if not wo and (not is_sale or direct_sale):
-                # **مرتجع لرقم تشغيل غير مسجّل**: بضاعة قديمة تعود
+                # **مرتجع لباركود غير مسجّل**: بضاعة قديمة تعود
                 # للمصنع قبل تشغيل النظام. تُسجَّل بمكوّناتها المكتوبة
                 # في سطر الإدخال — فيُنشأ الطقم بحالة «مباع» ثم يرجعه
                 # المرتجع للمخزون، فيبقى القيد المزدوج سليماً.
@@ -2617,11 +2617,11 @@ class SalesScreen(QtWidgets.QWidget):
                 old = self._old_year_row(no) if is_sale else None
                 if old:
                     raise ValueError(
-                        f"رقم التشغيل {no} محفوظٌ من سنة {old['db_year']} ولم"
+                        f"الباركود {no} محفوظٌ من سنة {old['db_year']} ولم"
                         " يدخل هذه السنة بعد — أدخله أولاً من «الأرصدة"
                         " الافتتاحية» برقمه (تظهر بياناته وحدها) ثم بِعه.")
                 raise ValueError(
-                    f"لا يوجد طقم برقم التشغيل {no}"
+                    f"لا يوجد طقم بالباركود {no}"
                     + (" — تحقق من الرقم أو أدخله من شاشة التوريد"
                        if is_sale else ""))
 
@@ -2714,7 +2714,7 @@ class SalesScreen(QtWidgets.QWidget):
             if self.__dict__.get("_line_photo"):
                 self.items[-1]["photo"] = self._line_photo
             self._clear_entry()
-            self.barcode.setFocus()      # العودة لرقم التشغيل مباشرة
+            self.barcode.setFocus()      # العودة للباركود مباشرة
             self.render_items()
             self._order_notice()
             return True
@@ -2733,7 +2733,7 @@ class SalesScreen(QtWidgets.QWidget):
             self, fresh.pop() if fresh else "", self.customer.currentData(),
             fresh, self.TRADE == "sale" and self.kind.currentData() == "sale")
 
-    # ══ سطر الذهب بالوزن بلا رقم تشغيل (5.12.53) ══
+    # ══ سطر الذهب بالوزن بلا باركود (5.12.53) ══
     @staticmethod
     def _is_weight_item(it):
         """سطرٌ بالوزن وحده — جديدٌ لم يُرحَّل، أو محفوظٌ ببطاقته الداخلية."""
@@ -2743,7 +2743,7 @@ class SalesScreen(QtWidgets.QWidget):
             it.get("wo"))
 
     def _wo_label(self, it):
-        """ما يُعرض في خانة رقم التشغيل: «بالوزن» لسطر الوزن، والرقم لغيره."""
+        """ما يُعرض في خانة الباركود: «بالوزن» لسطر الوزن، والرقم لغيره."""
         if self._is_weight_item(it):
             return inventory.WEIGHT_SHOWN
         wo = it.get("wo") or {}
@@ -2771,7 +2771,7 @@ class SalesScreen(QtWidgets.QWidget):
         return it
 
     def _add_weight_line(self):
-        """«+ إضافة سطر» برقم تشغيلٍ فارغ ووزنٍ مكتوب («عميل»/«محلات»).
+        """«+ إضافة سطر» بباركودٍ فارغ ووزنٍ مكتوب («عميل»/«محلات»).
 
         الوزن المقيد يُحسب من المكوّنات المكتوبة (الذهب · الفصوص · الأحجار)،
         وإن لم يُكتب إلا «الوزن المقيد» فهو كلّه ذهب. ولا يُكتب في الدفتر
@@ -3076,8 +3076,8 @@ class SalesScreen(QtWidgets.QWidget):
 
         f = QtWidgets.QFormLayout()
         if self.is_simple_kind():
-            # 5.12.100: «عادية» — رقم التشغيل والوزن المقيد والأجر فقط
-            f.addRow("رقم التشغيل:", QtWidgets.QLabel(self._wo_label(it)))
+            # 5.12.100: «عادية» — الباركود والوزن المقيد والأجر فقط
+            f.addRow("الباركود:", QtWidgets.QLabel(self._wo_label(it)))
             f.addRow("الوزن المقيد:", w_reg)
             f.addRow("الأجر/جم:", w_wage)
             f.addRow(agreed)
@@ -3087,7 +3087,7 @@ class SalesScreen(QtWidgets.QWidget):
                 _w.hide()
         else:
             f.addRow("رقم الموديل:", w_model)
-            f.addRow("رقم التشغيل:", QtWidgets.QLabel(self._wo_label(it)))
+            f.addRow("الباركود:", QtWidgets.QLabel(self._wo_label(it)))
             f.addRow("العيار:", w_karat)
             f.addRow("الوزن المقيد:", w_reg)
             f.addRow("الوزن القائم:", w_stand)
@@ -3402,7 +3402,7 @@ class SalesScreen(QtWidgets.QWidget):
                 self.start_wage_edit(nxt, col)
                 return
             if move > 0:
-                # بعد آخر سطر: إلى رقم التشغيل لطقمٍ تالٍ — Enter يمضي
+                # بعد آخر سطر: إلى الباركود لطقمٍ تالٍ — Enter يمضي
                 # إلى الأمام في الشاشة كلها
                 self._focus(self.barcode)
                 return
@@ -3590,7 +3590,7 @@ class SalesScreen(QtWidgets.QWidget):
 
     def _fill_pics(self):
         """صورة موديل كل سطرٍ في عمودها (4.93) — مصغّرةٌ من ذاكرة الصور،
-        و«الحساب» الذي أُخفي عموده في تلميح رقم التشغيل."""
+        و«الحساب» الذي أُخفي عموده في تلميح الباركود."""
         t = self.items_table
         t.setIconSize(QtCore.QSize(self.PIC, self.PIC))
         for r, it in enumerate(self.items):

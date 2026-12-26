@@ -511,9 +511,9 @@
   function card(r, i, list) {
     var c = r.c, b = band(r.v, i, list.map(function (x) { return {s: x.v}; })), unit = esc(D.unit);
     var pct = Math.max(0, Math.min(100, Math.round(100 * r.v)));
-    var sold = c.sold.length ? '<h3 class="out">طرف المناديب</h3><table><tr><th>رقم التشغيل</th><th>الوزن</th><th>مع من</th><th>التاريخ</th></tr>' +
+    var sold = c.sold.length ? '<h3 class="out">طرف المناديب</h3><table><tr><th>الباركود</th><th>الوزن</th><th>مع من</th><th>التاريخ</th></tr>' +
       c.sold.map(function (x) { return '<tr><td>' + esc(x[0]) + '</td><td class="n">' + esc(x[1]) + '</td><td>' + esc(x[2]) + '</td><td class="n">' + esc(x[3]) + '</td></tr>'; }).join('') + '</table>' : '';
-    var stock = c.stock.length ? '<h3 class="in">بالخزنة (متاح للبيع)</h3><table><tr><th>رقم التشغيل</th><th>الوزن</th><th>أُدخل</th></tr>' +
+    var stock = c.stock.length ? '<h3 class="in">بالخزنة (متاح للبيع)</h3><table><tr><th>الباركود</th><th>الوزن</th><th>أُدخل</th></tr>' +
       c.stock.map(function (x) { return '<tr><td>' + esc(x[0]) + '</td><td class="n">' + esc(x[1]) + '</td><td class="n">' + esc(x[2]) + '</td></tr>'; }).join('') + '</table>' : '';
     var n = c.sold.length + c.stock.length;
     return '<article class="hit' + (i === 0 ? ' top' : '') + '">' +

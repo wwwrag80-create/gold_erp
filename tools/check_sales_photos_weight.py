@@ -5,11 +5,10 @@
 
 1) كشف الحساب: مقابل التوريد خزينة التصنيع — لا «ايطالي / نواعم» في كشف
    الذهب المشغول ولا «الذهب المشغول» في كشف الايطالي (الجهة الأخرى أولاً).
-2) صورة سطر الفاتورة (لكل مستخدم): بلا موديلٍ ولا رقم تشغيل — تُحفظ مع
+2) صورة سطر الفاتورة (لكل مستخدم): بلا موديلٍ ولا باركود — تُحفظ مع
    الفاتورة نفسها، وتظهر في الشاشة والفاتورة المطبوعة وصفحة صورها.
    وصورة الموديل تُضاف من شاشة المبيعات إلى «دليل الموديلات».
-3) «عميل» و«محلات»: الذهب بالوزن وحده بلا رقم تشغيل («وزن 1»…)، ورقم
-   التشغيل كلاماً أو رقماً — بيعاً ومرتجعاً. والمصنع كما كان.
+3) «عميل» و«محلات»: الذهب بالوزن وحده بلا باركود («وزن 1»…)، والباركود كلاماً أو رقماً — بيعاً ومرتجعاً. والمصنع كما كان.
 4) «+ جهة» في المبيعات: نوع الجهة أولاً ثم الاسم — فتنضاف تحت نوعها.
 """
 import os
@@ -89,7 +88,7 @@ except ValueError as e:
 check("ملفٌ غير موجود أو بصيغةٍ أخرى: رسالة مفهومة",
       "غير موجود" in _bad or "صيغة" in _bad, _bad)
 
-print("── 3) «محلات»: بالوزن بلا رقم تشغيل · ورقم تشغيلٍ كلاماً")
+print("── 3) «محلات»: بالوزن بلا باركود · وباركودٍ كلاماً")
 import services.invoice_share as _ish  # noqa: E402
 
 _ish.ensure_published = lambda *a, **k: None
@@ -115,14 +114,14 @@ check("المصنع: لا بيع بالوزن بلا رقم (كما كان)",
       not plan.free_sets() and "اختياري" not in scr_f.barcode.placeholderText())
 scr_f.line_reg.setValue(5)
 scr_f.add_item()
-check("المصنع: سطرٌ بلا رقم تشغيل لا يُضاف", scr_f.items == [],
+check("المصنع: سطرٌ بلا باركود لا يُضاف", scr_f.items == [],
       len(scr_f.items))
 
 plan.set_current({"type": "shop"})
 check("«محلات» يبيع بالوزن مباشرةً (free_sets)", plan.free_sets())
 scr = ss.SalesScreen(USER)
 scr.refresh()
-check("خانة رقم التشغيل تقول إنه اختياري", "اختياري" in
+check("خانة الباركود تقول إنه اختياري", "اختياري" in
       scr.barcode.placeholderText(), scr.barcode.placeholderText())
 scr.customer.setCurrentIndex(scr.customer.findData(SHOP_C))
 scr.kind.setCurrentIndex(scr.kind.findData("sale"))
@@ -154,7 +153,7 @@ def bal(code):
         return round(float(account_balance(conn, aid)[0] or 0), 3)
 
 
-WO_COL = ss.SalesScreen.COLS.index("رقم التشغيل")
+WO_COL = ss.SalesScreen.COLS.index("الباركود")
 g1200, g3900 = bal("1200"), bal("3900")
 add_line("", 0, 10, photo=staged, gold=100)        # طلب المستخدم: الذهب فقط
 add_line("", 3.25, 10)
@@ -164,10 +163,10 @@ scr.remove_item(3)                                 # سطرٌ بالوزن يُ�
 nos = [scr.items_table.item(r, WO_COL).text() for r in range(len(scr.items))]
 check("الذهب وحده (100 في خانة الذهب): يُضاف سطراً بوزنه 100",
       round(scr.items[0]["weight"], 2) == 100.0, scr.items[0]["weight"])
-check("لا رقم تشغيل يظهر لسطر الوزن — «بالوزن» في خانته",
+check("لا باركود يظهر لسطر الوزن — «بالوزن» في خانته",
       nos[:2] == ["بالوزن", "بالوزن"] and not any("⚖" in x or "وزن " in x
                                                    for x in nos), nos)
-check("ورقم التشغيل كلاماً يُقبل كما كُتب", nos[2:] == ["خاتم أ"], nos)
+check("والباركود كلاماً يُقبل كما كُتب", nos[2:] == ["خاتم أ"], nos)
 check("وأوزانها كما كُتبت", [round(i["weight"], 2) for i in scr.items]
       == [100.0, 3.25, 2.5], [i["weight"] for i in scr.items])
 check("لا يُكتب في الدفتر شيءٌ قبل الترحيل (ولا أثر للسطر المحذوف)",
@@ -230,7 +229,7 @@ from services import print_manager as pm  # noqa: E402
 html = pm.build_html("invoice", inv["id"])
 check("الفاتورة المطبوعة: صورة السطر في خانته",
       html.count("data:image/png;base64") >= 1)
-check("الفاتورة المطبوعة: «بالوزن» ولا رقم تشغيل للوزن",
+check("الفاتورة المطبوعة: «بالوزن» ولا باركود للوزن",
       "بالوزن" in html and "⚖" not in html)
 # 5.12.56: البيان في مربع البيانات تحت «الوقت» — يلتفّ بطوله، ومُؤمَّن
 _LONG = ("بيانٌ طويل: يُسلَّم الطقم بعد تلميعه وتعديل مقاسه، والدفعة الثانية"

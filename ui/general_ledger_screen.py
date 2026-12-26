@@ -115,10 +115,10 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         self.btn_gview.setFixedHeight(26)
         self.btn_gview.setToolTip(
             "ما بقي عند هذه الجهة من أطقم (المباع لها ناقص ما أرجعته):"
-            " صورها، أو تقريرٌ بأرقام التشغيل وأوزانها")
+            " صورها، أو تقريرٌ بأرقام الباركود وأوزانها")
         _gm = QtWidgets.QMenu(self.btn_gview)
         _gm.addAction("🖼 صور ما بقي عنده", self.show_held_photos)
-        _gm.addAction("📋 تقرير بأرقام التشغيل المتبقية",
+        _gm.addAction("📋 تقرير بأرقام الباركود المتبقية",
                       self.show_held_report)
         self.btn_gview.setMenu(_gm)
         self.btn_gview.setVisible(False)
@@ -133,7 +133,7 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         self.summary = big_label()
         self.summary.setVisible(False)
         self.table = make_table()
-        # Ctrl+F في الكشف يبحث برقم التشغيل أيضاً (5.2.4)
+        # Ctrl+F في الكشف يبحث بالباركود أيضاً (5.2.4)
         self.table.setProperty(
             "searchHint", "🔍 ابحث في الكشف: رقم سند · جهة · بيان · رقم"
             " تشغيل…  (Esc يغلق)")
@@ -346,7 +346,7 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
 
     def _preview(self, src, sid, eid=None):
         """معاينة الحركة. حركة فاتورة: قائمةٌ صغيرة — الفاتورة نفسها أو
-        صور موديلاتها (صورةٌ لكل رقم موديل وتحتها أرقام تشغيله بوزنها).
+        صور موديلاتها (صورةٌ لكل رقم موديل وتحتها أرقام باركوده بوزنها).
 
         `eid` قيد الحركة: به تُفتح دفعة الرقم التجميعي نفسها (5.12.90)."""
         from services import print_manager
@@ -374,7 +374,7 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                 return
             if src in ("set_purchases", "set_purchase"):
                 # 5.5.2: المشتريات الضريبية كالفاتورة — المستند أو صور
-                # موديلاته بأرقام تشغيلها
+                # موديلاته بأرقام باركودها
                 # 5.12.81: «عرض الصور» — الصور المُدخلة مع أسطره وحدها
                 menu = QtWidgets.QMenu(self)
                 a_doc = menu.addAction("📄 معاينة المستند")
@@ -462,7 +462,7 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
 
     @staticmethod
     def _wo_keys(rows):
-        """{(المصدر، المعرّف): "أرقام تشغيل أطقمه"} — للبحث برقم التشغيل
+        """{(المصدر، المعرّف): "أرقام باركود أطقمه"} — للبحث بالباركود
         في الكشف: الفاتورة بأطقمها، والتوريد بطقمه (5.2.4)."""
         inv = sorted({r.get("sid") for r in rows
                       if r.get("src") == "invoices" and r.get("sid")})
@@ -491,7 +491,7 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         return out
 
     def _tag_row(self, row, r, keys):
-        """يضع أرقام تشغيل السطر في نصّه الخفيّ (يُبحث فيه بـ Ctrl+F)."""
+        """يضع أرقام باركود السطر في نصّه الخفيّ (يُبحث فيه بـ Ctrl+F)."""
         from ui.widgets.table_search import SEARCH_ROLE
         k = keys.get((r.get("src"), r.get("sid")))
         it = self.table.item(row, 0)
@@ -769,7 +769,10 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
             src, sid = "manual", eid
         # قيد تسوية وزن طقم يُفتح بحواره لا بشاشة التوريد
         if src == "work_orders" and (row.get("desc") or "").startswith(
-                ("حذف رقم التشغيل", "زيادة في رقم التشغيل",
+                ("حذف الباركود", "زيادة في الباركود",
+                 "تعديل وزن الباركود",
+                 # 5.12.100: والقيود الأقدم بالاسم السابق «رقم التشغيل»
+                 "حذف رقم التشغيل", "زيادة في رقم التشغيل",
                  "تعديل وزن رقم التشغيل")):
             src = "wo_adjust"
         if src not in EDITABLE:
@@ -901,7 +904,7 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
     def combined_preview(self):
         """فواتير مختارة من الكشف في فاتورةٍ واحدة — للعرض فقط (5.2.5).
 
-        الأطقم (أرقام التشغيل) في فاتورة والايطالي في فاتورة، ولكلٍّ من
+        الأطقم (أرقام الباركود) في فاتورة والايطالي في فاتورة، ولكلٍّ من
         المبيعات والمرتجع قسمه. الصفوف المحدّدة في الكشف (Ctrl) تأتي
         مختارةً في النافذة."""
         try:
@@ -1144,7 +1147,7 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
             err(self, e)
 
     def show_held_report(self):
-        """تقريرٌ بأرقام التشغيل المتبقية عند الجهة وأوزانها — قالب تحليل
+        """تقريرٌ بأرقام الباركود المتبقية عند الجهة وأوزانها — قالب تحليل
         المبيعات بلوحة «الصافي» وحدها مفصّلةً بلا تكرار."""
         try:
             kw = self._held_kw()

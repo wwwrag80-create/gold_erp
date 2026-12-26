@@ -158,16 +158,16 @@ check("الجدول وحده: لا بطاقات ولا خلاصة ولا نصو�
           "فوق ٩٠ يوماً", "متوسط المكث", "أقدم قطعة"))
       and not any(text(_html.escape(x)) in text(h[:h.index('id="adata"')])
                   for x in sa.verdict(R, w, nf.f2)))
-check("ولا نصّ أسفل جدول «التفاصيل»", "اضغط رقم التشغيل" not in h)
+check("ولا نصّ أسفل جدول «التفاصيل»", "اضغط الباركود" not in h)
 D = data(h)
 mx = next(m for m in D["in"] if m["m"] == "MX7")
-check("«التفاصيل»: أرقام تشغيل الموديل بأعمارها ومن أين دخلت وتاريخها ووزنها",
+check("«التفاصيل»: أرقام باركود الموديل بأعمارها ومن أين دخلت وتاريخها ووزنها",
       sorted((r[0], r[1], r[3]) for r in mx["r"])
       == [("701", "120", day(120)), ("705", "20", day(20))]
       and all(r[2] and r[4] and r[5] for r in mx["r"]), mx)
 check("وفي الخارج: عند من", D["out"][0]["r"][0][2] == "محل الياسمين",
       D["out"][0])
-check("ورقم التشغيل يفتح «حركة الطقم»", D["sets"] == BASE + "/sets"
+check("والباركود يفتح «حركة الطقم»", D["sets"] == BASE + "/sets"
       and get("sets", {"by": "no", "q": "701"})[0] == 200)
 check("نسخ الخلاصة: نصّ البرنامج نفسه", D["copy"] == sa.summary_text(
       R, w, nf.f2, kv.unit()) and "MX7: 2 طقم" in D["copy"], D.get("copy"))
@@ -181,7 +181,7 @@ check("حتى تاريخٍ سابق وموديلٍ مختار: 701 وحده بع
 check("ورابط الطباعة يحمل التاريخ والموديلات نفسها",
       f"/doc/stock_aging/0?d={day(25)}" in h2 and "%5B%22MX7%22%5D" in h2)
 code, p = get("doc/stock_aging/0", {"m": json.dumps(["MX7"]), "d": day(25)})
-check("المعاينة والطباعة بقالب البرنامج بأرقام التشغيل", code == 200
+check("المعاينة والطباعة بقالب البرنامج بأرقام الباركود", code == 200
       and "أعمار الموديلات" in p and "701" in p and "705" not in p
       and "RG12" not in p, code)
 bad = [get("ages", q)[0] for q in ({"m": "[[1],{"}, {"m": "7"}, {"d": "xx"},

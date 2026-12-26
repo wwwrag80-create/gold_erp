@@ -63,7 +63,7 @@ DOC_TYPES = [
                r["entry_id"])),
 
     ("production", "إدخال إنتاج (توريد أطقم)",
-     ["رقم التشغيل", "الإجمالي", "الأحجار", "نسبة الخصم", "الوزن المقيد",
+     ["الباركود", "الإجمالي", "الأحجار", "نسبة الخصم", "الوزن المقيد",
       "الحالة", "تاريخ الإدخال", "رقم القيد"],
      lambda conn, q, f, t: inventory.search_work_orders(conn, q, f, t),
      lambda r: (r["work_order_no"], kv.g(r["gross_weight"]),

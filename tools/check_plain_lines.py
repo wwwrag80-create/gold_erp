@@ -133,7 +133,7 @@ with db() as c:
                                "wage", subtype="standard"), "اكتب الوزن"))
     check("والضريبية: سطرٌ بلا رقم مرفوض كما كان", raises(
         lambda: tf.create_sale(c, com, [{"weight": 5, "wage": 5}], D, "t",
-                               "wage", subtype="standard"), "رقم التشغيل"))
+                               "wage", subtype="standard"), "الباركود"))
     ok, info = ledger_ok(c)
     check("الدفتر متزن", ok, info)
 

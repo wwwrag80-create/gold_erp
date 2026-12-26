@@ -135,7 +135,7 @@ check("ومختصرةً حين تُختار",
 h_s, h_f = pm.build_html("invoices", s1), None
 sale.inv_layout.b_full.click()
 h_f = pm.build_html("invoices", s1)
-check("PDF المختصرة: رقم التشغيل والوزن والأجر والأجور فقط",
+check("PDF المختصرة: الباركود والوزن والأجر والأجور فقط",
       "الأجور" in h_s and "الأحجار<br/>بعد الخصم" not in h_s
       and "الأحجار<br/>بعد الخصم" in h_f and "inv-simple" not in h_s + h_f,
       (len(h_s), len(h_f)))

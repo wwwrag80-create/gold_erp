@@ -239,9 +239,9 @@ class DashboardScreen(QtWidgets.QWidget):
         btn_refresh = kit.PushButton("↻ تحديث")
         btn_refresh.clicked.connect(self.refresh)
 
-        # أدوات لوحة أرقام التشغيل — تظهر معها وحدها
+        # أدوات لوحة أرقام الباركود — تظهر معها وحدها
         self.stock_search = kit.LineEdit()
-        self.stock_search.setPlaceholderText("ابحث برقم التشغيل أو الموديل…")
+        self.stock_search.setPlaceholderText("ابحث بالباركود أو الموديل…")
         self.stock_search.setMaximumWidth(230)
         # (5.2.9) البحث بعد أن تهدأ الكتابة: كان كل حرفٍ يعيد قراءة آلاف
         # الأطقم وبناء الجدول كاملاً — فتتجمّد الواجهة مع الكتابة السريعة
@@ -259,12 +259,12 @@ class DashboardScreen(QtWidgets.QWidget):
             pass
         self.btn_edit_wo = kit.PushButton("✎ تعديل الطقم")
         self.btn_edit_wo.setToolTip(
-            "يعدّل موديل الطقم أو رقم تشغيله (نقر مزدوج على الصف)")
+            "يعدّل موديل الطقم أو باركوده (نقر مزدوج على الصف)")
         self.btn_edit_wo.clicked.connect(self.edit_stock_item)
         self.btn_del_wo = kit.PushButton("🗑 حذف الطقم")
         self.btn_del_wo.setObjectName("ghost")
         self.btn_del_wo.setToolTip(
-            "يحذف رقم التشغيل المحدَّد (والتجميعي كذلك) فيختفي من هنا ومن"
+            "يحذف الباركود المحدَّد (والتجميعي كذلك) فيختفي من هنا ومن"
             " دليل الموديلات — بلا أي أثر على الأرصدة")
         self.btn_del_wo.clicked.connect(self.delete_stock_item)
         self._stock_tools = [self.stock_search, self.btn_edit_wo,
@@ -566,7 +566,7 @@ class DashboardScreen(QtWidgets.QWidget):
                     "لا تُضاف إليها حسابات")
             if p.get("kind") == "stock":
                 raise ValueError(
-                    "لوحة أرقام التشغيل تعرض المتاح للبيع تلقائياً — "
+                    "لوحة أرقام الباركود تعرض المتاح للبيع تلقائياً — "
                     "لا تُضاف إليها حسابات")
             with db(readonly=True) as conn:
                 accs = [dict(r) for r in conn.execute(
@@ -687,7 +687,7 @@ class DashboardScreen(QtWidgets.QWidget):
         try:
             p = self.panels[self.current]
             if p.get("kind") == "stock":
-                raise ValueError("لوحة أرقام التشغيل لا نسب فيها")
+                raise ValueError("لوحة أرقام الباركود لا نسب فيها")
             accs = p.get("accounts") or []
             if len(accs) < 2:
                 raise ValueError(
@@ -876,7 +876,7 @@ class DashboardScreen(QtWidgets.QWidget):
             i = self.table.currentRow()
             if not (0 <= i < len(self._rows)):
                 return
-            # في لوحة أرقام التشغيل لا كشفَ حسابٍ يُفتح — النقر
+            # في لوحة أرقام الباركود لا كشفَ حسابٍ يُفتح — النقر
             # المزدوج على الطقم يفتح تعديله.
             p = self.panels[min(self.current, len(self.panels) - 1)]
             if p.get("kind") == "stock":
@@ -1135,10 +1135,10 @@ class DashboardScreen(QtWidgets.QWidget):
             f"{_nf.f2(kv.g(tot_e))} جم")
         self._render_ratios([], p)
 
-    # ══════════ لوحة أرقام التشغيل المتاحة ══════════
+    # ══════════ لوحة أرقام الباركود المتاحة ══════════
     def STOCK_COLS(self):
         u = kv.unit()
-        return ["رقم التشغيل", "الموديل", f"الذهب ({u})",
+        return ["الباركود", "الموديل", f"الذهب ({u})",
                 f"الفصوص ({u})", f"الأحجار ({u})",
                 f"بعد الخصم ({u})", f"الوزن المقيد ({u})",
                 f"الذهب القائم ({u})"]
@@ -1176,7 +1176,7 @@ class DashboardScreen(QtWidgets.QWidget):
             w.setVisible(not on and custom and not pnl)
 
     def _render_stock(self, conn, p):
-        """كل ما يُباع اليوم: رقم التشغيل وموديله وأوزانه."""
+        """كل ما يُباع اليوم: الباركود وموديله وأوزانه."""
         rows = dp.stock_rows(conn, self.stock_search.text()
                              if hasattr(self, "stock_search") else "")
         self._rows = rows
@@ -1197,7 +1197,7 @@ class DashboardScreen(QtWidgets.QWidget):
         self._fill(self.STOCK_COLS(), data, bold_last=True,
                    weights=[16, 18, 11, 10, 10, 11, 12, 12])
         self.tbl_title.setText(
-            f"◄ {p['title']} — {t['count']} رقم تشغيل متاح للبيع")
+            f"◄ {p['title']} — {t['count']} باركود متاح للبيع")
         self.totals.setText(
             f"المتاح للبيع: {t['count']} طقم في {t['models']} موديل"
             f"   ·   الوزن المقيد: {_nf.f2(kv.g(t['reg']))} {kv.unit()}"
@@ -1208,16 +1208,16 @@ class DashboardScreen(QtWidgets.QWidget):
         i = self.table.currentRow()
         if not (0 <= i < len(self._rows)) or not isinstance(
                 self._rows[i], dict) or "wo" not in self._rows[i]:
-            raise ValueError("اختر رقم تشغيل من الجدول أولاً")
+            raise ValueError("اختر باركود من الجدول أولاً")
         return self._rows[i]
 
     def edit_stock_item(self, *_):
-        """يعدّل موديل الطقم أو رقم تشغيله — وصفيٌّ بلا أثر مالي."""
+        """يعدّل موديل الطقم أو باركوده — وصفيٌّ بلا أثر مالي."""
         try:
             p = self.panels[min(self.current, len(self.panels) - 1)]
             if p.get("kind") != "stock":
                 raise ValueError(
-                    "هذا التعديل للوحة أرقام التشغيل المتاحة وحدها")
+                    "هذا التعديل للوحة أرقام الباركود المتاحة وحدها")
             r = self._stock_row()
             from models import models_catalog as mc
             with db(readonly=True) as conn:
@@ -1240,7 +1240,7 @@ class DashboardScreen(QtWidgets.QWidget):
                 cb.setEnabled(False)
                 cb.setToolTip(f"موديل الرقم التجميعي «{ITALIAN_MODEL}» دائماً")
             note = QtWidgets.QLabel(
-                "رقم التشغيل والموديل تصنيفٌ وصفي — تعديلهما لا يمسّ "
+                "الباركود والموديل تصنيفٌ وصفي — تعديلهما لا يمسّ "
                 "أي رصيد أو قيد. ويتبع الرقمَ الجديدُ بياناتُ القيود "
                 "والفواتير فيبقى الطقم متتبَّعاً.")
             note.setObjectName("cardSub")
@@ -1251,7 +1251,7 @@ class DashboardScreen(QtWidgets.QWidget):
             box.accepted.connect(dlg.accept)
             box.rejected.connect(dlg.reject)
             f = QtWidgets.QFormLayout()
-            f.addRow("رقم التشغيل:", e_wo)
+            f.addRow("الباركود:", e_wo)
             f.addRow("الموديل:", cb)
             f.addRow(note)
             lay = QtWidgets.QVBoxLayout(dlg)
@@ -1273,7 +1273,7 @@ class DashboardScreen(QtWidgets.QWidget):
                     from models import inventory
                     res = inventory.rename_work_order(
                         conn, r["id"], new_wo, self.user["username"])
-                    done.append(f"رقم التشغيل: {res['old']} ← {res['new']}")
+                    done.append(f"الباركود: {res['old']} ← {res['new']}")
             if not done:
                 return
             self.refresh()
@@ -1283,10 +1283,10 @@ class DashboardScreen(QtWidgets.QWidget):
             err(self, e)
 
     def delete_stock_item(self, *_):
-        """يحذف رقم التشغيل المحدَّد — فيختفي من هنا ومن دليل الموديلات."""
+        """يحذف الباركود المحدَّد — فيختفي من هنا ومن دليل الموديلات."""
         try:
             if not self._is_stock():
-                raise ValueError("الحذف للوحة أرقام التشغيل المتاحة وحدها")
+                raise ValueError("الحذف للوحة أرقام الباركود المتاحة وحدها")
             r = self._stock_row()
         except Exception as e:
             err(self, e)
@@ -1306,7 +1306,7 @@ class DashboardScreen(QtWidgets.QWidget):
             err(self, e)
 
     # ══ ملء الجدول (5.2.9) ══
-    # لوحة أرقام التشغيل آلاف الصفوف: بناؤها دفعةً واحدة يوقف الواجهة حتى
+    # لوحة أرقام الباركود آلاف الصفوف: بناؤها دفعةً واحدة يوقف الواجهة حتى
     # ينتهي آخر صف. فأول الصفوف (وصفّ الإجمالي) يُبنى فوراً فتظهر اللوحة
     # مع النقرة، والباقي على دفعاتٍ صغيرة بين أحداث الواجهة — تبقى النقرات
     # والتمرير والكتابة تُعالَج أثناءها، وتُلغى الدفعات إن غُيّرت اللوحة.
@@ -1411,7 +1411,7 @@ class DashboardScreen(QtWidgets.QWidget):
         """قيمة كل لوحة: رصيد حساباتها بالذهب.
 
         (5.2.9) كانت أرقام **كل** اللوحات تُعاد قراءتها من القاعدة مع كل
-        نقرةٍ على أي لوحة — ومنها جمعُ كل أرقام التشغيل المتاحة. الآن
+        نقرةٍ على أي لوحة — ومنها جمعُ كل أرقام الباركود المتاحة. الآن
         تُحسب مرةً، ولا تُعاد إلا إن تغيّرت البيانات أو تعريف اللوحات."""
         try:
             sig = self._buttons_sig()

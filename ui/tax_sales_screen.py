@@ -5,7 +5,7 @@
 السجل (`ui.tax_sets_sales`) — ثم «فواتير المندوب» للمصانع: فاتورةٌ باسم
 الشركة عن أطقمٍ أخذها المندوب (`RepTaxPanel` أدناه).
 
-الإدخال كشاشة «مبيعات/مرتجعات» تماماً: رقم الموديل · رقم التشغيل ·
+الإدخال كشاشة «مبيعات/مرتجعات» تماماً: رقم الموديل · الباركود ·
 الوزن · الأجر — وEnter يُنزل السطر في الجدول. والفرق كلّه في المحاسبة:
 
   • الأطقم بيعت للمندوب من قبل (ذهبها وأجورها في حسابه)، فلا يتحرّك
@@ -213,7 +213,7 @@ class NewCustomerDialog(QtWidgets.QDialog):
 
 class RepItemsDialog(QtWidgets.QDialog):
     """أطقم المندوب التي لم تُفوتر ضريبياً — يُحدَّد منها ما يُضاف."""
-    COLS = ["", "رقم الموديل", "رقم التشغيل", "الوزن المقيد", "الأجر/جم",
+    COLS = ["", "رقم الموديل", "الباركود", "الوزن المقيد", "الأجر/جم",
             "الأجور", "فاتورة البيع", "تاريخها"]
 
     def __init__(self, parent, rep_name, items):
@@ -382,7 +382,7 @@ class RepTaxPanel(QtWidgets.QWidget):
         self.l_model.setReadOnly(True)
         self.l_model.setPlaceholderText("يُملأ تلقائياً")
         self.l_wo = kit.LineEdit()
-        self.l_wo.setPlaceholderText("امسح الباركود أو اكتب رقم التشغيل")
+        self.l_wo.setPlaceholderText("امسح الباركود أو اكتبه")
         self.l_wo.editingFinished.connect(self._wo_lookup)
         # العدد: قطع الطقم — بيانٌ على الفاتورة لا يغيّر المبلغ
         self.l_pieces = kit.SpinBox()
@@ -408,7 +408,7 @@ class RepTaxPanel(QtWidgets.QWidget):
         self.btn_add = kit.PushButton("+ إضافة سطر")
         self.btn_add.clicked.connect(self.add_item)
         fields = [("رقم الموديل", self.l_model, 2),
-                  ("رقم التشغيل", self.l_wo, 3),
+                  ("الباركود", self.l_wo, 3),
                   ("العدد", self.l_pieces, 1),
                   ("الوزن المقيد", self.l_weight, 2),
                   ("العيار", self.l_karat, 2),
@@ -430,7 +430,7 @@ class RepTaxPanel(QtWidgets.QWidget):
         return box
 
     # ══════════════════════════ ③ البنود ══════════════════════════
-    ITEM_COLS = ["", "م", "رقم الموديل", "رقم التشغيل", "العدد",
+    ITEM_COLS = ["", "م", "رقم الموديل", "الباركود", "العدد",
                  "الوزن المقيد", "العيار", "الأجر/جم", "الأجور", "الخصم",
                  "الصافي", "الضريبة 15%", "شامل الضريبة", "فاتورة البيع"]
 
@@ -683,7 +683,7 @@ class RepTaxPanel(QtWidgets.QWidget):
             if self.l_wo.text().strip() and self._found:
                 self.add_item()
             if not self.items:
-                raise ValueError("أضف رقم تشغيلٍ واحداً على الأقل")
+                raise ValueError("أضف باركودٍ واحداً على الأقل")
             if not confirm_post(
                     self, f"فاتورة ضريبية باسم «{self.company.currentText()}»"
                     f" — المندوب «{self.rep.currentText()}»\n"
@@ -798,7 +798,7 @@ class RepTaxPanel(QtWidgets.QWidget):
             li = v["line"]
             wmode = bool(li.get("wo_no"))
             f = _w if wmode else (lambda x: f"{x:g}")
-            desc = (f"رقم التشغيل {li['wo_no']}"
+            desc = (f"الباركود {li['wo_no']}"
                     + (f" · موديل {li['model_no']}" if li["model_no"]
                        else "") if wmode else li["description"])
             vals = [li["line_no"], desc, f(li["qty"]), f(v["qty_left"])]

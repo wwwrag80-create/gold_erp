@@ -243,7 +243,7 @@ check("«صور»: قالب «الصافي» بأطقمه المتبقية — �
 code, hr = call("GET", f"doc/customer_analytics/{A}",
                 {"vis": "net_sold", "exp": "net_sold", "m": "net_sold",
                  "mode": "detail"})
-check("«تقرير»: أرقام التشغيل المتبقية بأوزانها", code == 200 and "700" in hr,
+check("«تقرير»: أرقام الباركود المتبقية بأوزانها", code == 200 and "700" in hr,
       code)
 code, h_cash = call("GET", "stmt", {"code": "1100", "per": "all"})
 check("وحسابٌ ليس لجهة (الصندوق): بلا «عرض»", 'class="kacts"' not in h_cash)
@@ -260,7 +260,7 @@ code, h = call("GET", "sets")
 check("صفحة حركة الطقم بالبحث", code == 200 and 'name="q"' in h
       and 'name="by"' in h and 'class="mnav"' in h)
 code, h = call("GET", "sets", {"by": "no", "q": "700"})
-check("برقم التشغيل: تفصيل الوزن والدفعة ومكانه وحركاته",
+check("بالباركود: تفصيل الوزن والدفعة ومكانه وحركاته",
       code == 200 and "الطقم 700" in h and "الفصوص" in h
       and "الأحجار" in h and "دفعة التوريد" in h and "سجل حركة الطقم" in h
       and "عند محل الياسمين" in h and "/doc/invoices/" in h
@@ -308,7 +308,7 @@ check("مفعّل: لوحات العمليات الست", h.count('class="tile m
 print("── 5) تسجيل العمليات")
 with db(readonly=True) as c:
     info = mweb.wo_info(c, "702", "sale", D0)
-check("بيانات رقم التشغيل للبيع: الموديل والباقي", info["ok"]
+check("بيانات الباركود للبيع: الموديل والباقي", info["ok"]
       and info["model"] == "K1" and info["avail"] > 0, info)
 r = post("sale", {"nonce": "n-sale-0001", "party": B, "src": None,
                   "date": D0, "vat": False, "lines": []})
@@ -751,7 +751,7 @@ check("اللوحات الأربع بأرقام البرنامج نفسها (ب�
       and f"{_g21(_p['net_sold']['weight'])} جم 21" in h
       and f"ذهب {_g21(_p['collection']['gold'])} · نقد "
           f"{mweb._m(_p['collection']['cash'])}" in h)
-check("جدول المبيعات بأرقام تشغيله", bool(_ret) and all(
+check("جدول المبيعات بأرقام باركوده", bool(_ret) and all(
     f"<td>{r['wo']}</td>" in h for r in _ret), [r["wo"] for r in _ret])
 check("الرصيد المتبقي على العميل أسفل اللوحات",
       "الرصيد المتبقي على العميل" in h and "عيار 21" in h)
@@ -763,8 +763,8 @@ check("«تقرير»: المصروف والمرتجع والصافي بلا ج�
       .split("</style>")[-1] and 'data-k="collection"' not in h)
 code, h = call("GET", "analytics", {"c": A, "from": _d1, "to": _d2,
                                     "mf": "1", "m_sales": "1"})
-check("«فرز»: أرقام التشغيل بلا تكرار في اللوحة المختارة",
-      "رقم التشغيل (بلا تكرار)" in h and 'name="m_sales" value="1" checked'
+check("«فرز»: أرقام الباركود بلا تكرار في اللوحة المختارة",
+      "الباركود (بلا تكرار)" in h and 'name="m_sales" value="1" checked'
       in h)
 code, h = call("GET", f"doc/customer_analytics/{A}",
                {"from": _d1, "to": _d2, "k": "18", "mode": "detail",
@@ -870,7 +870,7 @@ with db() as c:      # طقمٌ جديد في الخزنة بموديل (ما ق
         "big_stones": 0.2, "wage_per_gram": 11}], D1, "t")
 code, j = call("GET", "api/wo", {"no": "790", "mode": "sale"})
 _wj = json.loads(j)
-check("بحث رقم التشغيل يعيد موديله وحال صورته للخانة",
+check("بحث الباركود يعيد موديله وحال صورته للخانة",
       _wj.get("ok") and "img" in _wj and "ver" in _wj and _wj.get("model"),
       {k: _wj.get(k) for k in ("ok", "model", "img")})
 

@@ -102,9 +102,9 @@ with db() as c:
         check("فاتورة المورد نفسها لا تُقيَّد مرتين", True)
     try:
         sp.create_purchase(c, sup, D, "SUP-1002", [{"wo_no": "T501", "registered": 1, "wage": 1}], "t")
-        check("رقم تشغيلٍ في الخزنة لا يُشترى ثانيةً", False)
+        check("باركودٍ في الخزنة لا يُشترى ثانيةً", False)
     except ValueError:
-        check("رقم تشغيلٍ في الخزنة لا يُشترى ثانيةً", True)
+        check("باركودٍ في الخزنة لا يُشترى ثانيةً", True)
 
 print("── 2) شراء بسعر الجرام + الأجر (بالريال كاملاً)")
 with db() as c:
@@ -392,7 +392,7 @@ with db() as c:
     check("صافي 5480 · ضريبة 822",
           (round(s13["total_wages"] + s13["gold_value"], 2), s13["vat"])
           == (5480.0, 822.0), s13)
-    check("البيع خرج من حساب الألماس (برقم التشغيل)", bal(c, dia)[0] == 0.0,
+    check("البيع خرج من حساب الألماس (بالباركود)", bal(c, dia)[0] == 0.0,
           bal(c, dia))
     cn13 = ti.create_credit_note(c, s13["id"], D, [
         {"item_id": ti.returnable(c, s13["id"])[1]["item_id"]}], "مرتجع", "t")
@@ -423,7 +423,7 @@ with db() as c:
           "المصنعية" not in h and "سعر الجرام" in h and "340.00" in h
           and "المصنعية" not in hp and "290.00" in hp
           and "إلى حساب" not in hp and ">الدفع<" not in hp)
-    check("صور موديلات الفاتورة بقالب المجمّعة: أرقام التشغيل داخل الإطار",
+    check("صور موديلات الفاتورة بقالب المجمّعة: أرقام الباركود داخل الإطار",
           'class="gwos"' in hm and "T131" in hm and "T132" in hm)
 
 print()

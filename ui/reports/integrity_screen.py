@@ -268,9 +268,9 @@ class IntegrityScreen(QtWidgets.QWidget):
             dups = rep.get("duplicates") or []
             sus = rep.get("bulk_suspect") or []
             docs = rep.get("docs") or []
-            parts = [("⚠ أرقام تشغيل مكرّرة لأطقمٍ مفردة: "
+            parts = [("⚠ أرقام باركود مكرّرة لأطقمٍ مفردة: "
                       + "، ".join(f"{d['no']} ×{d['n']}" for d in dups[:20]))
-                     if dups else "✔ لا رقم تشغيلٍ مكرّر"]
+                     if dups else "✔ لا باركودٍ مكرّر"]
             if sus:
                 # 5.12.63: تعديلٌ قبل الإصلاح قد يكون أسقط سطراً من 00010/0010
                 parts.append(

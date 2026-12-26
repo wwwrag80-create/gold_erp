@@ -4,7 +4,7 @@
 ① **الجهة**: أي حسابٍ في دليل الحسابات (عميل · مصنع · صندوق · الذهب المشغول …).
 ② **الطريقة**:
    * ⚖ وزن وأجور — الذهب والأجور مباشرة، وحالها: مدين (عليه لنا) أو دائن (له علينا).
-   * 🏷 أرقام التشغيل — يُكتب الرقم فتظهر بياناته المحفوظة تلقائياً (من السنة
+   * 🏷 أرقام الباركود — يُكتب الرقم فتظهر بياناته المحفوظة تلقائياً (من السنة
      السابقة — ولو بِيع فيها أو أُخرج من خزنتها)، والطقم يدخل حساب الجهة المختارة — الذهب المشغول أو أي حسابٍ
      يقبل الذهب (5.12.86)؛ و0010 · 00010 تتكرّر وتدخل النواعم.
    * ◈ عيارات — أوزانٌ بعياراتها (24 · 22 · 21 · 18) تُحوَّل إلى المكافئ.
@@ -28,7 +28,7 @@ from ui.widgets.common import (ask, big_label, date_edit, dstr, enter_chain,
 from ui.widgets.model_pic import ModelPic
 
 M_WEIGHT, M_WO, M_KARAT = 0, 1, 2
-METHODS = ((M_WEIGHT, "⚖  وزن وأجور"), (M_WO, "🏷  أرقام التشغيل"),
+METHODS = ((M_WEIGHT, "⚖  وزن وأجور"), (M_WO, "🏷  أرقام الباركود"),
            (M_KARAT, "◈  عيارات"))
 KARATS = (24, 22, 21, 18)
 COLS = ["الجهة", "الطريقة", "التفاصيل", "ذهب مدين", "ذهب دائن",
@@ -82,7 +82,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
         super().__init__()
         self.user = user
         self.lines = []          # أسطر الجهات: ذهب (مكافئ 18 بإشارة) · أجور
-        self.wos = []            # أرقام التشغيل (بعيار العرض — تُحوَّل عند الترحيل)
+        self.wos = []            # أرقام الباركود (بعيار العرض — تُحوَّل عند الترحيل)
         self.rate = config.STONE_DISCOUNT_RATE
         self._acc = {}
 
@@ -206,7 +206,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
         self.o_reg = big_label("0.00")
         add = kit.PushButton("+ إضافة")
         add.clicked.connect(self.add_wo)
-        row.addLayout(_field("رقم التشغيل", self.o_no, 130))
+        row.addLayout(_field("الباركود", self.o_no, 130))
         row.addLayout(_field("الموديل", self.o_model, 90))
         row.addWidget(self.o_pic, 0, QtCore.Qt.AlignBottom)
         row.addLayout(_field("الذهب", self.o_gold, 85))
@@ -216,7 +216,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
         row.addLayout(_field(f"الوزن المقيد ({kv.unit()})", self.o_reg, 110))
         row.addLayout(_field("", add, 100))
         v.addLayout(row)
-        self.o_state = _sub("اكتب رقم التشغيل ثم Enter — تظهر بياناته المحفوظة "
+        self.o_state = _sub("اكتب الباركود ثم Enter — تظهر بياناته المحفوظة "
                             "تلقائياً.")
         v.addWidget(self.o_state)
         # 5.11.18: كل أطقم الخزنة في السنة السابقة دفعةً واحدة — ببياناتها
@@ -225,7 +225,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
                        " وموديله وأوزانه وأجره — فتراجعها ثم «ترحيل»")
         imp.clicked.connect(self.import_prev_stock)
         v.addWidget(imp)
-        v.addWidget(_sub("أرقام التشغيل تدخل الحساب المختار في ① متاحةً "
+        v.addWidget(_sub("أرقام الباركود تدخل الحساب المختار في ① متاحةً "
                          "للبيع: منه تخرج عند البيع وإليه تعود بالمرتجع. "
                          "و0010 · 00010 تدخل «النواعم» ويتكرّران كما تشاء."))
         enter_chain(self, [self.o_no, self.o_model, self.o_gold, self.o_small,
@@ -258,7 +258,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
         return self._acc.get(self.party.currentData())
 
     def on_party(self, *_):
-        """اختيرت جهة: الذهب المشغول ← أرقام التشغيل مباشرة."""
+        """اختيرت جهة: الذهب المشغول ← أرقام الباركود مباشرة."""
         self._apply_party()
         a = self.party_row()
         if a and a["code"] == ops.STOCK_CODE and self.pages.currentIndex() != M_WO:
@@ -284,8 +284,8 @@ class OpeningStockScreen(QtWidgets.QWidget):
         if self.pages.currentIndex() == M_WO:
             why = stock_home.wo_refusal(a["code"], bt)
             self.party_hint.setText(
-                f"⚠ لا تدخله أرقام التشغيل: {why}" if why else
-                f"أرقام التشغيل تدخل «{a['name']}» — و0010 · 00010 تدخل "
+                f"⚠ لا تدخله أرقام الباركود: {why}" if why else
+                f"أرقام الباركود تدخل «{a['name']}» — و0010 · 00010 تدخل "
                 "«النواعم».")
         if bt == "cash" and self.pages.currentIndex() == M_KARAT:
             self.set_method(M_WEIGHT)
@@ -300,11 +300,11 @@ class OpeningStockScreen(QtWidgets.QWidget):
             b.update()
         self.pages.setCurrentIndex(mid)
         titles = {M_WEIGHT: "③  الإدخال — الذهب والأجور مباشرة",
-                  M_WO: "③  الإدخال — أرقام التشغيل (تدخل المخزون)",
+                  M_WO: "③  الإدخال — أرقام الباركود (تدخل المخزون)",
                   M_KARAT: "③  الإدخال — الأوزان بعياراتها"}
         self.b3.setTitle(titles[mid])
         if mid == M_WO:
-            # 5.12.86: أرقام التشغيل لأي حسابٍ يقبل الذهب — وبلا اختيارٍ
+            # 5.12.86: أرقام الباركود لأي حسابٍ يقبل الذهب — وبلا اختيارٍ
             # (أو حسابٍ لا يقبلها) فالذهب المشغول
             a = self.party_row()
             if not a or stock_home.wo_refusal(a["code"], a["balance_type"]):
@@ -370,7 +370,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
         except Exception as e:
             err(self, e)
 
-    # ══════════════════ أرقام التشغيل ══════════════════
+    # ══════════════════ أرقام الباركود ══════════════════
     def _zoom_model(self):
         no = self.o_model.text().strip()
         if no:
@@ -401,7 +401,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
                                  "ويتكرّر. اكتب وزنه.")
             return
         if st == "used":
-            self.o_state.setText(f"⚠ رقم التشغيل {no} مسجّلٌ في هذه السنة من قبل.")
+            self.o_state.setText(f"⚠ الباركود {no} مسجّلٌ في هذه السنة من قبل.")
             return
         if st == "prev" and row:
             self.o_model.setText(str(row.get("model_no") or ""))
@@ -435,19 +435,19 @@ class OpeningStockScreen(QtWidgets.QWidget):
         try:
             no = inventory.clean_no(self.o_no.text())
             if not no:
-                raise ValueError("أدخل رقم التشغيل")
+                raise ValueError("أدخل الباركود")
             bulk = inventory.is_bulk_no(no)
             a = self._need_party()
             why = "" if bulk else stock_home.wo_refusal(
                 a["code"], a["balance_type"])
             if why:
-                raise ValueError(f"لا تدخل أرقام التشغيل «{a['name']}»: {why}")
+                raise ValueError(f"لا تدخل أرقام الباركود «{a['name']}»: {why}")
             if not bulk:
                 if any(w["wo_no"] == no for w in self.wos):
-                    raise ValueError(f"رقم التشغيل {no} مضافٌ في الدفعة")
+                    raise ValueError(f"الباركود {no} مضافٌ في الدفعة")
                 with db(readonly=True) as c:
                     if ops.wo_info(c, no)["state"] == "used":
-                        raise ValueError(f"رقم التشغيل {no} مسجّلٌ في هذه السنة")
+                        raise ValueError(f"الباركود {no} مسجّلٌ في هذه السنة")
             if self.o_gold.value() + self.o_small.value() + self.o_big.value() <= 0:
                 raise ValueError("أدخل وزناً واحداً على الأقل")
             self.wos.append({
@@ -530,7 +530,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
             reg = self._wo_reg(w)
             where = ("النواعم" if w["bulk"] else
                      w.get("name") or "الذهب المشغول")
-            rows.append((where, "رقم تشغيل",
+            rows.append((where, "باركود",
                          f"{w['wo_no']}" + (f" · {w['model_no']}" if w["model_no"]
                                              else ""),
                          _nf.f2(reg), "", "", ""))
@@ -545,7 +545,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
         cd = sum(x["cash"] for x in self.lines if x["cash"] > 0)
         cc = sum(-x["cash"] for x in self.lines if x["cash"] < 0)
         self.totals.setText(
-            f"{len(self.lines)} رصيد جهة · {len(self.wos)} رقم تشغيل   |   "
+            f"{len(self.lines)} رصيد جهة · {len(self.wos)} باركود   |   "
             f"ذهب: مدين {_nf.f2(gd)} · دائن {_nf.f2(gc)} {kv.unit()}   |   "
             f"أجور: مدين {_nf.f2(cd)} · دائن {_nf.f2(cc)} ريال")
         self.btn_post.setEnabled(bool(self.lines or self.wos))
@@ -580,7 +580,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
         except Exception:                        # noqa: BLE001
             twice = ""
         if not ask(self, f"ترحيل {len(self.lines)} رصيد جهة و{len(self.wos)} "
-                         f"رقم تشغيل بتاريخ {dstr(self.date)}؟{twice}"):
+                         f"باركود بتاريخ {dstr(self.date)}؟{twice}"):
             return
         try:
             with db() as conn:
@@ -593,13 +593,13 @@ class OpeningStockScreen(QtWidgets.QWidget):
         if res["entry_id"]:
             msg.append(f"• أرصدة الجهات: القيد رقم {res['entry_id']}")
         if res["wo_entry_id"]:
-            msg.append(f"• أرقام التشغيل: {res['wo_count']} بوزنٍ مقيد "
+            msg.append(f"• أرقام الباركود: {res['wo_count']} بوزنٍ مقيد "
                        f"{_nf.f2(kv.g(res['wo_registered']), sep=False)} "
                        f"{kv.unit()} — متاحةٌ للبيع الآن")
             if len(res["wo_entries"]) > 1:
                 msg += [f"   – {nm}: {n} رقم (القيد {eid})"
                         for nm, eid, n in res["wo_entries"]]
-        # 5.12.90: الدفعة كلها في ورقةٍ واحدة — أرصدة الجهات وأرقام التشغيل
+        # 5.12.90: الدفعة كلها في ورقةٍ واحدة — أرصدة الجهات وأرقام الباركود
         ids = [i for i in [res["entry_id"]]
                + [eid for _nm, eid, _n in res["wo_entries"]] if i]
         self.lines, self.wos = [], []

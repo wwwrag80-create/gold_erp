@@ -419,7 +419,7 @@ def card(model, mode, in_n, in_w, out_n, out_w):
 
 class ModelDetailsDialog(QtWidgets.QDialog):
     """تفاصيل الموديل فوق وجه الصور (5.12.48) — بلا مغادرة الصور:
-    صورةٌ كبيرة، وما بالخزنة وما عند المناديب، وجدول أرقام التشغيل كما في
+    صورةٌ كبيرة، وما بالخزنة وما عند المناديب، وجدول أرقام الباركود كما في
     «العرض» الحالي. النقر المزدوج على رقمٍ يفتحه في «حركة الطقم»."""
 
     def __init__(self, parent, model, in_rows, out_rows, on_guide=None,
@@ -473,7 +473,7 @@ class ModelDetailsDialog(QtWidgets.QDialog):
 
         self.table = QtWidgets.QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(
-            ["رقم التشغيل", f"الوزن المقيد ({kv.unit()})", "المكان",
+            ["الباركود", f"الوزن المقيد ({kv.unit()})", "المكان",
              "التاريخ"])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
@@ -504,8 +504,8 @@ class ModelDetailsDialog(QtWidgets.QDialog):
             self.table.setRowCount(1)
             self.table.setSpan(0, 0, 1, 4)
             self.table.setItem(0, 0, QtWidgets.QTableWidgetItem(
-                "لا أرقام تشغيل في «العرض» الحالي"))
-        tip = QtWidgets.QLabel("انقر مرتين على رقم تشغيل لفتحه في «حركة الطقم»")
+                "لا أرقام باركود في «العرض» الحالي"))
+        tip = QtWidgets.QLabel("انقر مرتين على باركود لفتحه في «حركة الطقم»")
         tip.setObjectName("cardSub")
 
         right = QtWidgets.QVBoxLayout()

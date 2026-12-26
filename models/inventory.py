@@ -34,7 +34,7 @@ BULK_LABEL = f"{BULK_WO_NO} أو {BULK_WO_NO_2}"
 
 
 def clean_no(no):
-    """رقم التشغيل كما يُحفظ: بلا مسافاتٍ حوله وبأرقامٍ إنجليزية.
+    """الباركود كما يُحفظ: بلا مسافاتٍ حوله وبأرقامٍ إنجليزية.
 
     5.12.91: «١٠٠١» المكتوبة بلوحةٍ عربية كانت تُعدّ طقماً جديداً غير 1001 —
     فيدخل الطقم نفسه مرتين، وتُطبعان رقماً واحداً."""
@@ -53,7 +53,7 @@ ITALIAN_MODEL = "ايطاليات"
 
 
 def model_for(no, model_no):
-    """الموديل الذي يُحفظ لرقم التشغيل: «ايطاليات» للتجميعي دائماً، وما
+    """الموديل الذي يُحفظ للباركود: «ايطاليات» للتجميعي دائماً، وما
     كُتب لغيره — ويُرفض «ايطاليات» لطقمٍ مفرد."""
     m = str(model_no or "").strip() or None
     if is_bulk_no(no):
@@ -61,7 +61,7 @@ def model_for(no, model_no):
     if m == ITALIAN_MODEL:
         raise ValueError(
             f"موديل «{ITALIAN_MODEL}» خاصٌّ بالرقمين التجميعيين"
-            f" {BULK_LABEL} — اختر لرقم التشغيل {no} موديلاً آخر")
+            f" {BULK_LABEL} — اختر للباركود {no} موديلاً آخر")
     return m
 
 
@@ -191,7 +191,7 @@ def create_work_order(conn, wo_no, gold, small_stones, big_stones,
 
 def dest_accounts(conn):
     """المخازن التي يجوز أن تدخلها بضاعة التوريد — ومعها كل حسابٍ فيه
-    أرقام تشغيل فعلاً (5.12.86: الأرصدة الافتتاحية تُدخلها أي حساب)."""
+    أرقام باركود فعلاً (5.12.86: الأرصدة الافتتاحية تُدخلها أي حساب)."""
     from models import accounts as _a
     rows = list(_a.gold_accounts(conn))
     ids = {int(r["id"]) for r in rows}
@@ -491,7 +491,7 @@ def bulk_edited_before_fix(conn, fix_at=None):
 
 
 def duplicate_numbers(conn):
-    """أرقام تشغيل لأطقمٍ مفردة قائمة مكرّرة (5.12.63) — كل رقمٍ طقمٌ
+    """أرقام باركود لأطقمٍ مفردة قائمة مكرّرة (5.12.63) — كل رقمٍ طقمٌ
     واحد؛ تكراره يعني أن وزن أحدهما يُحسب مرتين أو يضيع."""
     return [dict(r) for r in conn.execute(
         "SELECT work_order_no no, COUNT(*) n FROM work_orders"
@@ -609,7 +609,7 @@ def create_work_orders_batch(conn, rows, entry_date, username,
         wage = float(config.DEFAULT_WAGE_PER_GRAM if _wg is None or _wg == ""
                      else _wg)
         if not wo_no:
-            raise ValueError("رقم تشغيل فارغ في أحد أسطر الدفعة")
+            raise ValueError("باركود فارغ في أحد أسطر الدفعة")
         model_no = model_for(wo_no, r.get("model_no"))
         if gold < 0 or small < 0 or big < 0:
             raise ValueError(f"الأوزان لا تقبل السالب للطقم {wo_no}")
@@ -630,12 +630,12 @@ def create_work_orders_batch(conn, rows, entry_date, username,
             # قطعة مفردة، فتعدد سطوره في الدفعة الواحدة طبيعي.
             if not is_bulk:
                 raise ValueError(
-                    f"رقم التشغيل {wo_no} مكرر داخل نفس الدفعة")
+                    f"الباركود {wo_no} مكرر داخل نفس الدفعة")
         if not is_bulk and conn.execute(
                 "SELECT 1 FROM work_orders WHERE work_order_no=?"
                 " AND is_deleted=0",
                 (wo_no,)).fetchone():
-            raise ValueError(f"رقم التشغيل {wo_no} مستخدم مسبقاً")
+            raise ValueError(f"الباركود {wo_no} مستخدم مسبقاً")
         after = gold_math.stones_after_discount(big, rate)
         reg = gold_math.registered_weight(gold, small, big, rate)
         standing = gold_math.standing_gold(gold, small, big)
@@ -998,7 +998,7 @@ def stock_snapshot(conn):
 
 def opening_stock_batch(conn, rows, entry_date, username,
                         dest_account_id=None):
-    """رصيد افتتاحي مخزني: يُدخل أرقام تشغيل قديمة مباشرة إلى الذهب
+    """رصيد افتتاحي مخزني: يُدخل أرقام باركود قديمة مباشرة إلى الذهب
     المشغول (متاحة للبيع فوراً) دون المرور بدورة تصنيع كاملة — القيد:
     مدين الذهب المشغول (1200) / دائن الأرصدة الافتتاحية للتسوية (3900)
     بإجمالي الوزن المقيد، بقيد واحد مجمّع مطابقاً لنفس منطق دفعة الإنتاج.
@@ -1006,7 +1006,7 @@ def opening_stock_batch(conn, rows, entry_date, username,
     `dest_account_id` (5.12.86): أي حسابٍ يقبل الذهب بدل الذهب المشغول —
     فيه تقيم الأطقم، ومنه تخرج عند البيع وإليه تعود (`stock_home`)."""
     if not rows:
-        raise ValueError("أضف رقم تشغيل واحداً على الأقل")
+        raise ValueError("أضف باركود واحداً على الأقل")
     from models import stock_home as _sh
     dest_id = (_sh.check_wo_account(conn, dest_account_id)
                if dest_account_id else acc_id(conn, "1200"))
@@ -1024,7 +1024,7 @@ def opening_stock_batch(conn, rows, entry_date, username,
                      else _wg)
         model_no = str(r.get("model_no") or "").strip() or None
         if not wo_no:
-            raise ValueError("رقم تشغيل فارغ في أحد الأسطر")
+            raise ValueError("باركود فارغ في أحد الأسطر")
         if model_no is None and not is_bulk_no(wo_no):
             # 5.12.89: الرقم يذهب إلى موديله المحفوظ من سنةٍ سابقة
             model_no = saved_model(conn, wo_no)
@@ -1040,12 +1040,12 @@ def opening_stock_batch(conn, rows, entry_date, username,
             # قطعة مفردة، فتعدد سطوره في الدفعة الواحدة طبيعي.
             if not is_bulk_no(wo_no):
                 raise ValueError(
-                    f"رقم التشغيل {wo_no} مكرر داخل نفس الدفعة")
+                    f"الباركود {wo_no} مكرر داخل نفس الدفعة")
         here.add(wo_no)
         if not is_bulk_no(wo_no) and conn.execute(
                 "SELECT 1 FROM work_orders WHERE work_order_no=?"
                 " AND is_deleted=0", (wo_no,)).fetchone():
-            raise ValueError(f"رقم التشغيل {wo_no} مستخدم مسبقاً")
+            raise ValueError(f"الباركود {wo_no} مستخدم مسبقاً")
         after = gold_math.stones_after_discount(big, rate)
         reg = gold_math.registered_weight(gold, small, big, rate)
         standing = gold_math.standing_gold(gold, small, big)
@@ -1064,14 +1064,14 @@ def opening_stock_batch(conn, rows, entry_date, username,
     if round(total_reg - bulk_reg, 3) > 0:
         lines.append({"account_id": dest_id,
                       "gold_debit": round(total_reg - bulk_reg, 3),
-                      "line_desc": f"رصيد افتتاحي مخزني ({n} رقم تشغيل)"})
+                      "line_desc": f"رصيد افتتاحي مخزني ({n} باركود)"})
     if bulk_reg > 0:
         lines.append({"account_id": ita_id, "gold_debit": bulk_reg,
                       "line_desc": "رصيد افتتاحي — ايطالي / نواعم"})
     lines.append({"account_id": acc_id(conn, "3900"), "gold_credit": total_reg,
                   "line_desc": "مقابل أرصدة مخزنية سابقة على تشغيل النظام"})
     entry_id = post_entry(
-        conn, entry_date, f"رصيد افتتاحي مخزني ({n} رقم تشغيل)", lines,
+        conn, entry_date, f"رصيد افتتاحي مخزني ({n} باركود)", lines,
         source_table="work_orders", username=username)
 
     created = []
@@ -1178,7 +1178,7 @@ def adjust_wo_weight(conn, wo_id, new_gold, new_small, new_big, username,
     **النقص**: `contra_code` إلزامي ويحدد وجهة النقص (فاقد/خامات/كسر)
     من `ADJUST_CONTRA_ACCOUNTS`.
 
-    البيان: «زيادة/نقص في رقم التشغيل X»، وتظهر العملية في كشف الذهب
+    البيان: «زيادة/نقص في الباركود X»، وتظهر العملية في كشف الذهب
     المشغول كعملية «تسوية».
     """
     wo = conn.execute("SELECT * FROM work_orders WHERE id=? AND is_deleted=0",
@@ -1223,19 +1223,19 @@ def adjust_wo_weight(conn, wo_id, new_gold, new_small, new_big, username,
         if diff > 0:
             lines = [
                 {"account_id": worked, "gold_debit": diff,
-                 "line_desc": f"تسوية: زيادة في رقم التشغيل {no}"},
+                 "line_desc": f"تسوية: زيادة في الباركود {no}"},
                 {"account_id": adj, "gold_credit": diff,
-                 "line_desc": f"تسوية وزن رقم التشغيل {no}"},
+                 "line_desc": f"تسوية وزن الباركود {no}"},
             ]
-            label = f"زيادة في رقم التشغيل {no}"
+            label = f"زيادة في الباركود {no}"
         else:
             lines = [
                 {"account_id": adj, "gold_debit": -diff,
-                 "line_desc": f"تسوية وزن رقم التشغيل {no}"},
+                 "line_desc": f"تسوية وزن الباركود {no}"},
                 {"account_id": worked, "gold_credit": -diff,
-                 "line_desc": f"تسوية: نقص في رقم التشغيل {no}"},
+                 "line_desc": f"تسوية: نقص في الباركود {no}"},
             ]
-            label = f"نقص في رقم التشغيل {no}"
+            label = f"نقص في الباركود {no}"
         entry_id = post_entry(
             conn, __import__("datetime").date.today().isoformat(),
             f"تسوية وزن — {label}", lines,
@@ -1256,14 +1256,14 @@ def adjust_wo_weight(conn, wo_id, new_gold, new_small, new_big, username,
 
 
 def item_history(conn, wo_no):
-    """حركة الطقم (Item History): جدول زمني لكل حركات رقم تشغيل معيّن —
+    """حركة الطقم (Item History): جدول زمني لكل حركات باركود معيّن —
     توريد، مبيعات، مرتجع، تسوية — مع الجهة المقابلة والأوزان ونوعه.
 
     تُعاد الصفوف مرتبة زمنياً تصاعدياً.
     """
     wo = get_wo_by_no(conn, wo_no)
     if not wo:
-        raise ValueError(f"لا يوجد طقم برقم التشغيل {wo_no}")
+        raise ValueError(f"لا يوجد طقم بالباركود {wo_no}")
     from models import wo_moves
     rows = []
     # التوريد (إنشاء الطقم)
@@ -1372,7 +1372,7 @@ def item_history(conn, wo_no):
 
 
 # ══════════════════════════════════════════════════════════════════
-# تحليلات دوران المخزون — تتبّع فردي على مستوى رقم التشغيل
+# تحليلات دوران المخزون — تتبّع فردي على مستوى الباركود
 # ══════════════════════════════════════════════════════════════════
 
 TURNOVER_PANELS = [
@@ -1390,7 +1390,7 @@ TURNOVER_PANELS = [
      "أُرجعت 6 مرات فأكثر — مخزون حرج مرشّح للتكسير"),
 ]
 
-# التتبّع على مستوى **رقم التشغيل الفردي** لا رقم الفاتورة: تُحسب
+# التتبّع على مستوى **الباركود الفردي** لا رقم الفاتورة: تُحسب
 # حركات الخروج (بيع) والدخول (مرتجع) لكل طقم على حدة، فإرجاع بعض
 # أطقم فاتورة لا يؤثر على بقيتها إطلاقاً.
 # الحركات مُرشَّحة **بتاريخ الفاتورة** لا بتاريخ إنشاء الطقم.
@@ -1426,7 +1426,7 @@ _PANEL_WHERE = {
 
 
 def turnover_panel(conn, panel, date_from=None, date_to=None):
-    """أطقم لوحة معيّنة: رقم التشغيل · الوزن المقيد · الوزن القائم."""
+    """أطقم لوحة معيّنة: الباركود · الوزن المقيد · الوزن القائم."""
     where = _PANEL_WHERE.get(panel)
     if not where:
         raise ValueError(f"لوحة غير معروفة: {panel}")
@@ -1513,12 +1513,12 @@ def create_return_stub(conn, wo_no, gold, small_stones, big_stones,
     """
     wo_no = str(wo_no).strip()
     if not wo_no:
-        raise ValueError("أدخل رقم التشغيل")
+        raise ValueError("أدخل الباركود")
     if is_bulk_no(wo_no):
         raise ValueError(f"الرقم {wo_no} محجوز للرصيد التجميعي")
     assert_not_legacy(wo_no)
     if get_wo_by_no(conn, wo_no):
-        raise ValueError(f"رقم التشغيل {wo_no} مسجَّل مسبقاً")
+        raise ValueError(f"الباركود {wo_no} مسجَّل مسبقاً")
     gold = float(gold or 0)
     small = float(small_stones or 0)
     big = float(big_stones or 0)
@@ -1549,9 +1549,9 @@ def create_return_stub(conn, wo_no, gold, small_stones, big_stones,
     return get_wo_by_no(conn, wo_no)
 
 
-# ══ سطر الذهب بالوزن بلا رقم تشغيل (5.12.53) ══
+# ══ سطر الذهب بالوزن بلا باركود (5.12.53) ══
 # «عميل» و«محلات» يسجّلون الذهب بوزنه وحده (مثلاً 100 في خانة الذهب) بلا
-# رقم تشغيل. والسطر يحتاج بطاقةً يُسجَّل عليها خروجه ومرتجعه وتعديله —
+# باركود. والسطر يحتاج بطاقةً يُسجَّل عليها خروجه ومرتجعه وتعديله —
 # فتُعطى بطاقةً **داخلية** مفتاحها «⚖» ورقمٌ لا يتكرّر، ولا يظهر هذا
 # المفتاح للمستخدم في أي مكان: يُعرض بدله «بالوزن» (`shown_no`).
 WEIGHT_PREFIX = "⚖"
@@ -1561,7 +1561,7 @@ LEGACY_WEIGHT_LABEL = "وزن"
 
 
 def is_weight_no(no):
-    """هل الرقم مفتاح سطرٍ بالوزن بلا رقم تشغيل؟"""
+    """هل الرقم مفتاح سطرٍ بالوزن بلا باركود؟"""
     return str(no or "").startswith(WEIGHT_PREFIX)
 
 
@@ -1573,7 +1573,7 @@ def is_weight_wo(wo):
 
 
 def shown_no(no, weight=WEIGHT_SHOWN):
-    """رقم التشغيل كما يُعرض: سطر الوزن بلا رقم ⇒ «بالوزن» (لا مفتاحه)."""
+    """الباركود كما يُعرض: سطر الوزن بلا رقم ⇒ «بالوزن» (لا مفتاحه)."""
     return weight if is_weight_no(no) else (no if no is not None else "")
 
 
@@ -1665,7 +1665,7 @@ def create_direct_stock(conn, wo_no, gold, small_stones, big_stones,
     """
     wo_no = str(wo_no).strip()
     if not wo_no:
-        raise ValueError("أدخل رقم التشغيل")
+        raise ValueError("أدخل الباركود")
     if is_bulk_no(wo_no):
         raise ValueError(f"الرقم {wo_no} محجوز للرصيد التجميعي")
     if float(gold or 0) <= 0:
@@ -1698,18 +1698,18 @@ def adjust_or_delete_wo(conn, wo_id, username, new_gold=None,
     * **حذف الطقم** → خرج من المخزون:
           دائن حـ/ الذهب المشغول (1200)   بالوزن المقيد
           مدين حـ/ تسويات (1250)
-          البيان: «حذف رقم التشغيل ####»
+          البيان: «حذف الباركود ####»
 
     * **نقص الوزن** → نفس الاتجاه بفرق الوزن:
-          البيان: «تعديل وزن رقم التشغيل ####»
+          البيان: «تعديل وزن الباركود ####»
 
     * **زيادة الوزن** → دخل للمخزون:
           مدين حـ/ الذهب المشغول (1200)   بفرق الوزن
           دائن حـ/ تسويات (1250)
-          البيان: «زيادة في رقم التشغيل ####»
+          البيان: «زيادة في الباركود ####»
 
     فيبقى ميزان الذهب متوازناً دائماً، ويظهر أثر كل تسوية في كشف
-    حساب التسويات باسم رقم التشغيل صراحةً.
+    حساب التسويات باسم الباركود صراحةً.
     """
     import datetime as _dt
 
@@ -1734,7 +1734,7 @@ def adjust_or_delete_wo(conn, wo_id, username, new_gold=None,
         from models import wo_moves
         wo_moves.assert_deletable(conn, [wo_id])
         diff = -old_reg
-        label = f"حذف رقم التشغيل {wo_no}"
+        label = f"حذف الباركود {wo_no}"
     else:
         g = float(new_gold if new_gold is not None else wo["gold_weight"])
         sm = float(new_small if new_small is not None else wo["small_stones"])
@@ -1746,8 +1746,8 @@ def adjust_or_delete_wo(conn, wo_id, username, new_gold=None,
         diff = round(new_reg - old_reg, 3)
         if abs(diff) < 0.001:
             raise ValueError("لا تغيير في الوزن المقيد")
-        label = (f"زيادة في رقم التشغيل {wo_no}" if diff > 0
-                 else f"تعديل وزن رقم التشغيل {wo_no}")
+        label = (f"زيادة في الباركود {wo_no}" if diff > 0
+                 else f"تعديل وزن الباركود {wo_no}")
 
     amount = abs(diff)
     from models import stock_home
@@ -1807,19 +1807,19 @@ def adjust_or_delete_wo(conn, wo_id, username, new_gold=None,
 
 
 def rename_work_order(conn, wo_id, new_no, username, reason=""):
-    """يصحّح رقم التشغيل لطقم أُدخل خطأً.
+    """يصحّح الباركود لطقم أُدخل خطأً.
 
-    **المنطق المحاسبي**: رقم التشغيل معرّف وصفي لا يحمل قيمة مالية،
+    **المنطق المحاسبي**: الباركود معرّف وصفي لا يحمل قيمة مالية،
     فتغييره **لا يمسّ أي رصيد ولا قيد**. لكنه يظهر في بيانات القيود
     والفواتير، فتُحدَّث تلك البيانات معه ليبقى الأثر متسقاً ويُتتبَّع
     الطقم برقمه الجديد في كل الكشوف.
     """
     # 5.9: رمز المدير — التعديل والحذف في البرنامج مقفلان به
     from services import desk_guard
-    desk_guard.require(conn, "تعديل رقم التشغيل")
+    desk_guard.require(conn, "تعديل الباركود")
     new_no = clean_no(new_no)
     if not new_no:
-        raise ValueError("أدخل رقم التشغيل الجديد")
+        raise ValueError("أدخل الباركود الجديد")
     wo = conn.execute("SELECT * FROM work_orders WHERE id=? AND is_deleted=0",
                       (wo_id,)).fetchone()
     if not wo:
@@ -1835,7 +1835,7 @@ def rename_work_order(conn, wo_id, new_no, username, reason=""):
     if conn.execute("SELECT 1 FROM work_orders WHERE work_order_no=?"
                     " AND is_deleted=0 AND id<>?",
                     (new_no, wo_id)).fetchone():
-        raise ValueError(f"رقم التشغيل {new_no} مستخدم لطقم آخر")
+        raise ValueError(f"الباركود {new_no} مستخدم لطقم آخر")
 
     conn.execute("UPDATE work_orders SET work_order_no=?,"
                  " item_type=? WHERE id=?",
@@ -1875,7 +1875,7 @@ def rename_work_order(conn, wo_id, new_no, username, reason=""):
             pass
 
     log_action(conn, username, "rename", "work_orders", wo_id,
-               f"تصحيح رقم التشغيل: {old_no} ← {new_no}"
+               f"تصحيح الباركود: {old_no} ← {new_no}"
                + (f" | {reason}" if reason else ""))
     return {"old": old_no, "new": new_no, "changed": changed}
 
@@ -2052,7 +2052,7 @@ def delete_supply_item(conn, wo_id, username, notes=""):
 
 
 def work_order_delete_info(conn, wo_id):
-    """ما يُعرض قبل حذف رقم التشغيل — أو لماذا لا يُحذف (`blocked`).
+    """ما يُعرض قبل حذف الباركود — أو لماذا لا يُحذف (`blocked`).
 
     الطقم ووزنه وموديله وحالته (في الخزنة أو مباع) وعدد فواتيره، ودفعة
     توريده وتاريخها. والحذف لا يمسّ رصيداً (`delete_work_order`)."""
@@ -2060,7 +2060,7 @@ def work_order_delete_info(conn, wo_id):
     wo = conn.execute("SELECT * FROM work_orders WHERE id=? AND is_deleted=0",
                       (wo_id,)).fetchone()
     if not wo:
-        raise ValueError("رقم التشغيل غير موجود أو محذوف مسبقاً")
+        raise ValueError("الباركود غير موجود أو محذوف مسبقاً")
     no = wo["work_order_no"]
     keys = wo.keys()
     bulk = bool(wo["is_bulk"]) or is_bulk_no(no)
@@ -2110,9 +2110,9 @@ def work_order_delete_info(conn, wo_id):
 
 
 def delete_work_order(conn, wo_id, username, reason=""):
-    """يحذف رقم تشغيل — **حذفاً فقط، بلا أي أثر على الأرصدة** (5.1.8).
+    """يحذف باركود — **حذفاً فقط، بلا أي أثر على الأرصدة** (5.1.8).
 
-    طلب صاحب النظام: أي طقمٍ أو رقمٍ تجميعي أو رقم تشغيل يُحذف فيختفي من
+    طلب صاحب النظام: أي طقمٍ أو رقمٍ تجميعي أو باركود يُحذف فيختفي من
     دليل الموديلات ولوحة التحكم وقوائم البيع، ولا تتأثر خزينة التصنيع ولا
     الذهب المشغول: قيد توريده يبقى بوزنه وتاريخه، وفواتير بيعه ومرتجعه
     تبقى كما هي وتُفتح وتُطبع وتُعدَّل. فرقه عن حذف التوريد
@@ -2122,14 +2122,14 @@ def delete_work_order(conn, wo_id, username, reason=""):
     ورقم الطقم المحذوف يعود متاحاً لطقمٍ جديد."""
     # 5.9: رمز المدير — التعديل والحذف في البرنامج مقفلان به
     from services import desk_guard
-    desk_guard.require(conn, "حذف رقم التشغيل")
+    desk_guard.require(conn, "حذف الباركود")
     from services.audit import log_action
     info = work_order_delete_info(conn, wo_id)
     if info["blocked"]:
         raise ValueError(info["blocked"])
     conn.execute("UPDATE work_orders SET is_deleted=1 WHERE id=?", (wo_id,))
     log_action(conn, username, "soft_delete", "work_orders", wo_id,
-               f"حذف رقم التشغيل {info['wo_no']} من القوائم — بلا أثر على"
+               f"حذف الباركود {info['wo_no']} من القوائم — بلا أثر على"
                " الأرصدة"
                + (f" · الموديل {info['model']}" if info["model"] else "")
                + f" · {_nf.f2(info['weight'], sep=False)} جم"
@@ -2242,7 +2242,7 @@ def update_supply_batch(conn, entry_id, rows, entry_date, username,
     # ══ الحالة الحالية: أطقم الدفعة كما هي الآن ══
     # الدفعات المُنشأة قبل وجود جدول السطور لا سطور لها؛ ولو اعتمدنا
     # عليه وحده لبدت كل أطقمها «جديدة» فيُرفض التعديل بحجّة تكرار
-    # أرقام التشغيل. لذلك نبني السطور من الأطقم نفسها عند غيابها —
+    # أرقام الباركود. لذلك نبني السطور من الأطقم نفسها عند غيابها —
     # فتُعدَّل الدفعات القديمة كالجديدة تماماً.
     old_lines = conn.execute(
         "SELECT * FROM wo_batch_lines WHERE entry_id=? ORDER BY seq, id",
@@ -2287,7 +2287,7 @@ def update_supply_batch(conn, entry_id, rows, entry_date, username,
         elif wo:
             if wo["work_order_no"] in by_no:
                 raise ValueError(
-                    f"رقم التشغيل {wo['work_order_no']} مسجّلٌ مرتين في "
+                    f"الباركود {wo['work_order_no']} مسجّلٌ مرتين في "
                     "هذه الدفعة — الدفعة تحتاج مراجعة قبل تعديلها "
                     "(شاشة «سلامة البيانات»).")
             by_no[wo["work_order_no"]] = {"line": ln, "wo": wo}
@@ -2337,7 +2337,7 @@ def update_supply_batch(conn, entry_id, rows, entry_date, username,
         # الطقم المفرد مرةٌ واحدة في الدفعة — تكراره كان يُعدِّل سطراً
         # واحداً مرتين فيضيع أحدهما (5.12.63)
         if no in _single:
-            raise ValueError(f"رقم التشغيل {no} مكرر داخل نفس الدفعة")
+            raise ValueError(f"الباركود {no} مكرر داخل نفس الدفعة")
         _single.add(no)
         cur = by_no.get(no)
         if cur is None and no in gone:
@@ -2367,7 +2367,7 @@ def update_supply_batch(conn, entry_id, rows, entry_date, username,
                         "SELECT 1 FROM work_orders WHERE work_order_no=?"
                         " AND is_deleted=0", (no,)).fetchone():
                     raise ValueError(
-                        f"رقم التشغيل {no} مستخدم في عملية أخرى")
+                        f"الباركود {no} مستخدم في عملية أخرى")
                 cur2 = conn.execute(
                     "INSERT INTO work_orders(model_no,work_order_no,"
                     "gross_weight,stones_weight,gold_weight,small_stones,"

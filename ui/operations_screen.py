@@ -122,7 +122,7 @@ class OperationsScreen(QtWidgets.QWidget):
         btn_resell.setObjectName("homeBtn")
         btn_resell.setToolTip(
             "يبقى المرتجع كما هو، وتُنشأ فاتورة مبيعات جديدة للجهة المحددة"
-            " بنفس أرقام التشغيل وأوزانها وأجورها،\nوبيانها: مرتجع من"
+            " بنفس أرقام الباركود وأوزانها وأجورها،\nوبيانها: مرتجع من"
             " (الجهة الأصلية) — فاتورة المرتجع رقم (…)")
         btn_resell.clicked.connect(self.do_resell)
         self.btn_resell = btn_resell
@@ -380,7 +380,7 @@ class OperationsScreen(QtWidgets.QWidget):
 
 
 class InvoiceItemsDialog(QtWidgets.QDialog):
-    """حوار إضافة/حذف أرقام التشغيل من فاتورة محفوظة."""
+    """حوار إضافة/حذف أرقام الباركود من فاتورة محفوظة."""
 
     def __init__(self, parent, invoice_id, user):
         super().__init__(parent)
@@ -401,7 +401,7 @@ class InvoiceItemsDialog(QtWidgets.QDialog):
         self.inv = inv
 
         self.wo_no = kit.LineEdit()
-        self.wo_no.setPlaceholderText("رقم التشغيل المراد إضافته")
+        self.wo_no.setPlaceholderText("الباركود المراد إضافته")
         self.wo_no.returnPressed.connect(self.add_item)
         btn_add = kit.PushButton("➕ إضافة")
         btn_add.clicked.connect(self.add_item)
@@ -423,7 +423,7 @@ class InvoiceItemsDialog(QtWidgets.QDialog):
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(QtWidgets.QLabel(
-            f"الفاتورة {inv['invoice_no']} — حذف رقم تشغيل يُعيده للمخزون "
+            f"الفاتورة {inv['invoice_no']} — حذف باركود يُعيده للمخزون "
             f"ويخفّض المديونية، وإضافته تجعله مباعاً وتزيدها."))
         lay.addLayout(row)
         lay.addWidget(self.table, 1)
@@ -434,7 +434,7 @@ class InvoiceItemsDialog(QtWidgets.QDialog):
     def render(self):
         # السلة تبقى بمكافئ 18 كما قُرئت وكما تُحفظ — التحويل عرضٌ
         # هنا وحده، فلا يمرّ رقم معروض إلى القاعدة.
-        fill(self.table, ["رقم التشغيل", f"الوزن المقيد ({kv.unit()})",
+        fill(self.table, ["الباركود", f"الوزن المقيد ({kv.unit()})",
                           f"الأجر/جم {kv.active()}"],
              [(c["wo"], f"{_nf.f2(kv.g(c['weight']))}",
                f"{_nf.f2(kv.rate(c['wage_override']))}")

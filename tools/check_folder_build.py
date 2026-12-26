@@ -7,7 +7,7 @@
 * تقرير الأداء يميّز نسخة المجلد من الملف الواحد.
 * أداة البناء: MAKE_EXE.bat يبني المجلد، والملف الواحد باقٍ باسمٍ آخر،
   وINSTALL.bat يحفظ البيانات ولا يحذف شيئاً.
-* تحليل مبيعات العملاء: زرّ «طباعة صور اللوحة» ظاهرٌ في كل لوحةٍ لها أرقام تشغيل.
+* تحليل مبيعات العملاء: زرّ «طباعة صور اللوحة» ظاهرٌ في كل لوحةٍ لها أرقام باركود.
 (البناء الفعلي وقياس زمن الإقلاع على ويندوز: .github/workflows/desktop-folder.yml)
 """
 import os
@@ -154,7 +154,7 @@ check("زرٌّ في المبيعات والمرتجعات والمباع الف
       all(btns[k] is not None and btns[k].isVisible() and btns[k].width() > 150
           and "طباعة" in btns[k].text() for k in ("sales", "returns", "net_sold")),
       {k: (b.text(), b.width()) if b else None for k, b in btns.items()})
-check("والتحصيل بلا زرّ (لا أرقام تشغيل فيه)", btns["collection"] is None)
+check("والتحصيل بلا زرّ (لا أرقام باركود فيه)", btns["collection"] is None)
 called = []
 w.print_panel_photos = lambda k: called.append(k)
 w.columns["returns"].photos.click()

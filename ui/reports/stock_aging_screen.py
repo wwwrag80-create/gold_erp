@@ -7,7 +7,7 @@
 
 ┌ أربع لوحات: في المخزن · فوق ٩٠ يوماً · متوسط المكث · أقدم قطعة
 └ **صفٌّ واحد لكل موديل** (5.12.88): صورته · عدده · أكثر عمرٍ وأقله ·
-  وزنه، و«التفاصيل» تفتح أرقام تشغيله كلها بأعمارها. قسمان: ما في
+  وزنه، و«التفاصيل» تفتح أرقام باركوده كلها بأعمارها. قسمان: ما في
   الخزنة، وما في الخارج عند العملاء.
 
 قراءةٌ محضة: لا تكتب رقماً ولا تُنشئ قيداً.
@@ -37,7 +37,7 @@ def _days(n):
 
 
 class ModelAgesDialog(QtWidgets.QDialog):
-    """تفاصيل موديلٍ واحد: كل أرقام تشغيله بأعمارها — الأقدم أولاً.
+    """تفاصيل موديلٍ واحد: كل أرقام باركوده بأعمارها — الأقدم أولاً.
 
     `where` = "in" ما في الخزنة (وآخر دخوله)، أو "out" ما في الخارج (وعند
     من، ومن أي يوم). والنقر المزدوج يفتح الرقم في «حركة الطقم»."""
@@ -66,7 +66,7 @@ class ModelAgesDialog(QtWidgets.QDialog):
         self.cards = (c_n, c_old, c_new, c_w)
 
         self.table = make_table()
-        head = ["رقم التشغيل", "العمر (يوم)",
+        head = ["الباركود", "العمر (يوم)",
                 "عند" if out else "كيف دخل",
                 "آخر خروج" if out else "آخر دخول للخزنة",
                 "الفئة", f"الوزن ({u})"]
@@ -98,7 +98,7 @@ class ModelAgesDialog(QtWidgets.QDialog):
             f"الموديل {name} — " + ("في الخارج" if out else "في الخزنة")))
         lay.addLayout(top)
         lay.addWidget(self.table, 1)
-        tip = "انقر مرتين على رقم التشغيل لفتحه في «حركة الطقم»."
+        tip = "انقر مرتين على الباركود لفتحه في «حركة الطقم»."
         if old_year and not out:
             tip += ("  «محفوظ من سنة…»: بقي في الخزنة من تلك السنة ولم"
                     " يُدخل رصيده الافتتاحي في هذه السنة بعد.")
@@ -174,7 +174,7 @@ class StockAgingScreen(QtWidgets.QWidget):
         self.c_stock = Card("في المخزن", "قطعٌ مفردة", summary=True)
         self.c_old = Card("فوق ٩٠ يوماً", "مالٌ راكد", summary=True)
         self.c_avg = Card("متوسط المكث", "مرجَّحاً بالوزن")
-        self.c_oldest = Card("أقدم قطعة", "رقم تشغيلها وعمرها")
+        self.c_oldest = Card("أقدم قطعة", "باركودها وعمرها")
         tiles = QtWidgets.QHBoxLayout()
         for c in (self.c_stock, self.c_old, self.c_avg, self.c_oldest):
             tiles.addWidget(c)
@@ -210,7 +210,7 @@ class StockAgingScreen(QtWidgets.QWidget):
                 title_label("أعمار الموديلات — ما رقد في المخزن"))
         intro = QtWidgets.QLabel(
             "كل موديلٍ في صفٍّ واحد: صورته وعدده وأكثر عمرٍ فيه وأقله. "
-            "ومن «التفاصيل» أرقام تشغيله كلها بأعمارها — ما في الخزنة في "
+            "ومن «التفاصيل» أرقام باركوده كلها بأعمارها — ما في الخزنة في "
             "قسم، وما في الخارج عند العملاء في قسم.")
         intro.setObjectName("cardSub")
         intro.setWordWrap(True)
@@ -427,7 +427,7 @@ class StockAgingScreen(QtWidgets.QWidget):
             f.setUnderline(True)
             more.setFont(f)
             more.setForeground(link)
-            more.setToolTip("كل أرقام تشغيل الموديل بأعمارها")
+            more.setToolTip("كل أرقام باركود الموديل بأعمارها")
         self._mark(table, marks)
         if n_total is not None:
             style_total_row(table, n_total)
@@ -436,7 +436,7 @@ class StockAgingScreen(QtWidgets.QWidget):
             table.item(i, 0).setData(TOTAL_ROLE, True)
 
     def open_details(self, table, where, row):
-        """يفتح أرقام تشغيل موديل الصف بأعمارها."""
+        """يفتح أرقام باركود موديل الصف بأعمارها."""
         it = table.item(row, C_MODEL)
         name = it.data(MODEL_ROLE) if it is not None else None
         if not name or not self.res:

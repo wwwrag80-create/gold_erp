@@ -53,7 +53,7 @@ class WorkOrderAdjustDialog(QtWidgets.QDialog):
 
         form = QtWidgets.QFormLayout()
         form.addRow(QtWidgets.QLabel(
-            f"رقم التشغيل: {wo['work_order_no']}  ·  النوع الحالي: "
+            f"الباركود: {wo['work_order_no']}  ·  النوع الحالي: "
             f"{wo['item_type'] or '—'}"))
         form.addRow(f"الذهب ({kv.unit()}):", self.gold)
         form.addRow(f"الفصوص ({kv.unit()}):", self.small)
@@ -128,7 +128,7 @@ class WorkOrderAdjustDialog(QtWidgets.QDialog):
                        f"سيخرج {_nf.f2(kv.g(wo['registered_weight']))} "
                        f"{kv.unit()} من "
                        f"الذهب المشغول\nمقابل حساب «تسويات أوزان "
-                       f"الطقوم».\n\nالبيان: حذف رقم التشغيل "
+                       f"الطقوم».\n\nالبيان: حذف الباركود "
                        f"{wo['work_order_no']}\n\nلا يمكن التراجع."):
                 return
             with db() as conn:
@@ -147,7 +147,7 @@ class WorkOrderAdjustDialog(QtWidgets.QDialog):
         """يرحّل التسوية عبر الدالة الموحّدة مقابل حساب التسويات.
 
         تُستخدم `adjust_or_delete_wo` حصراً (لا الدالة القديمة) فيكون
-        القيد بتاريخ اليوم وببيان صريح باسم رقم التشغيل، ويظهر صفاً
+        القيد بتاريخ اليوم وببيان صريح باسم الباركود، ويظهر صفاً
         مستقلاً في كشف الحساب بنوع «تسوية».
         """
         try:

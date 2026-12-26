@@ -191,7 +191,7 @@ _NO_WO = {
 
 
 def wo_refusal(code, balance_type="both"):
-    """لماذا لا تدخل أرقام التشغيل هذا الحساب؟ — "" إن كانت تدخله.
+    """لماذا لا تدخل أرقام الباركود هذا الحساب؟ — "" إن كانت تدخله.
 
     5.12.86: أي حسابٍ في الدليل يقبل الذهب يصلح بيتاً للأطقم، ومنها ما
     يُنشئه صاحب النظام لبضاعةٍ خاصة أو أمانةٍ لدى جهة."""
@@ -203,14 +203,14 @@ def wo_refusal(code, balance_type="both"):
 
 
 def check_wo_account(conn, account_id):
-    """الحساب الذي تدخله أرقام التشغيل متحقَّقاً منه."""
+    """الحساب الذي تدخله أرقام الباركود متحقَّقاً منه."""
     a = conn.execute("SELECT * FROM accounts WHERE id=?",
                      (int(account_id),)).fetchone()
     if not a or not a["is_active"] or not a["is_postable"]:
         raise ValueError("الحساب غير موجود أو لا يقبل الحركة")
     why = wo_refusal(a["code"], a["balance_type"])
     if why:
-        raise ValueError(f"لا تدخل أرقام التشغيل «{a['name']}»: {why}")
+        raise ValueError(f"لا تدخل أرقام الباركود «{a['name']}»: {why}")
     return int(a["id"])
 
 

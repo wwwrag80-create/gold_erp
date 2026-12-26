@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """شاشة حركة الطقم (Item History Movement) — رقابية.
 
-بحث برقم التشغيل، تعرض جدولاً زمنياً لكل حركات الطقم (توريد، مبيعات،
+بحث بالباركود، تعرض جدولاً زمنياً لكل حركات الطقم (توريد، مبيعات،
 مرتجع، تسوية) مع نوع الحركة والتاريخ والجهة المقابلة والأوزان التفصيلية
 ونوع الطقم — وبطاقة تفاصيله (المقيد والقائم والذهب والفصوص والأحجار ومكانه
 الآن). أو بحثٌ بالوزن المقيد أو القائم: الأطقم الأقرب إليه أولاً (5.2.4).
@@ -21,9 +21,9 @@ from services import numfmt as _nf
 COLS = ["نوع الحركة", "التاريخ", "الجهة المقابلة", "الذهب", "الفصوص",
         "الأحجار", "الوزن المقيد", "في الخزنة بعدها", "نوع الطقم"]
 # البحث بالوزن (5.2.4): الأطقم الأقرب إلى الوزن المكتوب
-NEAR_COLS = ["رقم التشغيل", "الموديل", "الوزن المقيد", "الوزن القائم",
+NEAR_COLS = ["الباركود", "الموديل", "الوزن المقيد", "الوزن القائم",
              "الذهب", "الفصوص", "الأحجار", "الفرق", "مكانه الآن"]
-MODES = [("no", "رقم التشغيل"), ("reg", "الوزن المقيد"),
+MODES = [("no", "الباركود"), ("reg", "الوزن المقيد"),
          ("standing", "الوزن القائم")]
 # بطاقة تفاصيل الطقم: (المفتاح، العنوان)
 CARD = [("reg", "الوزن المقيد"), ("standing", "الوزن القائم"),
@@ -93,7 +93,7 @@ class TurnoverPanel(QtWidgets.QFrame):
         ret = "مرتجعة" in (self.title_text or "")
         key = "returner" if ret else "buyer"
         fill(self.table,
-             ["رقم التشغيل", "المُرجِع" if ret else "البائع",
+             ["الباركود", "المُرجِع" if ret else "البائع",
               "الوزن المقيد", "الوزن القائم"],
              [(i["wo"], i.get(key) or "—",
                f"{_nf.f2(kv.g(i['reg']))}", f"{_nf.f2(kv.g(i['standing']))}")
@@ -105,14 +105,14 @@ class ItemHistoryScreen(QtWidgets.QWidget):
         super().__init__()
         self.user = user
 
-        # نوع البحث (5.2.4): برقم التشغيل كالعادة، أو بالوزن المقيد أو
-        # القائم — فتظهر أرقام التشغيل الأقرب إلى الوزن المكتوب
+        # نوع البحث (5.2.4): بالباركود كالعادة، أو بالوزن المقيد أو
+        # القائم — فتظهر أرقام الباركود الأقرب إلى الوزن المكتوب
         self.mode = kit.ComboBox()
         for key, label in MODES:
             self.mode.addItem(label, key)
         self.mode.currentIndexChanged.connect(self._mode_changed)
         self.search = kit.LineEdit()
-        self.search.setPlaceholderText("أدخل رقم التشغيل (مثال: 1)…")
+        self.search.setPlaceholderText("أدخل الباركود (مثال: 1)…")
         self.search.returnPressed.connect(self.load)
         btn = kit.PushButton("بحث")
         btn.clicked.connect(self.load)
@@ -177,7 +177,7 @@ class ItemHistoryScreen(QtWidgets.QWidget):
         self.card.hide()
         self.table = make_table()
         self.table.setProperty(
-            "emptyText", "اكتب رقم التشغيل ثم اضغط «بحث» أو Enter — تظهر "
+            "emptyText", "اكتب الباركود ثم اضغط «بحث» أو Enter — تظهر "
             "حركة الطقم كاملةً")
         self.table.cellDoubleClicked.connect(self._open_near)
         self._near = []
@@ -264,7 +264,7 @@ class ItemHistoryScreen(QtWidgets.QWidget):
             return str(v)
 
     def open_for_wo(self, wo_no):
-        """يفتح تاريخ رقم تشغيلٍ بعينه — من شريط الأوامر الموحّد."""
+        """يفتح تاريخ باركودٍ بعينه — من شريط الأوامر الموحّد."""
         self.mode.setCurrentIndex(0)
         self.search.setText(str(wo_no or "").strip())
         self.load()
@@ -272,7 +272,7 @@ class ItemHistoryScreen(QtWidgets.QWidget):
     def _mode_changed(self, _i=0):
         key = self.mode.currentData()
         self.search.setPlaceholderText(
-            "أدخل رقم التشغيل (مثال: 1)…" if key == "no" else
+            "أدخل الباركود (مثال: 1)…" if key == "no" else
             f"أدخل {self.mode.currentText()} ({kv.unit()}) — تظهر الأطقم"
             " الأقرب إليه…")
         self.search.setFocus()
@@ -503,7 +503,7 @@ class ItemHistoryScreen(QtWidgets.QWidget):
         self.open_for_wo(self._near[row])
 
     def load_turnover(self):
-        """يحدّث اللوحات الأربع من التتبّع الفردي لأرقام التشغيل."""
+        """يحدّث اللوحات الأربع من التتبّع الفردي لأرقام الباركود."""
         try:
             with db(readonly=True) as conn:
                 data = inventory.turnover_all(

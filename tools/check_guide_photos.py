@@ -168,7 +168,7 @@ check("نقرتان على الصورة: نافذة تفاصيل فوق الصو
       and scr.stack.currentWidget() is scr.grid, len(SHOWN))
 rows = [[dlg.table.item(r, c).text() for c in range(4)]
         for r in range(dlg.table.rowCount())] if dlg else []
-check("فيها أرقام التشغيل ووزنها ومكانها", sorted(r[0] for r in rows)
+check("فيها أرقام الباركود ووزنها ومكانها", sorted(r[0] for r in rows)
       == ["W4", "W5"] and all(r[2] == "بالخزنة" for r in rows)
       and {r[1] for r in rows} == {"7.00", "7.52"}, rows)
 check("وصورته الكبيرة", dlg is not None and dlg.img.pixmap() is not None

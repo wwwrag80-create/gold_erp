@@ -4,7 +4,7 @@
     python3 tools/check_supply_entry_kind.py [مجلد_الصور]
 
 طلب صاحب النظام: «في شاشة الوارد من التصنيع سوِّ نوع الإدخال عادي أو
-تفصيلي — العادي يكون رقم التشغيل والوزن فقط، والوزن يُعتبر الوزن المقيد»،
+تفصيلي — العادي يكون الباركود والوزن فقط، والوزن يُعتبر الوزن المقيد»،
 وآخر اختيارٍ يُحفظ.
 """
 import os
@@ -84,13 +84,13 @@ w_detail = s.wo_no.width()
 if OUT:
     s.grab().save(f"{OUT}/sup_detail.png")
 
-print("— «عادي»: رقم التشغيل والوزن فقط")
+print("— «عادي»: الباركود والوزن فقط")
 s.model_no.setEditText("A12")              # موديلٌ باقٍ من «تفصيلي»
 s.small.setValue(3)
 s.b_normal.setChecked(True)
 app.processEvents()
-check("الظاهر: رقم التشغيل و«الوزن» فقط",
-      shown(s) == ["رقم التشغيل", "الذهب"]
+check("الظاهر: الباركود و«الوزن» فقط",
+      shown(s) == ["الباركود", "الذهب"]
       and s._entry_cols[2][3].text() == "الوزن", shown(s))
 check("والمكوّنات المخفيّة صُفّرت (لا يُضاف شيءٌ صامت)",
       s.small.value() == 0 and s.big.value() == 0
@@ -112,8 +112,8 @@ check("السطر: الوزن = الوزن المقيد · بلا فصوص/أح�
       and b["karat"] == kv.active(), b)
 check("والموديل الباقي في الخانة المخفيّة لا يلتصق بالطقم",
       (b["model_no"] or "") == "", b["model_no"])
-check("الجدول: رقم التشغيل والوزن المقيد فقط",
-      cols(s) == ["", "رقم التشغيل", "الوزن المقيد"], cols(s))
+check("الجدول: الباركود والوزن المقيد فقط",
+      cols(s) == ["", "الباركود", "الوزن المقيد"], cols(s))
 s.wo_no.setText("N-2")
 s.gold.setValue(0)
 check("وزنٌ فارغ يُرفض", not s.add_row() and "أدخل الوزن" in MSGS[-1],
@@ -122,7 +122,7 @@ s.gold.setValue(7.25)
 s.add_row()
 s.edit_row(0)
 check("تعديل السطر في «عادي»: الرقم والوزن فقط",
-      DLG and DLG[-1] == ["رقم التشغيل:", "الوزن:"], DLG[-1:])
+      DLG and DLG[-1] == ["الباركود:", "الوزن:"], DLG[-1:])
 if OUT:
     s.grab().save(f"{OUT}/sup_normal.png")
 
@@ -146,7 +146,7 @@ print("— آخر اختيارٍ يعود عند فتح الشاشة")
 common._prefs().clear() if hasattr(common, "_prefs") else None
 s2 = make()
 check("«عادي» يعود محفوظاً", s2.is_normal() and shown(s2) == [
-    "رقم التشغيل", "الذهب"], shown(s2))
+    "الباركود", "الذهب"], shown(s2))
 s2.b_detail.setChecked(True)
 app.processEvents()
 check("والعودة إلى «تفصيلي» تُظهر السطر كاملاً وعنوان «الذهب»",

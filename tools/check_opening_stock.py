@@ -5,7 +5,7 @@
 * الجهة: أي حسابٍ في الدليل — ونوعه يحدّد ما يُدخل (نقد فقط · ذهب فقط).
 * وزن وأجور: مدينٌ أو دائن — والطرف الموازن الأرصدة الافتتاحية (3900).
 * عيارات: تُحوَّل إلى المكافئ.
-* أرقام التشغيل: بياناته المحفوظة من السنة السابقة تظهر تلقائياً، والطقم يدخل
+* أرقام الباركود: بياناته المحفوظة من السنة السابقة تظهر تلقائياً، والطقم يدخل
   الذهب المشغول متاحاً للبيع، و0010 · 00010 تتكرّر وتدخل النواعم.
 * والدفعة كلها في قيدٍ واحد معاملةً واحدة: خطأٌ في سطرٍ ← لا يُرحَّل شيء.
 """
@@ -66,7 +66,7 @@ with db() as c:
                           " LIMIT 1").fetchone()
     CASH_ONLY = CASH_ONLY[0] if CASH_ONLY else None
 
-print("── 1) بيانات رقم التشغيل")
+print("── 1) بيانات الباركود")
 with db(readonly=True) as c:
     r = ops.wo_info(c, "55001")
     check("من السنة السابقة: الموديل والأوزان والأجر",
@@ -112,7 +112,7 @@ w.set_method(S.M_WEIGHT)
 w.add_weight()
 check("بلا جهة: «اختر الجهة أولاً»", ERRS and "الجهة" in ERRS[-1], ERRS)
 pick("1200")
-check("الذهب المشغول ← أرقام التشغيل تلقائياً", w.pages.currentIndex() == S.M_WO)
+check("الذهب المشغول ← أرقام الباركود تلقائياً", w.pages.currentIndex() == S.M_WO)
 w.method_btns[S.M_WEIGHT].click()
 check("ويُختار غيرها بلا ارتداد", w.pages.currentIndex() == S.M_WEIGHT)
 if CASH_ONLY:
@@ -147,9 +147,9 @@ check("المصنع دائن ذهباً وأجوراً", w.lines[1]["gold"] == -
 check("والعيارات دائنة بالمكافئ", abs(w.lines[2]["gold"] + 29) < 1e-6
       and "عيار 21" in w.lines[2]["detail"], w.lines[2])
 
-print("── 4) أرقام التشغيل")
+print("── 4) أرقام الباركود")
 w.set_method(S.M_WO)
-check("الجهة مفتوحة في أرقام التشغيل: أي حسابٍ يقبل الذهب (5.12.86)",
+check("الجهة مفتوحة في أرقام الباركود: أي حسابٍ يقبل الذهب (5.12.86)",
       w.party.isEnabled() and w.party.currentData() == "1200",
       w.party.currentData())
 pick("1200")
@@ -198,7 +198,7 @@ def bal(c, code):
 
 
 with db(readonly=True) as c:
-    check("قيدان: أرصدة الجهات · أرقام التشغيل",
+    check("قيدان: أرصدة الجهات · أرقام الباركود",
           c.execute("SELECT COUNT(*) FROM journal_entries").fetchone()[0] == je0 + 2)
     check("العميل: +100 ذهب · +5000 أجور", bal(c, CUST_ACC) == (100, 5000), bal(c, CUST_ACC))
     check("المصنع: −(40+29) ذهب · −1200 أجور", bal(c, SUP_ACC) == (-69, -1200),
@@ -240,7 +240,7 @@ with db(readonly=True) as c:
     je2 = c.execute("SELECT COUNT(*) FROM journal_entries").fetchone()[0]
 check("رقمٌ مكرّر يُلغي الدفعة كلها", failed and je2 == je1, (failed, je1, je2))
 
-print("── 7) أرقام التشغيل لأي حسابٍ أنشأه صاحب النظام (5.12.86)")
+print("── 7) أرقام الباركود لأي حسابٍ أنشأه صاحب النظام (5.12.86)")
 from models import accounts as _ac  # noqa: E402
 from models import invoices as inv  # noqa: E402
 with db() as c:
@@ -366,7 +366,7 @@ for code, want in (("1295", True), ("1200", True), ("3900", False)):
     i = next(i for i in range(b.account.count())
              if b.account.itemData(i) == code)
     b.account.setCurrentIndex(i)
-    check(f"شاشة «تهيئة أول المدة»: قسم أرقام التشغيل للحساب {code}: "
+    check(f"شاشة «تهيئة أول المدة»: قسم أرقام الباركود للحساب {code}: "
           + ("يظهر" if want else "لا يظهر"),
           b.wo_box.isVisibleTo(b) is want)
 

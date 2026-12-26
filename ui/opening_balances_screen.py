@@ -89,7 +89,7 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
         # ── شبكة أطقم الذهب المشغول (تظهر عند اختيار حساب 1200) ──
         self.wo_rows = []
         self.wo_no = kit.LineEdit()
-        self.wo_no.setPlaceholderText("رقم التشغيل")
+        self.wo_no.setPlaceholderText("الباركود")
         self.wo_reg = wspin()
         self.wo_no.returnPressed.connect(lambda: self.wo_reg.setFocus())
         btn_wo_add = kit.PushButton("➕ إضافة طقم")
@@ -97,7 +97,7 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
         btn_wo_del = kit.PushButton("حذف المحدد")
         btn_wo_del.setObjectName("ghost")
         btn_wo_del.clicked.connect(self.del_wo_row)
-        btn_wo_save = kit.PushButton("💾 ترحيل أرقام التشغيل")
+        btn_wo_save = kit.PushButton("💾 ترحيل أرقام الباركود")
         btn_wo_save.setObjectName("homeBtn")
         btn_wo_save.clicked.connect(self.save_wo)
 
@@ -106,14 +106,14 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
         self.wo_box = QtWidgets.QGroupBox("")
         wl = QtWidgets.QVBoxLayout(self.wo_box)
         note2 = QtWidgets.QLabel(
-            "أدخل أرقام التشغيل القديمة وأوزانها المقيدة. مجموع الأوزان هو "
+            "أدخل أرقام الباركود القديمة وأوزانها المقيدة. مجموع الأوزان هو "
             "الرصيد الافتتاحي للحساب المختار أعلاه، وتُرحَّل الأطقم تلقائياً "
             "لتصبح متاحة للبيع الفعلي في المخزون.")
         note2.setObjectName("cardSub")
         note2.setWordWrap(True)
         wl.addWidget(note2)
         wrow = QtWidgets.QHBoxLayout()
-        wrow.addWidget(QtWidgets.QLabel("رقم التشغيل:"))
+        wrow.addWidget(QtWidgets.QLabel("الباركود:"))
         wrow.addWidget(self.wo_no, 1)
         wrow.addWidget(QtWidgets.QLabel(f"الوزن المقيد ({kv.unit()}):"))
         wrow.addWidget(self.wo_reg, 1)
@@ -142,13 +142,13 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
         lay.addLayout(foot)
 
     def on_account_changed(self):
-        """شبكة أرقام التشغيل لأي حسابٍ يقبلها (5.12.86) — لا المشغول وحده."""
+        """شبكة أرقام الباركود لأي حسابٍ يقبلها (5.12.86) — لا المشغول وحده."""
         a = self._acc.get(self.account.currentData())
         ok = bool(a) and not stock_home.wo_refusal(a["code"],
                                                    a["balance_type"])
         self.wo_box.setVisible(ok)
         if ok:
-            self.wo_box.setTitle(f"أرقام التشغيل — {a['name']} "
+            self.wo_box.setTitle(f"أرقام الباركود — {a['name']} "
                                  "(أطقم متاحة للبيع فوراً)")
 
     def add_wo_row(self):
@@ -156,11 +156,11 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
             no = inventory.clean_no(self.wo_no.text())
             reg = round(self.wo_reg.value(), 2)
             if not no:
-                raise ValueError("أدخل رقم التشغيل")
+                raise ValueError("أدخل الباركود")
             if reg <= 0:
                 raise ValueError("أدخل الوزن المقيد")
             if any(r["wo_no"] == no for r in self.wo_rows):
-                raise ValueError(f"رقم التشغيل {no} مضاف مسبقاً")
+                raise ValueError(f"الباركود {no} مضاف مسبقاً")
             self.wo_rows.append({"wo_no": no, "reg": reg})
             self.wo_no.clear()
             self.wo_reg.setValue(0)
@@ -177,7 +177,7 @@ class OpeningBalancesScreen(QtWidgets.QWidget):
 
     def render_wo(self):
         # صفوف الشاشة بعيار المصنع، والتحويل عند الترحيل وحده
-        fill(self.wo_table, ["رقم التشغيل", f"الوزن المقيد ({kv.unit()})"],
+        fill(self.wo_table, ["الباركود", f"الوزن المقيد ({kv.unit()})"],
              [(r["wo_no"], f"{_nf.f2(r['reg'])}") for r in self.wo_rows])
         tot = round(sum(r["reg"] for r in self.wo_rows), 2)
         self.wo_total.setText(

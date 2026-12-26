@@ -95,7 +95,7 @@ class DossierScreen(QtWidgets.QWidget):
         self.tabs.addTab(self.t_bridge, "الفترة")
         self.tabs.addTab(self.t_aging, "أعمار دينه")
         # موديلاته: الفترة وحدها، وزرٌّ يعرض صور الموديلات — صورةٌ لكل
-        # رقم موديل وتحتها أرقام التشغيل بوزنها
+        # رقم موديل وتحتها أرقام الباركود بوزنها
         models_page = QtWidgets.QWidget()
         mp = QtWidgets.QVBoxLayout(models_page)
         mp.setContentsMargins(0, 4, 0, 0)

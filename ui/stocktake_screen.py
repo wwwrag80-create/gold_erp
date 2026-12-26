@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """الجرد الفعلي — وضعان: كتلي بالوزن (خزينة التصنيع وصناديق الكسر) عبر
 مقارنة الميزان بالدفتري، وتفصيلي بالباركود (الذهب المشغول) عبر تمرير
-أرقام التشغيل ومطابقتها بالمتاح فعلياً في النظام."""
+أرقام الباركود ومطابقتها بالمتاح فعلياً في النظام."""
 from PyQt5 import QtWidgets
 
 from ui import kit
@@ -21,7 +21,7 @@ class StocktakeScreen(QtWidgets.QWidget):
     def __init__(self, user):
         super().__init__()
         self.user = user
-        self.scanned = []  # أرقام تشغيل مُدخَلة للجرد التفصيلي
+        self.scanned = []  # أرقام باركود مُدخَلة للجرد التفصيلي
         tabs = QtWidgets.QTabWidget()
         tabs.addTab(self._build_bulk_tab(), "جرد وزني — خزينة التصنيع وصناديق الكسر")
         tabs.addTab(self._build_itemized_tab(), "جرد بالباركود — الذهب المشغول")
@@ -128,7 +128,7 @@ class StocktakeScreen(QtWidgets.QWidget):
         w = QtWidgets.QWidget()
         self.scan_input = kit.LineEdit()
         self.scan_input.setPlaceholderText(
-            "امسح الباركود أو اكتب رقم التشغيل ثم Enter لإضافته لقائمة الجرد")
+            "امسح الباركود أو اكتبه ثم Enter لإضافته لقائمة الجرد")
         self.scan_input.returnPressed.connect(self.add_scan)
         self.scan_table = make_table()
         self.scan_count = big_label("عدد الأطقم الممسوحة: 0")
@@ -198,12 +198,12 @@ class StocktakeScreen(QtWidgets.QWidget):
         self.render_scans()
 
     def render_scans(self):
-        fill(self.scan_table, ["رقم التشغيل الممسوح"], [(n,) for n in self.scanned])
+        fill(self.scan_table, ["الباركود الممسوح"], [(n,) for n in self.scanned])
         self.scan_count.setText(f"عدد الأطقم الممسوحة: {len(self.scanned)}")
 
     def reconcile(self):
         if not self.scanned:
-            err(self, "امسح أو أدخل رقم تشغيل واحد على الأقل قبل المطابقة")
+            err(self, "امسح أو أدخل باركود واحد على الأقل قبل المطابقة")
             return
         try:
             with db() as conn:
@@ -229,7 +229,7 @@ class StocktakeScreen(QtWidgets.QWidget):
             rows = ([(n, "مطابق", "") for n in res["matched"]]
                    + [(n, "عجز/مفقود", "أُخرِج من الرصيد المتاح") for n in res["missing"]]
                    + [(n, "زيادة/غير مسجَّل", "يحتاج مراجعة يدوية") for n in res["excess"]])
-            fill(self.result_table, ["رقم التشغيل", "الحالة", "ملاحظة"], rows)
+            fill(self.result_table, ["الباركود", "الحالة", "ملاحظة"], rows)
             if res["entry_id"]:
                 info(self, f"تم ترحيل الجرد {res['stocktake_no']} — عجز "
                            f"{_nf.f2(kv.g(res['missing_weight']), sep=False)} {kv.unit()} "

@@ -54,7 +54,7 @@ def candidates(conn, invoice_ids):
 
 class MergeInvoicesDialog(QtWidgets.QDialog):
     COLS = ["✓", "رقم الفاتورة", "التاريخ", "عدد البنود",
-            "الوزن", "الأجور", "أرقام التشغيل"]
+            "الوزن", "الأجور", "أرقام الباركود"]
 
     def __init__(self, parent, user, rows, preselect=()):
         super().__init__(parent)

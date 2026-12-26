@@ -316,7 +316,7 @@ def create_credit_note(conn, original_id, doc_date, returns, reason,
 # المندوب اشترى الأطقم من شاشة المبيعات (ذهبها وأجورها في حسابه)، ثم
 # باعها لشركةٍ تطلب فاتورةً ضريبية باسمها. فتصدر الفاتورة هنا:
 #   • باسم الشركة ورقمها الضريبي (هي المشتري لدى الهيئة)،
-#   • وأسطرها أرقام التشغيل بأوزانها وأجورها من فاتورة بيع المندوب،
+#   • وأسطرها أرقام الباركود بأوزانها وأجورها من فاتورة بيع المندوب،
 #   • ولا يُضاف لحساب المندوب إلا **الضريبة** — فالأجور عليه أصلاً،
 #   • وتظهر الفاتورة كاملةً في كشف الشركة بسطرين متقابلين (عليها ثم
 #     تُسدَّد عن طريق المندوب) فلا يبقى عليها رصيد،
@@ -401,45 +401,45 @@ def rep_items(conn, rep_id):
 
 
 def find_rep_item(conn, rep_id, wo_no, exclude=()):
-    """سطر بيع رقم التشغيل للمندوب — أو رسالةٌ تقول لماذا لا يصلح."""
+    """سطر بيع الباركود للمندوب — أو رسالةٌ تقول لماذا لا يصلح."""
     from models.inventory import get_wo_by_no
     ensure_tables(conn)
     wo_no = str(wo_no or "").strip()
     if not wo_no:
-        raise ValueError("اكتب رقم التشغيل")
+        raise ValueError("اكتب الباركود")
     wo = get_wo_by_no(conn, wo_no)
     if not wo:
-        raise ValueError(f"رقم التشغيل {wo_no} غير مسجّل")
+        raise ValueError(f"الباركود {wo_no} غير مسجّل")
     rows = conn.execute(_ITEMS_SQL + " AND ii.work_order_id=?"
                         " ORDER BY i.invoice_date DESC, ii.id DESC",
                         (wo["id"],)).fetchall()
     mine = [r for r in rows if r["customer_id"] == rep_id]
     if not mine:
-        raise ValueError(f"رقم التشغيل {wo_no} لم يُبَع لهذا المندوب — "
+        raise ValueError(f"الباركود {wo_no} لم يُبَع لهذا المندوب — "
                          "بِعه له أولاً من شاشة «مبيعات/مرتجعات»")
     last_err = ""
     for it in mine:
         if it["item_id"] in exclude:
-            last_err = f"رقم التشغيل {wo_no} مضافٌ في الفاتورة"
+            last_err = f"الباركود {wo_no} مضافٌ في الفاتورة"
             continue
         if it["vat_applied"]:
-            last_err = (f"رقم التشغيل {wo_no} بيع بفاتورةٍ ضريبية أصلاً "
+            last_err = (f"الباركود {wo_no} بيع بفاتورةٍ ضريبية أصلاً "
                         f"({it['invoice_no']}) — لا يُفوتر مرتين")
             continue
         if _has_tdn(conn, it["invoice_id"]):
-            last_err = (f"فاتورة بيع رقم التشغيل {wo_no} ({it['invoice_no']})"
+            last_err = (f"فاتورة بيع الباركود {wo_no} ({it['invoice_no']})"
                         " صدر لها إشعار مدين ضريبي — ضريبتها مقيّدة")
             continue
         if _taxed_weight(conn, it["item_id"]) > 1e-9:
-            last_err = (f"رقم التشغيل {wo_no} صدرت له فاتورةٌ ضريبية من "
+            last_err = (f"الباركود {wo_no} صدرت له فاتورةٌ ضريبية من "
                         "قبل")
             continue
         if not _still_with(conn, it):
-            last_err = (f"رقم التشغيل {wo_no} لم يعد مع المندوب "
+            last_err = (f"الباركود {wo_no} لم يعد مع المندوب "
                         "(أُرجع أو بيع لغيره)")
             continue
         return dict(it)
-    raise ValueError(last_err or f"رقم التشغيل {wo_no} لا يصلح")
+    raise ValueError(last_err or f"الباركود {wo_no} لا يصلح")
 
 
 def line_karat(karat):
@@ -455,7 +455,7 @@ def _rep_line(it, wage_per_gram=None, pieces=None, karat=None):
                  else wage_per_gram)
     k = line_karat(karat if karat is not None else it.get("karat"))
     n = max(1, int(pieces or it.get("pieces") or 1))
-    desc = (f"موديل {it['model_no'] or '—'} — رقم التشغيل {it['wo_no']} — "
+    desc = (f"موديل {it['model_no'] or '—'} — الباركود {it['wo_no']} — "
             f"{n} قطعة — {_nf.f2(kv.g(it['weight'], k))} جم عيار {k}")
     return {"description": desc, "qty": float(it["weight"]),
             "unit_price": rate, "discount": 0,
@@ -503,7 +503,7 @@ def create_rep_invoice(conn, company_id, rep_id, doc_date, items, username,
     for x in items or []:
         iid = x.get("sale_item_id")
         if iid in seen:
-            raise ValueError("رقم تشغيلٍ مكرّر في الفاتورة")
+            raise ValueError("باركودٍ مكرّر في الفاتورة")
         seen.add(iid)
         it = avail.get(iid)
         if not it:

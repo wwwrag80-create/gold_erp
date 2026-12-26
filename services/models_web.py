@@ -4,7 +4,7 @@
 **الفكرة**: جهاز المصنع نفسه يعرض الدليل. البرنامج فيه أصلاً خادمٌ صغير
 (`services.photo_server`) يعرض صور الفواتير على شبكة المصنع؛ وهنا يُضاف
 إليه مسارٌ واحد `/m/<رمز>` يعرض **الشاشة كاملةً** للمدير على جواله:
-كل موديل بصورته، وكم بالخزنة وكم عند المناديب، وكل رقم تشغيل بوزنه ومع
+كل موديل بصورته، وكم بالخزنة وكم عند المناديب، وكل باركود بوزنه ومع
 من هو ومتى — والبضاعة الواردة بتاريخ. البيانات تُقرأ لحظةَ الفتح من قاعدة المصنع:
 طقمٌ بِيع الآن يظهر مباعاً في الصفحة الآن.
 
@@ -928,10 +928,10 @@ var down=0;
 function wox(){return caches.open(P).then(function(c){return c.match(self.registration.scope.replace(/\/$/,'')+'/offline/wo');})
  .then(function(x){return x?x.json():null;});}
 function woLook(u,ix){var no=String(u.searchParams.get('no')||'').trim(),m=u.searchParams.get('mode')||'sale',W=(ix&&ix.wo)||{};
- if(!no)return {ok:false,error:'اكتب رقم التشغيل'};
+ if(!no)return {ok:false,error:'اكتب الباركود'};
  if(m==='supply'){if((ix.bulk||[]).indexOf(no)>=0)return {ok:true,bulk:true,no:no,model:ix.model};
-  if(W[no])return {ok:false,error:'رقم التشغيل '+no+' موجود من قبل — لكل طقمٍ رقمه'};return {ok:true,bulk:false,no:no,'new':true};}
- if(!W[no])return {ok:false,error:'رقم التشغيل '+no+' غير موجود'};return W[no][m==='sale'?0:1];}
+  if(W[no])return {ok:false,error:'الباركود '+no+' موجود من قبل — لكل طقمٍ رقمه'};return {ok:true,bulk:false,no:no,'new':true};}
+ if(!W[no])return {ok:false,error:'الباركود '+no+' غير موجود'};return W[no][m==='sale'?0:1];}
 // ── التسجيل والتعديل والحذف والجهاز مطفأ: تُحفظ على الجوال بترتيبها، وتُرسل
 // وحدها حين يعود — بالرقم الفريد نفسه (nonce) فلا تُرحَّل مرتين أبداً، ويحكم
 // الجهاز في كلٍّ منها عند وصولها كما لو سُجّلت عليه
@@ -2420,7 +2420,7 @@ footer a{color:var(--muted)}
 
 _JS = """
 (function(){
- // 4.56: برقم الموديل يُعرض الموديل كاملاً؛ وباسم الجهة أو رقم التشغيل
+ // 4.56: برقم الموديل يُعرض الموديل كاملاً؛ وباسم الجهة أو الباركود
  // تُعرض الأسطر المطابقة وحدها، وفي رأس البطاقة عددها ووزنها هي
  var q=document.getElementById('q');
  var sum=document.getElementById('pick');
@@ -2722,7 +2722,7 @@ def page_html(conn, query, base):
                 f'<div class="cols">الصور في الصف: {cols}</div>')
     hint = ("ابحث في حسابات اللوحة…" if tab == "pnl" else
             "ابحث باسم العميل أو رقم حسابه…" if board else
-            "ابحث برقم الموديل أو رقم التشغيل أو اسم الجهة…")
+            "ابحث برقم الموديل أو الباركود أو اسم الجهة…")
     # 5.12.95: سنة البرنامج في رأس الدليل والعملاء والأرباح كبقية اللوحات
     yr = _mweb.year_now()
     yr = f'<b class="yrnow">📅 سنة {yr}</b> · ' if yr else ""
@@ -3342,7 +3342,7 @@ def _guide(conn, base, view, sort, imgs, unit, sort_sel):
         det = []
         if sold:
             det.append('<h3 class="out">طرف المناديب</h3><table><tr>'
-                       '<th>رقم التشغيل</th><th>الوزن</th>'
+                       '<th>الباركود</th><th>الوزن</th>'
                        '<th>مع من · التاريخ</th></tr>' + "".join(
                            f'<tr{_rk(i, True)}><td>{_e(i["wo"])}</td>'
                            f'<td class="n">{_w(i["reg"])}</td>'
@@ -3350,7 +3350,7 @@ def _guide(conn, base, view, sort, imgs, unit, sort_sel):
                            for i in sold) + '</table>')
         if stock:
             det.append('<h3 class="in">الموجود (متاح للبيع)</h3><table><tr>'
-                       '<th>رقم التشغيل</th><th>الوزن</th><th>آخر دخول</th>'
+                       '<th>الباركود</th><th>الوزن</th><th>آخر دخول</th>'
                        '</tr>' + "".join(
                            f'<tr{_rk(i, False)}><td>{_e(i["wo"])}</td>'
                            f'<td class="n">{_w(i["reg"])}</td>'
@@ -3462,8 +3462,8 @@ def _received(conn, query, base, view, sort, imgs, unit, sort_sel):
                if m["in_count"] else "")
             + (f'<span class="chip out">عند الجهات {m["out_count"]}</span>'
                if m["out_count"] else "")
-            + f'</div><details open><summary>أرقام التشغيل</summary>'
-              f'<table><tr><th>رقم التشغيل</th><th>الوزن</th>'
+            + f'</div><details open><summary>أرقام الباركود</summary>'
+              f'<table><tr><th>الباركود</th><th>الوزن</th>'
               f'<th>مع من الآن · الوارد</th></tr>{rows}</table>'
               f'</details></div></article>')
     span = d1 if d1 == d2 else f"{d1} ← {d2}"

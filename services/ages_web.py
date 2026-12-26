@@ -8,7 +8,7 @@
 و`models.model_profit` — فلا يختلف الجوال عن الجهاز في رقم:
 
 * **أعمار الموديلات** — حتى تاريخٍ · موديلاتٌ مختارة · في الخزنة وفي الخارج،
-  صفٌّ لكل موديل بصورته، و«التفاصيل» أرقام تشغيله بأعمارها · طباعة · نسخ.
+  صفٌّ لكل موديل بصورته، و«التفاصيل» أرقام باركوده بأعمارها · طباعة · نسخ.
 * **ربحية الموديلات** — كل الفترات أو من/إلى · العدد والمباع والمخزون · نسخ
   الجدول.
 
@@ -213,7 +213,7 @@ def _age_rows(models, total, bulk, pics, pane):
 
 
 def _age_data(models, out, pics):
-    """أرقام تشغيل كل موديل بأعمارها — لنافذة «التفاصيل» في الصفحة."""
+    """أرقام باركود كل موديل بأعمارها — لنافذة «التفاصيل» في الصفحة."""
     from models.aging import BUCKET_LABELS
     w = _mweb()
     res = []
@@ -449,12 +449,12 @@ JS = r"""
  qa('#ages,#mpick').forEach(function(d){d.addEventListener('click',function(e){
   if(e.target===d||e.target.closest('.x'))show(d,false);});});
  document.addEventListener('keydown',function(e){if(e.key==='Escape')qa('#ages,#mpick').forEach(function(d){show(d,false);});});
- // «التفاصيل»: أرقام تشغيل الموديل بأعمارها — كنافذة البرنامج
+ // «التفاصيل»: أرقام باركود الموديل بأعمارها — كنافذة البرنامج
  var E=MW.esc,ag=document.getElementById('ages');
  function details(where,m){var out=where==='out',yr=m.r.some(function(x){return x[6];});
   ag.querySelector('h4').textContent='الموديل '+m.m+' — '+(out?'في الخارج':'في الخزنة');
   var h=(m.p?'<div class="dtop"><a class="mp" target="_blank" rel="noopener" href="'+E(m.p[1])+'"><img src="'+E(m.p[0])+'" alt=""></a></div>':'')+
-   '<div class="scroll"><table class="tbl"><tr><th>رقم التشغيل</th><th class="n">العمر (يوم)</th><th>'+(out?'عند':'كيف دخل')+
+   '<div class="scroll"><table class="tbl"><tr><th>الباركود</th><th class="n">العمر (يوم)</th><th>'+(out?'عند':'كيف دخل')+
    '</th><th>'+(out?'آخر خروج':'آخر دخول للخزنة')+'</th><th>الفئة</th><th class="n">الوزن ('+E(D.u)+')</th>'+(yr?'<th>محفوظ من</th>':'')+'</tr>';
   m.r.forEach(function(x){h+='<tr><td><a href="'+E(D.sets+'?by=no&q='+encodeURIComponent(x[0]))+'"><b>'+E(x[0])+'</b></a></td><td class="n">'+E(x[1])+
    '</td><td>'+E(x[2])+'</td><td class="nw">'+E(x[3])+'</td><td class="nw">'+E(x[4])+'</td><td class="n">'+E(x[5])+'</td>'+

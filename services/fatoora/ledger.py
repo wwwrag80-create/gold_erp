@@ -266,7 +266,7 @@ def _lines(conn, invoice_id):
 
 
 def _free_lines(conn, invoice_id):
-    """أسطر فاتورة الإدخال اليدوي: رقم التشغيل كما كُتب ووزنه وعياره."""
+    """أسطر فاتورة الإدخال اليدوي: الباركود كما كُتب ووزنه وعياره."""
     from models import tax_free as _tf
     out = []
     for ln in _tf.lines_of(conn, invoice_id):

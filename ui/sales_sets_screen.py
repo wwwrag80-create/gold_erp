@@ -21,7 +21,7 @@ from ui.widgets.common import (big_label, date_edit, dstr, err, fill,
                                make_table, search_combo, title_label)
 from services import work_year as _wy
 
-COLS = ["فاتورة البيع", "التاريخ", "بِيع إلى", "رقم التشغيل", "الموديل",
+COLS = ["فاتورة البيع", "التاريخ", "بِيع إلى", "الباركود", "الموديل",
         "الوزن", "الحال", "المرتجع", "أين هو الآن"]
 PICK_COLS = ["", "رقم الفاتورة", "التاريخ", "الجهة", "الأطقم", "الوزن",
              "ملاحظة"]
@@ -160,7 +160,7 @@ class SalesSetsScreen(QtWidgets.QWidget):
             "emptyText", "اضغط «☑ اختر الفواتير…» — ثم ضع علامةً على "
             "الفواتير التي تريد تتبّع أطقمها")
         self.table.setProperty(
-            "searchHint", "🔍 ابحث: رقم تشغيل · موديل · جهة · فاتورة…")
+            "searchHint", "🔍 ابحث: باركود · موديل · جهة · فاتورة…")
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(title_label("المبيعات — أطقم الفواتير وأين صارت"))

@@ -67,7 +67,7 @@ SMALL_ENOUGH = 60 * 1024         # دون هذا الحجم لا داعي لإع
 
 
 def _shown(no):
-    """رقم التشغيل كما يُعرض — سطر الذهب بالوزن «بالوزن» لا مفتاحه."""
+    """الباركود كما يُعرض — سطر الذهب بالوزن «بالوزن» لا مفتاحه."""
     from models.inventory import shown_no
     return shown_no(no)
 
@@ -113,7 +113,7 @@ def model_lines(conn, invoice_id):
     السؤال هنا «ماذا في هذه الورقة؟» لا «كم عندنا منه؟».
 
     5.12.52: سطرٌ بلا موديلٍ له صورة وله **صورته المحفوظة مع الفاتورة**
-    (`line_photos`) يظهر بصورته — بطاقةً وحده برقم تشغيله.
+    (`line_photos`) يظهر بصورته — بطاقةً وحده بباركوده.
     """
     from models import line_photos
     from models import models_catalog as mc

@@ -1321,7 +1321,7 @@ def main():
     with db(readonly=True) as conn:
         _hits = _pal.db_lookup(conn, "VT1")
         _inv_hits = _pal.db_lookup(conn, vinv["invoice_no"])
-    check("شريط الأوامر يجد رقم التشغيل",
+    check("شريط الأوامر يجد الباركود",
           any(k == _pal.WORK_ORDER and p == "VT1" for k, _l, _h, p in _hits),
           str(_hits))
     check("ويجد رقم الفاتورة",
@@ -2223,8 +2223,8 @@ def main():
               for r in _hist),
           str([r["kind"] for r in _hist]))
 
-    step("28ب3) حذف رقم تشغيل — حذفاً فقط بلا أثر على الأرصدة (5.1.8)")
-    # طلب المستخدم: أي طقمٍ أو رقمٍ تجميعي أو رقم تشغيل يُحذف من دليل
+    step("28ب3) حذف باركود — حذفاً فقط بلا أثر على الأرصدة (5.1.8)")
+    # طلب المستخدم: أي طقمٍ أو رقمٍ تجميعي أو باركود يُحذف من دليل
     # الموديلات ولوحة التحكم فيختفي منهما، ولا تتأثر خزينة التصنيع ولا
     # الذهب المشغول — قيد التوريد والفواتير كما هي.
     from models import dash_panels as _dp2c
@@ -3095,7 +3095,7 @@ def main():
     _html2 = _pm.build_body("stock_aging", 0, as_of="2026-06-30",
                             detail=True)
     check("ورقة أعمار الموديلات تُبنى بجدول القطع",
-          "أعمار الموديلات" in _html2 and "رقم التشغيل" in _html2
+          "أعمار الموديلات" in _html2 and "الباركود" in _html2
           and "OLD-1" in _html2, f"{len(_html2)} حرفاً")
     check("وتستعمل تسميات أعمار الديون نفسها لا تسمياتٍ أخرى",
           all(b in _html2 for b in _sa.BUCKET_LABELS),
@@ -3742,7 +3742,7 @@ def main():
     _it3 = {i["wo"]: i for i in
             {m["model"]: m for m in _d3["models"]}[_IT9]["items"]}
     _by["00010"] = _it3["00010"]
-    check("وارد اليوم يُفصَّل موديلاً موديلاً بأرقام تشغيله — والتجميعي"
+    check("وارد اليوم يُفصَّل موديلاً موديلاً بأرقام باركوده — والتجميعي"
           " تحت «ايطاليات»",
           sorted(_by) == sorted(["00010", _r1, _r2])
           and sorted(i["wo"] for i in _m3["items"]) == sorted([_r1, _r2]),
@@ -3769,7 +3769,7 @@ def main():
           f"{_d3['count']} · خارج {_d3['out_count']}")
     _html7 = _pm.build_body("models_received", 0, date_from="2026-08-03",
                             date_to="2026-08-03")
-    check("وورقةُ الوارد تحمل أرقام التشغيل والجهة والخزنة",
+    check("وورقةُ الوارد تحمل أرقام الباركود والجهة والخزنة",
           _r1 in _html7 and "مشترٍ من دفعة اليوم" in _html7
           and _mcat.SAFE in _html7, f"{len(_html7)} حرفاً")
 
@@ -3784,7 +3784,7 @@ def main():
           "height: 128mm" in _html8 and "height: 122mm" in _html8
           and _pm.PHOTO_ROWS == 6)
 
-    step("40) لوحة أرقام التشغيل المتاحة للبيع")
+    step("40) لوحة أرقام الباركود المتاحة للبيع")
     # اللوحة عرضٌ محض: تقرأ بطاقات الأطقم المتاحة ولا تُنشئ قيداً.
     from models import dash_panels as _dp9
     from models.inventory import rename_work_order as _rn9
@@ -3833,7 +3833,7 @@ def main():
           "T809" in _st2 and _st2["T809"]["model"] == "لوحة 2"
           and (_ln["wo_no"] if _ln else "") == "T809",
           f"سطر الدفعة {_ln['wo_no'] if _ln else '—'}")
-    _html9 = _pm.build_body("dash_panel", 0, title="أرقام التشغيل",
+    _html9 = _pm.build_body("dash_panel", 0, title="أرقام الباركود",
                             kind="stock", codes=[])
     check("وورقةُ اللوحة تطابق جدولها",
           "T809" in _html9 and "الفصوص" in _html9
@@ -4163,7 +4163,7 @@ def main():
               _scr44._chain == _order44 and len(_scr44._enter_navs) >= 1)
         # 4.93: صورة الموديل بعد رقمه، و«الحساب» أُخفي من الجدول
         check("وأعمدة الجدول بالترتيب نفسه بعد عمود الأزرار",
-              _scr44.COLS == ["", "الموديل", "الصورة", "رقم التشغيل",
+              _scr44.COLS == ["", "الموديل", "الصورة", "الباركود",
                               "العيار", "الوزن المقيد", "الوزن القائم",
                               "الذهب", "الفصوص", "الأحجار",
                               "الأحجار بعد الخصم", "💎 الماس", "الأجر/جم",
@@ -4286,7 +4286,7 @@ def main():
         _scr45.dest.setCurrentIndex(_codes45.index("1200"))
         check("وأعمدة جدول الدفعة أولها عمود الأزرار بلا عنوان",
               _scr45.COLS[0] == ""
-              and _scr45.COLS[1:6] == ["رقم الموديل", "رقم التشغيل",
+              and _scr45.COLS[1:6] == ["رقم الموديل", "الباركود",
                                        "العيار", "الوزن المقيد",
                                        "الوزن القائم"],
               " · ".join(_scr45.COLS))
@@ -4448,7 +4448,7 @@ def main():
               type(_app46.focusWidget()).__name__)
         _s46.description.setFocus()
         _enter(_s46.description)
-        # يُسلّم لرقم التشغيل (الخطوة ٤٧): الموديل يُملأ من البطاقة
+        # يُسلّم للباركود (الخطوة ٤٧): الموديل يُملأ من البطاقة
         check("وEnter من آخر خانةٍ في الرأس يسلّم لسطر الإدخال",
               _s46.barcode.hasFocus(),
               type(_app46.focusWidget()).__name__)
@@ -4500,12 +4500,12 @@ def main():
     except ImportError:
         print("  … تُخطّى فحوص الواجهة (PyQt5 غير متاح)")
 
-    step("47) ترتيب خانات الإدخال · ورقم التشغيل يُمسك Enter")
+    step("47) ترتيب خانات الإدخال · والباركود يُمسك Enter")
     # ══ ما طلبه صاحب النظام حرفياً ══
     # • التوريد: المقيد والقائم والعيار آخرُ الخانات، ولا خانة أجر.
     # • المبيعات: المقيد والقائم والعيار والأجر آخرُها.
-    # • في الشاشتين: Enter لا يتجاوز رقم التشغيل وهو فارغ، وبعد إضافة
-    #   السطر يعود المؤشر إلى رقم التشغيل لا إلى أول السطر.
+    # • في الشاشتين: Enter لا يتجاوز الباركود وهو فارغ، وبعد إضافة
+    #   السطر يعود المؤشر إلى الباركود لا إلى أول السطر.
     try:
         from PyQt5 import QtCore as _QC47
         from PyQt5 import QtGui as _QG47
@@ -4538,7 +4538,7 @@ def main():
         _p47.wo_no.clear()
         _p47.wo_no.setFocus()
         _enter47(_p47.wo_no)
-        check("وEnter على رقم تشغيلٍ فارغ لا ينتقل",
+        check("وEnter على باركودٍ فارغ لا ينتقل",
               _p47.wo_no.hasFocus())
         _p47.wo_no.setText("ENT-1")
         _enter47(_p47.wo_no)
@@ -4552,7 +4552,7 @@ def main():
               f"{_p47.gold.value()}")
         _p47.karat.setFocus()
         _enter47(_p47.karat)
-        check("وEnter على آخر خانة يضيف السطر ويعود لرقم التشغيل",
+        check("وEnter على آخر خانة يضيف السطر ويعود للباركود",
               len(_p47.batch) == 1 and _p47.wo_no.hasFocus()
               and _p47.batch[0]["karat"] == 21
               and abs(_p47.batch[0]["gold"] - 40.0) < 0.001,
@@ -4578,11 +4578,11 @@ def main():
         _s47.barcode.clear()
         _s47.barcode.setFocus()
         _enter47(_s47.barcode)
-        check("وEnter على رقم تشغيلٍ فارغ لا ينتقل",
+        check("وEnter على باركودٍ فارغ لا ينتقل",
               _s47.barcode.hasFocus())
         _s47.description.setFocus()
         _enter47(_s47.description)
-        check("ورأس الفاتورة يُسلّم لرقم التشغيل مباشرةً",
+        check("ورأس الفاتورة يُسلّم للباركود مباشرةً",
               _s47.barcode.hasFocus())
         _s47.close()
     except ImportError:
@@ -6091,7 +6091,7 @@ def main():
         _hw65 = _pm65.build_html("work_orders", _wo65["id"])
         _hb65 = _pm65.build_html("balance_tree", 0)
         _txt65 = _re65.sub("<[^>]+>", " ", _hw65)
-        check("قالب رقم التشغيل بمكافئ 21 لا 18",
+        check("قالب الباركود بمكافئ 21 لا 18",
               _r21 in _txt65 and _r18 not in _txt65, f"{_r18} → {_r21}")
         check("والميزانية بعنوان «جم 21» بلا «جم 18»",
               "جم 21" in _hb65 and "جم 18" not in _hb65)
@@ -6141,7 +6141,7 @@ def main():
           " الفني (5120)",
           '_period_account_gold(conn, "5125"' in _src66
           and '_period_account_gold(conn, "5120"' not in _src66)
-    check("موديلات الجهة: كل موديلٍ بأرقام تشغيله وأوزانها",
+    check("موديلات الجهة: كل موديلٍ بأرقام باركوده وأوزانها",
           _mi66 and all(m["items"] and all("wo" in i and "weight" in i
                                             for i in m["items"])
                         for m in _mi66), str(len(_mi66 or [])))
@@ -6149,9 +6149,9 @@ def main():
                              date_from="2000-01-01", date_to="2100-01-01")
     _hi66 = _pm65.build_html("invoice_models", _cust66[1])
     # 5.3.1: ورقة صور الفاتورة باسم العملية بارزاً، وتحت كل صورة عدد
-    # الأطقم واسم الموديل (لا جدول أرقام تشغيل)
+    # الأطقم واسم الموديل (لا جدول أرقام باركود)
     check("ورقتا الصور: موديلات الجهة وموديلات الفاتورة",
-          "رقم التشغيل" in _hd66 and 'class="gtitle"' in _hi66
+          "الباركود" in _hd66 and 'class="gtitle"' in _hi66
           and "طقم" in _hi66 and "الأجور" in _hi66
           and _mi66[0]["items"][0]["wo"] in _hd66)
     try:
@@ -7586,7 +7586,7 @@ def main():
     _hd84 = _pm.build_body("customer_analytics", _c84, date_from=_d84,
                            date_to=_d84)
     check("«تقرير»: المصروف − المرتجع = الصافي بالأرقام (100 − 60 = 40)،"
-          " والورقة لوحاتٌ بلا أرقام تشغيل ولا سداد",
+          " والورقة لوحاتٌ بلا أرقام باركود ولا سداد",
           abs(_p84["sales"]["weight"] - 100) < 0.001
           and abs(_p84["returns"]["weight"] - 60) < 0.001
           and abs(_n84["weight"] - 40) < 0.001
@@ -8749,7 +8749,7 @@ def main():
     except ImportError:
         print("  … تُخطّى (PyQt5 غير متاح)")
 
-    step("103) 4.72: «فرز» لوحات تحليل العميل — أرقام تشغيل بلا تكرار")
+    step("103) 4.72: «فرز» لوحات تحليل العميل — أرقام باركود بلا تكرار")
     from models import sales_analytics as _sa103, invoices as _iv103
     from models import entities as _en103
     from models.inventory import create_work_orders_batch as _b103
@@ -9583,7 +9583,7 @@ def main():
 
     try:
         from ui.sales_screen import SalesScreen as _S115
-        check("شاشة المبيعات: إشعار المدة عند رقم التشغيل في المرتجع",
+        check("شاشة المبيعات: إشعار المدة عند الباركود في المرتجع",
               hasattr(_S115, "_held_note"))
         # 4.88: ثابتٌ حتى «إضافة سطر» أو طقمٍ آخر أو مغادرة الشاشة
         import inspect as _isp115
@@ -9884,7 +9884,7 @@ def main():
         "customer_analytics", _cid121, date_from="2026-11-01",
         date_to="2026-11-30", visible=["sales", "returns", "net_sold"],
         expanded=["net_sold"], karat=18, mode="detail")
-    check("5.0.4: المباع الفعلي برقم التشغيل ووزنه وحده — بلا عمودَي المباع"
+    check("5.0.4: المباع الفعلي بالباركود ووزنه وحده — بلا عمودَي المباع"
           " والمرتجع (الورقة كالشاشة)",
           "<th>المباع</th>" not in _h121 and "<th>المرتجع</th>" not in _h121
           and "00010/0010" in _h121)
@@ -10907,7 +10907,7 @@ def main():
     try:
         from ui.tax_sets_sales import SetsInvoiceTab as _SI134
         from ui.tax_purchases_screen import PurchaseInvoiceTab as _PI134
-        # 5.8.1: «رقم الباركود/الصنف» اسم العمود (كان «رقم التشغيل»)
+        # 5.8.1: «رقم الباركود/الصنف» اسم العمود (كان «الباركود»)
         _o134 = ["رقم الباركود/الصنف", "العدد", "الوزن", "العيار"]
         check("أعمدة الفاتورتين: رقم الباركود/الصنف ← العدد ← الوزن ← العيار"
               " (بلا وزنٍ قائم)", "الوزن القائم" not in _SI134.COLS

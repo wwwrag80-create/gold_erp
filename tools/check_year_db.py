@@ -9,7 +9,7 @@
 * صور الموديلات مشتركة، والنسخ الاحتياطية لكل سنةٍ في مجلّدها.
 * السجلّ يحفظ سنة كل مستخدم، فيفتح الدخولُ قاعدةَ سنته.
 * لا تُبدأ السنة مرّتين، وتُبدأ 2028 من 2027 (أحدث التعريفات).
-* بيانات رقم التشغيل من السنة السابقة (للأرصدة الافتتاحية).
+* بيانات الباركود من السنة السابقة (للأرصدة الافتتاحية).
 """
 import datetime
 import json
@@ -165,7 +165,7 @@ with db() as c:
          "small_stones": 0, "big_stones": 0, "wage_per_gram": 4}],
         f"{NEW}-01-05", "t")
 prev = year_db.lookup_prev_wo("77001")
-check("بيانات رقم التشغيل من السنة السابقة",
+check("بيانات الباركود من السنة السابقة",
       prev is not None and abs(float(prev["gold_weight"] if "gold_weight" in prev
                                      else prev.get("gold", 0)) - 12.5) < 1e-6
       and prev.get("model_no") == "MY1", prev)

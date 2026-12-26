@@ -25,11 +25,11 @@ from services import numfmt as _nf
 from ui.widgets.common import live_search, load_pref, save_pref
 from ui.models_grid import card as _mg_card
 
-HEADERS = ["الموديل / رقم التشغيل", "العدد", "الوزن المقيد",
+HEADERS = ["الموديل / الباركود", "العدد", "الوزن المقيد",
            "الجهة / التاريخ"]
 # في وضع «الوارد بتاريخ» يتغيّر معنى العمود الأخير: لا تاريخَ بيعٍ
 # بل مكانُ القطعة اليوم ويومُ ورودها.
-HEADERS_IN = ["الموديل / رقم التشغيل", "العدد", "الوزن المقيد",
+HEADERS_IN = ["الموديل / الباركود", "العدد", "الوزن المقيد",
               "مع من الآن  ·  تاريخ الوارد"]
 
 
@@ -131,8 +131,8 @@ class ModelsScreen(QtWidgets.QWidget):
         self._sync = False          # يمنع ارتداد الإشارات بين التاريخ والقائمة
 
         self.search = kit.LineEdit()
-        self.search.setPlaceholderText("ابحث برقم الموديل أو رقم التشغيل أو اسم الجهة…")
-        self.search.setToolTip("بحث برقم الموديل أو رقم التشغيل أو اسم الجهة")
+        self.search.setPlaceholderText("ابحث برقم الموديل أو الباركود أو اسم الجهة…")
+        self.search.setToolTip("بحث برقم الموديل أو الباركود أو اسم الجهة")
         # 4.67: يتّسع ويضيق مع الشاشة — لا يفرض عرضاً يمدّها
         self.search.setMinimumWidth(150)
         self.search.setMaximumWidth(340)
@@ -214,7 +214,7 @@ class ModelsScreen(QtWidgets.QWidget):
         self.by_date = kit.CheckBox("البضاعة الواردة بتاريخ")
         self.by_date.setToolTip(
             "يعرض الموديلات التي وردت من التصنيع في اليوم المحدَّد —\n"
-            "كل موديل وأرقام تشغيله، ومع من كل قطعة اليوم:\n"
+            "كل موديل وأرقام باركوده، ومع من كل قطعة اليوم:\n"
             "«الخزنة» إن كانت متاحة، أو اسم الجهة إن خرجت إليها.")
         self.by_date.toggled.connect(self._on_date_mode)
 
@@ -294,7 +294,7 @@ class ModelsScreen(QtWidgets.QWidget):
             b.setCursor(QtCore.Qt.PointingHandCursor)
             self._vgrp.addButton(b, i)
             fb.addWidget(b)
-        self.btn_vguide.setToolTip("الدليل: شجرة الموديلات وأرقام تشغيلها")
+        self.btn_vguide.setToolTip("الدليل: شجرة الموديلات وأرقام باركودها")
         self.btn_vphotos.setToolTip("الصور: بطاقات الموديلات بصورها")
         self._vgrp.buttonClicked.connect(
             lambda b: self.set_face("photos" if b is self.btn_vphotos
@@ -312,7 +312,7 @@ class ModelsScreen(QtWidgets.QWidget):
         self.tree.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.tree.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._menu)
-        self.tree.setToolTip("انقر بالزر الأيمن على رقم تشغيل لتغيير موديله"
+        self.tree.setToolTip("انقر بالزر الأيمن على باركود لتغيير موديله"
                              " أو حذفه (أو حدّده واضغط Delete)")
         sc = QtWidgets.QShortcut(QtGui.QKeySequence(QtGui.QKeySequence.Delete),
                                  self.tree)
@@ -326,7 +326,7 @@ class ModelsScreen(QtWidgets.QWidget):
         self.summary = SummaryPanel()
         note = QtWidgets.QLabel(
             "رقم الموديل تصنيف وصفي لا مالي — لا يُنشأ له حساب ولا يدخل "
-            "في القيود. يُدخَل من شاشة الإنتاج والتوريد قبل رقم التشغيل.")
+            "في القيود. يُدخَل من شاشة الإنتاج والتوريد قبل الباركود.")
         note.setObjectName("cardSub")
         note.setWordWrap(True)
 
@@ -482,7 +482,7 @@ class ModelsScreen(QtWidgets.QWidget):
             if self._any_expanded():
                 self.tree.collapseAll()
             else:
-                # «توسيع الكل» يحتاج كل أرقام التشغيل: تُبنى الآن (مرةً واحدة)
+                # «توسيع الكل» يحتاج كل أرقام الباركود: تُبنى الآن (مرةً واحدة)
                 QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
                 self.tree.setUpdatesEnabled(False)
                 try:
@@ -496,11 +496,11 @@ class ModelsScreen(QtWidgets.QWidget):
             self.tree.blockSignals(False)
         self._fold_label()
 
-    # ══ أرقام التشغيل تُبنى عند فتح موديلها (5.2.9) ══
-    # كانت الشجرة تبني صفاً لكل رقم تشغيل في المصنع عند كل فتحٍ للشاشة —
+    # ══ أرقام الباركود تُبنى عند فتح موديلها (5.2.9) ══
+    # كانت الشجرة تبني صفاً لكل باركود في المصنع عند كل فتحٍ للشاشة —
     # عشرون ألف طقم = مئة ألف خلية قبل أن يظهر شيء، والموديلات مطويّةٌ أصلاً.
     # الآن يُبنى الموديل وفرعاه (طرف المناديب · الموجود) بأعدادهما وأوزانهما،
-    # وأرقام التشغيل تحت الفرع تُبنى حين يُفتح أو حين يطابقها البحث.
+    # وأرقام الباركود تحت الفرع تُبنى حين يُفتح أو حين يطابقها البحث.
     _LAZY = QtCore.Qt.UserRole + 8
 
     @staticmethod
@@ -524,7 +524,7 @@ class ModelsScreen(QtWidgets.QWidget):
         item.appendRow(self._cells(["…", "", "", ""]))
 
     def _build_branch(self, item):
-        """يبني أرقام التشغيل تحت فرعٍ لم يُفتح بعد — مرةً واحدة."""
+        """يبني أرقام الباركود تحت فرعٍ لم يُفتح بعد — مرةً واحدة."""
         key = item.data(self._LAZY) if item is not None else None
         if key is None:
             return False
@@ -628,7 +628,7 @@ class ModelsScreen(QtWidgets.QWidget):
                                 else "🖼 طباعة الصور")
         self.btn_photos.setToolTip(
             "صورة كل موديلٍ ورد في الفترة، أربع صور في صفحة A4،\n"
-            "وتحت كل صورة عددُ قطعه وأرقام تشغيلها ومع من هي."
+            "وتحت كل صورة عددُ قطعه وأرقام باركودها ومع من هي."
             if on else
             "صور الموديلات بالعدد الذي تختاره في كل صفحة A4 — تحت كل\n"
             "صورة اسم الموديل وكم بالخزنة وكم عند المناديب")
@@ -660,7 +660,7 @@ class ModelsScreen(QtWidgets.QWidget):
         self.refresh(force=True)
 
     def _refresh_received(self, force=False):
-        """يبني شجرة الوارد: كل موديلٍ وأرقام تشغيله ومع من هي اليوم."""
+        """يبني شجرة الوارد: كل موديلٍ وأرقام باركوده ومع من هي اليوم."""
         d1, d2 = dstr(self.d_from), dstr(self.d_to)
         mode = self._view()
         with db() as conn:
@@ -677,7 +677,7 @@ class ModelsScreen(QtWidgets.QWidget):
         self._render_received(res, mode)
 
     def _render_received(self, res, mode):
-        """الشجرة في وضع التاريخ: الموديل جذرٌ وأرقامُ تشغيله أوراقُه.
+        """الشجرة في وضع التاريخ: الموديل جذرٌ وأرقام باركوده أوراقُه.
 
         لا فرعَ وسيطاً هنا: السؤال «ماذا ورد ذلك اليوم وأين هو الآن»
         يُجاب سطراً لكل قطعة، ومكانُها عمودٌ لا مستوى في الشجرة —
@@ -995,7 +995,7 @@ class ModelsScreen(QtWidgets.QWidget):
     # ══════════ الإجراءات ══════════
     def apply_filter(self, text):
         """البحث (4.56): برقم الموديل يُعرض الموديل كاملاً؛ وباسم الجهة
-        أو رقم التشغيل تُعرض **أرقام التشغيل المطابقة وحدها** تحت
+        أو الباركود تُعرض **أرقام الباركود المطابقة وحدها** تحت
         موديلاتها، والعدد والوزن في الرؤوس لها هي.
 
         كان البحث باسم جهةٍ يُظهر الموديل كاملاً — بقطع الجهات الأخرى
@@ -1084,7 +1084,7 @@ class ModelsScreen(QtWidgets.QWidget):
                     self.tree.expand(c0.index())
                 n += bn
                 w += bw
-            else:                                  # رقم تشغيل
+            else:                                  # باركود
                 c3 = item.child(r, 3)
                 hide = not (text in c0.text()
                             or (c3 is not None and text in c3.text()))
@@ -1125,7 +1125,7 @@ class ModelsScreen(QtWidgets.QWidget):
             m.addAction("✎ تغيير موديل هذا الطقم",
                         lambda: self.assign_model(val))
             m.addSeparator()
-            m.addAction("🗑 حذف رقم التشغيل",
+            m.addAction("🗑 حذف الباركود",
                         lambda: self.delete_wo(val))
         m.exec_(self.tree.viewport().mapToGlobal(pos))
 
@@ -1160,13 +1160,13 @@ class ModelsScreen(QtWidgets.QWidget):
                         lambda: self.restore_image(val))
 
     def delete_wo(self, wo_id):
-        """يحذف رقم التشغيل (توريده) فيختفي من الدليل ولوحة التحكم."""
+        """يحذف الباركود (توريده) فيختفي من الدليل ولوحة التحكم."""
         from ui.wo_delete import delete_wo
         if delete_wo(self, wo_id, self.user):
             self.refresh(force=True)
 
     def _delete_selected(self):
-        """زر Delete على رقم تشغيلٍ محدَّد في الشجرة."""
+        """زر Delete على باركودٍ محدَّد في الشجرة."""
         idx = self.tree.currentIndex()
         if not idx.isValid():
             return
@@ -1366,7 +1366,7 @@ class ModelsScreen(QtWidgets.QWidget):
                     " WHERE id=?", (wo_id,)).fetchone()
             new, ok = QtWidgets.QInputDialog.getItem(
                 self, "تغيير موديل الطقم",
-                f"رقم التشغيل: {w['work_order_no']}\n\nالموديل:",
+                f"الباركود: {w['work_order_no']}\n\nالموديل:",
                 names or [""], 0, True)
             if not ok:
                 return
@@ -1430,7 +1430,7 @@ class ModelsScreen(QtWidgets.QWidget):
             from services import print_manager
             if self.by_date.isChecked():
                 # في وضع التاريخ: صور وارد الفترة وحدها، وتحت كل
-                # صورة عددُ قطعها وأرقام تشغيلها ومع من هي — وبالخيارات
+                # صورة عددُ قطعها وأرقام باركودها ومع من هي — وبالخيارات
                 # الثلاثة كغيرها (5.12.7)
                 opts = self._ask_photo_options(received=True)
                 if not opts:

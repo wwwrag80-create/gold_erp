@@ -4,7 +4,7 @@
 يختار المستخدم اليوم (اليوم · أمس · أي تاريخ)، فتظهر عمليات ذلك اليوم
 كلها — ثم يفرزها بزرّ نوعها: «المبيعات» يُظهر فواتير البيع وحدها باسم
 العميل والوزن الذي أخذه، و«القبض» السندات… وفي كل سطرٍ «📄 عرض» يفتح
-المستند كما يُطبع، و«🖼 الصور» يفتح صور موديلاته بأرقام تشغيلها (للفواتير
+المستند كما يُطبع، و«🖼 الصور» يفتح صور موديلاته بأرقام باركودها (للفواتير
 والتوريد والمشتريات الضريبية).
 
 المصدر `models.day_feed.day` — المصدر نفسه الذي يقرأ منه رابط المدير،
@@ -108,7 +108,7 @@ class DailyMovesScreen(QtWidgets.QWidget):
         fit_columns(self.tbl, [9, 12, 26, 11, 13, 7, 9, 13])
         self.hint = QtWidgets.QLabel(
             "نقرٌ مزدوج على السطر يفتح المستند · «🖼 الصور» صور موديلاته "
-            "بأرقام تشغيلها")
+            "بأرقام باركودها")
         self.hint.setObjectName("cardSub")
 
         lay = QtWidgets.QVBoxLayout(self)
@@ -270,7 +270,7 @@ class DailyMovesScreen(QtWidgets.QWidget):
             (f"{len(self.shown)} من {len(self.docs)} عملية — " if
              (q or self.group != "all") else "")
             + "نقرٌ مزدوج على السطر يفتح المستند · «🖼 الصور» صور موديلاته "
-              "بأرقام تشغيلها")
+              "بأرقام باركودها")
 
     def _actions(self, r, d):
         from services import print_manager as pm
@@ -289,7 +289,7 @@ class DailyMovesScreen(QtWidgets.QWidget):
             p = QtWidgets.QToolButton()
             p.setObjectName("rowAct")
             p.setText("🖼 الصور")
-            p.setToolTip("صور موديلات المستند بأرقام تشغيلها")
+            p.setToolTip("صور موديلات المستند بأرقام باركودها")
             p.clicked.connect(lambda _c=False, i=r: self.photos(i))
             h.addWidget(p)
         h.addStretch(1)

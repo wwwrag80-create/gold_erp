@@ -213,7 +213,7 @@ def delete(conn, entry_id, username, reason="", for_edit=False):
     else:
         reverse_entry(conn, d["eid"], username)
     if wos:
-        # 5.12.53: أسطر الذهب بالوزن (بلا رقم تشغيل) لا يبقى لبطاقاتها
+        # 5.12.53: أسطر الذهب بالوزن (بلا باركود) لا يبقى لبطاقاتها
         # المخفية ذهبٌ في الخزنة بعد حذف فاتورتها
         from models import inventory as _inv
         _inv.retire_weight_stubs(conn, wos, username)

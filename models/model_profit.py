@@ -157,7 +157,7 @@ def by_stock(conn, date_from=None, date_to=None):
         r["back"], r["out"], r["count"] = c["returned"], c["sold"], c["count"]
         r["pieces"], r["outside"] = c["pieces"], c["pieces"] - c["count"]
         r["by_weight"] = k in bulk and k not in cnt
-        # سطورٌ بالوزن بلا رقم تشغيل ولا موديل: وزنٌ لا قطع
+        # سطورٌ بالوزن بلا باركود ولا موديل: وزنٌ لا قطع
         if not r["by_weight"] and k not in cnt:
             r["by_weight"] = k == "—"
     # الأكثر مبيعاً أولاً (ما رجع ليس مبيعاً)، ثم ما لم يُبَع منه مرتّباً

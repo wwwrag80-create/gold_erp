@@ -141,7 +141,7 @@ class WelcomeScreen(QtWidgets.QWidget):
 
         hint = QtWidgets.QLabel(
             "اختر شاشة من القائمة على اليمين للبدء  ·  أو اضغط Ctrl+K "
-            "للبحث الموحّد (اسم · رقم تشغيل · رقم فاتورة · اسم شاشة)")
+            "للبحث الموحّد (اسم · باركود · رقم فاتورة · اسم شاشة)")
         hint.setObjectName("welcomeHint")
         hint.setAlignment(QtCore.Qt.AlignCenter)
         hint.setWordWrap(True)

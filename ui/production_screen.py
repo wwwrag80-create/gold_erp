@@ -4,7 +4,7 @@
 بـEnter والأسهم، ثم الدفعة في جدولٍ أول عمودٍ فيه زرّا تعديل السطر
 وحذفه.
 
-تفكيك أوزان رقم التشغيل: الذهب | الفصوص | الأحجار | الأحجار بعد الخصم |
+تفكيك أوزان الباركود: الذهب | الفصوص | الأحجار | الأحجار بعد الخصم |
 الوزن المقيد (الأثر المالي والمخزني) | الذهب القائم (للإحصاء فقط، بلا
 أثر محاسبي). ولكل سطرٍ عيارُ كتابته، والقيد بمكافئ 18 دائماً.
 """
@@ -166,10 +166,10 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         ثم **إلى أي حساب** تدخل البضاعة (الذهب المشغول افتراضاً،
         ويُضاف حسابٌ جديد من الشاشة)، والعيار إن كانت الوجهة صندوق
         الكسر.
-      ② **سطر الإدخال** — يتكرّر مع كل طقم: الموديل ← رقم التشغيل
+      ② **سطر الإدخال** — يتكرّر مع كل طقم: الموديل ← الباركود
         ← الذهب ← الفصوص ← الأحجار ← بعد الخصم ← ملاحظات ← المقيد ←
         القائم ← العيار. وEnter والأسهم تتنقّل بين الخانات، ولا
-        يتجاوز Enter رقم التشغيل وهو فارغ، وبعد الإضافة يعود إليه.
+        يتجاوز Enter الباركود وهو فارغ، وبعد الإضافة يعود إليه.
       ③ **الدفعة** — جدولٌ أول عمودٍ فيه زرّا تعديل السطر وحذفه،
         والإجمالي تحته، ثم الترحيل بقيدٍ مجمّعٍ واحد.
 
@@ -179,13 +179,13 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
 
     # العمود الأول بلا عنوان: فيه زرّا تعديل السطر وحذفه.
     # عمود الأجر حُذف مع خانته: التوريد لا يُسأل فيه عن أجر.
-    COLS = ["", "رقم الموديل", "رقم التشغيل", "العيار", "الوزن المقيد",
+    COLS = ["", "رقم الموديل", "الباركود", "العيار", "الوزن المقيد",
             "الوزن القائم", "الذهب", "الفصوص", "الأحجار",
             "الأحجار بعد الخصم", "💎 الماس", "نسبة الخصم", "ملاحظات"]
     # 5.0.5: العناوين الطويلة سطران في رأس الجدول — فلا يُقصّ عنوانٌ في
     # الشاشة الضيقة والجدول يملأ العرض بلا سحب (`two_line_header`)
     HEAD_SHOWN = {"رقم الموديل": "رقم\nالموديل",
-                  "رقم التشغيل": "رقم\nالتشغيل",
+                  "الباركود": "الباركود",
                   "الوزن المقيد": "الوزن\nالمقيد",
                   "الوزن القائم": "الوزن\nالقائم",
                   "الأحجار بعد الخصم": "الأحجار\nبعد الخصم",
@@ -253,7 +253,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         # ورقةُ الورشة ورقمُ الطلب وكشفُ التسليم — للدفعة مرجعٌ خارج
         # النظام يعود إليه المحاسب حين يُسأل «من أين جاءت هذه؟».
         # يُحفظ مع القيد ويظهر في بيان كشف الحساب وحده مُسمّى، فلا
-        # يلتبس برقم التشغيل ولا برقم القيد.
+        # يلتبس بالباركود ولا برقم القيد.
         self.reference = kit.LineEdit()
         self.reference.setPlaceholderText("رقم ورقة الورشة أو الطلب…")
         self.reference.setToolTip(
@@ -262,11 +262,11 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         self.tazeena_label = big_label()
         self.tazeena_label.setWordWrap(True)
         # ══ نوع الإدخال (5.12.100) ══
-        # «عادي»: رقم التشغيل والوزن فقط — والوزن هو الوزن المقيد.
+        # «عادي»: الباركود والوزن فقط — والوزن هو الوزن المقيد.
         # «تفصيلي»: السطر كاملاً (الموديل والذهب والفصوص والأحجار…)
         from ui.widgets.common import load_pref
         self.b_normal = kit.RadioButton("عادي")
-        self.b_normal.setToolTip("رقم التشغيل والوزن فقط — والوزن هو الوزن"
+        self.b_normal.setToolTip("الباركود والوزن فقط — والوزن هو الوزن"
                                  " المقيد")
         self.b_detail = kit.RadioButton("تفصيلي")
         self.b_detail.setToolTip("الموديل والذهب والفصوص والأحجار والماس"
@@ -319,7 +319,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         box.setToolTip("Enter ينتقل للخانة التالية · الأسهم ← → تتنقّل · "
                        "Enter على آخر خانة يضيف السطر")
         # رقم الموديل: تصنيف وصفي يجمع الأطقم المتشابهة تصميماً.
-        # يُدخَل قبل رقم التشغيل ويبقى ثابتاً لأطقم الدفعة الواحدة،
+        # يُدخَل قبل الباركود ويبقى ثابتاً لأطقم الدفعة الواحدة،
         # فيُدخل مرة ويُربط بكل ما بعده حتى يُغيّره المستخدم.
         self.model_no = kit.ComboBox()
         self.model_no.setEditable(True)
@@ -422,7 +422,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         # والقائم المحسوبان، والعيار الذي يصف ما كُتب.
         fields = [
             ("رقم الموديل", model_box, 3),
-            ("رقم التشغيل", self.wo_no, 2),
+            ("الباركود", self.wo_no, 2),
             ("الذهب", self.gold, 2),
             ("الفصوص", self.small, 2),
             ("الأحجار", self.big, 2),
@@ -460,7 +460,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
 
         # ترتيب التنقّل هو ترتيب الخانات القابلة للكتابة: المشتقّات
         # (المقيد والقائم وبعد الخصم) تُتخطّى فلا يقف المؤشر عندها.
-        # ورقم التشغيل **إلزامي**: Enter لا يتجاوزه وهو فارغ. وبعد
+        # والباركود **إلزامي**: Enter لا يتجاوزه وهو فارغ. وبعد
         # إضافة السطر يعود المؤشر إليه لا إلى الموديل — الموديل ثابتٌ
         # لأطقم الدفعة، والرقم هو ما يتغيّر في كل سطر.
         self._chain = [self.model_no, self.wo_no, self.gold, self.small,
@@ -482,7 +482,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         self.render_batch()
 
     def _apply_entry_kind(self):
-        """«عادي»: رقم التشغيل والوزن فقط (الوزن = الوزن المقيد)، والعيار
+        """«عادي»: الباركود والوزن فقط (الوزن = الوزن المقيد)، والعيار
         عيار النظام؛ و«تفصيلي»: السطر كاملاً كما كان."""
         normal = self.is_normal()
         keep = (self.wo_no, self.gold)
@@ -514,7 +514,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
             self.recalc()
 
     def _lock_italian(self, *_):
-        """رقم تشغيلٍ تجميعي ⇒ موديله «ايطاليات» لا يُغيَّر؛ وغيره حرّ."""
+        """باركودٍ تجميعي ⇒ موديله «ايطاليات» لا يُغيَّر؛ وغيره حرّ."""
         bulk = inventory.is_bulk_no(self.wo_no.text())
         if bulk:
             self.model_no.setCurrentText(inventory.ITALIAN_MODEL)
@@ -553,7 +553,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
             err(self, e)
 
     def _add_from_enter(self):
-        """Enter على آخر خانة: يُضاف السطر ويعود المؤشر لرقم التشغيل.
+        """Enter على آخر خانة: يُضاف السطر ويعود المؤشر للباركود.
 
         وإن رُفض السطر (وزنٌ ناقص مثلاً) يبقى المؤشر حيث هو ليُصحَّح
         — لا يقفز إلى أول السطر فيضيع موضع الخطأ.
@@ -886,10 +886,10 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         try:
             wo_no = self.wo_no.text().strip()
             if not wo_no:
-                raise ValueError("أدخل رقم التشغيل")
+                raise ValueError("أدخل الباركود")
             if any(b["wo_no"] == wo_no for b in self.batch):
                 raise ValueError(
-                    f"رقم التشغيل {wo_no} مضاف مسبقاً في هذه الدفعة")
+                    f"الباركود {wo_no} مضاف مسبقاً في هذه الدفعة")
             normal = self.is_normal()
             if normal and self.gold.value() <= 0:
                 raise ValueError("أدخل الوزن")
@@ -987,7 +987,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         f = QtWidgets.QFormLayout()
         if self.is_normal() and not self._row_detailed(b):
             # 5.12.100: «عادي» — الرقم والوزن (المقيد) فقط
-            f.addRow("رقم التشغيل:", w_no)
+            f.addRow("الباركود:", w_no)
             f.addRow("الوزن:", w_gold)
             for w in (w_model, w_small, w_big, w_rate, w_dia, w_notes,
                       w_karat, prev):
@@ -995,7 +995,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
                 w.hide()
         else:
             f.addRow("رقم الموديل:", w_model)
-            f.addRow("رقم التشغيل:", w_no)
+            f.addRow("الباركود:", w_no)
             # بترتيب سطر الإدخال نفسه: المكوّنات ثم الملاحظة ثم العيار
             f.addRow("الذهب:", w_gold)
             f.addRow("الفصوص:", w_small)
@@ -1017,10 +1017,10 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
             return
         no = w_no.text().strip()
         if not no:
-            err(self, "أدخل رقم التشغيل")
+            err(self, "أدخل الباركود")
             return
         if any(x is not b and x["wo_no"] == no for x in self.batch):
-            err(self, f"رقم التشغيل {no} مضاف مسبقاً في هذه الدفعة")
+            err(self, f"الباركود {no} مضاف مسبقاً في هذه الدفعة")
             return
         if w_gold.value() + w_small.value() + w_big.value() <= 0:
             err(self, "أدخل وزناً واحداً على الأقل")
@@ -1107,14 +1107,14 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
                     or int(b.get("karat") or kv.active()) != kv.active())
 
     def _hide_detail_cols(self):
-        """«عادي»: الجدول برقم التشغيل والوزن المقيد (والموديل إن كان لسطرٍ
+        """«عادي»: الجدول بالباركود والوزن المقيد (والموديل إن كان لسطرٍ
         موديلٌ محفوظ) — وسطرٌ تفصيليٌّ في الدفعة يُظهر الأعمدة كلها فلا
         يختفي شيءٌ من بياناته."""
         normal = self.is_normal() and not any(
             self._row_detailed(b) for b in self.batch)
         has_model = any((b.get("model_no") or "").strip()
                         for b in self.batch)
-        always = {"", "رقم التشغيل", "الوزن المقيد"}
+        always = {"", "الباركود", "الوزن المقيد"}
         for c, h in enumerate(self.COLS):
             hide = normal and h not in always and not (
                 h == "رقم الموديل" and has_model)
@@ -1365,7 +1365,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
                 wo = conn.execute(
                     "SELECT * FROM work_orders WHERE id=?", (source_id,)).fetchone()
                 if not wo:
-                    raise ValueError("رقم التشغيل غير موجود")
+                    raise ValueError("الباركود غير موجود")
                 # الرقم التجميعي يُحدَّث قيدُه مع كل دفعة — فالدفعة المفتوحة
                 # من «المستعجل» تُعرف بقيدها لا بقيد الطقم الأخير
                 if entry_id:

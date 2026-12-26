@@ -52,7 +52,7 @@ _NONCE_CAP = 600
 
 
 def _inv_shown(no):
-    """رقم التشغيل كما يُعرض — سطر الذهب بالوزن «بالوزن» لا مفتاحه."""
+    """الباركود كما يُعرض — سطر الذهب بالوزن «بالوزن» لا مفتاحه."""
     from models.inventory import shown_no
     return shown_no(no)
 
@@ -936,7 +936,7 @@ def offline_list(conn, base, unlocked=False):
 
 
 def offline_wo(conn):
-    """ردّ «بيانات رقم التشغيل» لكل طقم — للبيع وللمرتجع — كما يردّه الجهاز
+    """ردّ «بيانات الباركود» لكل طقم — للبيع وللمرتجع — كما يردّه الجهاز
     (`wo_info`)، فيُكمل الجوال سطر الطقم والجهاز مطفأ. والحكم الأخير
     للجهاز عند الإرسال (5.11.8)."""
     from models import inventory
@@ -2060,7 +2060,7 @@ def sec_page(conn, base, csrf, login_set=False):
         + _pin_box("desk", "🛡 رمز المدير — قفل التعديل والحذف في البرنامج",
                    has_d,
                    "رمزٌ واحد: لا يُعدَّل ولا يُحذف في البرنامج (أي جهاز) مستندٌ ولا"
-                   " حسابٌ ولا جهةٌ ولا موديلٌ ولا رقم تشغيل إلا به — ونافذة «رابط"
+                   " حسابٌ ولا جهةٌ ولا موديلٌ ولا باركود إلا به — ونافذة «رابط"
                    " المدير» في دليل الموديلات لا تُفتح إلا به.",
                    (f'<div class="st {"on" if d_on else "off"}" style="margin-top:'
                     f'12px">{_e(desk_label(conn))}</div>'
@@ -2320,7 +2320,7 @@ def search_parties(conn, q, limit=14, types=None):
 
 
 def wo_info(conn, no, mode, date=None, edit_inv=None):
-    """بيانات رقم التشغيل لسطر الإدخال — كما يستدعيها البرنامج."""
+    """بيانات الباركود لسطر الإدخال — كما يستدعيها البرنامج."""
     from models import inventory
     from models import invoices as inv
     from models import stock_home
@@ -2328,18 +2328,18 @@ def wo_info(conn, no, mode, date=None, edit_inv=None):
     from services import karat_view as kv
     no = str(no or "").strip()
     if not no:
-        return {"ok": False, "error": "اكتب رقم التشغيل"}
+        return {"ok": False, "error": "اكتب الباركود"}
     if mode == "supply":
         if inventory.is_bulk_no(no):
             return {"ok": True, "bulk": True, "no": no,
                     "model": inventory.ITALIAN_MODEL}
         if inventory.get_wo_by_no(conn, no) is not None:
-            return {"ok": False, "error": f"رقم التشغيل {no} موجود من قبل —"
+            return {"ok": False, "error": f"الباركود {no} موجود من قبل —"
                                           " لكل طقمٍ رقمه"}
         return {"ok": True, "bulk": False, "no": no, "new": True}
     wo = inventory.get_wo_by_no(conn, no)
     if wo is None:
-        return {"ok": False, "error": f"رقم التشغيل {no} غير موجود"}
+        return {"ok": False, "error": f"الباركود {no} غير موجود"}
     kind = wm.SALE if mode == "sale" else wm.RETURN
     bulk = bool(wo["is_bulk"])
     avail = 0.0 if bulk else float(wm.default_weight(conn, wo, kind))
@@ -2459,7 +2459,7 @@ def home(conn, base, csrf):
     more = "".join((
         tile("ages", AGES_TITLE, "أعمار الموديلات في الخزنة والخارج · العدد"
              " والمباع والمخزون", _link(base, "/ages")),
-        tile("sets", "حركة الطقم", "ابحث برقم التشغيل أو بالوزن — تفصيل "
+        tile("sets", "حركة الطقم", "ابحث بالباركود أو بالوزن — تفصيل "
              "وزنه ودفعته وحركاته", _link(base, "/sets")),
         tile("received", "الوارد بتاريخ", "البضاعة الواردة بموديلاتها",
              _link(base, tab="received")),
@@ -2496,15 +2496,15 @@ def home(conn, base, csrf):
 
 
 # ══════════════════════════════════════════════════════════════════
-#  حركة الطقم (5.6.1) — كشاشة البرنامج: برقم التشغيل أو بالوزن
+#  حركة الطقم (5.6.1) — كشاشة البرنامج: بالباركود أو بالوزن
 # ------------------------------------------------------------------
-#  برقم التشغيل: بطاقة تفاصيله (الأوزان والذهب والفصوص والأحجار، ودفعة
+#  بالباركود: بطاقة تفاصيله (الأوزان والذهب والفصوص والأحجار، ودفعة
 #  توريده، ومكانه الآن) وصورة موديله، ثم سجل حركاته زمنياً بأزرار الصور
 #  والفاتورة. وبالوزن المقيد أو القائم: الأطقم الأقرب إليه، الأقرب أولاً.
 #  المصدر `inventory.item_history` و`set_lookup` — قراءةٌ محضة.
 # ══════════════════════════════════════════════════════════════════
 
-SET_MODES = (("no", "رقم التشغيل"), ("reg", "الوزن المقيد"),
+SET_MODES = (("no", "الباركود"), ("reg", "الوزن المقيد"),
              ("standing", "الوزن القائم"))
 
 _SETS_CSS = """
@@ -2709,8 +2709,8 @@ def _set_near(conn, base, by, v):
     return (f'<div class="panel"><h3>{icon("search", 19)}أقرب {len(rows)} طقماً'
             f' إلى {_e(label)} {_m(v)} {u}<span class="hint" style="font-'
             f'weight:400;font-size:13px;color:var(--muted)">— الأقرب أولاً · '
-            f'انقر رقم التشغيل يفتح حركته</span></h3><div class="scroll">'
-            f'<table class="tbl"><tr><th>رقم التشغيل</th><th>الموديل</th>'
+            f'انقر الباركود يفتح حركته</span></h3><div class="scroll">'
+            f'<table class="tbl"><tr><th>الباركود</th><th>الموديل</th>'
             f'<th class="n">الوزن المقيد</th><th class="n">الوزن القائم</th>'
             f'<th class="n">الذهب</th><th class="n">الفصوص</th>'
             f'<th class="n">الأحجار</th><th class="n">الفرق</th>'
@@ -2722,14 +2722,14 @@ def sets_page(conn, base, csrf, query):
     q = str(query.get("q") or "").strip()[:40]
     opts = "".join(f'<option value="{k}"{" selected" if k == by else ""}>'
                    f'{t}</option>' for k, t in SET_MODES)
-    ph = ("اكتب رقم التشغيل…" if by == "no" else
+    ph = ("اكتب الباركود…" if by == "no" else
           f"اكتب الوزن ({_unit()}) — تظهر الأطقم الأقرب إليه…")
     form = (f'<div class="panel"><form class="sform" method="get" action="'
             f'{_e(base + "/sets")}"><label>البحث بـ<select name="by" '
             f'onchange="this.form.q.placeholder=this.value===\'no\'?'
-            f'\'اكتب رقم التشغيل…\':\'اكتب الوزن — تظهر الأطقم الأقرب '
+            f'\'اكتب الباركود…\':\'اكتب الوزن — تظهر الأطقم الأقرب '
             f'إليه…\';this.form.q.focus()">{opts}</select></label>'
-            f'<label class="q">رقم التشغيل أو الوزن<input name="q" value="'
+            f'<label class="q">الباركود أو الوزن<input name="q" value="'
             f'{_e(q)}" placeholder="{_e(ph)}" autocomplete="off" autofocus '
             f'inputmode="{"text" if by == "no" else "decimal"}"></label>'
             f'<button class="btn">{icon("search", 16)}بحث</button></form>'
@@ -2747,7 +2747,7 @@ def sets_page(conn, base, csrf, query):
         except ValueError as e:
             body = f'<div class="msg bad">{_e(str(e))}</div>'
     else:
-        body = ('<div class="panel"><div class="empty">اكتب رقم التشغيل ثم '
+        body = ('<div class="panel"><div class="empty">اكتب الباركود ثم '
                 '«بحث» — تظهر تفاصيل الطقم ودفعته وحركاته كاملةً. أو اختر '
                 '«الوزن المقيد» أو «الوزن القائم» واكتب الوزن.</div></div>')
     inner = (f'<div class="ptitle"><h2>{icon("sets", 22)}حركة الطقم</h2>'
@@ -3841,7 +3841,7 @@ def moves_page(conn, base, csrf, query):
             f'{_e(_span(d1, d2))}<span class="pill">{len(docs)} عملية</span>'
             f'<span class="pill">{_w(tw)} {u}</span><span class="sp"></span>'
             f'{_op_filter()}'
-            f'<input id="mq" placeholder="ابحث بالطرف أو الرقم أو رقم التشغيل'
+            f'<input id="mq" placeholder="ابحث بالطرف أو الرقم أو الباركود'
             f'…" style="min-width:240px"></h3>' + _OPSUM
             + ('<div class="scroll"><table class="tbl"><tr><th>التاريخ</th>'
                '<th>العملية</th><th>المستند</th><th>الطرف</th>'
@@ -3998,7 +3998,7 @@ def stmt_page(conn, base, csrf, query):
     gb = rows[-1]["gbal"] if rows else 0.0
     cb = rows[-1]["cbal"] if rows else 0.0
     # 5.12.57: «عرض» في لوحة رصيد الذهب — ما بقي عند الجهة من أطقم: صورها
-    # (قالب «الصافي» في تحليل المبيعات) أو تقريرٌ بأرقام تشغيلها وأوزانها
+    # (قالب «الصافي» في تحليل المبيعات) أو تقريرٌ بأرقام باركودها وأوزانها
     gacts = ""
     ent = conn.execute("SELECT id, name FROM entities WHERE account_id=?"
                        " AND is_deleted=0"
@@ -4017,7 +4017,7 @@ def stmt_page(conn, base, csrf, query):
                  f'<a class="btn sm gh" target="_blank" rel="noopener" href="'
                  f'{_e(ph)}" title="صور ما بقي عند {_e(ent["name"])}">🖼 صور</a>'
                  f'<a class="btn sm gh" target="_blank" rel="noopener" href="'
-                 f'{_e(rp)}" title="تقرير بأرقام التشغيل المتبقية عنده">'
+                 f'{_e(rp)}" title="تقرير بأرقام الباركود المتبقية عنده">'
                  f'📋 تقرير</a></div>')
     kp = _stmt_kpis(rows, d1, d2, gacts)
     mg_btn = ('<button class="btn sm gold" id="mgbtn" style="display:none">'
@@ -4185,7 +4185,7 @@ def analytics_page(conn, base, csrf, query):
         f'<label>إلى<input type="date" name="to" value="{_e(d2)}"></label>'
         f'<label>العيارات<select name="k">{kopts}</select></label>'
         f'<label>العرض<select name="mode"><option value="detail"'
-        f'{"" if report else " selected"}>تفصيلي — اللوحات وأرقام التشغيل '
+        f'{"" if report else " selected"}>تفصيلي — اللوحات وأرقام الباركود '
         f'والأوزان</option><option value="report"'
         f'{" selected" if report else ""}>تقرير — المصروف والمرتجع والصافي '
         f'بأرقامها فقط</option></select></label>'
@@ -4222,7 +4222,7 @@ def analytics_page(conn, base, csrf, query):
             "returns": f"{p['returns']['count']} فاتورة · أجور "
                        f"{_m(p['returns']['wages'])}",
             "net_sold": ("المصروف − المرتجع" if report else
-                         f"{p['net_sold']['count']} رقم تشغيل"),
+                         f"{p['net_sold']['count']} باركود"),
             "collection": f"{coll['count']} سند قبض"}
     if report:
         titles.update({"sales": "المصروف (المبيعات)",
@@ -4237,13 +4237,13 @@ def analytics_page(conn, base, csrf, query):
                     for d in details[key]]
         else:
             if key in merged:
-                heads = ["رقم التشغيل (بلا تكرار)",
+                heads = ["الباركود (بلا تكرار)",
                          f"الوزن (جم {k})" if key == "net_sold"
                          else f"الوزن المقيد (جم {k})"]
             elif key == "net_sold":
-                heads = ["رقم التشغيل", f"الوزن (جم {k})"]
+                heads = ["الباركود", f"الوزن (جم {k})"]
             else:
-                heads = ["رقم التشغيل", f"الوزن المقيد (جم {k})"]
+                heads = ["الباركود", f"الوزن المقيد (جم {k})"]
             rows = [(d["wo"], _m(g(d["weight"]))) for d in details[key]]
             if key == "returns":
                 heads = heads + ["الآن"]
@@ -4703,7 +4703,7 @@ def _op_form(conn, base, kind, edit=None):
         # 5.7.7: خانة صورة الطقم (صورة موديله إن وُجدت) بجانب الإدخال
         h2 = (f'<section class="panel"><h3>② إدخال الطقم</h3>'
               f'<div class="erow"><div class="eflds"><div class="fg">'
-              f'<label>رقم التشغيل<input id="eno" autocomplete="off" '
+              f'<label>الباركود<input id="eno" autocomplete="off" '
               f'placeholder="اكتب الرقم ثم Enter"></label>'
               f'<label>الموديل<input id="emodel" readonly placeholder="تلقائي">'
               f'</label><label>الوزن<input id="ew" class="num" '
@@ -4715,7 +4715,7 @@ def _op_form(conn, base, kind, edit=None):
               f' id="eadd">{icon("plus", 16)}إضافة سطر</button></label></div>'
               f'<div class="note" id="einfo"></div></div>'
               f'<div class="eph" id="eph"><span class="none">صورة الطقم تظهر '
-              f'هنا بعد رقم التشغيل</span></div></div>'
+              f'هنا بعد الباركود</span></div></div>'
               f'<details style="margin-top:8px"><summary class="note">سطر «أجر '
               f'فقط» (بلا ذهب)</summary><div class="fg" style="margin-top:8px">'
               f'<label>المبلغ<input id="woamt" class="num" inputmode="decimal">'
@@ -4724,7 +4724,7 @@ def _op_form(conn, base, kind, edit=None):
               f'class="btn gh" id="woadd">إضافة الأجر</button></label></div>'
               f'</details></section>')
         h3 = ('<section class="panel"><h3>③ البنود</h3><div class="scroll">'
-              '<table class="tbl" id="lines"><tr><th>#</th><th>رقم التشغيل</th>'
+              '<table class="tbl" id="lines"><tr><th>#</th><th>الباركود</th>'
               '<th>الموديل</th><th class="n">الوزن</th><th>العيار</th>'
               '<th class="n">الأجر/جم</th><th class="n">الأجور</th>'
               '<th class="n">الماس</th><th></th></tr></table></div>'
@@ -4803,7 +4803,7 @@ def _op_form(conn, base, kind, edit=None):
               f'id="notes" maxlength="80" placeholder="رقم فاتورة الورشة أو '
               f'اسم الدفعة"></label></div></section>')
         h2 = (f'<section class="panel"><h3>② إدخال الطقم</h3><div class="fg">'
-              f'<label>رقم التشغيل<input id="sno" autocomplete="off"></label>'
+              f'<label>الباركود<input id="sno" autocomplete="off"></label>'
               f'<label class="ac">الموديل<input id="smodel" autocomplete="off">'
               f'</label><label>الذهب<input id="sg" class="num" inputmode='
               f'"decimal"></label><label>الفصوص<input id="ss" class="num" '
@@ -4818,7 +4818,7 @@ def _op_form(conn, base, kind, edit=None):
               f'خصمها ({int(config.STONE_DISCOUNT_RATE * 100)}%) — كما في شاشة '
               f'التوريد.</div></section>')
         h3 = ('<section class="panel"><h3>③ أطقم الدفعة</h3><div class="scroll">'
-              '<table class="tbl" id="lines"><tr><th>#</th><th>رقم التشغيل</th>'
+              '<table class="tbl" id="lines"><tr><th>#</th><th>الباركود</th>'
               '<th>الموديل</th><th class="n">الذهب</th><th class="n">الفصوص'
               '</th><th class="n">الأحجار</th><th>العيار</th><th class="n">'
               'الماس</th><th></th></tr></table></div><div class="kpis" id="tot"'
@@ -4884,13 +4884,13 @@ _OPS_JS = r"""
      (K==='sale'?'الباقي في الخزنة ':'الخارج عند الجهات ')+r.avail.toFixed(2)+
      ' عيار '+r.karat)+(r.acc?' · من '+r.acc:'');
     goNext();});}
-  // 5.7.6: بعد رقم التشغيل يظهر وزنه وينتقل المؤشر إلى خانة الأجر وقيمتها
+  // 5.7.6: بعد الباركود يظهر وزنه وينتقل المؤشر إلى خانة الأجر وقيمتها
   // محدّدة — يُكتب أجرٌ جديد فوقها مباشرةً أو تُترك، ثم Enter يضيف السطر.
   // (الرقم التجميعي: إلى الوزن أولاً، ثم Enter إلى الأجر)
   // 5.7.7: صورة الطقم (موديله) — تُكبَّر بالنقر في صفحةٍ جديدة
   function photo(r){var b=$('eph');if(!b)return;
    if(!r){b.className='eph';b.innerHTML='<span class="none">صورة الطقم تظهر '+
-    'هنا بعد رقم التشغيل</span>';return;}
+    'هنا بعد الباركود</span>';return;}
    if(r.img&&r.model){var u=MW.base+'/img/'+encodeURIComponent(r.model),
      v=r.ver?('v='+encodeURIComponent(r.ver)):'';
     b.className='eph has';b.innerHTML='<a target="_blank" rel="noopener" href="'+
@@ -5095,7 +5095,7 @@ _OPS_JS = r"""
   MW.ac($('smodel'),'/api/models',null);
   function chk(){var no=MW.dig($('sno').value).trim();if(!no)return Promise.resolve(false);
    if(lines.some(function(l){return l.no===no&&!l.bulk;})){
-    MW.toast('رقم التشغيل مكرّر في الدفعة',false);return Promise.resolve(false);}
+    MW.toast('الباركود مكرّر في الدفعة',false);return Promise.resolve(false);}
    return MW.get('/api/wo',{no:no,mode:'supply'}).then(function(r){
     if(!r.ok){MW.toast(r.error,false);$('sno').select();return false;}
     if(r.bulk&&!$('smodel').value)$('smodel').value=r.model||'';
@@ -5272,7 +5272,7 @@ def _invoice_input(conn, kind, data, orig=None, items=()):
             continue
         wo = inventory.get_wo_by_no(conn, _txt(li.get("no"), 40))
         if wo is None:
-            raise ValueError(f"رقم التشغيل {li.get('no')} غير موجود")
+            raise ValueError(f"الباركود {li.get('no')} غير موجود")
         k = _karat(li.get("karat"))
         wv = _f(li.get("weight"), "الوزن", 0.0, 1e6)
         if wv <= 0:
