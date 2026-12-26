@@ -57,7 +57,14 @@ try {
       $b = New-Object System.Drawing.Bitmap $r.Width, $r.Height
       $g = [System.Drawing.Graphics]::FromImage($b)
       $g.CopyFromScreen($r.Location, [System.Drawing.Point]::Empty, $r.Size)
-      $b.Save("$PWD\out\$name.png"); $g.Dispose(); $b.Dispose()
+      $b.Save("$PWD\out\$name.png")
+      # وصورةٌ مضغوطة في السجلّ نفسه — تُراجَع بلا تنزيل المرفقات
+      if ($name -in "online-1-ready", "online-2-step2", "online-2-step6") {
+        $m = New-Object System.IO.MemoryStream
+        $b.Save($m, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+        Write-Host ("IMG {0} {1}" -f $name, [Convert]::ToBase64String($m.ToArray()))
+      }
+      $g.Dispose(); $b.Dispose()
     }
     $p = Start-Process $stamped -ArgumentList $base, "/LOG=`"$PWD\out\online-ui.log`"" -PassThru
     Start-Sleep -Seconds 6
