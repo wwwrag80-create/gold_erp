@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""«🔗 رابط البرنامج لعميل جديد» (5.12.103) — للإرسال بواتساب.
+"""«💬 إرسال البرنامج لعميل جديد» — ملفٌّ صغير يُلصق في واتساب (5.12.105)،
+أو رابطٌ بدله (5.12.103).
 
 ملف التثبيت الكامل نحو 150 ميجا فلا يناسب الإرسال؛ هنا رابطٌ قصير ثابت
 ورسالةٌ جاهزة فيها ما يفعله العميل. تُفتح في واتساب بضغطة، أو تُنسخ.
@@ -9,6 +10,69 @@ from urllib.parse import quote
 from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ui import kit
+
+
+class CustomerFileDialog(QtWidgets.QDialog):
+    """الملف جاهزٌ ومنسوخ: يُلصق في محادثة العميل. `wants_link` إن اختار الرابط."""
+
+    def __init__(self, parent, path, message, size=0):
+        super().__init__(parent)
+        self.path, self.message, self.wants_link = str(path), message, False
+        self.setWindowTitle("إرسال البرنامج لعميل جديد")
+        self.setLayoutDirection(QtCore.Qt.RightToLeft)
+        lay = QtWidgets.QVBoxLayout(self)
+        name = QtCore.QFileInfo(self.path).fileName()
+        mb = f" ({size / 1048576:.0f} ميجا)" if size >= 1048576 else ""
+        top = QtWidgets.QLabel(
+            f"الملف جاهز على سطح المكتب: «{name}»{mb} — ومنسوخٌ الآن.\n"
+            "افتح محادثة العميل في واتساب واضغط Ctrl+V ثم أرسل. ويصلح لكل "
+            "العملاء، ويثبّت آخر إصدار دائماً.\nثم أرسل له هذه الخطوات:")
+        top.setWordWrap(True)
+        lay.addWidget(top)
+        self.text = QtWidgets.QPlainTextEdit(message)
+        self.text.setReadOnly(True)
+        self.text.setMinimumHeight(230)
+        lay.addWidget(self.text)
+        row = QtWidgets.QHBoxLayout()
+        self.btn_file = kit.PushButton("📎 نسخ الملف")
+        self.btn_msg = kit.PushButton("📋 نسخ الخطوات")
+        self.btn_dir = kit.PushButton("📂 مكان الملف")
+        self.btn_link = kit.PushButton("🔗 رابط بدل الملف")
+        self.btn_close = kit.PushButton("إغلاق")
+        for b, fn in ((self.btn_file, self.copy_file),
+                      (self.btn_msg, self.copy_message),
+                      (self.btn_dir, self.open_dir),
+                      (self.btn_link, self.pick_link),
+                      (self.btn_close, self.accept)):
+            b.clicked.connect(lambda _=False, f=fn: f())
+            row.addWidget(b)
+        lay.addLayout(row)
+        lay.setStretch(1, 1)
+        w = max(620, lay.minimumSize().width())
+        self.resize(w, max(lay.sizeHint().height(),
+                           lay.totalHeightForWidth(w)) + 12)
+        self.copy_file()
+
+    def copy_file(self):
+        """الملف نفسه في الحافظة (كنسخه من المجلد) — يُلصق في واتساب."""
+        mime = QtCore.QMimeData()
+        mime.setUrls([QtCore.QUrl.fromLocalFile(self.path)])
+        QtWidgets.QApplication.clipboard().setMimeData(mime)
+        self.btn_file.setText("✓ الملف منسوخ")
+        self.btn_msg.setText("📋 نسخ الخطوات")
+
+    def copy_message(self):
+        QtWidgets.QApplication.clipboard().setText(self.message)
+        self.btn_msg.setText("✓ نُسخت الخطوات")
+        self.btn_file.setText("📎 نسخ الملف")
+
+    def open_dir(self):
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(
+            QtCore.QFileInfo(self.path).absolutePath()))
+
+    def pick_link(self):
+        self.wants_link = True
+        self.accept()
 
 
 class CustomerLinkDialog(QtWidgets.QDialog):

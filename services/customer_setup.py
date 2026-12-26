@@ -22,6 +22,10 @@
 `make_link` يختم بالطريقة نفسها ملفاً صغيراً (`Gold_ERP_Online.exe`، نحو 3
 ميجا — tools/folder_pack/online.iss) ويرفعه إلى مساحة التحديثات، ويعيد رابطه:
 يُرسل للعميل رسالةً نصية، فينزّل الملف الصغير، وهو ينزّل الكامل ويثبّته.
+
+**ملف واتساب** (5.12.105): `make_file` يضع الملف الصغير نفسه مختوماً في ملفٍ
+مضغوط (zip، نحو 2 ميجا) على سطح المكتب يُرسل كأي ملف — بلا رفعٍ ولا مفتاح نشر.
+مضغوطٌ لأن واتساب على ويندوز لا يفتح ملفات exe المرسلة فيه.
 """
 import base64
 import hashlib
@@ -30,6 +34,7 @@ import re
 import shutil
 import tempfile
 import urllib.request
+import zipfile
 from pathlib import Path
 
 MAGIC = b"GOLDERPSTAMPv001"          # يطابق StampMagic في setup.iss
@@ -51,6 +56,14 @@ LINK_MESSAGE = (
     "وحده.\n\n"
     "إذا سألك المتصفح عن الملف اختر «Keep»، وإذا ظهرت رسالة زرقاء من ويندوز "
     "اضغط «More info» ثم «Run anyway».")
+FILE_NAME = "نظام محاسبة الذهب.zip"
+FILE_EXE = "Gold_ERP_Setup.exe"            # داخل المضغوط: لاتيني لأي ويندوز
+FILE_MESSAGE = (
+    "برنامج «نظام محاسبة الذهب»\n\n"
+    "1) نزّل الملف المرسل على الكمبيوتر (ويندوز 10 أو 11) وافتحه.\n\n"
+    "2) اضغط مرتين على «Gold_ERP_Setup» ثم «تثبيت» — يُنزَّل البرنامج من "
+    "الإنترنت ويُثبَّت ويفتح وحده.\n\n"
+    "إذا ظهرت رسالة زرقاء من ويندوز اضغط «More info» ثم «Run anyway».")
 UA = "gold-erp-desktop"
 
 
@@ -388,6 +401,46 @@ def make_for_customer(out_dir=None, api=None, creds=None):
     return {"path": str(out), "version": info["version"], "url": url}
 
 
+# ── الملف الصغير المختوم: ملفٌّ يُرسل أو رابط ──────────────────────────
+
+def _small(api, creds):
+    """محتوى الملف الصغير المنشور مختوماً بإعدادات الاتصال العامة."""
+    url, key, upd = creds
+    src = download(find_online(api), cache_dir())
+    out = stamp(src, cache_dir() / "Gold_ERP_link.exe", url, key, upd)
+    got = read_stamp(out) or {}
+    if got.get("SUPABASE_URL") != url.rstrip("/") \
+            or got.get("SUPABASE_PUBLISHABLE_KEY") != key:
+        raise SetupError("تعذّر التحقق من الملف الناتج")
+    return out.read_bytes()
+
+
+def make_file(out_dir=None, api=None, creds=None):
+    """«ملف واتساب» (5.12.105): {"path","message","size"} — ملفٌّ مضغوط فيه
+    الملف الصغير المختوم. واحدٌ لكل العملاء، ويثبّت آخر إصدارٍ دائماً."""
+    import time
+    url, key, upd = creds or public_creds()
+    payload(url, key, upd)
+    data = _small(api, (url, key, upd))
+    out = Path(out_dir or default_out_dir()) / FILE_NAME
+    tmp = out.with_name(out.name + ".part")
+    try:
+        item = zipfile.ZipInfo(FILE_EXE, time.localtime()[:6])
+        item.compress_type = zipfile.ZIP_DEFLATED
+        with zipfile.ZipFile(tmp, "w") as z:
+            z.writestr(item, data)
+        with zipfile.ZipFile(tmp) as z:
+            if z.namelist() != [FILE_EXE] or z.read(FILE_EXE) != data:
+                raise SetupError("تعذّر التحقق من الملف الناتج")
+        tmp.replace(out)
+    except OSError as e:
+        raise SetupError(f"تعذّر حفظ الملف في {out.parent}: {e}")
+    finally:
+        tmp.unlink(missing_ok=True)
+    return {"path": str(out), "message": FILE_MESSAGE,
+            "size": out.stat().st_size}
+
+
 # ── الرابط القصير (5.12.103) ───────────────────────────────────────────
 
 def link_of(url):
@@ -434,13 +487,7 @@ def make_link(api=None, creds=None, service=None, tries=5, wait=2.0):
     purl, skey = service or up.creds()
     if not (purl and skey):
         raise SetupError("مفتاح النشر غير محفوظ على هذا الجهاز")
-    src = download(find_online(api), cache_dir())
-    out = stamp(src, cache_dir() / "Gold_ERP_link.exe", url, key, upd)
-    got = read_stamp(out) or {}
-    if got.get("SUPABASE_URL") != url.rstrip("/") \
-            or got.get("SUPABASE_PUBLISHABLE_KEY") != key:
-        raise SetupError("تعذّر التحقق من الملف الناتج")
-    data = out.read_bytes()
+    data = _small(api, (url, key, upd))
     link = link_of(purl)
     res = {"link": link, "message": link_message(link), "uploaded": False,
            "size": len(data)}

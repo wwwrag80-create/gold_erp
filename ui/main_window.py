@@ -497,9 +497,9 @@ class MainWindow(QtWidgets.QMainWindow):
         m_pub = QtWidgets.QMenu(btn_pub)
         m_pub.addAction("📤 نشر التحديث لكل المشتركين").triggered.connect(
             self.do_publish_update)
-        # 5.12.103: رابطٌ قصير يُرسل بواتساب بدل الملف الكبير
-        m_pub.addAction("🔗 رابط البرنامج لعميل جديد (واتساب)…"
-                        ).triggered.connect(self.do_customer_link)
+        # 5.12.105: ملفٌّ صغير يُلصق في واتساب (والرابط من داخل نافذته)
+        m_pub.addAction("💬 إرسال البرنامج لعميل جديد (واتساب)…"
+                        ).triggered.connect(self.do_customer_file)
         m_pub.addAction("📦 ملف تثبيت كامل لعميل جديد (فلاشة)…"
                         ).triggered.connect(self.do_customer_setup)
         btn_pub.setMenu(m_pub)
@@ -1978,6 +1978,40 @@ class MainWindow(QtWidgets.QMainWindow):
                    f"مساحة التحديثات في السحابة ≈ {res['left'] / 1048576:.0f}"
                    " م.ب (آخر تحديثين فقط)." + extra, "تم النشر")
 
+    def _desktop_dir(self):
+        """سطح المكتب الظاهر (ولو كان في OneDrive) — أو None."""
+        d = QtCore.QStandardPaths.writableLocation(
+            QtCore.QStandardPaths.DesktopLocation)
+        return d if d and QtCore.QFileInfo(d).isDir() else None
+
+    def do_customer_file(self):
+        """«💬 إرسال البرنامج لعميل جديد» (5.12.105): ملفٌّ مضغوط نحو 2 ميجا
+        يُلصق في واتساب — يفتحه العميل فينزّل البرنامج ويثبّته."""
+        if not self.is_super:
+            return None
+        from services import customer_setup as cs
+        try:
+            creds = cs.public_creds()
+            cs.payload(*creds)
+        except Exception as e:                   # noqa: BLE001
+            err(self, f"لا يمكن تجهيز الملف من هذا الجهاز:\n{e}\n\n"
+                      "جهّزه من جهازٍ يدخل فيه العملاء بحساباتهم.")
+            return None
+        desk = self._desktop_dir()
+        ok, res, ex = run_bg(lambda: cs.make_file(desk, creds=creds),
+                             parent=self, text="جارٍ تجهيز الملف…",
+                             stage="ملف البرنامج لعميل", timeout=600.0)
+        if ex or not ok or not res:
+            err(self, f"لم يكتمل تجهيز الملف: {ex or 'انتهت المهلة'}")
+            return None
+        from ui.customer_link_dialog import CustomerFileDialog
+        dlg = CustomerFileDialog(self, res["path"], res["message"],
+                                 res["size"])
+        dlg.exec_()
+        if dlg.wants_link:
+            return self.do_customer_link()
+        return res
+
     def do_customer_link(self):
         """«🔗 رابط البرنامج لعميل جديد» (5.12.103): رابطٌ قصير يُرسل رسالةً
         بواتساب — يفتحه العميل فينزل ملفٌ صغير ينزّل البرنامج ويثبّته."""
@@ -2032,8 +2066,9 @@ class MainWindow(QtWidgets.QMainWindow):
                          "بالحساب الذي أنشأته له.\n\nمتابعة؟",
                    "ملف تثبيت لعميل جديد"):
             return None
+        desk = self._desktop_dir()
         ok, res, ex = run_bg(lambda: cs.make_for_customer(
-            creds=(url, key, upd)), parent=self,
+            desk, creds=(url, key, upd)), parent=self,
             text="جارٍ تحميل ملف التثبيت وتجهيزه… (دقائق حسب سرعة الإنترنت)",
             stage="ملف تثبيت لعميل", timeout=3600.0)
         if ex or not ok or not res:
@@ -2041,7 +2076,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return None
         info(self, f"تم ✓ — ملف التثبيت جاهز على سطح المكتب:\n\n"
                    f"{res['path']}\n\nالإصدار {res['version']}. انقله للعميل "
-                   "بفلاشة كما هو (وللإرسال بواتساب استعمل «🔗 رابط "
+                   "بفلاشة كما هو (وللإرسال بواتساب استعمل «💬 إرسال "
                    "البرنامج» بدله). إن ظهرت رسالة «Windows protected "
                    "your PC» يضغط «More info» ثم «Run anyway».",
              "ملف تثبيت لعميل جديد")

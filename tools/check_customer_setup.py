@@ -256,14 +256,14 @@ try:
 except Exception:
     pass
 acts = [a.text() for a in win.btn_publish.menu().actions()]
-check("سهم «📤 نشر»: «🔗 رابط البرنامج لعميل جديد» والملف الكامل",
-      any("رابط البرنامج لعميل جديد" in t for t in acts)
+check("سهم «📤 نشر»: «💬 إرسال البرنامج لعميل جديد» والملف الكامل",
+      any("إرسال البرنامج لعميل جديد" in t for t in acts)
       and any("ملف تثبيت كامل لعميل جديد" in t for t in acts), acts)
 cs.APIS = (API,)
 publish("9.3.0", body)
 MSG.clear()
 r = win.do_customer_setup()
-desk = pathlib.Path(cs.default_out_dir())
+desk = pathlib.Path(win._desktop_dir() or cs.default_out_dir())
 made = desk / "نظام محاسبة الذهب - تثبيت 9.3.0.exe"
 check("الزرّ: تأكيد ثم الملف الجاهز على سطح المكتب", r and made.exists()
       and [m[0] for m in MSG] == ["ask", "info"] and "سطح المكتب" in MSG[1][1]
@@ -391,6 +391,86 @@ SHOWN[0].btn_msg.click()
 check("«نسخ الرسالة»", QtWidgets.QApplication.clipboard().text()
       == res["message"])
 
+print("── 6ب) ملف واتساب (5.12.105)")
+import zipfile  # noqa: E402
+
+n0 = len(PUTS)
+fr = cs.make_file(T / "desk", api=API, creds=(URL, PUB, URL))
+zp = pathlib.Path(fr["path"])
+with zipfile.ZipFile(zp) as z:
+    names, inner = z.namelist(), z.read("Gold_ERP_Setup.exe")
+    clean = z.testzip() is None
+ix = T / "inner.exe"
+ix.write_bytes(inner)
+check("ملفٌّ مضغوط واحد فيه ملف التثبيت الصغير وحده، باسمٍ لاتيني داخله",
+      zp.name == "نظام محاسبة الذهب.zip" and names == ["Gold_ERP_Setup.exe"]
+      and clean and fr["size"] == zp.stat().st_size, (fr, names))
+check("مختومٌ بإعدادات الاتصال العامة وحدها، وهو الملف المنشور نفسه",
+      inner[:len(mini)] == mini and cs.read_stamp(ix) == {
+          "SUPABASE_URL": URL, "SUPABASE_PUBLISHABLE_KEY": PUB,
+          "UPDATE_URL": URL})
+check("بلا رفعٍ ولا مفتاح نشر، ولا بقايا مؤقتة", len(PUTS) == n0
+      and SKEY.encode() not in inner
+      and not list((T / "desk").glob("*.part")))
+check("مرةً ثانية: يحلّ محلّ السابق", cs.make_file(
+    T / "desk", api=API, creds=(URL, PUB, URL))["path"] == str(zp)
+      and len(list((T / "desk").glob("*.zip"))) == 1)
+try:
+    cs.make_file(T / "desk", api=API, creds=(URL, "sb_secret_zz", URL))
+    e = ""
+except cs.SetupError as ex:
+    e = str(ex)
+check("مفتاح الخدمة لا يدخل ملف واتساب أبداً", "سري" in e, e)
+up.creds = lambda: ("", "")                # جهازٌ بلا مفتاح نشر: يكفي
+FSHOWN = []
+cld.CustomerFileDialog.exec_ = lambda self: FSHOWN.append(self) or 1
+MSG.clear()
+r5 = win.do_customer_file()
+fd = FSHOWN[0] if FSHOWN else None
+check("الزرّ: الملف على سطح المكتب ونافذته، بلا رسائل ولا مفتاح نشر",
+      r5 and fd and not MSG and pathlib.Path(fd.path).exists()
+      and pathlib.Path(fd.path).parent == desk, (r5, MSG))
+CB = QtWidgets.QApplication.clipboard()
+check("والملف نفسه منسوخٌ فور فتحها — يُلصق في واتساب",
+      [u.toLocalFile() for u in CB.mimeData().urls()] == [fd.path],
+      [u.toString() for u in CB.mimeData().urls()])
+fd.btn_msg.click()
+check("«نسخ الخطوات»", CB.text() == cs.FILE_MESSAGE
+      and "Gold_ERP_Setup" in CB.text() and "الكمبيوتر" in CB.text())
+fd.btn_file.click()
+check("«نسخ الملف» يعيده", CB.mimeData().hasUrls()
+      and fd.btn_file.text().startswith("✓"))
+fd.show()
+app.processEvents()
+check("نافذة الملف: الأزرار أسفل الخطوات، والخطوات كلها ظاهرة",
+      fd.btn_file.geometry().top() >= fd.text.geometry().bottom()
+      and not fd.text.verticalScrollBar().maximum(),
+      (fd.btn_file.geometry(), fd.text.geometry(),
+       fd.text.verticalScrollBar().maximum()))
+fd.close()
+up.creds = lambda: (SBU, SKEY)
+cld.CustomerFileDialog.exec_ = lambda self: self.pick_link() or 1
+SHOWN.clear()
+r6 = win.do_customer_file()
+check("«رابط بدل الملف» من النافذة نفسها", r6 and SHOWN
+      and SHOWN[0].link == res["link"], r6)
+(pathlib.Path(fd.path)).unlink(missing_ok=True)
+
+print("── 6ج) التثبيت والبرنامج مفتوح (5.12.105)")
+com = (PACK / "common.iss").read_text(encoding="utf-8-sig")
+st = (PACK / "setup.iss").read_text(encoding="utf-8-sig")
+onl = (PACK / "online.iss").read_text(encoding="utf-8-sig")
+check("يُسأل العميل قبل إغلاق برنامجه، وقبل التنزيل لا بعده",
+      onl.index("AskClose") < onl.index("Result := Fetch;")
+      and "if not Agreed then" in st)
+check("النسخة القديمة تُنحّى ولا تُحذف قبل اكتمال الجديدة",
+      "[InstallDelete]" not in st and "SetAside(Dir)" in st
+      and "PutBack(OldDir)" in st)
+bad = [(p.name, i + 1) for p in PACK.glob("*.iss") for i, ln in enumerate(
+    p.read_text(encoding="utf-8-sig").split("\n"))
+    if ln.lstrip().startswith("#1")]
+check("لا سطر يبدأ بـ#13 (يظنّه Inno أمراً فيفشل البناء)", not bad, bad)
+
 print("── 7) «📤 نشر» للمدير العام وحده (5.12.103)")
 cust = mwin.MainWindow({"username": "shop", "full_name": "محل",
                         "role": "factory", "role_local": "accountant",
@@ -400,6 +480,7 @@ MSG.clear()
 check("حساب عميلٍ على جهازٍ فيه مفتاح النشر: لا زرّ ولا أوامر",
       up.available() and cust.btn_publish.isHidden()
       and cust.do_customer_link() is None
+      and cust.do_customer_file() is None
       and cust.do_customer_setup() is None
       and cust.do_publish_update() is None
       and len(PUTS) == n0 and not MSG and not SHOWN, MSG)
@@ -430,6 +511,10 @@ if len(sys.argv) > 1:
     d.show()
     app.processEvents()
     d.grab().save(str(pathlib.Path(sys.argv[1]) / "link_dialog.png"))
+    d = cld.CustomerFileDialog(win, fd.path, cs.FILE_MESSAGE, 2_186_421)
+    d.show()
+    app.processEvents()
+    d.grab().save(str(pathlib.Path(sys.argv[1]) / "file_dialog.png"))
 sb.shutdown()
 srv.shutdown()
 print(f"\n{len(OK)} ✔   {len(BAD)} ✘")
