@@ -124,7 +124,7 @@ def ensure_schema(conn):
 def _supplier(conn, supplier_id):
     ent = get_entity(conn, supplier_id)
     if not ent or ent["entity_type"] == "internal":
-        raise ValueError("اختر المورد (شركة · مصنع · عميل) من دليل جهات"
+        raise ValueError("اختر المورد (شركة · محل · عميل) من دليل جهات"
                          " التعامل")
     return ent
 

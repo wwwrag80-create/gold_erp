@@ -83,7 +83,7 @@ with db() as conn:
     journal.set_entry_karat(conn, e0, 22)
     check("حفظ العيار وقراءته", journal.entry_karat(conn, e0) == 22)
     journal.set_entry_karat(conn, e0, None)
-    check("ومسحه يعيده لعيار المصنع", journal.entry_karat(conn, e0) is None)
+    check("ومسحه يعيده لالعيار المعتمد", journal.entry_karat(conn, e0) is None)
     # قراءةٌ من قاعدة لا جدول فيها (سنة قديمة) لا تكسر شيئاً
     conn.execute("DROP TABLE entry_karats")
     check("قاعدة بلا الجدول: القراءة تعيد None بلا خطأ",
@@ -106,7 +106,7 @@ js.drafts.clear = lambda *a, **k: None
 
 scr = js.JournalScreen({"username": "t"})
 scr.refresh()
-check("خانة «عيار الذهب المُدخل» بالعيارات 18 · 21 · 22 · 24 وتبدأ بعيار المصنع",
+check("خانة «عيار الذهب المُدخل» بالعيارات 18 · 21 · 22 · 24 وتبدأ بالعيار المعتمد",
       [scr.karat.itemData(i) for i in range(scr.karat.count())]
       == [18, 21, 22, 24] and scr.cur_karat() == kv.active() == 18)
 
@@ -124,7 +124,7 @@ scr._set_karat(24)
 hdr = [scr.lines.horizontalHeaderItem(i).text() for i in range(5)]
 check("العناوين تتبع العيار المختار: «مدين ذهب 24» · «دائن ذهب 24»",
       hdr[1] == "مدين ذهب 24" and hdr[2] == "دائن ذهب 24", hdr)
-check("وتلميحٌ يشرح التحويل لعيار المصنع",
+check("وتلميحٌ يشرح التحويل لالعيار المعتمد",
       "عيار 18" in scr.karat_hint.text() and "24" in scr.karat_hint.text(),
       scr.karat_hint.text())
 scr.desc.setText("تحويل ذهب عيار 24 من محمد إلى سالم")
@@ -151,7 +151,7 @@ check("يدخل الحسابات بمكافئ عيار 18: سالم +133.333 · 
       round(gs1[0] - gs0[0], 3) == 133.333
       and round(gm1[0] - gm0[0], 3) == -133.333, (gm0, gm1, gs0, gs1))
 check("والعيار 24 محفوظ مع القيد", k1 == 24, k1)
-check("بعد الترحيل يعود العيار لعيار المصنع (لا يرثه القيد التالي سهواً)",
+check("بعد الترحيل يعود العيار لالعيار المعتمد (لا يرثه القيد التالي سهواً)",
       scr.cur_karat() == 18)
 
 print("── 3) فرق التقريب لا يُخلّ الميزان")
@@ -182,7 +182,7 @@ _tbl = h.split("<table class=\"items\"", 2)[-1]
 check("الجدول بعيار القيد: «العيار» · «مدين ذهب عيار 24» · «دائن ذهب عيار 24»",
       "<th>العيار</th>" in h and "مدين ذهب عيار 24" in h
       and "دائن ذهب عيار 24" in h and "<td class=\"num\">24</td>" in h)
-check("والأوزان كما أُدخلت (100) — لا مكافئ بعيار المصنع (133.33)",
+check("والأوزان كما أُدخلت (100) — لا مكافئ بالعيار المعتمد (133.33)",
       "100.00" in h and "133.33" not in h and "المرحَّل" not in h
       and "كما أُدخل" not in h)
 check("البيان في لوحة أسفل الجدول (لا في مربع البيانات)",
@@ -202,7 +202,7 @@ with db() as conn:
 check("قيدٌ نقدي فقط: عمودا النقد وحدهما بلا عيار",
       "مدين نقد" in hc and "مدين ذهب" not in hc
       and "<th>العيار</th>" not in hc and "250.00" in hc)
-check("قيدٌ بلا عيار محفوظ: يُطبع بعيار المصنع (عيار 18 · 5.00)",
+check("قيدٌ بلا عيار محفوظ: يُطبع بالعيار المعتمد (عيار 18 · 5.00)",
       "مدين ذهب عيار 18" in h18 and "5.00" in h18)
 
 print("── 5) التعديل يفتح القيد بعياره")

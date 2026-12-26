@@ -695,7 +695,7 @@ _CANCELLED = """<!DOCTYPE html>
  p {{ color:#6B6459; font-size:14px; line-height:1.9; margin:0; }}
 </style></head><body>
 <div class="c"><h1>⛔ هذه الفاتورة أُلغيت</h1>
-<p>الفاتورة <b>{no}</b> أُلغيت في سجلات المصنع ولم تعد سارية.<br>
+<p>الفاتورة <b>{no}</b> أُلغيت في السجلات ولم تعد سارية.<br>
 للاستفسار راجع {company}.</p></div></body></html>"""
 
 
@@ -725,7 +725,7 @@ def render_cancelled_image(invoice_no, company="", width=PAGE_WIDTH):
         p.setPen(QColor(_C_MUT))
         p.drawText(QRect(40, 130, width - 80, 110),
                    Qt.AlignCenter | Qt.TextWordWrap,
-                   f"الفاتورة {invoice_no} أُلغيت في سجلات المصنع ولم تعد "
+                   f"الفاتورة {invoice_no} أُلغيت في السجلات ولم تعد "
                    f"سارية.\nللاستفسار راجع {company}.")
         p.end()
         ba = QByteArray()
@@ -929,8 +929,8 @@ def diagnose(conn, invoice_id=None):
 
     # 2) وضع الرمز
     m = mode(conn)
-    labels = {"auto": "تلقائي (سحابة ثم شبكة المصنع)",
-              "cloud": "السحابة فقط", "lan": "شبكة المصنع فقط",
+    labels = {"auto": "تلقائي (سحابة ثم الشبكة المحلية)",
+              "cloud": "السحابة فقط", "lan": "الشبكة المحلية فقط",
               "off": "بلا رمز"}
     if not add("وضع الرمز", m != "off", labels.get(m, m)):
         return out
@@ -1027,11 +1027,11 @@ def diagnose(conn, invoice_id=None):
     try:
         from services import photo_server
         addr = photo_server.ensure_running()
-        add("خادم شبكة المصنع", bool(addr),
+        add("خادم الشبكة المحلية", bool(addr),
             f"يعمل على {addr[0]}:{addr[1]}" if addr
             else "تعذّر تشغيله (منفذ مشغول أو جدار حماية)")
     except Exception as e:
-        add("خادم شبكة المصنع", False, f"{type(e).__name__}: {e}")
+        add("خادم الشبكة المحلية", False, f"{type(e).__name__}: {e}")
 
     # 8) النتيجة النهائية كما ستُطبع
     # الفحص فعلٌ صريح من المستخدم، فيُسمح فيه بالرفع ليُرى أثره فعلاً

@@ -64,7 +64,7 @@ K_TS_DNS = "models_web_ts_dns"
 MODES = (
     ("funnel", "ثابت عبر الإنترنت — يُفتح من أي جوال"),
     ("serve", "ثابت وخاص — على أجهزة المدير التي عليها Tailscale"),
-    ("lan", "شبكة المصنع فقط — بلا إنترنت"),
+    ("lan", "الشبكة المحلية فقط — بلا إنترنت"),
 )
 COOKIE = "mw"
 # 5.11.12: سنة — لا يُطلب رمز الدخول كل شهر (يبطل وحده إن تغيّر الرمز أو الرابط)
@@ -331,7 +331,7 @@ def activate(username=None):
     if not ts["installed"]:
         out.update(ok=False, reason="no_ts",
                    message="Tailscale غير مثبّت على هذا الجهاز — الرابط"
-                           " يعمل الآن على شبكة المصنع وحدها")
+                           " يعمل الآن على الشبكة المحلية وحدها")
         return out
     if not ts["running"] or not ts["dns"]:
         out.update(ok=False, reason="ts_off", login_url=ts["login_url"],
@@ -576,29 +576,29 @@ def diagnose():
     lan = f"http://{addr[0]}:{port}/{PREFIX}/{tok}"
     if str(addr[0]).startswith("127."):
         add("lan", False, "الجهاز غير متصل بشبكة محلية",
-            "رابط شبكة المصنع لا يعمل — يلزم الرابط الثابت عبر الإنترنت.")
+            "رابط الشبكة المحلية لا يعمل — يلزم الرابط الثابت عبر الإنترنت.")
     else:
         fw = firewall_ok(port)
-        add("lan", None, "رابط شبكة المصنع (يعمل فقط والجوال على Wi-Fi"
-                         " المصنع نفسه)", lan, url=lan)
+        add("lan", None, "رابط الشبكة المحلية (يعمل فقط والجوال على شبكة"
+                         " Wi-Fi نفسها)", lan, url=lan)
         if fw is False:
             add("firewall", False, "جدار حماية ويندوز قد يمنع الجوال على"
-                                   " شبكة المصنع",
-                "يحتاجه رابط شبكة المصنع وحده (الرابط الثابت عبر الإنترنت"
+                                   " الشبكة المحلية",
+                "يحتاجه رابط الشبكة المحلية وحده (الرابط الثابت عبر الإنترنت"
                 " لا يتأثر به). «السماح عبر الجدار» يطلب موافقة المسؤول.",
                 "firewall")
         elif fw:
             add("firewall", True, "جدار حماية ويندوز يسمح بالرابط")
     if st["mode"] == "lan":
-        add("mode", None, "نوع الرابط: «شبكة المصنع» — لا يُفتح من خارجها",
+        add("mode", None, "نوع الرابط: «الشبكة المحلية» — لا يُفتح من خارجها",
             "لرابطٍ يُفتح من أي مكان اختر «ثابت عبر الإنترنت» ثم «تفعيل"
             " الرابط».")
         return out
     ts = ts_status()
     if not ts["installed"]:
         add("ts", False, "برنامج Tailscale غير مثبّت على هذا الجهاز",
-            "بدونه لا يوجد رابط ثابت عبر الإنترنت، ويعمل الرابط على شبكة"
-            " المصنع وحدها. نزّله مجاناً ثم سجّل الدخول وفعّل الرابط.",
+            "بدونه لا يوجد رابط ثابت عبر الإنترنت، ويعمل الرابط على الشبكة"
+            " المحلية وحدها. نزّله مجاناً ثم سجّل الدخول وفعّل الرابط.",
             "ts_install", "https://tailscale.com/download/windows")
         return out
     if not (ts["running"] and ts["dns"]):
@@ -730,12 +730,12 @@ def _resp(code, body, ctype="text/html; charset=utf-8", headers=None):
 _WAIT = ("<!DOCTYPE html><html dir='rtl' lang='ar'><meta charset='utf-8'>"
          "<meta name='viewport' content='width=device-width,initial-scale=1'>"
          "<body style='font-family:system-ui,Tahoma;padding:30px;"
-         "text-align:center;color:#555'><h3>البرنامج يُفتح على جهاز المصنع"
+         "text-align:center;color:#555'><h3>البرنامج يُفتح على الجهاز الرئيسي"
          "…</h3></body></html>")
 
 def _blocked_page(state):
-    why = ("انتهى اشتراك المصنع" if state == "expired"
-           else "حساب المصنع موقوفٌ من الإدارة")
+    why = ("انتهى الاشتراك" if state == "expired"
+           else "الحساب موقوفٌ من الإدارة")
     return ("<!DOCTYPE html><html dir='rtl' lang='ar'><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,"
             "initial-scale=1'><body style='font-family:system-ui,Tahoma;"
@@ -748,7 +748,7 @@ _GONE = ("<!DOCTYPE html><html dir='rtl' lang='ar'><meta charset='utf-8'>"
          "<meta name='viewport' content='width=device-width,initial-scale=1'>"
          "<body style='font-family:system-ui,Tahoma;padding:30px;"
          "text-align:center;color:#555'><h3>الرابط غير صالح أو موقوف</h3>"
-         "<p>قد يكون البرنامج مغلقاً على جهاز المصنع، أو غُيِّر الرابط.</p>"
+         "<p>قد يكون البرنامج مغلقاً على الجهاز الرئيسي، أو غُيِّر الرابط.</p>"
          "</body></html>")
 
 
@@ -890,7 +890,7 @@ function keep(url,res,f,v){return res.blob().then(function(b){var h=bare(res.hea
 function stale(c){return c.text().then(function(t){
  // بلا شريطٍ ولا شرح: «● مباشر» يصير «● آخر تحديث» بوقت النسخة نفسها
  t=t.replace(/<body([^>]*)>/,function(m){return m+'<i id="mwoff" hidden></i>';})
-  .replace(/● مباشر/g,'● آخر تحديث').replace(/مباشرةً من جهاز المصنع/g,'آخر تحديث');
+  .replace(/● مباشر/g,'● آخر تحديث').replace(/مباشرةً من الجهاز الرئيسي/g,'آخر تحديث');
  var h=bare(c.headers);h.set('X-MW-From','phone');
  return new Response(t,{status:200,headers:h});});}
 function near(u){return caches.open(P).then(function(c){
@@ -958,10 +958,10 @@ function hold(p,j){var m=p.match(/\/api\/post\/(sale|sale_return)$/)||(/\/tax\/p
    ix.wo[no][i]={ok:false,error:'الطقم '+no+' في عمليةٍ محفوظة على الجوال لم تُرسل بعد'};});
   return c.put(url,new Response(JSON.stringify(ix),{headers:{'Content-Type':'application/json','X-MW':'1'}}));});});});}
 function queue(rc,u){return rc.text().then(function(b){var j={};try{j=JSON.parse(b);}catch(_){}
- var k=String(j.nonce||'');if(k.length<8)return json({ok:false,error:'جهاز المصنع مغلق أو غير متصل'});
+ var k=String(j.nonce||'');if(k.length<8)return json({ok:false,error:'الجهاز الرئيسي مغلق أو غير متصل'});
  return qput({k:k,u:u.href,b:b,t:Date.now(),st:'wait',lb:lbl(u.pathname)}).then(function(){return hold(u.pathname,j);})
   .then(function(){tell({queued:1});later();return json({ok:true,queued:true,no:'',links:[],
-   msg:lbl(u.pathname)+' محفوظة على الجوال — تُسجَّل في دفاتر المصنع وحدها حين يعود جهاز المصنع'});});});}
+   msg:lbl(u.pathname)+' محفوظة على الجوال — تُسجَّل في الدفاتر وحدها حين يعود الجهاز الرئيسي'});});});}
 function tell(m){self.clients.matchAll({includeUncontrolled:true}).then(function(cs){
  cs.forEach(function(c){c.postMessage(Object.assign({mw:'out'},m));});});}
 var flushing=false,AL=0;
@@ -977,7 +977,7 @@ function flush(){if(flushing)return Promise.resolve();flushing=true;var sent=0,b
      return res.json().catch(function(){return {ok:false,error:'ردٌّ غير مفهوم ('+res.status+')'};}).then(function(j){
       if(j.ok){sent++;return qdel(x.k);}
       if(j.locked){stop=true;x.e='افتح «تسجيل عمليات» برمزه لتُرسل';return qput(x);}
-      if(j.retry){stop=true;x.e='جهاز المصنع مشغول — تُرسل بعد لحظات';return qput(x);}
+      if(j.retry){stop=true;x.e='الجهاز الرئيسي مشغول — تُرسل بعد لحظات';return qput(x);}
       bad++;x.st='bad';x.e=j.error||'تعذّر';return qput(x);});})
     .catch(function(){stop=true;});});},Promise.resolve());})
  .then(function(){flushing=false;if(sent){LV='';down=0;}if(sent||bad)tell({flushed:sent,bad:bad});},function(){flushing=false;});}
@@ -987,7 +987,7 @@ function flush(){if(flushing)return Promise.resolve();flushing=true;var sent=0,b
 function waiting(){return qall().then(function(L){return (L||[]).some(function(x){return x.st==='wait';});});}
 function later(){try{if(self.registration.sync)return self.registration.sync.register('mw-out').catch(function(){});}catch(_){}
  return Promise.resolve();}
-// 5.11.13: آخر بصمةٍ لبيانات المصنع يعرفها الجوال (من الصفحة المفتوحة كل لحظة)
+// 5.11.13: آخر بصمةٍ لبيانات المنشأة يعرفها الجوال (من الصفحة المفتوحة كل لحظة)
 var LV='',LVt=0,CUR={v:'',f:{}};
 // 5.11.17: هل يعرض هذا الجوال WebP؟ (فتُنزَّل الصور بها أخفّ بنحو الثلث)
 var WEBP=false;
@@ -1102,7 +1102,7 @@ self.addEventListener('sync',function(e){if(e.tag!=='mw-pages')return;
 self.addEventListener('notificationclick',function(e){e.notification.close();});
 function noedit(){return new Response('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
  '<meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:'+
- 'system-ui,Tahoma,sans-serif;text-align:center;padding:40px;color:#555">تعديل هذا المستند يحتاج جهاز المصنع — '+
+ 'system-ui,Tahoma,sans-serif;text-align:center;padding:40px;color:#555">تعديل هذا المستند يحتاج الجهاز الرئيسي — '+
  'آخر المستندات تُعدَّل من الجوال ولو كان مطفأً</body></html>',{status:200,headers:{'Content-Type':'text/html; charset=utf-8'}});}
 // 5.12.4: لوحةٌ مقفلة حُفظت والجوال مفتوحٌ برمزها — تُعرض والجهاز مطفأ حتى
 // ينتهي فتحها (12 ساعة من إدخال الرمز)، ثم «هذه اللوحة مقفلة» بدلها
@@ -1113,7 +1113,7 @@ function lockedPage(){var b=self.registration.scope.replace(/\/$/,'');
  'system-ui,Tahoma,sans-serif;text-align:center;padding:48px 20px;color:#5a4a36;background:#FBF8F1">'+
  '<div style="font-size:34px">🔒</div><h3 style="margin:12px 0 6px">هذه اللوحة مقفلة، يرجى إدخال الرمز</h3>'+
  '<p style="color:#8a7a66;max-width:420px;margin:8px auto;line-height:1.7">انتهت مدة فتحها على هذا الجوال — '+
- 'يُدخل الرمز حين يتصل جهاز المصنع، ثم تعمل اللوحة وجهاز المصنع مطفأ 12 ساعة.</p>'+
+ 'يُدخل الرمز حين يتصل الجهاز الرئيسي، ثم تعمل اللوحة والجهاز الرئيسي مطفأ 12 ساعة.</p>'+
  '<p><a href="'+b+'" style="color:#8a5a2a">الرئيسية</a></p></body></html>',
  {status:200,headers:{'Content-Type':'text/html; charset=utf-8','X-MW-From':'phone'}});}
 function taxIdx(){return caches.open(P).then(function(c){return c.match(self.registration.scope.replace(/\/$/,'')+'/offline/tax');})
@@ -1124,7 +1124,7 @@ function taxLook(w,u,ix){var id=String(u.searchParams.get('id')||'');
    if(nm.indexOf(n)===0)st.push(r);else if(nm.indexOf(n)>=0)hs.push(r);});
   return st.concat(hs).slice(0,30).map(function(r){return {id:r.id,label:r.label,sub:r.sub,vat:r.vat,type:r.type};});}
  if(w==='bal')return (ix.bal||{})[id]||{ok:false};
- return (ix[w]||{})[id]||{ok:false,error:'تفاصيل هذه الفاتورة تُجلب حين يتصل جهاز المصنع — أو اخترها من آخر الفواتير'};}
+ return (ix[w]||{})[id]||{ok:false,error:'تفاصيل هذه الفاتورة تُجلب حين يتصل الجهاز الرئيسي — أو اخترها من آخر الفواتير'};}
 // الصفحة المحفوظة تُعرض فوراً حين يبطؤ الاتصال، والجديدة تُحفظ في الخلفية
 function slow(c){return c.text().then(function(t){
  t=t.replace(/<body([^>]*)>/,function(m){return m+'<i id="mwslow" hidden></i>';});
@@ -1141,7 +1141,7 @@ function wait(){var b=self.registration.scope.replace(/\/$/,'');
  return new Response('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
  '<meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:'+
  'system-ui,Tahoma,sans-serif;text-align:center;padding:48px 20px;color:#5a4a36;background:#FBF8F1">'+
- '<div style="font-size:34px">⏳</div><h3 style="margin:12px 0 6px">جارٍ الاتصال بجهاز المصنع…</h3>'+
+ '<div style="font-size:34px">⏳</div><h3 style="margin:12px 0 6px">جارٍ الاتصال بالجهاز الرئيسي…</h3>'+
  '<p style="color:#8a7a66;margin:0">تُفتح الصفحة وحدها حين يتصل</p>'+
  '<p id="why" style="color:#8a5a2a;margin:14px auto 0;max-width:420px;font-size:14px;line-height:1.7"></p>'+
  '<p style="margin-top:18px"><button id="again" style="padding:9px 16px;border:0;border-radius:10px;'+
@@ -1155,23 +1155,23 @@ function wait(){var b=self.registration.scope.replace(/\/$/,'');
  'if(navigator.serviceWorker&&navigator.serviceWorker.getRegistrations){navigator.serviceWorker.getRegistrations()'+
  '.then(function(rs){return Promise.all(rs.map(function(r){return r.unregister();}));}).then(go,go);}else go();}'+
  'function t(){n++;fetch(B+"/ver",{cache:"no-store",credentials:"same-origin"}).then(function(r){'+
- 'if(r.headers.get("X-MW-Wait")==="1"){say("جهاز المصنع يردّ، لكن البرنامج عليه لم يجهّز الرابط بعد — افتح البرنامج على الجهاز (أو انتظر اكتمال فتحه).");return;}'+
+ 'if(r.headers.get("X-MW-Wait")==="1"){say("الجهاز الرئيسي يردّ، لكن البرنامج عليه لم يجهّز الرابط بعد — افتح البرنامج على الجهاز (أو انتظر اكتمال فتحه).");return;}'+
  'if(r.headers.get("X-MW-Gone")==="1"){say("هذا الرابط أُوقف أو تغيّر من البرنامج — اطلب الرابط الجديد من «رابط المدير» على الجهاز.");return;}'+
- // 5.12.1: عبر ts.net يُفتح الاتصال على جهاز المصنع نفسه — فردٌّ بلا علامة
+ // 5.12.1: عبر ts.net يُفتح الاتصال على الجهاز الرئيسي نفسه — فردٌّ بلا علامة
  // البرنامج يعني أن Tailscale على الجهاز يستقبل ولا يجد البرنامج (منفذٌ
  // تغيّر أو توجيهٌ مُسح): البرنامج يُصلحه وحده كل دقيقتين
  'if(r.headers.get("X-MW")!=="1"){say(location.hostname.indexOf(".ts.net")>0?'+
- '"جهاز المصنع متصلٌ بالإنترنت، لكن Tailscale عليه لا يجد البرنامج (رمز "+r.status+"). البرنامج على الجهاز يُصلح هذا وحده خلال دقيقتين وتُفتح الصفحة وحدها — وإن طال: على جهاز المصنع افتح «رابط المدير» ثم «تفعيل الرابط».":'+
- '"الشبكة التي على الجوال تردّ بدل جهاز المصنع (رمز "+r.status+") — جرّب بيانات الجوال أو شبكةً أخرى، وتأكّد أن البرنامج يعمل على الجهاز.");return;}'+
+ '"الجهاز الرئيسي متصلٌ بالإنترنت، لكن Tailscale عليه لا يجد البرنامج (رمز "+r.status+"). البرنامج على الجهاز يُصلح هذا وحده خلال دقيقتين وتُفتح الصفحة وحدها — وإن طال: على الجهاز الرئيسي افتح «رابط المدير» ثم «تفعيل الرابط».":'+
+ '"الشبكة التي على الجوال تردّ بدل الجهاز الرئيسي (رمز "+r.status+") — جرّب بيانات الجوال أو شبكةً أخرى، وتأكّد أن البرنامج يعمل على الجهاز.");return;}'+
  'var k=0;try{k=+(sessionStorage.getItem("mw_wait_n")||0)+1;sessionStorage.setItem("mw_wait_n",k);}catch(e){}'+
  'if(k>=3){say("الجهاز يردّ — تُفتح الصفحة مباشرةً منه…");direct();return;}location.reload();'+
- '}).catch(function(){say("لا يصل الجوال إلى جهاز المصنع الآن (محاولة "+n+") — تأكّد من إنترنت الجهاز والجوال"+(location.hostname.indexOf(".ts.net")>0?"، ومن أن Tailscale متصلٌ على الجهاز وعلى الجوال":"")+". يعيد المحاولة وحده.");});}'+
+ '}).catch(function(){say("لا يصل الجوال إلى الجهاز الرئيسي الآن (محاولة "+n+") — تأكّد من إنترنت الجهاز والجوال"+(location.hostname.indexOf(".ts.net")>0?"، ومن أن Tailscale متصلٌ على الجهاز وعلى الجوال":"")+". يعيد المحاولة وحده.");});}'+
  'document.getElementById("again").onclick=t;document.getElementById("direct").onclick=direct;'+
  't();setInterval(t,3000);document.addEventListener("visibilitychange",function(){if(!document.hidden)t();});window.addEventListener("online",t);})();'+
  '</script></body></html>',{status:200,headers:{'Content-Type':'text/html; charset=utf-8','X-MW-Page':'wait'}});}
 function none(){return new Response('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
  '<meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:'+
- 'system-ui,Tahoma,sans-serif;text-align:center;padding:40px;color:#555">جهاز المصنع غير متصل الآن</body></html>',
+ 'system-ui,Tahoma,sans-serif;text-align:center;padding:40px;color:#555">الجهاز الرئيسي غير متصل الآن</body></html>',
  {status:200,headers:{'Content-Type':'text/html; charset=utf-8'}});}
 self.addEventListener('fetch',function(e){
  var r=e.request,u=new URL(r.url);
@@ -1181,21 +1181,21 @@ self.addEventListener('fetch',function(e){
    e.respondWith((Date.now()-down<60000?Promise.reject(0):timed(fetch(r),12000)).then(function(res){
     if(!ours(res))throw 0;down=0;LV='';return res;}).catch(function(){down=Date.now();return queue(rc,u);}));return;}
   e.respondWith(fetch(r).then(function(res){if(!ours(res))throw 0;LV='';return res;}).catch(function(){
-   return new Response(JSON.stringify({ok:false,error:'جهاز المصنع مغلق أو غير متصل — التسجيل والتعديل يعملان حين يعود'}),
+   return new Response(JSON.stringify({ok:false,error:'الجهاز الرئيسي مغلق أو غير متصل — التسجيل والتعديل يعملان حين يعود'}),
     {status:503,headers:{'Content-Type':'application/json; charset=utf-8'}});}));return;}
  var p=u.pathname;
  if(/\/logout$/.test(p)){e.respondWith(wipe().then(function(){return fetch(r);}));return;}
  // 5.12.4: نماذج المبيعات والمشتريات الضريبية والجهاز مطفأ — من بياناتها المحفوظة
  var tm=p.match(/\/tax\/api\/(party|bal|sret|pret)$/);
  if(tm){var toff=function(){return taxIdx().then(function(ix){return json(taxLook(tm[1],u,ix||{}));})
-   .catch(function(){return json(tm[1]==='party'?[]:{ok:false,error:'جهاز المصنع غير متصل الآن'});});};
+   .catch(function(){return json(tm[1]==='party'?[]:{ok:false,error:'الجهاز الرئيسي غير متصل الآن'});});};
   e.respondWith(Date.now()-down<60000?toff():timed(fetch(r),6000).then(function(res){
    if(!ours(res))throw 0;down=0;return res;}).catch(function(){down=Date.now();return toff();}));return;}
  var am=p.match(/\/api\/(acc|party|cust|models|wo)$/);
  if(am){var offl=function(){return (am[1]==='wo'?wox().then(function(ix){
-     return json(ix?woLook(u,ix):{ok:false,error:'جهاز المصنع غير متصل الآن'});}):
+     return json(ix?woLook(u,ix):{ok:false,error:'الجهاز الرئيسي غير متصل الآن'});}):
     idx().then(function(ix){return json(ix?look(am[1],u,ix):[]);}))
-   .catch(function(){return json(am[1]==='wo'?{ok:false,error:'جهاز المصنع غير متصل الآن'}:[]);});};
+   .catch(function(){return json(am[1]==='wo'?{ok:false,error:'الجهاز الرئيسي غير متصل الآن'}:[]);});};
   e.respondWith(Date.now()-down<60000?offl():timed(fetch(r),6000).then(function(res){
    if(!ours(res))throw 0;down=0;return res;}).catch(function(){down=Date.now();return offl();}));return;}
  if(/\/(sw\.js|ver|imgver)$/.test(p)||/\/offline\/list$/.test(p)||/\/(api|vis|push)\//.test(p))return;
@@ -1246,7 +1246,7 @@ self.addEventListener('fetch',function(e){
  if(save){e.respondWith(timed(net(),25000).catch(fall));return;}      // الحفظ في الخلفية
  e.respondWith(caches.open(P).then(function(c){return c.match(u.href);}).then(function(hit){
   if(expired(hit))hit=null;            // 5.12.4: انتهى فتح اللوحة المقفلة على الجوال
-  // 5.11.13: النسخة المحفوظة هي آخر ما في المصنع (بصمتها = بصمته الآن): تُعرض
+  // 5.11.13: النسخة المحفوظة هي آخر ما في الجهاز (بصمتها = بصمته الآن): تُعرض
   // فوراً كأنها من الجهاز — بلا انتظارٍ ولا «آخر تحديث»
   // (أو بصمة الصفحة نفسها = بصمتها في آخر قائمة — كشف حسابٍ لم يتحرّك)
   var kv=known(),hf=hit&&hit.headers.get('X-MW-F');
@@ -1579,7 +1579,7 @@ def _handle_v(method, parts, query, headers, body):
     """المعالج مع بصمة البيانات على كل صفحة.
 
     5.11.13: كل صفحةٍ تحمل بصمة البيانات التي رُسمت عليها (X-MW-V) — فيعرف
-    الجوال أن نسخته المحفوظة هي آخر ما في المصنع فيعرضها فوراً."""
+    الجوال أن نسخته المحفوظة هي آخر ما في الجهاز فيعرضها فوراً."""
     v0 = data_version()
     r = _handle(method, parts, query, headers, body)
     try:
@@ -2746,7 +2746,7 @@ def page_html(conn, query, base):
 <title>{title}</title>
 <style>{_CSS}{_BOARD_CSS}{_PNL_CSS}{_mweb.NAV_CSS}{_mweb.LIVE_CSS}</style></head><body data-live="{"1" if board else "0"}">
 <header><div class="hi"><div class="t"><h1>{title}</h1>
-<div class="sub">{yr}مباشرةً من جهاز المصنع · {now} · الأوزان {unit}</div></div>
+<div class="sub">{yr}مباشرةً من الجهاز الرئيسي · {now} · الأوزان {unit}</div></div>
 <div class="bar">{lock_chip}{cam}<button type="button" id="inst" class="inst"
  title="يضع الرابط على سطح مكتب هذا الجهاز أيقونةً تفتحه بنقرة">📌 تثبيت
  على سطح المكتب</button><input id="q" type="search"
@@ -3047,7 +3047,7 @@ _INSTALL_JS = r"""
        ' الرئيسية»</b>.<br><small>أول فتحٍ من الأيقونة يطلب رمز الدخول'+
        ' مرةً واحدة.</small>');return;}
   if(!window.isSecureContext){
-   say('التثبيت يحتاج الرابط الآمن (يبدأ بـ https). هذا رابط شبكة المصنع'+
+   say('التثبيت يحتاج الرابط الآمن (يبدأ بـ https). هذا رابط الشبكة المحلية'+
        ' — نُزّل لك ملف اختصار: انقله إلى سطح المكتب وافتحه بنقرة.');
    location.href=base+'/shortcut.url';return;}
   if(/firefox/i.test(ua)){

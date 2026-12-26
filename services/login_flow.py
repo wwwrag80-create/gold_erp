@@ -136,7 +136,7 @@ def _after_auth(session, user, say=_noop):
         from services import tenant_db
         tid = session.get("tenant_id") or ""
         if tid:
-            say("جارٍ تجهيز مساحة المصنع…")
+            say("جارٍ تجهيز مساحة الحساب…")
             tenant_db.set_active_tenant(tid)
             if session.get("is_super"):
                 tenant_db.migrate_legacy_into(config.BASE_DIR, tid)
@@ -149,7 +149,7 @@ def _after_auth(session, user, say=_noop):
         if tid or moved:
             bootstrap_tenant_db()
     except Exception as e:                       # noqa: BLE001
-        raise LoginError(f"تعذّر تجهيز مساحة عمل المصنع: {e}")
+        raise LoginError(f"تعذّر تجهيز مساحة عمل الحساب: {e}")
 
     # ══ 5.12.66: الهوية والقائمة لهذا الحساب وحده ══
     # ملف المدير يُطبَّق على قاعدة هذا الحساب (لا قاعدة من دخل قبله على

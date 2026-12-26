@@ -265,7 +265,7 @@ check("يحفظ الصفحات ويعرض المحفوظ بلا شريطٍ ول�
       and "آخر نسخةٍ محفوظة" not in sw
       and "X-MW-Offline" in sw and "X-MW-Gone" in sw)
 check("وصفحةٌ لم تُحفظ: أقرب محفوظ (الصفحة نفسها ثم الرئيسية)", "near(u)" in sw)
-check("التسجيل والجهاز مطفأ: رسالةٌ قصيرة (503)", "503" in sw and "جهاز المصنع مغلق" in sw)
+check("التسجيل والجهاز مطفأ: رسالةٌ قصيرة (503)", "503" in sw and "الجهاز الرئيسي مغلق" in sw)
 check("«خروج» يمسح النسخة", "logout" in sw and "wipe()" in sw)
 check("التحويل بعد رمز الدخول يُقبل من الجهاز (لا «غير متصل»)", "opaqueredirect" in sw)
 check("الاتصال البطيء: المحفوظ بعد ثانيتين والجديد يُحفظ في الخلفية", "function slow(" in sw and "},2000);" in sw)
@@ -332,7 +332,7 @@ check("وتُحسب من جديد فور تغيّر البيانات",
       len(calls) == n_same + 1 and json.loads(b3)["v"] != json.loads(b1)["v"],
       len(calls))
 
-print("── 6) مباشرٌ كجهاز المصنع (5.11.13)")
+print("── 6) مباشرٌ كالجهاز الرئيسي (5.11.13)")
 import threading as _th  # noqa: E402
 import time as _tm  # noqa: E402
 v_now = json.loads(get("ver")[1])["v"]

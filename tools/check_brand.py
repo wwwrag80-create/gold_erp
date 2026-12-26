@@ -95,7 +95,7 @@ def main():
     cur = dict(branding._current)
     try:
         orig = dict(branding.defaults(), name=branding._ORIG["COMPANY_NAME"])
-        check("هوية المصنع الأول تُعرَف (اسمه أو سجله)",
+        check("هوية المنشأة الأول تُعرَف (اسمه أو سجله)",
               branding.is_original(orig)
               and branding.is_original({"name": "x",
                                         "cr": branding._ORIG["COMPANY_CR"]}))
@@ -115,7 +115,7 @@ def main():
         from services import print_manager as pm
         branding.apply(other)
         head = pm.letterhead()
-        check("ترويسة مصنعٍ آخر: اسمه، ولا اسم المصنع الأول ولا شعاره",
+        check("ترويسة مصنعٍ آخر: اسمه، ولا اسم المنشأة الأول ولا شعاره",
               "مصنع النخبة للذهب" in head
               and branding._ORIG["COMPANY_NAME"] not in head
               and "identity_seed" not in head)

@@ -54,7 +54,7 @@ def main():
     print("═" * 58)
     print(f"الرابط : {url or '(غير مضبوط)'}")
     print(f"المفتاح: {(key[:24] + '…') if key else '(غير مضبوط)'}")
-    print(f"هوية المصنع: {tenant.tenant_id()}")
+    print(f"هوية المنشأة: {tenant.tenant_id()}")
     print("-" * 58)
     if not url or not key:
         print("✘ أكمل الرابط والمفتاح في ملف .env أولاً")

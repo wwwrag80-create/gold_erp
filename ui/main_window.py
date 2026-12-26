@@ -91,6 +91,9 @@ from services.account_profile import NAV_VERSION  # noqa: E402 — 13: «الت�
 # فتبقى الشاشة في موضعها الذي رتّبه صاحب النظام.
 NAV_RENAMES = {
     "تكاليف ورواتب قسم التصنيع": "رواتب العمال والإدارة",
+    # 5.12.102
+    "تقارير مبيعات وإنتاج المصنع": "تقارير المبيعات والإنتاج",
+    "الحسابات وإيقاف المصانع": "الحسابات والإيقاف",
 }
 
 
@@ -286,7 +289,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     ("التسكيرات", self.fixing_screen),
                     # 5.8.2: «المشتريات» قسمٌ داخل «المشتريات الضريبية»
                     ("القيود اليومية", self.journal_screen),
-                    ("تقارير مبيعات وإنتاج المصنع", Lazy(lambda: FactoryReportsScreen(user), "تقارير مبيعات وإنتاج المصنع")),
+                    ("تقارير المبيعات والإنتاج", Lazy(lambda: FactoryReportsScreen(user), "تقارير المبيعات والإنتاج")),
                     # ══ التحليل والدراسات في القائمة الرئيسية (4.46) ══
                     # حركةُ الرصيد وأعمارُ الموديلات وربحيةُ الموديل
                     # أقسامٌ في شاشةٍ واحدة — تُفتح كل يوم لا كل شهر،
@@ -373,9 +376,9 @@ class MainWindow(QtWidgets.QMainWindow):
         # يمكن الوصول إليها ولو بالتنقّل اليدوي أو تعديل ملف القائمة.
         if self.is_super:
             groups.append(("الإدارة العليا", [
-                ("الحسابات وإيقاف المصانع",
+                ("الحسابات والإيقاف",
                  Lazy(lambda: SuperAdminScreen(user),
-                      "الحسابات وإيقاف المصانع")),
+                      "الحسابات والإيقاف")),
             ]))
 
         # ══════════════════════════════════════════════════════════
@@ -485,14 +488,14 @@ class MainWindow(QtWidgets.QMainWindow):
         # يرفع ملف التحديث الذي جرّبه على جهازه لكل المصانع
         btn_pub = QtWidgets.QToolButton()
         btn_pub.setText("📤 نشر")
-        btn_pub.setToolTip("نشر التحديث لكل المصانع — اختر ملف التحديث الذي "
+        btn_pub.setToolTip("نشر التحديث لكل المشتركين — اختر ملف التحديث الذي "
                            "ثبّته على هذا الجهاز وجرّبته. والسهم: ملف تثبيت "
                            "لعميل جديد")
         btn_pub.setPopupMode(QtWidgets.QToolButton.MenuButtonPopup)
         btn_pub.clicked.connect(self.do_publish_update)
         # 5.12.37: ملف تثبيتٍ واحد لعميلٍ جديد — بإعدادات الاتصال العامة
         m_pub = QtWidgets.QMenu(btn_pub)
-        m_pub.addAction("📤 نشر التحديث لكل المصانع").triggered.connect(
+        m_pub.addAction("📤 نشر التحديث لكل المشتركين").triggered.connect(
             self.do_publish_update)
         m_pub.addAction("📦 ملف تثبيت لعميل جديد…").triggered.connect(
             self.do_customer_setup)
@@ -1562,7 +1565,7 @@ class MainWindow(QtWidgets.QMainWindow):
             k = self._screen_key(i)
             scr = self.screens[i]
             if (k and isinstance(scr, Lazy) and not scr.built
-                    and "إيقاف المصانع" not in k
+                    and "الحسابات والإيقاف" not in k
                     and self._plan_allows(i)):
                 rows[k] = i
         ranked = sorted(rows, key=lambda k: -int(use.get(k, 0)))
@@ -1723,7 +1726,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 real = scr
                 label = getattr(scr, "title", "") or ""
             cls = type(real).__name__ if real is not None else ""
-            if "إيقاف المصانع" in label or cls == "SuperAdminScreen":
+            if "الحسابات والإيقاف" in label or cls == "SuperAdminScreen":
                 from ui.super_admin_screen import SuperAdminScreen as _S
                 return _S.request_access(self)
         except Exception:
@@ -1938,7 +1941,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if not pkg.get("is_same"):
             warn(self, f"هذا الملف إصداره {pkg['version']}، والمثبَّت على هذا "
                        f"الجهاز {pkg['current']}.\n\nثبّته على هذا الجهاز وجرّبه "
-                       "أولاً، ثم انشره — فلا يصل المصانعَ إلا ما جرّبته.")
+                       "أولاً، ثم انشره — فلا يصل المشتركين إلا ما جرّبته.")
             return
         ok, pub, ex = run_bg(up.published, parent=self,
                              text="قراءة الإصدار المنشور…", stage="نشر التحديث",
@@ -1947,32 +1950,32 @@ class MainWindow(QtWidgets.QMainWindow):
             err(self, f"تعذّر الاتصال بالسحابة: {ex or 'انتهت المهلة'}")
             return
         if pub and up._vt(pub.get("version")) >= up._vt(pkg["version"]):
-            info(self, f"الإصدار {pub.get('version')} منشورٌ أصلاً لكل المصانع "
+            info(self, f"الإصدار {pub.get('version')} منشورٌ أصلاً لكل المشتركين "
                        "— لا شيء جديد للنشر.", "لا جديد")
             return
         if not ask(self,
-                   f"سيُنشر الإصدار {pkg['version']} لكل المصانع.\n"
+                   f"سيُنشر الإصدار {pkg['version']} لكل المشتركين.\n"
                    f"المنشور الآن: {(pub or {}).get('version') or 'لا شيء'}\n\n"
                    "خلال ساعة يرى كل برنامج «يتوفّر تحديث جديد — ⬆ تحديث الآن».\n"
-                   "متأكد؟", "نشر التحديث لكل المصانع"):
+                   "متأكد؟", "نشر التحديث لكل المشتركين"):
             return
         ok, res, ex = run_bg(
             lambda: up.publish_package(path, require_running=True),
             parent=self,
-            text="جارٍ نشر التحديث لكل المصانع… (دقيقة تقريباً)",
+            text="جارٍ نشر التحديث لكل المشتركين… (دقيقة تقريباً)",
             stage="نشر التحديث", timeout=900.0)
         if ex or not ok or not res:
-            err(self, f"لم يكتمل النشر: {ex or 'انتهت المهلة'}\n\nالمصانع لم "
+            err(self, f"لم يكتمل النشر: {ex or 'انتهت المهلة'}\n\nالمشتركون لم "
                       "تُبلَّغ بشيءٍ ناقص — أعد المحاولة بعد التأكد من الإنترنت.")
             return
         extra = f"\n⚠ {res['warn']}" if res.get("warn") else ""
         if res.get("factory_copy"):
-            extra += ("\n\nللمصانع غير المربوطة بالسحابة: أرسل لها مرةً واحدة "
+            extra += ("\n\nللمشتركين غير المربوطين بالسحابة: أرسل لهم مرةً واحدة "
                       f"الملف «{Path(res['factory_copy']).name}» (بجوار ملفك) — "
                       "بعد تثبيته يصلها كل تحديثٍ قادم تلقائياً.")
-        info(self, f"تم نشر الإصدار {res['version']} لكل المصانع ✓\n\n"
+        info(self, f"تم نشر الإصدار {res['version']} لكل المشتركين ✓\n\n"
                    f"تحقّقتُ من الملف المنشور ({res['size'] / 1048576:.1f} م.ب) "
-                   "كما يحمّله كل مصنع.\n"
+                   "كما يحمّله كل جهاز.\n"
                    f"مساحة التحديثات في السحابة ≈ {res['left'] / 1048576:.0f}"
                    " م.ب (آخر تحديثين فقط)." + extra, "تم النشر")
 
@@ -2075,7 +2078,7 @@ class MainWindow(QtWidgets.QMainWindow):
             err(self, f"ردٌّ غير متوقع من السحابة ({st}) — حاول لاحقاً")
             return False
         if not ask(self, f"مساحة التحديثات «{up.BUCKET}» غير موجودة في حسابك.\n"
-                         "أُنشئها الآن (مرةً واحدة)؟ تقرأ منها المصانع التحديثات "
+                         "أُنشئها الآن (مرةً واحدة)؟ تقرأ منها الأجهزة التحديثات "
                          "ولا يكتب فيها غيرك.", "مساحة التحديثات"):
             return False
         ok, _r, ex = run_bg(lambda: up.create_bucket(url, key), parent=self,
@@ -2347,7 +2350,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 msg.append("ℹ الحزمة بنفس الإصدار المثبَّت.")
             msg.append("")
             msg.append("قبل التثبيت تُؤخذ نسخة احتياطية كاملة، "
-                       "والبيانات (قواعد المصانع والإعدادات والصور) "
+                       "والبيانات (قواعد البيانات والإعدادات والصور) "
                        "لا تُمسّ إطلاقاً.")
             msg.append("وإن فشل فحص ما بعد التثبيت تُستعاد النسخة "
                        "السابقة تلقائياً.")
@@ -2537,7 +2540,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _user_label(self):
         role = ("المدير العام" if self.is_super
-                else f"مصنع: {self._factory_name()}")
+                else f"المنشأة: {self._factory_name()}")
         return (f"{self.user.get('full_name') or self.user['username']}"
                 f" — {role}")
 
@@ -2553,7 +2556,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.crumb.setText(name)
         lbl = getattr(self, "_sb_fac", None)
         if lbl is not None:
-            set_forms(lbl, [f"🏭 {name}"] if name else None)
+            set_forms(lbl, [f"🏢 {name}"] if name else None)
             lbl.setToolTip(name)
         hu = getattr(self, "_hdr_user", None)
         if hu is not None:
@@ -2907,7 +2910,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if k is None or int(k) == cur:
                 return
             if not ask(self,
-                       f"تحويل المصنع إلى مصنع عيار {k}؟\n\n"
+                       f"تحويل البرنامج إلى عيار {k}؟\n\n"
                        f"• كل القيود والأرصدة والمخزون والفواتير وصناديق "
                        f"الكسر والتقارير والقوالب تُعرض وتُدخل وتُطبع "
                        f"بمكافئ عيار {k}.\n"
@@ -2946,7 +2949,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     rel()
                 self._current_row = 0
                 self.switch(row)
-            info(self, f"أصبح المصنع مصنع عيار {k}: كل القيود والأرصدة "
+            info(self, f"أصبح البرنامج على عيار {k}: كل القيود والأرصدة "
                        f"والمخزون والتقارير بمكافئ عيار {k}.")
         except Exception as e:
             err(self, e)
@@ -3148,7 +3151,7 @@ class MainWindow(QtWidgets.QMainWindow):
              "• اختر السنة من زرّ «📅 السنة» فتعرض كل الشاشات حسابات تلك السنة.\n"
              "• «✦ بدء سنة جديدة مستقلة»: تبدأ السنة ببياناتٍ جديدة — لا قيود ولا "
              "فواتير ولا أرصدة، وأرقام فواتيرها وسنداتها من 1. ينتقل إليها "
-             "التعريف وحده: شجرة الحسابات والعملاء والمصانع والجهات والموظفون "
+             "التعريف وحده: شجرة الحسابات والعملاء والموردون والجهات والموظفون "
              "والمستخدمون والإعدادات.\n"
              "• ثم تُدخل الأرصدة الافتتاحية بنفسك: النقدية من «الأرصدة الافتتاحية»، "
              "والذهب والمخزون من «أرصدة المخزون الافتتاحية» (وزن وأجور · أرقام "
@@ -3179,7 +3182,7 @@ class MainWindow(QtWidgets.QMainWindow):
         menu = QtWidgets.QMenu(btn)
 
         # ══ هوية المصنع — أول بندٍ: كل مصنعٍ باسمه وشعاره ══
-        a_id = menu.addAction("🏭 هوية المصنع — الشعار والاسم والعنوان"
+        a_id = menu.addAction("🏢 هوية المنشأة — الشعار والاسم والعنوان"
                               " والسجل…")
         f = a_id.font()
         f.setBold(True)
@@ -3282,9 +3285,9 @@ class MainWindow(QtWidgets.QMainWindow):
         gq.setExclusive(True)
         cur_qr = self._qr_mode()
         for key, label in (
-                ("auto", "تلقائي — السحابة ثم شبكة المصنع"),
+                ("auto", "تلقائي — السحابة ثم الشبكة المحلية"),
                 ("cloud", "السحابة فقط (يفتحه العميل من أي مكان)"),
-                ("lan", "شبكة المصنع فقط (لا يخرج شيء للإنترنت)"),
+                ("lan", "الشبكة المحلية فقط (لا يخرج شيء للإنترنت)"),
                 ("off", "بلا رمز")):
             a = m_qr.addAction(label)
             a.setCheckable(True)
@@ -3331,13 +3334,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 info(self, "رمز الفاتورة سيحمل رابطاً سحابياً يفتحه "
                            "العميل من أي مكان.\n\n"
                            "يتطلب مجلد تخزين عام باسم «invoice-photos» "
-                           "في حساب المصنع السحابي. وإن تعذّر الرفع "
+                           "في حسابك السحابي. وإن تعذّر الرفع "
                            "فلن يُطبع رمز — اختر «تلقائي» ليعود للرابط "
                            "المحلي عند التعذّر.")
             elif value == "lan":
-                info(self, "رمز الفاتورة سيحمل رابطاً على شبكة المصنع "
-                           "وحدها.\n\nيفتحه من كان جواله على شبكة "
-                           "المصنع والنظام يعمل — ولا يفتحه العميل بعد "
+                info(self, "رمز الفاتورة سيحمل رابطاً على الشبكة المحلية "
+                           "وحدها.\n\nيفتحه من كان جواله على الشبكة "
+                           "المحلية والنظام يعمل — ولا يفتحه العميل بعد "
                            "خروجه.")
         except Exception as e:
             err(self, e)
@@ -3365,7 +3368,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if not ok:
                 warn(self, "تأخّر الفحص أكثر من دقيقة ونصف — الاتصال "
                            "بالإنترنت بطيءٌ أو محجوب. أعد المحاولة، أو "
-                           "استعمل «رمز على شبكة المصنع».")
+                           "استعمل «رمز على الشبكة المحلية».")
                 return
             box = QtWidgets.QMessageBox(self)
             box.setWindowTitle("فحص رمز QR على الفاتورة")
@@ -3742,7 +3745,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
             ver = getattr(config, "APP_VERSION", "")
             self._sb_user = item("user", [f"👤 {u}"], tip=f"المستخدم: {u}")
-            self._sb_fac = item("factory", [f"🏭 {fac}"] if fac else None,
+            self._sb_fac = item("factory", [f"🏢 {fac}"] if fac else None,
                                 tip=fac)
             # 5.12.99: لا بند للرابط — لون اسم الحساب حاله، وثلاث نقرات عليه
             # تفتح «فحص · تفعيل» (`ui.link_quick_dialog`)

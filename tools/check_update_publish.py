@@ -390,7 +390,7 @@ check("ملفٌ غير المثبَّت: تنبيه «ثبّته وجرّبه أ
 PICK["p"] = pkg("9.0.5")
 MSG.clear()
 win.do_publish_update()
-check("الملف المجرَّب: تأكيدٌ ثم نشرٌ لكل المصانع ورسالة «تم النشر» بالحجم والمساحة",
+check("الملف المجرَّب: تأكيدٌ ثم نشرٌ لكل المشتركين ورسالة «تم النشر» بالحجم والمساحة",
       [m[0] for m in MSG] == ["ask", "info"] and "9.0.5" in MSG[0][1]
       and "تم نشر الإصدار 9.0.5" in MSG[1][1] and live() == "9.0.5", MSG)
 from core import app_config as _ac  # noqa: E402
@@ -457,7 +457,7 @@ check("مفتاحٌ خاطئ: «غير صحيح» ويُطلب ثانيةً — 
 check("المساحة غير موجودة: يعرض إنشاءها ويُنشئها عامّة القراءة",
       CREATED and CREATED[-1]["public"] is True and "ask" in kinds
       and "غير موجودة" in MSG[kinds.index("ask")][1], (CREATED, MSG))
-check("ثم ينشر الملف المجرَّب لكل المصانع", live() == "9.0.8"
+check("ثم ينشر الملف المجرَّب لكل المشتركين", live() == "9.0.8"
       and MSG[-1][0] == "info" and "تم نشر الإصدار 9.0.8" in MSG[-1][1], MSG)
 MSG.clear()
 TYPED[:] = [{"url": "", "key": "should-not-be-asked-xxxxxxxxxxxx"}]

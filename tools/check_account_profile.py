@@ -250,7 +250,7 @@ with db() as conn:
 print("── تعديل الحساب")
 cloud_auth.update_account("shop1", "صاحب المحل", "newpass", "محل جديد")
 u = S["users"]["shop1"]
-check("الاسم واسم المصنع يُرسلان", u["p_full_name"] == "صاحب المحل"
+check("الاسم واسم المنشأة يُرسلان", u["p_full_name"] == "صاحب المحل"
       and u["p_factory_name"] == "محل جديد")
 check("كلمة المرور تُرسل مجزّأةً لا نصاً",
       "newpass" not in json.dumps(u) and "$" in u["p_hash"])

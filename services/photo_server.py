@@ -272,7 +272,7 @@ class _Handler(BaseHTTPRequestHandler):
                            "width,initial-scale=1'><div style='font-family:"
                            "system-ui,Tahoma;padding:30px;text-align:center;"
                            "color:#555'><h3>تعذّر عرض الصفحة</h3><p>حدث خطأ"
-                           " في البرنامج على جهاز المصنع — افتح «رابط المدير"
+                           " في البرنامج على الجهاز الرئيسي — افتح «رابط المدير"
                            "» ثم «🔎 فحص الرابط» لمعرفة السبب.</p></div>"}
         finally:
             # كل طلبٍ في خيطٍ مستقل — يُغلق اتصاله بالقاعدة بانتهائه فلا

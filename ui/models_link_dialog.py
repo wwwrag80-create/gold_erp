@@ -19,7 +19,7 @@ from ui.widgets.common import ask, err, info
 
 STEPS = (
     "<b>الرابط الثابت المجاني — مرةً واحدة فقط:</b><br>"
-    "١. على جهاز المصنع: نزّل برنامج <b>Tailscale</b> المجاني من "
+    "١. على الجهاز الرئيسي: نزّل برنامج <b>Tailscale</b> المجاني من "
     "tailscale.com وسجّل الدخول (حساب مجاني — بلا رسوم ولا نطاق).<br>"
     "٢. ارجع هنا واضغط «تفعيل الرابط». إن ظهر «رابط موافقة» افتحه "
     "ووافق على تفعيل Funnel، ثم اضغط «تفعيل الرابط» مرةً أخرى.<br>"
@@ -448,14 +448,14 @@ class ModelsLinkDialog(QtWidgets.QDialog):
                 "<br><b>لا تضغط «رابط جديد»</b> — فهو وحده يغيّر الرابط.</span>"))
         if st["mode"] != "lan" and res["url"] == res["lan"]:
             return self._show(res["lan"], "<span style='color:#8B5E1E'>"
-                              "الرابط الثابت غير مفعّل بعد — هذا رابط شبكة"
-                              " المصنع. اضغط «تفعيل الرابط».</span>")
+                              "الرابط الثابت غير مفعّل بعد — هذا رابط الشبكة"
+                              " المحلية. اضغط «تفعيل الرابط».</span>")
         self._show(res["url"], self._ok_text(st["mode"]))
 
     def _ok_text(self, mode):
         where = {"funnel": "يُفتح من أي جوال عبر الإنترنت",
                  "serve": "يُفتح على أجهزة المدير التي عليها Tailscale",
-                 "lan": "يُفتح من أي جهاز على شبكة المصنع"}[mode]
+                 "lan": "يُفتح من أي جهاز على الشبكة المحلية"}[mode]
         return (f"<span style='color:#1E6B33'><b>✔ الرابط مفعّل</b> — "
                 f"{where}. يبقى ثابتاً ما دام لم يُضغط «رابط جديد».</span>"
                 "<br><span style='color:#776b5e'>للتأكد أنه يُفتح فعلاً"
@@ -481,7 +481,7 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         self._show(res.get("lan") or None,
                    f"<span style='color:#a4262c'><b>{res.get('message') or 'تعذّر التفعيل'}"
                    f"</b></span>{extra}"
-                   + ("<br>الرابط أدناه يعمل على شبكة المصنع وحدها إلى أن"
+                   + ("<br>الرابط أدناه يعمل على الشبكة المحلية وحدها إلى أن"
                       " يكتمل الإعداد." if res.get("lan") else ""))
 
     # ══════════ الخيط الخلفي ══════════
@@ -595,7 +595,7 @@ class ModelsLinkDialog(QtWidgets.QDialog):
                     "يعمل، وجرّب متصفحاً آخر (كروم/سفاري).")
         if not bad:
             return (True, "لا عطل في البرنامج — الرابط المتاح الآن رابط "
-                    "شبكة المصنع، فيُفتح والجوال على Wi-Fi المصنع نفسه.")
+                    "الشبكة المحلية، فيُفتح والجوال على شبكة Wi-Fi نفسها.")
         b = bad[0]
         return (False, f"موضع الانقطاع: {b['title']}.")
 

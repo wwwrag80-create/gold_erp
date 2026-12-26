@@ -196,7 +196,7 @@ jobs:
       - name: 4.936) توقيع التحديثات أُلغي — التحديث يصل كل الأجهزة كما كان (5.12.99)
         run: python tools/check_update_sign.py
 
-      - name: 4.9365) «الحسابات وإيقاف المصانع» على خادم PostgreSQL حقيقي بملفّات السحابة (5.12.99)
+      - name: 4.9365) «الحسابات والإيقاف» على خادم PostgreSQL حقيقي بملفّات السحابة (5.12.99)
         run: |
           pip install psycopg2-binary
           python tools/check_admin_cloud.py
@@ -218,6 +218,21 @@ jobs:
 
       - name: "4.9398) «🔗 إعدادات السحابة» — رابط المشروع والمفتاح العام يُجرَّبان ثم يُحفظان · فحصٌ صادق (5.12.101)"
         run: python tools/check_cloud_settings_entry.py
+
+      - name: "4.93991) المبيعات والمشتريات الضريبية — Enter والأسهم بين كل الخانات أماماً وخلفاً (5.12.102)"
+        run: python tools/check_tax_nav.py
+
+      - name: "4.93992) الحساب الجديد لا يرى إلا الشاشات والأقسام المختارة (5.12.102)"
+        run: python tools/check_plan_subs.py
+
+      - name: "4.93993) الأرصدة الافتتاحية المخزنية — «نوع الإدخال» مختصر · تفصيلي (5.12.102)"
+        run: python tools/check_opening_brief.py
+
+      - name: "4.93994) «المبيعات والسداد» لكل جهة — العملاء · الموردون · الأنواع الجديدة (5.12.102)"
+        run: python tools/check_party_board.py
+
+      - name: "4.93995) «إدارة حسابات الذهب» بلا كلمة «مصنع» — والمحفوظ بالاسم القديم نافذ (5.12.102)"
+        run: python tools/check_wording.py
 
       - name: 4.937) الرابط الهادئ — لون اسم الحساب · ثلاث نقرات · «التطبيق يعمل في الخلفية» (5.12.99)
         run: python tools/check_quiet_link.py

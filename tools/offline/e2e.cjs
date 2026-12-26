@@ -1,6 +1,6 @@
 // «النسخة على جوال المدير» من طرفٍ لطرف (5.11.5): خادم البرنامج الحقيقي + Chromium
 //   node tools/offline/e2e.cjs <مجلد-مؤقت>
-// احفظ كل شيء ← أطفئ «جهاز المصنع» ← تصفّح من الجوال ← أعده ← غيّر البيانات ← اخرج
+// احفظ كل شيء ← أطفئ «الجهاز الرئيسي» ← تصفّح من الجوال ← أعده ← غيّر البيانات ← اخرج
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
 const fs = require('fs'), path = require('path');
@@ -57,7 +57,7 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 390, height: 800 } });
   const page = await ctx.newPage();
-  console.log('── 1) جهاز المصنع يعمل: يحفظ الجوال كل شيء وحده');
+  console.log('── 1) الجهاز الرئيسي يعمل: يحفظ الجوال كل شيء وحده');
   await page.goto(base);
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.reload();
@@ -80,7 +80,7 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
     const m = h.match(/<img[^>]+src="([^"]+\/img\/OF2[^"]+)"/); if (!m) return { none: 1 };
     return { u: new URL(m[1].replace(/&amp;/g, '&'), location.href).href,
       blur: /class="ph"[^>]*background-image:url\(data:image\/webp;base64,/.test(h) }; }, base);
-  // من جهاز المصنع مباشرةً (لا من نسخة الجوال)
+  // من الجهاز الرئيسي مباشرةً (لا من نسخة الجوال)
   const raw = (u, acc) => new Promise(r => require('http').get(u, { headers: { Accept: acc, Cookie: '' } }, res => {
     let n = 0; res.on('data', d => { n += d.length; }); res.on('end', () => r({ t: res.headers['content-type'], n })); }).on('error', () => r({})));
   if (im5.u) { const w = await raw(im5.u, 'image/webp,image/*'), j = await raw(im5.u, 'image/jpeg');
@@ -105,7 +105,7 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   await page.goto(base + '/moves?g=all');
   const mt = await page.evaluate(() => { const t = document.querySelector('table.tbl'); const r = t && t.rows[t.rows.length - 1];
     return r ? { cls: r.className, first: r.cells[0].textContent, w: [].slice.call(r.cells, 1).map(c => c.textContent).join(' ') } : null; });
-  check('«فواتير / حركة المصنع»: صفٌّ أخير بالإجمالي (مجموع الأوزان) في كل قسم', mt && /mwtot/.test(mt.cls) && mt.first === 'الإجمالي' && /\d/.test(mt.w || ''), mt);
+  check('«الفواتير والحركة»: صفٌّ أخير بالإجمالي (مجموع الأوزان) في كل قسم', mt && /mwtot/.test(mt.cls) && mt.first === 'الإجمالي' && /\d/.test(mt.w || ''), mt);
   await page.goto(stmtUrl);
   const tot = await page.evaluate(() => { const t = document.querySelector('#stmtbox table'); const r = t && t.rows[t.rows.length - 1];
     return r ? { cls: r.className, first: r.cells[0].textContent, nums: [].filter.call(r.cells, c => /\d/.test(c.textContent)).length } : null; });
@@ -120,7 +120,7 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
     '/api/cust?q=' + encodeURIComponent('عميل'), '/api/models?q=of'];
   const apiTruth = {};
   for (const q of QS) apiTruth[q] = await page.evaluate(async u => (await fetch(u)).json(), base + q);
-  console.log('── 2) أُطفئ جهاز المصنع');
+  console.log('── 2) أُطفئ الجهاز الرئيسي');
   await stop(srv);
   await page.goto(stmtUrl);
   await page.waitForSelector('#mwoff', { state: 'attached', timeout: 10000 }).catch(() => {});
@@ -168,7 +168,7 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   check('صورة الدليل لا تختفي أبداً: إعادة المحاولة تجد المحفوظة، وإصدارٌ آخر يُعرض بالمحفوظ منها', /^200 [1-9]/.test(retry.retry || '') && /^200 [1-9]/.test(retry.other || ''), retry);
   await page.goto(stmtUrl);
   const post = await page.evaluate(async b => { const r = await fetch(b + '/api/post/receipt', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } }); return { s: r.status, j: await r.json() }; }, base);
-  check('طلبٌ ناقص والجهاز مطفأ: رسالة قصيرة لا تعليق', !post.j.ok && /جهاز المصنع/.test(post.j.error), post);
+  check('طلبٌ ناقص والجهاز مطفأ: رسالة قصيرة لا تعليق', !post.j.ok && /الجهاز الرئيسي/.test(post.j.error), post);
   console.log('── 2ب) التسجيل والتعديل والجهاز مطفأ — يُحفظ على الجوال');
   await page.goto(base + '/ops/receipt');
   check('صفحة التسجيل تفتح والجهاز مطفأ', await page.locator('#mwoff').count() === 1 && await page.locator('#post').count() === 1);
@@ -180,7 +180,7 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
     { b: base, n: NON, p: pid, d: day(0) });
   const q1 = await sendRc();
   const q1b = await sendRc();                       // الضغط مرتين
-  check('سند قبضٍ والجهاز مطفأ: يُحفظ على الجوال برسالةٍ واضحة', pid && q1.ok && q1.queued && /حين يعود جهاز المصنع/.test(q1.msg) && q1b.queued, { pid, q1 });
+  check('سند قبضٍ والجهاز مطفأ: يُحفظ على الجوال برسالةٍ واضحة', pid && q1.ok && q1.queued && /حين يعود الجهاز الرئيسي/.test(q1.msg) && q1b.queued, { pid, q1 });
   await page.goto(base + '/ops/sale');
   const wo = await page.evaluate(async b => (await (await fetch(b + '/api/wo?no=8103&mode=sale')).json()), base);
   check('بيانات الطقم للبيع تكتمل بلا جهاز (كما يردّها الجهاز)', wo.ok && wo.no === '8103' && wo.avail > 0, wo);
@@ -194,7 +194,7 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   check('صفحةٌ لم تُحفظ والجهاز مطفأ: تُعرض صفحةٌ محفوظة لا صفحةٌ فارغة', await page.locator('#mwoff').count() === 1
     && !/غير متصل الآن/.test(await page.content()));
   await page.goto(base + '/ops/sale?edit=999999');
-  check('تعديل مستندٍ لم يُحفظ: سطرٌ واضح لا نموذج تسجيلٍ جديد', /يحتاج جهاز المصنع/.test(await page.content()) && await page.locator('#post').count() === 0);
+  check('تعديل مستندٍ لم يُحفظ: سطرٌ واضح لا نموذج تسجيلٍ جديد', /يحتاج الجهاز الرئيسي/.test(await page.content()) && await page.locator('#post').count() === 0);
   await page.goto(stmtUrl);
   await page.waitForTimeout(900);
   check('شريطٌ صغير يذكر ما ينتظر الإرسال', /2 عملية محفوظة على الجوال/.test(await page.locator('#mwq').textContent().catch(() => '')));
@@ -203,9 +203,9 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   await page.goto(stmtUrl);
   await page.waitForFunction(() => { const w = document.getElementById('why'); return w && w.textContent.length > 5; }, null, { timeout: 15000 }).catch(() => {});
   const why = await page.evaluate(() => (document.getElementById('why') || {}).textContent || '');
-  check('بلا نسخةٍ والجهاز لا يصل: صفحة الانتظار تقول السبب وتعيد المحاولة وحدها', /لا يصل الجوال إلى جهاز المصنع/.test(why)
+  check('بلا نسخةٍ والجهاز لا يصل: صفحة الانتظار تقول السبب وتعيد المحاولة وحدها', /لا يصل الجوال إلى الجهاز الرئيسي/.test(why)
     && await page.locator('#again').count() === 1 && await page.locator('#direct').count() === 1, why);
-  console.log('── 3) عاد جهاز المصنع');
+  console.log('── 3) عاد الجهاز الرئيسي');
   srv = await start(cfg.port);
   await page.waitForFunction(() => !document.getElementById('mwoff') && !!document.querySelector('.live'), null, { timeout: 90000 }).catch(() => {});
   check('الرابط يعود حيّاً وحده («● مباشر») — ومن صفحة الانتظار تُفتح الصفحة وحدها', await page.locator('#mwoff').count() === 0 && /● مباشر/.test(await page.locator('.live').textContent().catch(() => '')));
@@ -217,12 +217,12 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   // أسطر الكشف وحدها (صف الإجمالي قد يحمل المبلغ نفسه)
   const rows333 = () => page.evaluate(() => [].filter.call(document.querySelectorAll('#stmtbox tr[data-s]'), r => /333\.00/.test(r.textContent)).length);
   const n333 = await rows333();
-  check('عاد الجهاز: سُجّل ما حُفظ على الجوال وحده (السند والبيع) في دفاتر المصنع', n333 >= 1 && /8103|S-/.test(html) && await page.locator('#mwq').count() === 0, { n333 });
+  check('عاد الجهاز: سُجّل ما حُفظ على الجوال وحده (السند والبيع) في الدفاتر', n333 >= 1 && /8103|S-/.test(html) && await page.locator('#mwq').count() === 0, { n333 });
   const again = await sendRc();
   await page.goto(stmtUrl);
   const n333b = await rows333();
   check('ولا يُرحَّل مرتين أبداً (ولو أُعيد الإرسال بعد إعادة تشغيل الجهاز)', again.ok && again.again && n333b === n333, { again, n333, n333b });
-  console.log('── 4) تغيّرت البيانات على جهاز المصنع');
+  console.log('── 4) تغيّرت البيانات على الجهاز الرئيسي');
   await until(async () => ({ done: (await STATE(page, base)).miss === 0 }), 120000);
   const s40 = await STATE(page, base);
   const before = await page.locator('#stmtbox tr[data-s]').count();
@@ -231,7 +231,7 @@ function day(n) { const d = new Date(); d.setDate(d.getDate() - n); const z = x 
   await page.waitForFunction(n => document.querySelectorAll('#stmtbox tr[data-s]').length > n, before, { timeout: 100000 }).catch(() => {});
   const after = await page.locator('#stmtbox tr[data-s]').count();
   const sec4 = (Date.now() - t0) / 1000;
-  check('جهاز المصنع يدفع الجديد: الصفحة المفتوحة تتحدّث وحدها خلال ثوانٍ بلا زرّ (القيد الجديد ظاهر)', after === before + 1 && /777/.test(await page.content()) && await page.locator('.mwnew').count() === 0 && sec4 < 12, { before, after, sec: Math.round(sec4) });
+  check('الجهاز الرئيسي يدفع الجديد: الصفحة المفتوحة تتحدّث وحدها خلال ثوانٍ بلا زرّ (القيد الجديد ظاهر)', after === before + 1 && /777/.test(await page.content()) && await page.locator('.mwnew').count() === 0 && sec4 < 12, { before, after, sec: Math.round(sec4) });
   const mine = Object.keys(s40.saved).find(u => u.endsWith('/stmt?acc=' + cfg.acc));
   const s41 = await until(async () => { const x = await STATE(page, base); x.done = x.miss === 0 && x.fp[mine] !== s40.fp[mine]; return x; }, 60000);
   const others = Object.keys(s40.saved).filter(u => /\/stmt\?acc=/.test(u) && u !== mine);

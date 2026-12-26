@@ -1283,7 +1283,7 @@ def item_history(conn, wo_no):
                                   else (wo["created_at"] or "")[:10]),
         "party": ("أُدخل عبر مرتجع — بلا توريد"
                   if wo_moves.birth(wo) == wo_moves.SOLD
-                  else (_bi["label"] if _bi else "المصنع (خزينة التصنيع)")),
+                  else (_bi["label"] if _bi else "خزينة التصنيع")),
         "batch": _bi,
         "gold": wo["gold_weight"], "small": wo["small_stones"],
         "big": wo["big_stones"], "reg": wo["registered_weight"],

@@ -31,7 +31,7 @@ def verdict(conn, st=None, summ=None):
     acc = sum(summ["by_status"].get(s, 0) for s in ledger.ACCEPTED)
     bad = summ["by_status"].get("rejected", 0)
     if p.get("enabled") and not st["active"]:
-        return ("fail", "الربط مفعّل للمصنع — وهذا الجهاز بلا شهادة",
+        return ("fail", "الربط مفعّل للمنشأة — وهذا الجهاز بلا شهادة",
                 "الفواتير الضريبية متوقفة على هذا الجهاز حتى يُسجَّل (جهازٌ "
                 "جديد، أو إعادة تثبيت، أو استرجاع نسخة). سجّله من «التسجيل "
                 "والربط» برمز OTP جديد (الخطوات ①–④) فيعود الإرسال تلقائياً.")
@@ -131,7 +131,7 @@ def run(conn, deep=True):
           else "لم يُولَّد بعد — الخطوة ①")
     kv = st["keys"].get("vat")
     if kv and p.get("vat") and kv != p.get("vat"):
-        _item(items, sec, "شهادة الجهاز تخصّ هذا المصنع (رقمه الضريبي)",
+        _item(items, sec, "شهادة الجهاز تخصّ هذه المنشأة (رقمها الضريبي)",
               FAIL, f"سُجّلت للرقم {kv} والمنشأة الآن {p.get('vat')} — أعد "
               "التسجيل من الخطوة ①")
     if pf.is_vat_group(p.get("vat")):
@@ -142,7 +142,7 @@ def run(conn, deep=True):
               "المجموعة بدونه")
     if p.get("enabled") and not st["active"]:
         _item(items, sec, "هذا الجهاز يحمل شهادة الربط", FAIL,
-              "الربط مفعّل للمصنع وهذا الجهاز بلا شهادة — الفواتير الضريبية "
+              "الربط مفعّل للمنشأة وهذا الجهاز بلا شهادة — الفواتير الضريبية "
               "متوقفة حتى يُسجَّل برمز OTP جديد")
     _item(items, sec, "شهادة الامتثال (Compliance CSID)",
           OK if st["compliance"] else FAIL,

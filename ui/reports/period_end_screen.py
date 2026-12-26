@@ -461,7 +461,7 @@ class PeriodEndScreen(QtWidgets.QWidget):
         # ── مصروف مدفوع مقدماً
         g1 = QtWidgets.QGroupBox("مصروف مدفوع مقدماً (إيجار سنوي · تأمين …)")
         self.p_name = kit.LineEdit()
-        self.p_name.setPlaceholderText("البيان — مثال: إيجار المصنع 2026")
+        self.p_name.setPlaceholderText("البيان — مثال: إيجار المقر 2026")
         self.p_exp = kit.ComboBox()
         for code, lbl in exp:
             self.p_exp.addItem(lbl, code)

@@ -204,7 +204,7 @@ def fatal(exc):
     last = text.strip().splitlines()[-1] if text.strip() else str(exc)
     _native_box(
         "تعذّر تشغيل البرنامج",
-        "تعذّر تشغيل نظام إدارة مصانع الذهب.\n\n"
+        "تعذّر تشغيل نظام إدارة حسابات الذهب.\n\n"
         f"{last}\n\n"
         f"سُجّل التفصيل الكامل في:\n{p}\n\n"
         "أرسل هذا الملف مع ملف startup.log الذي بجواره للدعم الفني.")

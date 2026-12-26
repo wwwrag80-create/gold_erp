@@ -1441,7 +1441,7 @@ _BASE_JS = r"""
   headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
   .then(function(r){return r.json().catch(function(){return {ok:false,
   error:'تعذّر قراءة الرد ('+r.status+')'};});})
-  .catch(function(){return {ok:false,error:'تعذّر الاتصال بجهاز المصنع — '+
+  .catch(function(){return {ok:false,error:'تعذّر الاتصال بالجهاز الرئيسي — '+
   'تحقّق من الإنترنت ثم أعد المحاولة'};});};
  MW.confirm=function(title,text){return new Promise(function(res){
   var d=document.getElementById('dlg');d.querySelector('h4').textContent=title;
@@ -1522,7 +1522,7 @@ def frame(base, active, title, inner, csrf="", css="", js="", sub=""):
 <title>{_e(title)}{(" — " + _e(co)) if co else ""}</title>
 <style>{MCSS}{LIVE_CSS}{css}</style></head><body class="mw{" elock" if _locked_now else ""}{" pastyr" if _yv else ""}" data-live="{"0" if active in NO_LIVE else "1"}">
 <header class="mhead"><div class="in"><div><h1>{_e(co or "رابط المدير")}</h1>
-<div class="sub">{_e(sub or "مباشرةً من جهاز المصنع")}</div></div>
+<div class="sub">{_e(sub or "مباشرةً من الجهاز الرئيسي")}</div></div>
 <span class="sp"></span>{_yr_pill}<span class="live">● مباشر · {now} · الأوزان
  {_e(_unit())}</span>{_lock_btn()}{('<a class="elockb" href="' + _e(base + "/sec")
  + '" title="الرموز والأقفال">🔐 الرموز</a>')
@@ -1635,7 +1635,7 @@ LIVE_JS = r"""
   if(!b){b=document.createElement('div');b.id='mwq';b.style.cssText='position:fixed;left:8px;right:8px;bottom:8px;z-index:99;'+
    'background:#2b2723;color:#fff;border-radius:12px;padding:9px 12px;font:13px/1.6 system-ui,Tahoma,sans-serif;'+
    'box-shadow:0 4px 14px rgba(0,0,0,.25);direction:rtl';document.body.appendChild(b);}
-  var h='';if(w.length)h+='<div>⏳ '+w.length+' عملية محفوظة على الجوال — تُسجَّل وحدها حين يعود جهاز المصنع'+
+  var h='';if(w.length)h+='<div>⏳ '+w.length+' عملية محفوظة على الجوال — تُسجَّل وحدها حين يعود الجهاز الرئيسي'+
    (w[0].e?' · '+esc(w[0].e):'')+'</div>';
   bad.forEach(function(x){h+='<div style="color:#ffd7d2">⚠ لم تُسجَّل «'+esc(x.lb)+'»: '+esc(x.e||'')+
    ' <button data-r="'+esc(x.k)+'" style="margin-inline-start:6px;border:0;border-radius:7px;padding:2px 8px">أعد الإرسال</button>'+
@@ -1658,7 +1658,7 @@ LIVE_JS = r"""
   navigator.serviceWorker.addEventListener('controllerchange',function(){
    setTimeout(function(){kick();if(!off)sw({t:'bg',v:cur});},300);});}
  setTimeout(bar,600);
- // 5.11.13: «حدث جديد؟» — سؤالٌ يبقى معلّقاً عند جهاز المصنع حتى يتغيّر شيء
+ // 5.11.13: «حدث جديد؟» — سؤالٌ يبقى معلّقاً عند الجهاز الرئيسي حتى يتغيّر شيء
  // فيصل الجديد خلال ثانية: تُحدَّث النسخة على الجوال، وتتحدّث الصفحة المفتوحة
  // وحدها بعد 3 ثوانٍ من آخر لمسة — ولا تُعاد صفحةٌ فيها ما كتبه بيده
  var cur=ver,fails=0,gen=0,pend=false;
@@ -2050,7 +2050,7 @@ def sec_page(conn, base, csrf, login_set=False):
     inner = (
         f'<div class="ptitle"><h2>{icon("lock", 22)}الرموز والأقفال</h2>'
         '<span class="hint">يضبطها المدير من هنا وحده — لا تظهر في البرنامج على'
-        ' جهاز المصنع. وتغيير أي رمزٍ يطلب رمزه الحالي. وتُقفل هذه الصفحة عند'
+        ' الجهاز الرئيسي. وتغيير أي رمزٍ يطلب رمزه الحالي. وتُقفل هذه الصفحة عند'
         ' الخروج منها.</span>'
         f'<a class="btn gh sm" href="{_e(_link(base, "/"))}">🔒 قفل وخروج</a>'
         '</div>'
@@ -2096,7 +2096,7 @@ def sec_page(conn, base, csrf, login_set=False):
           f'</h3><div class="st {"on" if ops_on else "off"}">'
           f'{"✔ مسموح" if ops_on else "⏹ موقوف"}</div><p class="note">بيع · '
           'مرتجع · قبض · صرف · قيد · توريد، والمبيعات والمشتريات الضريبية — '
-          'تُرحَّل في دفاتر المصنع باسم «رابط المدير». والسجلّات والكشوف تبقى '
+          'تُرحَّل في الدفاتر باسم «رابط المدير». والسجلّات والكشوف تبقى '
           'تُقرأ.</p><button class="btn gold" data-act="ops">'
           f'{"إيقاف التسجيل" if ops_on else "السماح بالتسجيل"}</button>'
           '</section></div>')
@@ -2479,7 +2479,7 @@ def home(conn, base, csrf):
         tile("lock", "الرموز والأقفال", "", _link(base, "/sec"))))
     # 5.11.3: لوحات «المزيد» مفتوحةٌ دائماً عند الفتح — وتُطوى بالنقر عليها
     inner = (f'<div class="ptitle"><h2>{icon("home", 22)}الرئيسية</h2>'
-             f'<span class="hint">اختر لوحةً — كل الأرقام من جهاز المصنع '
+             f'<span class="hint">اختر لوحةً — كل الأرقام من الجهاز الرئيسي '
              f'لحظة الفتح</span></div>'
              f'<div class="tiles">{main}</div>'
              f'<details class="more" id="more" open><summary class="sect">'
@@ -3622,7 +3622,7 @@ _ACTS_JS = r"""
 #  حركة المصنع — لوحاتٌ بالأنواع، ثم سجلّ النوع المختار
 # ══════════════════════════════════════════════════════════════════
 
-MOVES_TITLE = "فواتير / حركة المصنع"    # 5.7.4: كان «حركة المصنع»
+MOVES_TITLE = "الفواتير والحركة"    # 5.7.4: كان «حركة المصنع»
 
 MOVE_KINDS = (("supply", "الوارد"), ("sale", "المبيعات"),
               ("sale_return", "المرتجعات"), ("receipt", "القبض"),
@@ -4508,7 +4508,7 @@ def _lock_page(base, csrf, why):
     return frame(base, "ops", "تسجيل عمليات", (
         f'<div class="ptitle"><h2>{icon("lock", 22)}تسجيل العمليات</h2></div>'
         f'<div class="panel"><div class="msg info">{_e(why)}</div>'
-        '<p class="note">التسجيل من الرابط يكتب في دفاتر المصنع مباشرةً. '
+        '<p class="note">التسجيل من الرابط يكتب في الدفاتر مباشرةً. '
         f'لتفعيله: <a href="{_e(base + "/sec")}">🔐 الرموز والأقفال</a> ← '
         '«السماح بالتسجيل».</p></div>'), csrf)
 
@@ -4608,7 +4608,7 @@ def ops_page(conn, base, csrf, rest, query=None, has_pin=False):
         recent = _recent_web(conn, base)
         return frame(base, "ops", "تسجيل عمليات", (
             f'<div class="ptitle"><h2>{icon("ops", 22)}تسجيل عمليات</h2>'
-            f'<span class="hint">تُرحَّل في جهاز المصنع كأنها أُدخلت منه — '
+            f'<span class="hint">تُرحَّل في الجهاز الرئيسي كأنها أُدخلت منه — '
             f'باسم «{WEB_USER}»</span><span class="sp"></span>{lock_btn}'
             f'</div><div class="tiles">{tiles}</div>'
             + recent), csrf)
@@ -5061,7 +5061,7 @@ _OPS_JS = r"""
    return MW.num($(i))>0;});};
   ['jgd','jgc','jcd','jcc','jn'].forEach(function(i){$(i).addEventListener('keydown',
    function(e){if(e.key==='Enter'){e.preventDefault();add();}});});
-  // 5.12.61: عيار الذهب المُدخل — العناوين والإجمالي بعياره، ومكافئه بعيار المصنع
+  // 5.12.61: عيار الذهب المُدخل — العناوين والإجمالي بعياره، ومكافئه بالعيار المعتمد
   function jk(){return +$('jk').value||D.k;}
   function jkShow(){var k=jk();[].forEach.call(document.querySelectorAll('.jkv'),
     function(e){e.textContent=k;});
@@ -5139,8 +5139,8 @@ _OPS_JS = r"""
  $('post').onclick=function(){if(busy)return;if(pend()){take();if(pend())return;}
   var p=build();if(!p)return;
   MW.confirm(EDIT?'تأكيد التعديل':'تأكيد الترحيل',summary()+(EDIT?
-   '\n\nيُحفظ في مكانه برقمه '+EDIT.no+' — وينعكس في دفاتر المصنع الآن.':
-   '\n\nتُرحَّل في دفاتر المصنع الآن.'))
+   '\n\nيُحفظ في مكانه برقمه '+EDIT.no+' — وينعكس في الدفاتر الآن.':
+   '\n\nتُرحَّل في الدفاتر الآن.'))
   .then(function(y){if(!y)return;busy=true;var b=$('post');b.disabled=true;
    var t=b.textContent;b.textContent=EDIT?'… جارٍ الحفظ':'… جارٍ الترحيل';
    p.nonce=NONCE;
@@ -5517,7 +5517,7 @@ def _failed(where, e):
     except Exception:
         pass
     return {"ok": False, "error": "تعذّر الحفظ — خطأٌ في البرنامج "
-                                  f"على جهاز المصنع ({type(e).__name__})"}
+                                  f"على الجهاز الرئيسي ({type(e).__name__})"}
 
 
 def _guarded(data, fn, kind, action="web_post", where="post_op"):
@@ -5558,7 +5558,7 @@ def _guarded(data, fn, kind, action="web_post", where="post_op"):
             # 5.12.94: القاعدة مشغولةٌ لحظة (نسخٌ أو حفظٌ طويل): لم يُحفظ شيء.
             # «retry» يُبقي العملية على الجوال فتُرسل وحدها، ولا تُعدّ مرفوضة
             return {"ok": False, "retry": True, "error":
-                    "جهاز المصنع مشغولٌ الآن — لم يُحفظ شيء، أعد المحاولة"
+                    "الجهاز الرئيسي مشغولٌ الآن — لم يُحفظ شيء، أعد المحاولة"
                     " بعد لحظات"}
         except Exception as e:                   # noqa: BLE001
             return _failed(where, e)

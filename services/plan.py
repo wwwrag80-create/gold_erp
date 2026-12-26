@@ -21,7 +21,7 @@ import json
 import config
 
 FACTORY, SHOP, CUSTOMER = "factory", "shop", "customer"
-TYPES = ((FACTORY, "مصنع"), (SHOP, "محلات"), (CUSTOMER, "عميل"))
+TYPES = ((FACTORY, "شامل"), (SHOP, "محلات"), (CUSTOMER, "عميل"))
 TYPE_LABEL = dict(TYPES)
 
 # الشاشات بأسمائها الافتراضية في القائمة (المفتاح الثابت لكل شاشة)
@@ -34,7 +34,7 @@ MAIN_SCREENS = (
     "سندات قبض/صرف", "العملاء — المبيعات والسداد", "مجموعات العملاء",
     # 5.8.2: «المشتريات» العامة صارت قسماً داخل «المشتريات الضريبية»
     "التسكيرات", "القيود اليومية",
-    "تقارير مبيعات وإنتاج المصنع", "التحليل والدراسات",
+    "تقارير المبيعات والإنتاج", "التحليل والدراسات",
 )
 ADMIN_SCREENS = (
     "الإغلاق اليومي", "دليل الحسابات (شجرة الحسابات)",
@@ -49,6 +49,9 @@ ADMIN_SCREENS = (
     "تهيئة أرصدة أول المدة (تاريخ القطع)", "الإقفال السنوي",
 )
 ALL_SCREENS = MAIN_SCREENS + ADMIN_SCREENS
+# 5.12.102: شاشةٌ تغيّر اسمها — الخطط المحفوظة على الخادم بالاسم القديم تبقى
+# نافذة، وما يُحفظ الآن يحمل الاسمين فيفهمه جهازٌ لم يتحدّث بعد
+RENAMED = {"تقارير مبيعات وإنتاج المصنع": "تقارير المبيعات والإنتاج"}
 # شاشاتٌ أُضيفت بعد أن حُفظت خطط — تتبع شاشتها الأم في الخطط الأقدم
 FOLLOWS = {"المبيعات": "مبيعات/مرتجعات",
            # 5.12.74: المشتريات/مرتجعها تتبع «مبيعات/مرتجعات» في الخطط الأقدم
@@ -97,7 +100,7 @@ ALL_SUBS = tuple(sub_key(p, s) for p, subs in SUB_SCREENS.items()
 # شاشات التصنيع — لا تلزم المحل ولا العميل
 _WORKSHOP = {"تسوية فواقد الورشة", "حسابات الورشة",
              "رواتب العمال والإدارة", "إنتاج خزينة التصنيع (مطابقة)",
-             "تقارير مبيعات وإنتاج المصنع"}
+             "تقارير المبيعات والإنتاج"}
 
 PRESETS = {
     FACTORY: ALL_SCREENS,
@@ -221,12 +224,13 @@ def pack_screens(names, subs):
             and k.split(" ‹ ", 1)[0] in names]
     if len(names) == len(ALL_SCREENS) and len(subs) == len(ALL_SUBS):
         return []
-    return names + subs + [STRICT]
+    return names + subs + [STRICT] + [o for o, n in RENAMED.items()
+                                      if n in names]
 
 
 def count_screens(screens):
     """عدد الشاشات المختارة (بلا الأقسام ولا العلامة)."""
-    n = sum(1 for s in screens or () if s in ALL_SCREENS)
+    n = sum(1 for s in _new_names(screens or ()) if s in ALL_SCREENS)
     return n or len(ALL_SCREENS)
 
 
@@ -234,14 +238,20 @@ def count_screens(screens):
 #  شكل الخطة
 # ══════════════════════════════════════════════════════════════════
 
+def _new_names(names):
+    """الأسماء كما هي الآن — بلا تكرار وبترتيبها."""
+    return list(dict.fromkeys(RENAMED.get(str(s), str(s))
+                              for s in names if s))
+
+
 def parse_screens(raw):
     if not raw:
         return []
     if isinstance(raw, (list, tuple)):
-        return [str(s) for s in raw if s]
+        return _new_names(raw)
     try:
         v = json.loads(raw)
-        return [str(s) for s in v if s] if isinstance(v, list) else []
+        return _new_names(v) if isinstance(v, list) else []
     except Exception:
         return []
 

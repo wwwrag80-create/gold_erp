@@ -222,11 +222,11 @@ def set_factory_active(tenant_id, active, users=None):
     """
     from services import cloud_auth
     if not tenant_id:
-        raise ValueError("حدّد المصنع")
+        raise ValueError("حدّد المنشأة")
     rows = factory_accounts(
         users if users is not None else cloud_auth.list_users(), tenant_id)
     if not rows:
-        raise ValueError("لا حسابات لهذا المصنع")
+        raise ValueError("لا حسابات لهذه المنشأة")
     # 5.12.71: انقطاعٌ في منتصف الحسابات كان يوقف الحلقة ويترك المصنع
     # نصفَ موقوف (حسابٌ يدخل ورابطه يعمل). الآن تُكمَّل البقية، ويُذكر ما
     # تعذّر بالاسم لتُعاد المحاولة — والمحاولة الثانية تكمل الناقص وحده
@@ -243,7 +243,7 @@ def set_factory_active(tenant_id, active, users=None):
     if bad:
         word = "تفعيل" if active else "إيقاف"
         e = PartialFactoryChange(
-            f"لم يكتمل {word} المصنع — تغيّر {n} حساب وتعذّر:\n"
+            f"لم يكتمل {word} المنشأة — تغيّر {n} حساب وتعذّر:\n"
             + "\n".join(bad) + "\n\nتحقّق من الاتصال ثم أعد المحاولة "
             "(تُكمَّل الحسابات الناقصة وحدها).")
         e.changed = n

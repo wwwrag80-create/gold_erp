@@ -1287,7 +1287,7 @@ _TAX_JS = r"""
  $('post').onclick=function(){if(busy)return;if(!pend())return go();
   Promise.resolve(take()).then(function(){if(!pend())go();});};
  function go(){if(busy)return;var p=build();if(!p)return;
-  MW.confirm('تأكيد الترحيل',summary()+'\n\nتُرحَّل في دفاتر المصنع الآن.').then(function(y){
+  MW.confirm('تأكيد الترحيل',summary()+'\n\nتُرحَّل في الدفاتر الآن.').then(function(y){
    if(!y)return;busy=true;var b=$('post'),t=b.textContent;b.disabled=true;b.textContent='… جارٍ الترحيل';
    p.nonce=NONCE;MW.post(URL,p).then(function(r){busy=false;b.disabled=false;b.textContent=t;
     if(!r.ok){if(r.locked&&r.unlock){location.href=r.unlock+'?next='+

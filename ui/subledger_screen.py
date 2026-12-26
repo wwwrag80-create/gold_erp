@@ -142,8 +142,8 @@ class SubLedgerScreen(QtWidgets.QWidget):
         brow.addWidget(btn_pdf)
         lay.addLayout(brow)
         note = QtWidgets.QLabel(
-            "الموجب = مدين (على الجهة لصالح المصنع) | السالب = دائن (للجهة "
-            "على المصنع). أرصدة الشركاء تشمل الجاري ورأس المال معاً في "
+            "الموجب = مدين (على الجهة لنا) | السالب = دائن (للجهة "
+            "علينا). أرصدة الشركاء تشمل الجاري ورأس المال معاً في "
             "الإجمالي، وتُفصَّل في الجدول.")
         note.setObjectName("cardSub")
         note.setWordWrap(True)

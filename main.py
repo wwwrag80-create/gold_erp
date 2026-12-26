@@ -426,7 +426,7 @@ def _steps(create_tables, _recover, migrate_schema, run_migrations_files,
         ("جارٍ تهيئة شجرة الحسابات…", seed_initial_data),
         ("جارٍ ضبط الحسابات المستحدثة…", ensure_new_accounts),
         ("جارٍ تجهيز الجهات والوسوم…", _identities),
-        ("جارٍ تحميل هوية المصنع…", _branding),
+        ("جارٍ تحميل هوية المنشأة…", _branding),
         ("جارٍ تشغيل الخدمات الخلفية…", start_background_workers),
     ]
 

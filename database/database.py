@@ -177,7 +177,7 @@ CREATE TABLE IF NOT EXISTS invoice_items(
   wages REAL NOT NULL,
   -- عيار الإدخال لهذا السطر: الوزن والأجر يُخزَّنان بمكافئ 18 دائماً،
   -- وهذا يقول بأي عيارٍ كُتبا على الورق ليُعادا كما كُتبا. صفر =
-  -- عيار المصنع وقت العرض (وهو حال كل سطرٍ سابق لهذا العمود).
+  -- العيار المعتمد وقت العرض (وهو حال كل سطرٍ سابق لهذا العمود).
   karat INTEGER NOT NULL DEFAULT 0
 );
 
@@ -398,7 +398,7 @@ CREATE TABLE IF NOT EXISTS wo_batch_lines(
   wage_per_gram REAL NOT NULL DEFAULT 0,
   notes TEXT DEFAULT '',
   -- عيار كتابة السطر: الأوزان مخزَّنة بمكافئ 18 دائماً، وهذا يقول
-  -- بأي عيارٍ كُتبت ليُعاد عرضها كما كُتبت. صفر = عيار المصنع.
+  -- بأي عيارٍ كُتبت ليُعاد عرضها كما كُتبت. صفر = العيار المعتمد.
   karat INTEGER NOT NULL DEFAULT 0,
   seq INTEGER DEFAULT 0
 );

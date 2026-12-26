@@ -1662,7 +1662,7 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
         if vat and _fatoora.factory_on(conn) and \
                 trade_of(inv) != PURCHASE:
             raise ValueError(
-                "الفوترة الإلكترونية مفعّلة لهذا المصنع: الفاتورة الضريبية "
+                "الفوترة الإلكترونية مفعّلة لهذه المنشأة: الفاتورة الضريبية "
                 "تصدر بمستندها الإلكتروني عند إنشائها.\n\nلتصير هذه "
                 "الفاتورة ضريبية: احذفها وأعد إدخالها بالضريبة.")
         _vat_moved = (bool(inv["vat_applied"]), vat)

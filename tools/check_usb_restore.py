@@ -332,7 +332,7 @@ check("والمصنعان والسنة المستقلة", docs(B.base) == docs(A
       and docs(B.base, "F1", 2027) == {f"Y27-{i}" for i in range(4)})
 check("كل الصور والشعار بايتاً بايتاً", files_of(B.base) == files_of(A.base)
       and len(files_of(B.base)) == 7, len(files_of(B.base)))
-check("مفاتيح الفوترة وهوية المصنع وذاكرة الدخول انتقلت",
+check("مفاتيح الفوترة وهوية المنشأة وذاكرة الدخول انتقلت",
       (B.base / "data/tenants/F1/fatoora/egs_simulation.json").read_text()
       == '{"k": "cert-A"}'
       and "F1" in (B.base / "data/tenant.json").read_text()

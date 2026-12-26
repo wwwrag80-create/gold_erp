@@ -170,7 +170,7 @@ class PurchasesScreen(EditModeMixin, QtWidgets.QWidget):
         for k, lbl in purchases.INVOICE_TYPES:
             self.inv_type.addItem(lbl, k)
         self.inv_type.setToolTip(
-            "ضريبية: باسم المصنع ورقمه الضريبي · مبسطة: إيصالٌ بلا بيانات "
+            "ضريبية: باسم المنشأة ورقمها الضريبي · مبسطة: إيصالٌ بلا بيانات "
             "المشتري (محطة، مطعم، محل تجزئة)")
 
         # القوائم لا تأخذ عرض أطول خياراتها — وإلا جاوزت الشاشة نافذتها

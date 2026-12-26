@@ -55,7 +55,7 @@ class FactoryIdentityDialog(QtWidgets.QDialog):
         self.user = user or {}
         self._on_apply = on_apply
         self.setObjectName("identityDialog")
-        self.setWindowTitle("هوية المصنع — الشعار والاسم والعنوان في "
+        self.setWindowTitle("هوية المنشأة — الشعار والاسم والعنوان في "
                             "جميع قوالب الطباعة")
         self.setLayoutDirection(QtCore.Qt.RightToLeft)
         self.resize(1180, 820)
@@ -101,7 +101,7 @@ class FactoryIdentityDialog(QtWidgets.QDialog):
                          self.btn_stamp, self.btn_stamp_clear,
                          self.btn_apply, self.btn_import, self.btn_reset]):
                 w.setEnabled(False)
-            self.note.setText("🔒 تعديل هوية المصنع للمدير وحده — "
+            self.note.setText("🔒 تعديل هوية المنشأة للمدير وحده — "
                               "المعروض هو المعتمد حالياً.")
             self.note.show()
 
@@ -170,7 +170,7 @@ class FactoryIdentityDialog(QtWidgets.QDialog):
 
     # ══════════ البيانات ══════════
     def _fields_box(self):
-        box = QtWidgets.QGroupBox("بيانات المصنع كما تُطبع")
+        box = QtWidgets.QGroupBox("بيانات المنشأة كما تُطبع")
         g = QtWidgets.QGridLayout(box)
         g.setHorizontalSpacing(10)
         g.setVerticalSpacing(8)
@@ -186,7 +186,7 @@ class FactoryIdentityDialog(QtWidgets.QDialog):
             return e
 
         self.f = {
-            "name": edit("مثال: مصنع النخبة للذهب"),
+            "name": edit("مثال: مؤسسة النخبة للذهب"),
             "name_en": edit("Factory name", True),
             "country": edit("المملكة العربية السعودية"),
             "country_en": edit("Saudi Arabia, Riyadh", True),
@@ -202,7 +202,7 @@ class FactoryIdentityDialog(QtWidgets.QDialog):
         hdr_en = QtWidgets.QLabel("<b>English</b>")
         g.addWidget(hdr_ar, 0, 1)
         g.addWidget(hdr_en, 0, 2)
-        rows = (("اسم المصنع *", "name", "name_en"),
+        rows = (("اسم المنشأة *", "name", "name_en"),
                 ("البلد", "country", "country_en"),
                 ("العنوان", "address", "address_en"))
         r = 1
@@ -279,7 +279,7 @@ class FactoryIdentityDialog(QtWidgets.QDialog):
         self.btn_import.clicked.connect(self.import_identity)
         self.btn_export = kit.PushButton("⬆ تصدير ملف الهوية…")
         self.btn_export.setToolTip("ملفٌ واحد يحمل الشعار والبيانات — "
-                                   "يُستورد في جهازٍ آخر للمصنع نفسه")
+                                   "يُستورد في جهازٍ آخر للمنشأة نفسها")
         self.btn_export.clicked.connect(self.export_identity)
         self.btn_reset = kit.PushButton("↺ الهوية الأصلية")
         self.btn_reset.clicked.connect(self.reset_identity)
@@ -455,7 +455,7 @@ class FactoryIdentityDialog(QtWidgets.QDialog):
     def export_identity(self):
         path, _f = QtWidgets.QFileDialog.getSaveFileName(
             self, "تصدير ملف الهوية",
-            f"هوية_{(self.f['name'].text() or 'المصنع').replace(' ', '_')}"
+            f"هوية_{(self.f['name'].text() or 'المنشأة').replace(' ', '_')}"
             ".identity.json", "ملف هوية (*.json)")
         if not path:
             return

@@ -123,11 +123,11 @@ LOGO = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQG
 SHOP_ID = dict(branding.blank(), name="مصنع اللؤلؤ", logo_b64=LOGO,
                hide_logo=False)
 
-print("── 1) المدير يدخل ويصمّم هويةً للمصنع من «الحسابات وإيقاف المصانع»")
+print("── 1) المدير يدخل ويصمّم هويةً للمصنع من «الحسابات والإيقاف»")
 sign_in("boss")
 cloud_auth.save_admin_token("tok")
 cloud_auth.set_profile("F-SHOP", ap.default_nodes(), SHOP_ID)
-check("هوية المصنع لم تُكتب في قاعدة المدير ولا في الذاكرة",
+check("هوية المنشأة لم تُكتب في قاعدة المدير ولا في الذاكرة",
       ident_of("F-BOSS") != "مصنع اللؤلؤ"
       and config.COMPANY_NAME != "مصنع اللؤلؤ", config.COMPANY_NAME)
 
@@ -151,7 +151,7 @@ check("ورقم الملف المطبَّق في قاعدة المصنع", v_sho
 
 print("── 3) المدير يدخل بعده: هويته هو، لا شعار المصنع")
 sign_in("boss")
-check("حساب المدير بلا هوية المصنع", config.COMPANY_NAME != "مصنع اللؤلؤ",
+check("حساب المدير بلا هوية المنشأة", config.COMPANY_NAME != "مصنع اللؤلؤ",
       config.COMPANY_NAME)
 with db() as c:
     branding.save(c, dict(branding.blank(), name="جاديت"), "boss")
@@ -260,8 +260,8 @@ licensing.forget_block_memo()
 check("الاشتراك منتهٍ: الدخول مرفوض", bool(_e), _e)
 check("والرابط يعرف الانتهاء", licensing.tenant_blocked("F-SHOP") == "expired")
 r = mw.handle("GET", [TOK], {}, {}, b"")
-check("صفحة «انتهى اشتراك المصنع»", r.get("code") == 403
-      and "انتهى اشتراك" in r.get("body", ""), r.get("code"))
+check("صفحة «انتهى الاشتراك»", r.get("code") == 403
+      and "انتهى الاشتراك" in r.get("body", ""), r.get("code"))
 STATE["shop_expires"] = "2099-12-31"
 sign_in("shop")
 licensing.forget_block_memo()

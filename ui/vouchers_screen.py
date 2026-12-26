@@ -962,7 +962,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
             self._reload_cash_targets(conn)
             self._reload_gold_accounts(conn)
             reload_combo(self.entity_combo, entities.list_entities(conn),
-                        lambda r: (("🏭 " if r["is_internal"] else
+                        lambda r: (("🏢 " if r["is_internal"] else
                                    f"[{entities.TYPE_LABELS[r['entity_type']]}] ")
                                   + r["name"]))
             reload_combo(self.account_combo, list_postable(conn),

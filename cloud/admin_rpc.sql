@@ -8,8 +8,8 @@
 -- ═══════════════════════════════════════════════════════════════
 
 -- 0) حماية على مستوى الجدول: اسم المصنع لا يكون فارغاً أبداً
-ALTER TABLE factories ALTER COLUMN name SET DEFAULT 'مصنع';
-UPDATE factories SET name = 'مصنع' WHERE name IS NULL OR TRIM(name) = '';
+ALTER TABLE factories ALTER COLUMN name SET DEFAULT 'حساب';
+UPDATE factories SET name = 'حساب' WHERE name IS NULL OR TRIM(name) = '';
 
 -- 1) إصلاح البنية
 ALTER TABLE factory_users
@@ -166,7 +166,7 @@ BEGIN
   INSERT INTO factories(tenant_id, name, is_active)
   VALUES (p_tenant,
           COALESCE(NULLIF(TRIM(p_name), ''),
-                   NULLIF(TRIM(p_username), ''), 'مصنع'),
+                   NULLIF(TRIM(p_username), ''), 'حساب'),
           TRUE)
   ON CONFLICT (tenant_id) DO NOTHING;
 
@@ -358,7 +358,7 @@ BEGIN
          expires_at = p_expires,
          max_devices = GREATEST(COALESCE(p_max_devices, 0), 0)
    WHERE tenant_id = p_tenant;
-  IF NOT FOUND THEN RAISE EXCEPTION 'المصنع غير موجود'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'الحساب غير موجود'; END IF;
   RETURN 'ok';
 END $$;
 
@@ -465,7 +465,7 @@ BEGIN
          profile_ver = COALESCE(fa.profile_ver, 0) + 1
    WHERE fa.tenant_id = p_tenant
   RETURNING fa.profile_ver INTO v;
-  IF v IS NULL THEN RAISE EXCEPTION 'المصنع غير موجود'; END IF;
+  IF v IS NULL THEN RAISE EXCEPTION 'الحساب غير موجود'; END IF;
   RETURN v;
 END $$;
 

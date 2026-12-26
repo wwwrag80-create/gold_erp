@@ -149,7 +149,7 @@ check("وخدمات المتصفحات مقبولة (Google · Apple · Mozilla)
 SUB1 = {"endpoint": EP + "/phone1", "keys": {"p256dh": "BP1", "auth": "A1"}}
 SUB2 = {"endpoint": EP + "/phone2", "keys": {"p256dh": "BP2", "auth": "A2"}}
 code, j, _h = call("POST", "push/sub", SUB1)
-check("تسجيل جوال: يُحفظ عند جهاز المصنع", code == 200 and lp.count() == 1,
+check("تسجيل جوال: يُحفظ عند الجهاز الرئيسي", code == 200 and lp.count() == 1,
       (code, j))
 ID1 = (j or {}).get("id", "")
 check("ويعود للجوال معرّفٌ قصير (لا عنوان اشتراكه)",

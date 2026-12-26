@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """لوحة المدير العام — الحسابات وإيقاف المصانع، وصيانة هذا الجهاز.
 
-**منذ 4.29 لا تحمل السحابة أي بيانات لمصنع.** كل مصنع يعمل على جهازه
+**منذ 4.29 لا تحمل السحابة أي بيانات لمصنع.** كل مشترك يعمل على جهازه
 ويحفظ نسخه عليه، والمدير لا يرى بيانات أحد ولا «يدخل كـ» أحد (أُلغي
 انتحال الشخصية مع إلغاء الرفع). ما بقي للمدير سحابياً:
 
@@ -22,7 +22,7 @@ from ui.widgets.common import (ask, big_label, err, fill, info, make_table,
 from ui.widgets.flow_layout import FlowLayout
 from ui.widgets.table_fit import fit_columns
 
-USER_COLS = ["اسم المستخدم", "المصنع", "هوية المصنع", "الصلاحية",
+USER_COLS = ["اسم المستخدم", "المنشأة", "هوية المنشأة", "الصلاحية",
              "نوع النظام", "الاشتراك حتى", "الأجهزة", "الحالة"]
 
 # 5.12.99: آخر قائمة حساباتٍ جُلبت — تُعرض إن تعذّرت السحابة لحظتها بدل
@@ -148,7 +148,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
                         .get("username") or "")
         code, ok = _W.QInputDialog.getText(
             parent, "الإدارة العليا",
-            "هذه الشاشة تدير النظام السحابي وكل المصانع.\n"
+            "هذه الشاشة تدير النظام السحابي وكل المشتركين.\n"
             f"أدخل كلمة مرور حسابك ({username}) للمتابعة:",
             _W.QLineEdit.Password)
         if not ok:
@@ -167,15 +167,15 @@ class SuperAdminScreen(QtWidgets.QWidget):
         self.factories = []
 
         tabs = QtWidgets.QTabWidget()
-        tabs.addTab(self._users_tab(), "الحسابات والمصانع")
+        tabs.addTab(self._users_tab(), "الحسابات")
         tabs.addTab(self._maint_tab(), "هذا الجهاز — النسخ والصيانة")
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(title_label("الإدارة العامة"))
         note = QtWidgets.QLabel(
-            "كل مصنع يعمل على جهازه ويحفظ بياناته ونسخه عليه — لا يُرفع "
+            "كل مشترك يعمل على جهازه ويحفظ بياناته ونسخه عليه — لا يُرفع "
             "منها شيء ولا يُستقبل. السحابة فيها الحسابات وحالتها فقط: "
-            "إنشاء المستخدمين وإيقاف المصانع من هنا.")
+            "إنشاء المستخدمين وإيقاف الحسابات من هنا.")
         note.setObjectName("cardSub")
         note.setWordWrap(True)
         lay.addWidget(note)
@@ -185,7 +185,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
         """إنشاء حسابات المصانع وإدارتها — للمدير العام حصراً."""
         w = QtWidgets.QWidget()
         self.nu_factory = kit.LineEdit()
-        self.nu_factory.setPlaceholderText("اسم المصنع")
+        self.nu_factory.setPlaceholderText("اسم المنشأة")
         self.nu_user = kit.LineEdit()
         self.nu_user.setPlaceholderText("اسم المستخدم")
         self.nu_pass = kit.LineEdit()
@@ -196,7 +196,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
         self.nu_kind = kit.ComboBox()
         for _k, _label in _plan.TYPES:
             self.nu_kind.addItem(_label, _k)
-        self.nu_kind.setToolTip("مصنع · محلات · عميل — بعد «إنشاء الحساب» "
+        self.nu_kind.setToolTip("شامل · محلات · عميل — بعد «إنشاء الحساب» "
                                 "تُحدَّد شاشاته ومدة اشتراكه وعدد أجهزته")
         self.nu_is_admin = kit.CheckBox("حساب مدير عام")
         self.nu_is_admin.toggled.connect(
@@ -210,14 +210,14 @@ class SuperAdminScreen(QtWidgets.QWidget):
         btn_load.clicked.connect(self.load_users)
         btn_toggle = kit.PushButton("⛔ إيقاف / تفعيل الحساب")
         btn_toggle.clicked.connect(self.toggle_user)
-        btn_fac_stop = kit.PushButton("⛔ إيقاف المصنع كاملاً")
-        btn_fac_stop.setToolTip("يوقف كل حسابات المصنع المحدَّد — فيتوقّف "
+        btn_fac_stop = kit.PushButton("⛔ إيقاف المنشأة كاملةً")
+        btn_fac_stop.setToolTip("يوقف كل حسابات المنشأة المحدَّدة — فيتوقّف "
                                 "البرنامج عنده خلال دقائق")
         btn_fac_stop.clicked.connect(lambda: self.set_factory(False))
-        btn_fac_go = kit.PushButton("✔ تفعيل المصنع")
+        btn_fac_go = kit.PushButton("✔ تفعيل المنشأة")
         btn_fac_go.clicked.connect(lambda: self.set_factory(True))
-        btn_add = kit.PushButton("➕ مستخدم إضافي لهذا المصنع")
-        btn_add.setToolTip("حساب دخول ثانٍ لنفس المصنع المحدَّد")
+        btn_add = kit.PushButton("➕ مستخدم إضافي لهذه المنشأة")
+        btn_add.setToolTip("حساب دخول ثانٍ للمنشأة المحدَّدة نفسها")
         btn_add.clicked.connect(self.add_user_to_factory)
         btn_plan = kit.PushButton("⚙ النوع والشاشات والاشتراك والأجهزة")
         btn_plan.setObjectName("homeBtn")
@@ -226,7 +226,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
         btn_plan.clicked.connect(self.edit_plan)
         # 5.5: تعديل أي حساب · وتجهيز قائمته وهويته قبل تسليمه
         btn_edit = kit.PushButton("✎ تعديل الحساب")
-        btn_edit.setToolTip("الاسم الظاهر · اسم المصنع أو المحل · كلمة مرور "
+        btn_edit.setToolTip("الاسم الظاهر · اسم المنشأة أو المحل · كلمة مرور "
                             "جديدة — للحساب المحدَّد")
         btn_edit.clicked.connect(self.edit_account)
         btn_prof = kit.PushButton("☰ تجهيز القائمة والهوية")
@@ -239,7 +239,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
         btn_del.clicked.connect(self.delete_user)
         btn_purge = kit.PushButton("🧹 حذف البيانات القديمة المرفوعة")
         btn_purge.setToolTip("يمسح من السحابة ما رفعته الإصدارات السابقة "
-                             "من فواتير وقيود وسندات لكل المصانع")
+                             "من فواتير وقيود وسندات لكل المشتركين")
         btn_purge.clicked.connect(self.purge_old_cloud_data)
 
         btn_diag2 = kit.PushButton("🔍 فحص الإعدادات")
@@ -260,7 +260,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
         g = QtWidgets.QGridLayout(new_box)
         g.setHorizontalSpacing(10)
         g.setVerticalSpacing(8)
-        g.addWidget(QtWidgets.QLabel("المصنع / المحل:"), 0, 0)
+        g.addWidget(QtWidgets.QLabel("المنشأة / المحل:"), 0, 0)
         g.addWidget(self.nu_factory, 0, 1)
         g.addWidget(QtWidgets.QLabel("النوع:"), 0, 2)
         g.addWidget(self.nu_kind, 0, 3)
@@ -294,7 +294,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
         sv.addWidget(_group("الحساب المحدَّد في الجدول",
                             [btn_plan, btn_prof, btn_edit, btn_add,
                              btn_toggle, btn_del]))
-        sv.addWidget(_group("المصنع المحدَّد كاملاً",
+        sv.addWidget(_group("المنشأة المحدَّدة كاملةً",
                             [btn_fac_stop, btn_fac_go]))
         sv.addWidget(_group("أدوات", [btn_load, btn_diag2, btn_cloud,
                                       btn_purge]))
@@ -309,7 +309,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
 
         self.users_table = make_table()
         note = QtWidgets.QLabel(
-            "الحساب الجديد يُنشأ بهوية مصنع فريدة، وكلمة المرور تُجزَّأ "
+            "الحساب الجديد يُنشأ بهويةٍ فريدة، وكلمة المرور تُجزَّأ "
             "(PBKDF2) ولا تُخزَّن نصاً صريحاً. سلّم العميل نفس الملف "
             "التنفيذي واسم المستخدم وكلمة المرور — بياناته تبقى على جهازه، "
             "وتُخفى عنه شاشات الإدارة. الإيقاف يصل البرنامجَ خلال دقائق "
@@ -487,7 +487,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
             if not (usr and pwd):
                 raise ValueError("أدخل اسم المستخدم وكلمة المرور")
             if not self.nu_is_admin.isChecked() and not fac:
-                raise ValueError("أدخل اسم المصنع")
+                raise ValueError("أدخل اسم المنشأة")
             if self.nu_is_admin.isChecked():
                 # اسم المصنع اختياري لحساب المدير — نضمن قيمة دائماً
                 r = self._admin(lambda: cloud_auth.create_admin(
@@ -525,7 +525,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
                             "اضبطها لاحقاً من «⚙ النوع والشاشات…».")
             info(self, f"أُنشئ حساب «{fac}».\n\n"
                        f"اسم المستخدم : {r['username']}\n"
-                       f"هوية المصنع  : {r['tenant_id']}{plan_msg}\n\n"
+                       f"هوية المنشأة  : {r['tenant_id']}{plan_msg}\n\n"
                        f"سلّم العميل الملف التنفيذي مع اسم المستخدم "
                        f"وكلمة المرور فقط.")
             self.nu_factory.clear()
@@ -664,7 +664,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
             from ui.plan_dialog import PlanDialog
             u = self._selected_user()
             if u.get("role") == "super_admin":
-                raise ValueError("المدير العام بلا قيود — اختر حساب مصنع")
+                raise ValueError("المدير العام بلا قيود — اختر حساب منشأة")
             tid = u.get("tenant_id")
             cur = (getattr(self, "plans", {}) or {}).get(tid)
             name = u.get("full_name") or tid
@@ -710,7 +710,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
             from ui.account_profile_dialog import AccountProfileDialog
             u = self._selected_user()
             if u.get("role") == "super_admin":
-                raise ValueError("المدير العام بلا ملف — اختر حساب مصنع أو "
+                raise ValueError("المدير العام بلا ملف — اختر حساب منشأة أو "
                                  "محل أو عميل")
             tid = u.get("tenant_id")
             cur = (getattr(self, "plans", {}) or {}).get(tid) or {}
@@ -762,7 +762,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
                     return
             if not ask(self, f"حذف حساب «{u.get('username')}» نهائياً؟\n\n"
                              f"لن يستطيع الدخول بعدها إطلاقاً.\n"
-                             f"(بيانات مصنعه المحلية والسحابية تبقى كما هي)\n\n"
+                             f"(بياناته المحلية والسحابية تبقى كما هي)\n\n"
                              f"هذا الإجراء لا يمكن التراجع عنه."):
                 return
             self._admin(lambda: cloud_auth.delete_user(u.get("username")))
@@ -802,13 +802,13 @@ class SuperAdminScreen(QtWidgets.QWidget):
         try:
             u = self._selected_user()
             if u.get("role") == "super_admin":
-                raise ValueError("هذا حساب المدير العام — اختر حساب مصنع")
+                raise ValueError("هذا حساب المدير العام — اختر حساب منشأة")
             tid = u.get("tenant_id")
             accts = licensing.factory_accounts(self.users, tid)
             name = u.get("full_name") or tid
             word = "تفعيل" if active else "إيقاف"
             names = "، ".join(a.get("username", "") for a in accts)
-            if not ask(self, f"{word} المصنع «{name}» كاملاً؟\n\n"
+            if not ask(self, f"{word} المنشأة «{name}» كاملةً؟\n\n"
                              f"حساباته: {names}\n\n"
                              + ("سيتوقّف البرنامج عنده خلال دقائق، ولا "
                                 "يستطيع الدخول ولو بلا إنترنت.\n"
@@ -824,7 +824,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
                 if pe.changed:
                     self.load_users()        # الجدول بالحالة الفعلية
                 raise
-            info(self, f"تم {word} المصنع «{name}» — {n} حساب تغيّر.")
+            info(self, f"تم {word} المنشأة «{name}» — {n} حساب تغيّر.")
             self.load_users()
         except Exception as e:
             err(self, e)
@@ -835,10 +835,10 @@ class SuperAdminScreen(QtWidgets.QWidget):
             from services import cloud_auth
             u = self._selected_user()
             if u.get("role") == "super_admin":
-                raise ValueError("اختر حساب مصنع")
+                raise ValueError("اختر حساب منشأة")
             fac = u.get("full_name") or u.get("tenant_id")
             usr, ok = QtWidgets.QInputDialog.getText(
-                self, "مستخدم إضافي", f"اسم المستخدم الجديد لمصنع «{fac}»:")
+                self, "مستخدم إضافي", f"اسم المستخدم الجديد لمنشأة «{fac}»:")
             if not ok or not usr.strip():
                 return
             pwd, ok = QtWidgets.QInputDialog.getText(
@@ -848,7 +848,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
                 return
             # 5.12.71: مستخدمٌ جديد لمصنعٍ موقوف كان يُنشأ نشطاً — فيعود
             # المصنع يعمل (يدخل به ورابطه يعود) دون أن يُفعَّل. الآن يُنشأ
-            # موقوفاً مثل حساباته، ويعمل كلّه معاً عند «تفعيل المصنع»
+            # موقوفاً مثل حساباته، ويعمل كلّه معاً عند «تفعيل المنشأة»
             stopped = licensing.factory_suspended(self.users,
                                                   u.get("tenant_id"))
             r = self._admin(lambda: cloud_auth.create_user(
@@ -858,9 +858,9 @@ class SuperAdminScreen(QtWidgets.QWidget):
             if stopped:
                 self._admin(lambda: cloud_auth.set_user_active(
                     r["username"], False))
-            info(self, f"أُنشئ المستخدم «{r['username']}» لمصنع «{fac}»."
-                 + ("\n\nالمصنع موقوف، فأُنشئ موقوفاً مثل حساباته — "
-                    "ويعمل معها عند «تفعيل المصنع»." if stopped else ""))
+            info(self, f"أُنشئ المستخدم «{r['username']}» لمنشأة «{fac}»."
+                 + ("\n\nالمنشأة موقوفة، فأُنشئ موقوفاً مثل حساباتها — "
+                    "ويعمل معها عند «تفعيل المنشأة»." if stopped else ""))
             self.load_users()
         except Exception as e:
             err(self, e)
@@ -873,11 +873,11 @@ class SuperAdminScreen(QtWidgets.QWidget):
             tids = sorted({u.get("tenant_id") for u in users
                            if u.get("tenant_id")})
             if not tids:
-                raise ValueError("لا مصانع في القائمة — اضغط «تحديث» أولاً")
+                raise ValueError("لا حسابات في القائمة — اضغط «تحديث» أولاً")
             if not ask(self, f"حذف البيانات القديمة المرفوعة لـ{len(tids)} "
-                             "مصنع من السحابة؟\n\n"
+                             "منشأة من السحابة؟\n\n"
                              "فواتير وقيود وسندات رفعتها الإصدارات السابقة. "
-                             "البيانات على أجهزة المصانع لا تُمسّ، والحسابات "
+                             "البيانات على أجهزة المشتركين لا تُمسّ، والحسابات "
                              "تبقى كما هي."):
                 return
             ok, bad = 0, []
@@ -890,7 +890,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
                     ok += 1
                 except Exception as ex:
                     bad.append(f"{t}: {str(ex)[:80]}")
-            info(self, f"مُسحت البيانات القديمة لـ{ok} مصنع."
+            info(self, f"مُسحت البيانات القديمة لـ{ok} منشأة."
                        + ("\n\nتعذّر:\n" + "\n".join(bad) if bad else "")
                        + "\n\nوملفات النسخ السحابية القديمة تُحذف من "
                          "لوحة Supabase ← Storage ← factory-backups.")
@@ -1056,7 +1056,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
                        "⚠ تحذير أخير\n\n"
                        "سيُمسح كل شيء: المبيعات · المشتريات · الخزينة · "
                        "القيود · الرواتب · التارجت · الذهب · الجهات\n"
-                       "لكل المصانع على هذا الجهاز،\n"
+                       "لكل المشتركين على هذا الجهاز،\n"
                        "مع حذف النسخ الاحتياطية.\n\n"
                        "لا يمكن التراجع إطلاقاً.\n\nهل أنت متأكد؟"):
                 return
@@ -1084,7 +1084,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
                 res = system_reset.full_reset(conn)
             msg = [f"تم مسح النظام.",
                    f"جداول مُفرَّغة: {len(res['local'])}",
-                   f"قواعد مصانع محذوفة: {len(res.get('tenants') or [])}",
+                   f"قواعد حسابات محذوفة: {len(res.get('tenants') or [])}",
                    f"نسخ احتياطية محذوفة: {res['backups']}"]
             if res.get("last_backup"):
                 msg.append(f"\nنسخة ما قبل المسح محفوظة في:\n"

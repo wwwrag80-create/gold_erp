@@ -225,10 +225,10 @@ ICONS_DIR = (BUNDLE_DIR / "assets" / "icons"
              if (BUNDLE_DIR / "assets" / "icons").exists()
              else BASE_DIR / "assets" / "icons")
 
-APP_NAME = "نظام محاسبة مصنع الذهب — عيار 18"
-APP_VERSION = "5.12.101"
+APP_NAME = "نظام إدارة حسابات الذهب — عيار 18"
+APP_VERSION = "5.12.102"
 # بصمة تتغيّر مع كل بناء — تكشف تشغيل نسخة قديمة فوراً
-BUILD_STAMP = "2026-09-28"
+BUILD_STAMP = "2026-12-26"
 
 # ── الثوابت المحاسبية (من وثيقة المتطلبات SRS) ─────────────
 VAT_RATE = 0.15               # ضريبة القيمة المضافة: على الأجور فقط

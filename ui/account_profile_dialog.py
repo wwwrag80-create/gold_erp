@@ -43,7 +43,7 @@ class EditAccountDialog(QtWidgets.QDialog):
             user_row.get("username") or ""))
         form.addRow("الاسم الظاهر:", self.full_name)
         if user_row.get("role") != "super_admin":
-            form.addRow("اسم المصنع / المحل:", self.factory)
+            form.addRow("اسم المنشأة / المحل:", self.factory)
         form.addRow("كلمة مرور جديدة:", self.pw1)
         form.addRow("تأكيدها:", self.pw2)
         note = QtWidgets.QLabel(

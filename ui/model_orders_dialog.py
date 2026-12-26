@@ -484,7 +484,7 @@ class ModelOrdersDialog(QtWidgets.QDialog):
         self.l_search.setPlaceholderText(
             "🔍 ابحث باسم العميل أو رقم الطلب أو رقم موديل…")
         self.l_search.textChanged.connect(lambda *_: self.refresh_list())
-        btn_prod = kit.PushButton("🏭 خلاصة التصنيع")
+        btn_prod = kit.PushButton("🏢 خلاصة التصنيع")
         btn_prod.setToolTip("ما تطلبه الطلبات المفتوحة كلها مجتمعةً من كل"
                             " موديل، وما بالخزنة منه، وما يلزم تصنيعه")
         btn_prod.clicked.connect(self.print_production)

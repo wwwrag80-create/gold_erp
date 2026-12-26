@@ -205,7 +205,7 @@ def main():
         print("    أضفه في .env:  SUPABASE_SERVICE_KEY=...")
     print("-" * 56)
 
-    name = _ask("اسم المصنع")
+    name = _ask("اسم المنشأة")
     if not name:
         print("  ✘ الاسم مطلوب")
         return 1
@@ -214,7 +214,7 @@ def main():
 
     tid = f"F-{uuid.uuid4().hex[:12].upper()}"
     print("-" * 56)
-    print(f"  هوية المصنع: {tid}")
+    print(f"  هوية المنشأة: {tid}")
     print("-" * 56)
 
     register_cloud(url, key, tid, name, username, password)

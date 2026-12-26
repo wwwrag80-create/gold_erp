@@ -444,7 +444,7 @@ def check_route(fix=True, full=False):
                     "الجهاز — يُعاد تشغيل خادمه", err or f"HTTP {code}")
     _STATE["local_fails"] = 0
     if st["mode"] not in ("funnel", "serve"):
-        return done(True, "lan", "رابط المدير يعمل على شبكة المصنع")
+        return done(True, "lan", "رابط المدير يعمل على الشبكة المحلية")
     if not full and now - _STATE.get("ts_at", 0.0) < TS_EVERY \
             and _STATE.get("ts_v"):
         ok, step, title, detail = _STATE["ts_v"]
@@ -457,7 +457,7 @@ def check_route(fix=True, full=False):
     ts = mw.ts_status()
     if not ts.get("installed"):
         return ts_done(False, "no_ts", "Tailscale غير مثبّت على هذا الجهاز",
-                       "الرابط يعمل على شبكة المصنع وحدها")
+                       "الرابط يعمل على الشبكة المحلية وحدها")
     if ts.get("state") == "Stopped" and fix and \
             now - _STATE.get("ts_up_at", 0.0) >= TS_UP_GAP:
         # موصولٌ بحسابه لكنه موقوف (زرّ «قطع»): يُعاد وصله

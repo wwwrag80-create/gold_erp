@@ -358,7 +358,7 @@ class TaxDebitNoteDialog(QtWidgets.QDialog):
     def reload_entities(self):
         with db() as conn:
             reload_combo(self.adj_entity, entities.list_entities(conn),
-                        lambda r: ((("🏭 " if r["is_internal"] else
+                        lambda r: ((("🏢 " if r["is_internal"] else
                                     f"[{entities.TYPE_LABELS[r['entity_type']]}] ")
                                    + r["name"])))
         self.adj_preview()
@@ -823,7 +823,7 @@ class SalesScreen(QtWidgets.QWidget):
         self.btn_tax_note = btn_tax_note
 
         self.internal_note = QtWidgets.QLabel(
-            "🏭 تحويل داخلي (إعادة تشغيل): تخرج الأطقم إلى خزينة التصنيع "
+            "🏢 تحويل داخلي (إعادة تشغيل): تخرج الأطقم إلى خزينة التصنيع "
             "بالوزن فقط — بلا أجور ولا ضريبة.")
         self.internal_note.setObjectName("warn")
         self.internal_note.setVisible(False)
@@ -4038,7 +4038,7 @@ class SalesScreen(QtWidgets.QWidget):
             self.customers = self._parties(entities.list_customers(conn))
             self._reload_sources(conn)
         reload_combo(self.customer, self.customers,
-                    lambda r: ("🏭 " if r["is_internal"] else
+                    lambda r: ("🏢 " if r["is_internal"] else
                               f"[{entities.TYPE_LABELS[r['entity_type']]}] ")
                               + r["name"])
         self.render_items()

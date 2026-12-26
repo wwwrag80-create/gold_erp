@@ -211,7 +211,7 @@ def _splash_png():
         p.setFont(f)
         p.setPen(QtGui.QColor("#F6E7B6"))
         p.drawText(QtCore.QRectF(0, h * 0.58, w, 40), QtCore.Qt.AlignCenter,
-                   "نظام إدارة مصانع الذهب")
+                   "نظام إدارة حسابات الذهب")
         f2 = QtGui.QFont(fam, 10)
         p.setFont(f2)
         p.setPen(QtGui.QColor("#CDBB8A"))

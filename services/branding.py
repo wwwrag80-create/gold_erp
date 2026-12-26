@@ -220,7 +220,7 @@ def validate(data):
     d = _clean(data)
     errs = []
     if not d["name"]:
-        errs.append("اسم المصنع مطلوب — هو أول ما يُطبع في كل ورقة")
+        errs.append("اسم المنشأة مطلوب — هو أول ما يُطبع في كل ورقة")
     cr = d["cr"].replace(" ", "")
     if cr and not cr.isdigit():
         errs.append("السجل التجاري أرقامٌ فقط")
@@ -273,7 +273,7 @@ def save(conn, data, username=None):
     try:
         from services.audit import log_action
         log_action(conn, username, "update", "app_settings", 0,
-                   f"هوية المصنع: {d['name']}")
+                   f"هوية المنشأة: {d['name']}")
     except Exception:
         pass
     apply(d)
@@ -468,7 +468,7 @@ def import_file(path):
     try:
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
     except Exception:
-        raise ValueError("الملف ليس ملف هوية مصنع صالحاً")
+        raise ValueError("الملف ليس ملف هوية منشأة صالحاً")
     if not isinstance(payload, dict) or payload.get("type") != EXPORT_TAG:
-        raise ValueError("الملف ليس ملف هوية مصنع صالحاً")
+        raise ValueError("الملف ليس ملف هوية منشأة صالحاً")
     return _clean(payload.get("identity") or {})

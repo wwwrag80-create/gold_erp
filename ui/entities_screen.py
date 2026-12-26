@@ -127,7 +127,7 @@ class EntitiesScreen(QtWidgets.QWidget):
         # 4.79: مجموعة العميل — «عملاء الرميزان» مثلاً (اختيارية)
         self.group = kit.ComboBox()
         self.r_group = self._row("المجموعة:", self.group)
-        self.r_share = self._row("نسبة الحصة في المصنع (%):", self.share)
+        self.r_share = self._row("نسبة الحصة (%):", self.share)
         self.r_job = self._row("المسمى الوظيفي:", self.job_title)
         self.r_salary = self._row("الراتب الأساسي:", self.salary)
 

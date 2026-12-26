@@ -225,8 +225,8 @@ class _TradeSection:
         self.wages_lbl.setText(f"{_nf.f2(w)} ريال" if w > 0
                                else "— (بلا أجور)")
         self.total_lbl.setText(f"الإجمالي: {_nf.f2(v + w)} ريال")
-        g_side = "مدين — عليه للمصنع" if self.buy else "دائن — له على المصنع"
-        c_side = "دائن — له على المصنع" if self.buy else "مدين — عليه للمصنع"
+        g_side = "مدين — عليه لنا" if self.buy else "دائن — له علينا"
+        c_side = "دائن — له علينا" if self.buy else "مدين — عليه لنا"
         self.effect.setText(
             "على حساب الجهة:\n"
             f"• الذهب {_nf.f2(eq)} جم: {g_side}"
@@ -256,12 +256,12 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
         # ══ القسمان الرئيسيان (5.12.58) ══
         self.buy = _TradeSection(
             "buy", "🟢 مشتريات تسكير ذهب",
-            "المصنع يشتري الذهب بسعره: على الجهة الذهبُ بالوزن (مدين)، "
+            "نشتري الذهب بسعره: على الجهة الذهبُ بالوزن (مدين)، "
             "ولها قيمته والأجور بالريال (دائن).",
             "تنفيذ مشتريات التسكير")
         self.sell = _TradeSection(
             "sell", "🔵 مبيعات تسكير ذهب",
-            "المصنع يبيع الذهب بسعره: للجهة الذهبُ بالوزن (دائن)، "
+            "نبيع الذهب بسعره: للجهة الذهبُ بالوزن (دائن)، "
             "وعليها قيمته والأجور بالريال (مدين).",
             "تنفيذ مبيعات التسكير")
         self.buy.btn.clicked.connect(lambda *_: self.save("buy"))
@@ -543,7 +543,7 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
     def refresh(self):
         with db() as conn:
             reload_combo(self.customer, entities.list_entities(conn),
-                        lambda r: (("🏭 " if r["is_internal"] else
+                        lambda r: (("🏢 " if r["is_internal"] else
                                    f"[{entities.TYPE_LABELS[r['entity_type']]}] ")
                                   + r["name"]))
         self.show_balances()

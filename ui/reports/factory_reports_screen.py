@@ -29,7 +29,7 @@ class FactoryReportsScreen(QtWidgets.QWidget):
             self.stack.addWidget(w)
 
         options = [
-            ("🏭 تقرير إنتاج خزينة التصنيع", 0),
+            ("🏢 تقرير إنتاج خزينة التصنيع", 0),
             ("📊 لوحة تحليل مبيعات العملاء", 1),
             ("📈 قائمة الدخل", 2),
         ]
@@ -45,7 +45,7 @@ class FactoryReportsScreen(QtWidgets.QWidget):
         btn_row.addStretch(1)
 
         lay = QtWidgets.QVBoxLayout(self)
-        lay.addWidget(title_label("تقارير مبيعات وإنتاج المصنع"))
+        lay.addWidget(title_label("تقارير المبيعات والإنتاج"))
         lay.addLayout(btn_row)
         line = QtWidgets.QFrame()
         line.setFrameShape(QtWidgets.QFrame.HLine)

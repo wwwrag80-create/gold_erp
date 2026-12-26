@@ -370,7 +370,7 @@ def main():
     finally:
         _sh.rmtree(pin, ignore_errors=True)
 
-    step("13) هوية المصنع عبر الخيوط")
+    step("13) هوية المنشأة عبر الخيوط")
     # كانت الهوية في threading.local، فتُضبط على خيط الواجهة وحده ويرى
     # كل خيط خلفي (النسخ الاحتياطي · المزامنة · مراقب السلامة) قاعدةً
     # أخرى — فيُنسخ ملف غير الذي يعمل عليه المستخدم. هذا الفحص يحرسه.
@@ -390,7 +390,7 @@ def main():
         th = _th.Thread(target=_bg)
         th.start()
         th.join(timeout=10)
-        check("الخيط الخلفي يرى هوية المصنع نفسها",
+        check("الخيط الخلفي يرى هوية المنشأة نفسها",
               box.get("tid") == "F-SMOKE-TEST", str(box.get("tid")))
         check("الخيط الخلفي يفتح قاعدة المصنع نفسها",
               box.get("path") == ui_path,
@@ -742,7 +742,7 @@ def main():
     except ImportError:
         check("فحوص تفضيل العيار", True, "تخطّي — PyQt5 غير مثبّت")
 
-    step("21) عيار المصنع — وحدة العرض والإدخال في النظام كله")
+    step("21) العيار المعتمد — وحدة العرض والإدخال في النظام كله")
     # القيد يبقى بمكافئ 18 مهما كان عيار العرض. هذه الفحوص تحرس
     # الحدّ الفاصل: ما يعبر إلى القاعدة محوَّل دائماً، والنقد لا يتأثر.
     from services import karat_view as _kv
@@ -783,7 +783,7 @@ def main():
     check("المخزَّن بمكافئ 18 لا بعيار العرض",
           abs(kwo["registered_weight"] - 116.667) < 0.01,
           str(kwo["registered_weight"]))
-    check("الطقم يُقرأ بعيار المصنع كما أُدخل",
+    check("الطقم يُقرأ بالعيار المعتمد كما أُدخل",
           abs(_kv.g(kwo["registered_weight"]) - 100.0) < 0.01)
     with db() as conn:
         kinv = create_sale(conn, cust,
@@ -817,7 +817,7 @@ def main():
     from services import photo_qr as _pq, photo_server as _ps, print_manager
     with db(readonly=True) as conn:
         html_inv = print_manager._tpl_invoice(conn, kinv["id"])
-    check("الفاتورة المطبوعة بعيار المصنع", "جم 21" in html_inv)
+    check("الفاتورة المطبوعة بالعيار المعتمد", "جم 21" in html_inv)
     # «من حساب» شأنٌ داخليٌّ للمصنع — لا يُطبع على ورقة العميل
     check("«من حساب» لا يظهر في قالب الفاتورة", "من حساب" not in html_inv)
 
@@ -1066,7 +1066,7 @@ def main():
                 "سندات قبض/صرف", "العملاء — المبيعات والسداد",
                 # 5.8.2: «المشتريات» قسمٌ داخل «المشتريات الضريبية»
                 "مجموعات العملاء", "التسكيرات",
-                "القيود اليومية", "تقارير مبيعات وإنتاج المصنع",
+                "القيود اليومية", "تقارير المبيعات والإنتاج",
                 "التحليل والدراسات", "الإدارة والتقارير"]
         check("ترتيب القائمة هو المعتمد حرفياً",
               top[:len(want)] == want, str(top[:len(want)]))
@@ -3878,7 +3878,7 @@ def main():
     from ui import gate_window as _gw9
     from ui.widgets import gold_stage as _gs9
     check("الترحيب يقول اسم النظام كما يُخاطَب به صاحبه",
-          _gw9.WELCOME == "مرحباً بك في نظام إدارة مصانع الذهب"
+          _gw9.WELCOME == "مرحباً بك في نظام إدارة حسابات الذهب"
           and _gw9.ASK_LOGIN == "يرجى تسجيل الدخول", _gw9.WELCOME)
     _old_anim = _os9.environ.get("GOLD_ERP_NO_ANIM", "")
     _os9.environ["GOLD_ERP_NO_ANIM"] = "1"
@@ -4750,7 +4750,8 @@ def main():
     _html48 = _pm48.build_html("customer_board", 0, side="gold",
                                date_to=_to48)
     check("طباعة اللوحة تُبنى بعنوانها وإجماليها",
-          "لوحة العملاء" in _html48 and "الإجمالي" in _html48)
+          "العملاء — المبيعات والسداد" in _html48
+          and "الإجمالي" in _html48)
 
     try:
         from PyQt5 import QtWidgets as _QW48
@@ -5887,7 +5888,7 @@ def main():
         print("  … تُخطّى فحوص الواجهة (PyQt5 غير متاح)")
 
     # ══════════════════════════════════════════════════════════════
-    step("63) هوية المصنع — لكل مصنعٍ شعاره واسمه في كل القوالب")
+    step("63) هوية المنشأة — لكل مصنعٍ شعاره واسمه في كل القوالب")
     from services import branding as _br63
     _base63 = config.BASE_DIR
     config.BASE_DIR = pathlib.Path(_TMP)        # صور الهوية في مجلد الاختبار
@@ -5911,14 +5912,14 @@ def main():
             _br63.save(conn, _id63, "admin")
         _h1 = _pm62.build_html("invoices", _inv63)
         _lg63 = pathlib.Path(str(config.LOGO_PATH))
-        check("بعد الاعتماد: الفاتورة باسم المصنع وعنوانه وسجله وشعاره",
+        check("بعد الاعتماد: الفاتورة باسم المنشأة وعنوانه وسجله وشعاره",
               "مصنع النخبة للذهب" in _h1 and "جاديت" not in _h1
               and "4030123456" in _h1 and "جدة — الصناعية" in _h1
               and _lg63.exists() and _lg63.as_uri() in _h1)
         _pm62.RTL_ORDER_OVERRIDE = True
         _lh63 = _pm62.letterhead()
         _pm62.RTL_ORDER_OVERRIDE = None
-        check("الشعار يساراً: بيانات المصنع يميناً ثم الشعار",
+        check("الشعار يساراً: بيانات المنشأة يميناً ثم الشعار",
               _lh63.index("مصنع النخبة") < _lh63.index("<img"))
         check("وكل القوالب تمرّ بالترويسة نفسها (قيد · تسكير · مشتريات)",
               all("مصنع النخبة للذهب" in _pm62.build_html(t, i)
@@ -6099,11 +6100,11 @@ def main():
             from PyQt5 import QtWidgets as _QW65
             _QW65.QApplication.instance() or _QW65.QApplication([])
             from ui.main_window import MainWindow as _MW65
-            check("عنوان النظام يحمل عيار المصنع",
+            check("عنوان النظام يحمل العيار المعتمد",
                   "عيار 21" in _MW65._app_title())
             import ui.entities_screen as _es65
             _src65 = pathlib.Path(_es65.__file__).read_text(encoding="utf-8")
-            check("جدول الجهات يعرض رصيد الذهب بعيار المصنع",
+            check("جدول الجهات يعرض رصيد الذهب بالعيار المعتمد",
                   "(جم 18)" not in _src65 and "kv.g(g)" in _src65)
         except ImportError:
             print("  … تُخطّى فحوص الواجهة (PyQt5 غير متاح)")
@@ -7120,7 +7121,7 @@ def main():
                 _blank78 = _br78.load(conn)
         finally:
             config.BASE_DIR = _base78
-        check("هوية المصنع الجديد فارغة: بلا اسمٍ ولا شعار ولا سجل",
+        check("هوية المنشأة الجديد فارغة: بلا اسمٍ ولا شعار ولا سجل",
               _br78.is_blank(_blank78) and _blank78["hide_logo"]
               and not _blank78["cr"] and not _blank78["vat"])
         from ui.production_screen import ProductionScreen as _PS78
@@ -7670,7 +7671,7 @@ def main():
             if _addr86 else "")
     # 5.6.0: الرابط المجرّد يفتح الرئيسية (لوحات)، والدليل بـ ?tab=guide
     _s1, _p1 = _get86(_u86 + "?tab=guide") if _u86 else (0, "")
-    check("بلا Tailscale: الرابط يعمل على شبكة المصنع ويقول السبب، والصفحة"
+    check("بلا Tailscale: الرابط يعمل على الشبكة المحلية ويقول السبب، والصفحة"
           " تعرض الموديلات ومع من",
           _r86["reason"] == "no_ts" and _s1 == 200
           and str(_m86) in _p1 and "طرف المناديب" in _p1, str(_s1))
@@ -10222,8 +10223,8 @@ def main():
             _vx = ""
         except ValueError as _e124:
             _vx = str(_e124)
-        check("وشهادةٌ صدرت لرقمٍ ضريبي آخر لا تختم فواتير هذا المصنع",
-              "لرقمٍ ضريبي غير رقم هذا المصنع" in _vx, _vx[:90])
+        check("وشهادةٌ صدرت لرقمٍ ضريبي آخر لا تختم فواتير هذه المنشأة",
+              "لرقمٍ ضريبي غير رقم هذه المنشأة" in _vx, _vx[:90])
     finally:
         with db() as conn:
             _pf123.save(conn, {"enabled": False})

@@ -137,7 +137,7 @@ async function until(fn, ms, every) { const end = Date.now() + ms; let v;
   const rowsStmt = await page.evaluate(() => [].filter.call(document.querySelectorAll('#stmtbox tr[data-s]'), r => /777\.00/.test(r.textContent)).length);
   check('وحين يعود إليه يتجدّد وحده ويجده محدَّثاً', stillHidden && fresh === true && rowsStmt === before + 6, { stillHidden, fresh, rowsStmt });
 
-  console.log('── 6) أُطفئ جهاز المصنع: الرابط يُفتح على آخر حركة');
+  console.log('── 6) أُطفئ الجهاز الرئيسي: الرابط يُفتح على آخر حركة');
   await stop(srv);
   await page.goto(stmtUrl);
   const off = await page.evaluate(() => !!document.getElementById('mwoff'));

@@ -1736,7 +1736,7 @@ def _tpl_melting(conn, op_id):
       <tr class="total"><td class="num">الإجمالي</td><td class="num">—</td>
         <td class="num">{_gw(op['equiv18'])}</td></tr>
     </table><br/>
-    <div class="note">المعادل بعيار المصنع: الوزن الفعلي × العيار ÷
+    <div class="note">المعادل بالعيار المعتمد: الوزن الفعلي × العيار ÷
       {_kactive()}.</div>
     """
     return (_header(label, op["op_no"] or f"#{op_id}", op["op_date"])
@@ -4597,7 +4597,7 @@ def _tpl_financial_position(conn, _id=0, as_of=None, compare_to=None):
                 + "</tr>")
     meta = _entity_meta([
         ("كما في", d1), ("المقارنة", d2 if has_cmp else "—"),
-        ("العملة", "ريال سعودي؛ والذهب وزناً بعيار المصنع")])
+        ("العملة", "ريال سعودي؛ والذهب وزناً بالعيار المعتمد")])
     ct, gt = fp["cash"]["totals"], fp["gold"]["totals"]
     if fp["balanced_cash"] and fp["balanced_gold"]:
         head_v = "✔ القائمة متوازنة: مجموع الأصول = حقوق الملكية + المطلوبات"

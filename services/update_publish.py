@@ -300,7 +300,7 @@ def publish_package(path, url=None, key=None, keep=KEEP, force=False,
     step(f"رفع الحزمة ({len(data) / 1048576:.1f} م.ب)…")
     _upload(url, key, name, data, "application/octet-stream",
             cache="max-age=31536000")
-    step("نشر الإعلان لكل المصانع…")
+    step("نشر الإعلان لكل المشتركين…")
     man = {"product": PRODUCT, "version": ver,
            "date": datetime.now().strftime("%Y-%m-%d %H:%M"),
            "url": name, "sha256": sha, "size": len(data),
@@ -316,7 +316,7 @@ def publish_package(path, url=None, key=None, keep=KEEP, force=False,
     except Exception as e:                             # noqa: BLE001
         # النشر تمّ — تعذّر الحذف وحده (يُعاد في النشر التالي)
         removed, left, warn = [], 0, f"تعذّر حذف الحزم القديمة: {e}"
-    step("التحقق كما يفعل كل مصنع…")
+    step("التحقق كما يفعل كل جهاز…")
     size = verify(url, ver, sha)
     return {"version": ver, "size": size, "removed": removed, "left": left,
             "previous": (pub or {}).get("version") or "", "warn": warn,

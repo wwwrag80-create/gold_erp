@@ -1,6 +1,6 @@
 // 5.12.4: التسجيل والجهاز مطفأ ولو كانت اللوحات مقفلة برمز — من طرفٍ لطرف
 //   node tools/offline/e2e_locked.cjs <مجلد-مؤقت>
-// رمز اللوحات ← افتح برمزه ← احفظ ← أطفئ «جهاز المصنع» ← سجّل (سند قبض +
+// رمز اللوحات ← افتح برمزه ← احفظ ← أطفئ «الجهاز الرئيسي» ← سجّل (سند قبض +
 // مشتريات نقدية ضريبية) ← انتهاء الفتح على الجوال ← أعد الجهاز ← تُرحَّل مرةً واحدة
 const { chromium } = require('playwright');
 const { spawn, spawnSync } = require('child_process');
@@ -81,7 +81,7 @@ function sql(q) {
   const fontSaved = await page.evaluate(async b => !!(await (await caches.open('mw-img-v1')).match(b + '/font/IBMPlexSansArabic-Regular.ttf')), base);
   check('جولة الحفظ تكتمل 100% (لا تبقى معلّقة)', endMsg && endMsg.ok === true, endMsg);
   check('وخطّ المستندات محفوظٌ على الجوال مرةً (لا داخل كل مستند)', fontSaved);
-  console.log('── 2) جهاز المصنع مطفأ — التسجيل يعمل');
+  console.log('── 2) الجهاز الرئيسي مطفأ — التسجيل يعمل');
   await stop(srv);
   await page.goto(base + '/taxp?tab=cash');
   check('المشتريات النقدية الضريبية تُفتح والجهاز مطفأ', await page.locator('#mwoff').count() === 1 && await page.locator('#post').count() === 1);
@@ -93,7 +93,7 @@ function sql(q) {
       kind: 'expense', treat: 'unregistered', life: 0, notes: 'قرطاسية من الجوال والجهاز مطفأ', lines: [{ acc: '5500', qty: 1, price: 210, disc: 0 }] }) });
     return r.json(); }, { b: base, n: NONCE, p: pr[0].id, d: today() });
   const c1 = await sendCash(), c2 = await sendCash();     // الضغط مرتين
-  check('مشتريات نقدية والجهاز مطفأ: تُحفظ على الجوال برسالةٍ واضحة', c1.ok && c1.queued && /حين يعود جهاز المصنع/.test(c1.msg) && c2.queued, c1);
+  check('مشتريات نقدية والجهاز مطفأ: تُحفظ على الجوال برسالةٍ واضحة', c1.ok && c1.queued && /حين يعود الجهاز الرئيسي/.test(c1.msg) && c2.queued, c1);
   await page.goto(base + '/taxs?tab=inv');
   check('الفاتورة الضريبية تُفتح والجهاز مطفأ', await page.locator('#post').count() === 1 && await page.locator('#mwoff').count() === 1);
   await page.goto(base + '/ops/receipt');
@@ -110,7 +110,7 @@ function sql(q) {
   check('انتهى فتح اللوحة على الجوال ⇒ «هذه اللوحة مقفلة، يرجى إدخال الرمز» (لا تُفتح)',
     /هذه اللوحة مقفلة، يرجى إدخال الرمز/.test(await page.content()) && await page.locator('#post').count() === 0);
 
-  console.log('── 3) عاد جهاز المصنع — تُرحَّل مرةً واحدة بلا أخطاء');
+  console.log('── 3) عاد الجهاز الرئيسي — تُرحَّل مرةً واحدة بلا أخطاء');
   srv = await start(cfg.port);
   await page.goto(base + '/ops/receipt');
   await page.evaluate(() => navigator.serviceWorker.controller && navigator.serviceWorker.controller.postMessage('mw-flush'));

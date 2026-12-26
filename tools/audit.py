@@ -227,7 +227,7 @@ def check_tenant_isolation():
             seen = True
             break
     if not seen:
-        return ["الدخول لا يضبط هوية المصنع قبل قراءة البيانات"]
+        return ["الدخول لا يضبط هوية المنشأة قبل قراءة البيانات"]
     # ولا يجوز أن تُكتب شاشةُ دخولٍ ثانية بمنطقٍ خاص بها
     login = ROOT / "ui" / "login_window.py"
     if login.exists():
