@@ -1769,6 +1769,19 @@ def adjust_or_delete_wo(conn, wo_id, username, new_gold=None,
         conn.execute("UPDATE work_orders SET is_deleted=1 WHERE id=?",
                      (wo_id,))
     else:
+        # 5.12.99: طقمٌ له فواتير (بِيع ثم رُدّ مثلاً) — الفرق حلقةٌ في
+        # سلسلته بيومه، كتعديل التوريد (`_reweigh`): وإلا حُسب ما في الخزنة
+        # منه بوزن مرتجعه القديم، فاختلف عن الحساب ورفض الحارس التسوية
+        from models import wo_moves as _wm0
+        _inv = _wm0.invoice_moves(_wm0.moves_of(conn, wo_id))
+        if _inv:
+            day = max([str(date)[:10]]
+                      + [str(m["date"] or "")[:10] for m in _inv])
+            conn.execute(
+                "INSERT INTO wo_weight_edits(work_order_id,entry_id,"
+                "edit_date,delta,old_weight,new_weight,created_by)"
+                " VALUES(?,?,?,?,?,?,?)",
+                (wo_id, entry_id, day, diff, old_reg, new_reg, username))
         after = gold_math.stones_after_discount(bg, rate)
         standing = gold_math.standing_gold(g, sm, bg)
         conn.execute(

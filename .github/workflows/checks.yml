@@ -207,6 +207,9 @@ jobs:
       - name: 4.939) رقم التشغيل لا يتكرّر في جدول الفاتورة — إلا 0010 و00010 (5.12.99)
         run: python tools/check_no_dup_barcode.py
 
+      - name: 4.9395) «عميل»/«محلات» — الوزن المعدَّل عند البيع يصحّح الطقم ويُباع به (5.12.99)
+        run: python tools/check_shop_reweigh.py
+
       - name: 4.937) الرابط الهادئ — لون اسم الحساب · ثلاث نقرات · «التطبيق يعمل في الخلفية» (5.12.99)
         run: python tools/check_quiet_link.py
 

@@ -2558,6 +2558,7 @@ class SalesScreen(QtWidgets.QWidget):
                     + (" — تحقق من الرقم أو أدخله من شاشة التوريد"
                        if is_sale else ""))
 
+            reweigh = None
             if wo["is_bulk"]:
                 # الرصيد والمقارنة بعيار السطر معاً — مقارنة رقمٍ
                 # معروضٍ برقمٍ مخزَّنٍ تُنذر خطأً حيث لا خطأ.
@@ -2610,6 +2611,7 @@ class SalesScreen(QtWidgets.QWidget):
                 if ex and ex[0] == wo["id"] and reg_view > 0 \
                         and abs(reg_view - kv.g(ex[1], k)) <= 0.0051:
                     weight = kv.g(ex[1], k)    # المقترح كما هو: بدقّته
+                reweigh = self._reweigh_to(wo, part, weight, k, is_sale)
                 parts = {"gold": self.line_gold.value(),
                          "small": self.line_small.value(),
                          "big": self.line_big.value(),
@@ -2641,6 +2643,8 @@ class SalesScreen(QtWidgets.QWidget):
                    and self.line_diamond.value() > 0 else None)
             self.items.append(self._item_from_wo(wo, weight, wage, k,
                                                  parts=parts, diamond=dia))
+            if reweigh:
+                self.items[-1]["reweigh"] = reweigh
             if self.__dict__.get("_line_photo"):
                 self.items[-1]["photo"] = self._line_photo
             self._clear_entry()
@@ -2651,6 +2655,47 @@ class SalesScreen(QtWidgets.QWidget):
         except Exception as e:
             err(self, e)
             return False
+
+    def _reweigh_to(self, wo, part, weight, k, is_sale):
+        """5.12.99 — «عميل» و«محلات»: وزنٌ عُدِّل عند البيع يُصحّح بطاقة الطقم.
+
+        طلب صاحب النظام: «يمكن تعديل وزنه عند بيعه، إذا عدّلته يتعدّل
+        ويُباع بالوزن الجديد». فالطقم الكامل في الخزنة إن كُتب له في البيع
+        وزنٌ غير وزنه — أكبر أو أصغر — صُحّحت بطاقته إليه (بتسوية الوزن
+        1250 نفسها، في معاملة الفاتورة عند الترحيل) وخرج كلّه بالوزن الجديد،
+        لا جزءٌ منه يبقى في الخزنة ولا رفضٌ لأنه أكبر.
+
+        ويعيد الوزن الجديد بمكافئ 18، أو `None`: المصنع كما هو (البيع الجزئي
+        والحارس)، وتعديل فاتورةٍ قائمة كما هو، والطقم الذي بِيع جزءٌ منه."""
+        from services import plan as _plan
+        from models import wo_moves as _wm
+        if not (is_sale and self.TRADE == "sale" and _plan.free_sets()
+                and self.editing_id is None and not wo["is_bulk"]):
+            return None
+        full = float(wo["registered_weight"] or 0)
+        new = round(kv.store(weight, k), 3)
+        if full <= 0 or abs(part - full) > _wm.EPS or abs(new - full) < 0.001:
+            return None
+        return new
+
+    def _apply_reweigh(self, conn):
+        """قبل قيد البيع وفي معاملته: بطاقة كل طقمٍ عُدِّل وزنه تُصحَّح."""
+        for it in self.items:
+            new = it.get("reweigh")
+            if not new or self.editing_id is not None:
+                continue
+            wo = conn.execute("SELECT * FROM work_orders WHERE id=?",
+                              (it["wo"]["id"],)).fetchone()
+            if not wo:
+                continue
+            diff = round(new - float(wo["registered_weight"] or 0), 3)
+            if abs(diff) < 0.001:
+                continue
+            inventory.adjust_or_delete_wo(
+                conn, wo["id"], self.user["username"],
+                new_gold=round(float(wo["gold_weight"] or 0) + diff, 3),
+                adjust_date=dstr(self.date),
+                notes=f"تعديل الوزن عند البيع: {wo['work_order_no']}")
 
     def _order_notice(self):
         """السطر المضاف الآن موديلٌ طلبه عميل؟ شريطٌ أصفر بأسماء من طلبه
@@ -3038,11 +3083,14 @@ class SalesScreen(QtWidgets.QWidget):
                 round(w_dia.value(), 3), w_model.text().strip())
         # 4.82: وزنٌ أقل من المتاح = جزءٌ يبقى باقيه (في الخزنة للبيع، وعند
         # الجهة للمرتجع) — يُقال صراحةً؛ والأكثر منه يُسأل عنه
+        rw = None
         if not wo["is_bulk"]:
+            _rem = None
             try:
                 from models import wo_moves as _wm
                 with db(readonly=True) as conn:
                     _st = _wm.state(conn, wo)
+                _rem = _st["rem"]
                 avail = (_st["rem"] if self.kind.currentData() == "sale"
                          else _st["out"]) or _st["full"]
                 if self.editing_id is not None:
@@ -3051,7 +3099,13 @@ class SalesScreen(QtWidgets.QWidget):
             except Exception:
                 avail = float(wo["registered_weight"] or 0)
             new18 = kv.store(reg, k)
-            if new18 > avail + 0.001:
+            # 5.12.99: «عميل»/«محلات» — الوزن المعدَّل يصحّح البطاقة ويُباع كلّه
+            if _rem is not None:
+                rw = self._reweigh_to(wo, _rem, reg, k,
+                                      self.kind.currentData() == "sale")
+            if rw:
+                pass
+            elif new18 > avail + 0.001:
                 if not ask(self,
                            f"الطقم {wo['work_order_no']} المتاح منه"
                            f" {_nf.f2(kv.g(avail, k))} {kv.unit(k)}، وأنت تكتب"
@@ -3070,6 +3124,10 @@ class SalesScreen(QtWidgets.QWidget):
         if k == k0 and reg == _w0 and \
                 abs(wage - round(float(it.get("wage") or 0), 2)) < 0.005:
             wage = float(it.get("wage") or 0)
+        if rw:
+            it["reweigh"] = rw
+        else:
+            it.pop("reweigh", None)
         it.update({"karat": k, "weight": reg,
                    "wage": wage,
                    "diamond": round(w_dia.value(), 3),
@@ -3807,6 +3865,9 @@ class SalesScreen(QtWidgets.QWidget):
                             entity_id=cid,
                             discount=self._disc_payload())
                     else:
+                        # 5.12.99: وزنٌ عُدِّل عند البيع («عميل»/«محلات»)
+                        # يصحّح بطاقة طقمه أولاً — في المعاملة نفسها
+                        self._apply_reweigh(conn)
                         res = self._create_doc(conn, cid, cart, apply_vat,
                                                desc, src_id, karat)
                     # سطرٌ بالوزن حُذف من فاتورةٍ تُعدَّل (أو تغيّر وزنه فصار
