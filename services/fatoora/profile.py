@@ -134,7 +134,38 @@ def seller_problems(p):
 
 # ══════════════════════════ المشترون (B2B) ══════════════════════════
 BUYER_FIELDS = ("street", "building", "district", "city", "postal",
-                "additional_no", "crn")
+                "additional_no", "crn", "crn_scheme")
+
+# 5.12.99: «نوع الإثبات» للمشتري (معرّف المشتري الآخر BT-46 بنوعه) — بأنواع
+# الهيئة نفسها. الرقم في `crn` (اسمه القديم) ونوعه في `crn_scheme`؛ وبلا نوعٍ
+# محفوظ (حساباتٌ قبل 5.12.99) هو سجلٌّ تجاري كما كان.
+BUYER_ID_SCHEMES = (("CRN", "سجل تجاري"), ("NAT", "هوية وطنية"),
+                    ("IQA", "إقامة"), ("PAS", "جواز سفر"),
+                    ("GCC", "هوية خليجية"), ("700", "الرقم الموحّد 700"),
+                    ("MOM", "ترخيص وزارة الموارد البشرية"),
+                    ("MLS", "ترخيص وزارة البلديات"),
+                    ("SAG", "ترخيص الاستثمار"), ("OTH", "إثبات آخر"))
+_BUYER_SCHEME = dict(BUYER_ID_SCHEMES)
+
+
+def buyer_scheme(b):
+    """نوع إثبات المشتري (رمز الهيئة) — CRN إن لم يُحفظ نوع."""
+    s = str((b or {}).get("crn_scheme") or "").strip().upper() or "CRN"
+    return s if s in _BUYER_SCHEME else "OTH"
+
+
+def valid_buyer_id(v):
+    """رقم الإثبات: حروفٌ وأرقام لاتينية بلا رموز (BR-KSA-14/15)."""
+    return bool(re.fullmatch(r"[A-Za-z0-9]{1,40}", str(v or "").strip()))
+
+
+def buyer_proof(b):
+    """(النوع بالعربية، الرقم) لطباعته ببساطة — «سجل تجاري 100038377» —
+    أو None إن لم يُسجَّل إثبات."""
+    n = str((b or {}).get("crn") or "").strip()
+    if not n:
+        return None
+    return _BUYER_SCHEME[buyer_scheme(b)], n
 
 
 def ensure_tables(conn):
@@ -144,7 +175,16 @@ def ensure_tables(conn):
         " street TEXT DEFAULT '', building TEXT DEFAULT '',"
         " district TEXT DEFAULT '', city TEXT DEFAULT '',"
         " postal TEXT DEFAULT '', additional_no TEXT DEFAULT '',"
-        " crn TEXT DEFAULT '', updated_at TEXT)")
+        " crn TEXT DEFAULT '', crn_scheme TEXT DEFAULT '', updated_at TEXT)")
+    # 5.12.99: قواعد ما قبل «نوع الإثبات» يُضاف إليها عموده
+    try:
+        cols = {r[1] for r in conn.execute(
+            "PRAGMA table_info(fatoora_buyers)")}
+        if "crn_scheme" not in cols:
+            conn.execute("ALTER TABLE fatoora_buyers ADD COLUMN crn_scheme"
+                         " TEXT DEFAULT ''")
+    except Exception:
+        pass                          # اتصال قراءةٍ فقط: يُضاف عند أول كتابة
 
 
 def buyer(conn, entity_id):
@@ -158,8 +198,9 @@ def buyer(conn, entity_id):
     out = {"entity_id": e["id"], "name": e["name"],
            "vat": str(e["vat_number"] or "").strip(),
            "address_text": e["address"] or ""}
+    keys = r.keys() if r else ()
     for f in BUYER_FIELDS:
-        out[f] = (r[f] if r else "") or ""
+        out[f] = (r[f] if f in keys else "") or ""
     return out
 
 
@@ -168,7 +209,8 @@ def save_buyer(conn, entity_id, data):
     vals = [str((data or {}).get(f, "") or "").strip() for f in BUYER_FIELDS]
     conn.execute(
         "INSERT INTO fatoora_buyers(entity_id," + ",".join(BUYER_FIELDS)
-        + ",updated_at) VALUES(?,?,?,?,?,?,?,?,datetime('now','localtime'))"
+        + ",updated_at) VALUES(" + ",".join("?" * (len(BUYER_FIELDS) + 1))
+        + ",datetime('now','localtime'))"
         " ON CONFLICT(entity_id) DO UPDATE SET "
         + ",".join(f"{f}=excluded.{f}" for f in BUYER_FIELDS)
         + ", updated_at=excluded.updated_at", [entity_id] + vals)

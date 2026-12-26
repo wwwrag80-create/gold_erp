@@ -46,6 +46,10 @@ def check_document(doc):
         if not (pf.valid_vat(b.get("vat")) or str(b.get("crn", "")).strip()):
             errors.append("BR-KSA-81: الفاتورة الضريبية تتطلّب رقم المشتري "
                           "الضريبي أو معرّفاً آخر")
+        if str(b.get("crn", "")).strip() and not pf.valid_buyer_id(
+                b.get("crn")):
+            errors.append("BR-KSA-14: رقم إثبات المشتري حروفٌ وأرقامٌ "
+                          "لاتينية فقط")
         if not str(b.get("name", "")).strip():
             errors.append("BR-KSA-42: اسم المشتري مطلوب في الفاتورة الضريبية")
         for p in pf.buyer_problems(b):

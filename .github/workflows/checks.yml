@@ -201,6 +201,9 @@ jobs:
           pip install psycopg2-binary
           python tools/check_admin_cloud.py
 
+      - name: 4.938) «نوع الإثبات» للمشتري — في الحساب والقالب والفاتورة الإلكترونية (5.12.99)
+        run: python tools/check_buyer_proof.py
+
       - name: 4.937) الرابط الهادئ — لون اسم الحساب · ثلاث نقرات · «التطبيق يعمل في الخلفية» (5.12.99)
         run: python tools/check_quiet_link.py
 

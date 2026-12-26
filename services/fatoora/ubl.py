@@ -276,8 +276,11 @@ def build_body(doc):
     ])])
     bkids = []
     if buyer.get("crn"):
+        # 5.12.99: بنوع الإثبات المسجّل (سجل تجاري · هوية · إقامة · …)
+        from services.fatoora import profile as _pf
         bkids.append(E("cac:PartyIdentification", kids=[
-            E("cbc:ID", buyer["crn"], {"schemeID": "CRN"})]))
+            E("cbc:ID", str(buyer["crn"]).strip(),
+              {"schemeID": _pf.buyer_scheme(buyer)})]))
     if std or buyer.get("street"):
         bkids.append(_party_address(buyer))
     if buyer.get("vat"):

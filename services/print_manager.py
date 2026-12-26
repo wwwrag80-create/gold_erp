@@ -973,6 +973,19 @@ def _meta_tables(doc_pairs, party_pairs, side=""):
             '<div style="height:6px"></div>')
 
 
+def _proof_pairs(conn, entity_id, b=None):
+    """5.12.99: «نوع الإثبات» للمشتري سطراً بسيطاً — [(«سجل تجاري»،
+    «100038377»)] — أو [] إن لم يُسجَّل له إثبات."""
+    try:
+        from services.fatoora import profile as _pf
+        if b is None:
+            b = _pf.buyer(conn, entity_id) if entity_id else None
+        pr = _pf.buyer_proof(b or {})
+    except Exception:
+        pr = None
+    return [(pr[0], en(pr[1]))] if pr else []
+
+
 def _seller_vat(conn):
     """الرقم الضريبي للبائع: من بيانات المنشأة في «الربط مع الهيئة» — وإلا
     من الإعدادات. الفاتورة الضريبية لا تُطبع بلا رقم البائع الضريبي."""
@@ -1221,6 +1234,7 @@ def _tpl_tax_invoice(conn, inv, items, cust):
                  ("التاريخ", en(inv["invoice_date"])),
                  ("الوقت", en(time_str or "—"))]
     party_pairs = [("المشتري", buyer)]
+    party_pairs += _proof_pairs(conn, inv["customer_id"])
     if std:
         party_pairs.append(("الرقم الضريبي للمشتري",
                             en(e.get("vat_number") or "—")))
@@ -1889,6 +1903,7 @@ def _tpl_tax_sale(conn, sid):
               ("الرقم الضريبي للبائع", en(_seller_vat(conn) or "—")),
               ("السجل التجاري", en(prof.get("crn") or config.COMPANY_CR))]
     buyer = [("المشتري", s["customer_name"])]
+    buyer += _proof_pairs(conn, s["customer_id"], b)
     if std:
         buyer += [("الرقم الضريبي للمشتري", en(b.get("vat", ""))),
                   ("عنوان المشتري",

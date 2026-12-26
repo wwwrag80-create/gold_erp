@@ -130,11 +130,26 @@ class NewCustomerDialog(QtWidgets.QDialog):
         self.phone = kit.LineEdit()
         self.vat = kit.LineEdit()
         self.address = kit.LineEdit()
+        # 5.12.99: «نوع الإثبات» ورقمه (سجل تجاري · هوية · إقامة · …) —
+        # يُطبع ببساطة على الفاتورة: «سجل تجاري 100038377»
+        from services.fatoora import profile as _pf
+        self.proof_type = kit.ComboBox()
+        for code, label in _pf.BUYER_ID_SCHEMES:
+            self.proof_type.addItem(label, code)
+        self.proof_no = kit.LineEdit()
+        self.proof_no.setPlaceholderText("رقم الإثبات — أو اتركه فارغاً")
+        self.proof_box = QtWidgets.QWidget()
+        prow = QtWidgets.QHBoxLayout(self.proof_box)
+        prow.setContentsMargins(0, 0, 0, 0)
+        prow.addWidget(self.proof_type)
+        prow.addWidget(self.proof_no, 1)
         form = QtWidgets.QFormLayout(self)
         form.addRow("نوع الجهة:", trow)
         form.addRow("الاسم:", self.name)
         form.addRow("الجوال:", self.phone)
         form.addRow("الرقم الضريبي:", self.vat)
+        form.addRow("نوع الإثبات:", self.proof_box)
+        self._proof_lbl = form.labelForField(self.proof_box)
         form.addRow("العنوان:", self.address)
         btn = kit.PushButton("حفظ الحساب")
         btn.clicked.connect(self.save)
@@ -151,6 +166,11 @@ class NewCustomerDialog(QtWidgets.QDialog):
         self.vat.setPlaceholderText(
             "15 رقماً يبدأ بـ3 وينتهي بـ3"
             + (" — إلزامي" if self.require_vat else " — أو اتركه للفرد"))
+        # الإثبات لحساب المشتري (عميل · محلات · …) — لا للمورد
+        buyer = self.etype != "supplier"
+        self.proof_box.setVisible(buyer)
+        if self._proof_lbl is not None:
+            self._proof_lbl.setVisible(buyer)
 
     def new_type(self):
         from ui.entity_type_dialog import fill_types, new_entity_type
@@ -172,11 +192,20 @@ class NewCustomerDialog(QtWidgets.QDialog):
             if vat and not pf.valid_vat(vat):
                 raise ValueError("الرقم الضريبي غير صحيح: 15 رقماً يبدأ "
                                  "بـ3 وينتهي بـ3 (أو اتركه فارغاً)")
+            proof = (self.proof_no.text().strip()
+                     if self.proof_box.isVisibleTo(self) else "")
+            if proof and not pf.valid_buyer_id(proof):
+                raise ValueError("رقم الإثبات حروفٌ وأرقامٌ لاتينية فقط "
+                                 "(بلا مسافاتٍ ولا رموز)")
             with db() as conn:
                 self.customer_id = entities.add_entity(
                     conn, self.name.text().strip(), self.etype,
                     self.phone.text().strip(), vat, self.username,
                     address=self.address.text().strip())
+                if proof:
+                    pf.save_buyer(conn, self.customer_id, {
+                        "crn": proof,
+                        "crn_scheme": self.proof_type.currentData()})
             self.accept()
         except Exception as e:
             err(self, e)
