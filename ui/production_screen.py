@@ -30,6 +30,8 @@ from services import numfmt as _nf
 from ui.widgets.common import guard_click
 
 DRAFT_KEY = "production"
+# 5.12.100: «نوع الإدخال: عادي · تفصيلي» — آخر اختيارٍ يُحفظ
+ENTRY_KIND_PREF = "supply_entry_kind"
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -259,6 +261,30 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
             "«مرجع: …»، ويعود معها عند فتحها للتعديل.")
         self.tazeena_label = big_label()
         self.tazeena_label.setWordWrap(True)
+        # ══ نوع الإدخال (5.12.100) ══
+        # «عادي»: رقم التشغيل والوزن فقط — والوزن هو الوزن المقيد.
+        # «تفصيلي»: السطر كاملاً (الموديل والذهب والفصوص والأحجار…)
+        from ui.widgets.common import load_pref
+        self.b_normal = kit.RadioButton("عادي")
+        self.b_normal.setToolTip("رقم التشغيل والوزن فقط — والوزن هو الوزن"
+                                 " المقيد")
+        self.b_detail = kit.RadioButton("تفصيلي")
+        self.b_detail.setToolTip("الموديل والذهب والفصوص والأحجار والماس"
+                                 " والملاحظات والعيار")
+        self._kind_g = QtWidgets.QButtonGroup(box)
+        self._kind_g.addButton(self.b_normal)
+        self._kind_g.addButton(self.b_detail)
+        normal = str(load_pref(ENTRY_KIND_PREF, "detail")) == "normal"
+        (self.b_normal if normal else self.b_detail).setChecked(True)
+        kind_box = QtWidgets.QWidget()
+        kb = QtWidgets.QHBoxLayout(kind_box)
+        kb.setContentsMargins(0, 0, 0, 0)
+        kb.setSpacing(8)
+        kb.addWidget(QtWidgets.QLabel("نوع الإدخال:"))
+        for b in (self.b_normal, self.b_detail):
+            b.setFocusPolicy(QtCore.Qt.NoFocus)   # لا يقطع سلسلة Enter
+            kb.addWidget(b)
+        self.b_normal.toggled.connect(self._entry_kind_changed)
 
         g = QtWidgets.QGridLayout(box)
         g.setHorizontalSpacing(10)
@@ -270,7 +296,8 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         g.addWidget(self.scrap_karat, 0, 5)
         g.addWidget(btn_new_dest, 0, 6)
         g.addWidget(QtWidgets.QLabel("المرجع:"), 1, 0)
-        g.addWidget(self.reference, 1, 1, 1, 6)
+        g.addWidget(self.reference, 1, 1, 1, 3)
+        g.addWidget(kind_box, 1, 4, 1, 3)
         g.addWidget(self.tazeena_label, 2, 0, 1, 7)
         g.setColumnStretch(3, 3)
         # ══ Enter يمضي إلى الأمام في الشاشة كلها ══
@@ -414,13 +441,22 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         self.model_no.setMinimumWidth(76)
         self.after.setMinimumWidth(58)
         _min = {self.wo_no: 96, self.karat: 84, self.notes: 64}
+        self._entry_grid = g
+        self._entry_cols = []          # (عنوان، خانة، تمدّد، عنوانها)
         for c, (label, widget, stretch) in enumerate(fields):
             if widget not in (model_box, after_box):   # تُحسب من محتواها
                 widget.setMinimumWidth(_min.get(widget, 58))
-            g.addWidget(_sub(label), 0, c)
+            cap = _sub(label)
+            g.addWidget(cap, 0, c)
             g.addWidget(widget, 1, c)
             g.setColumnStretch(c, stretch)
+            self._entry_cols.append((label, widget, stretch, cap))
         g.addWidget(btn_add, 1, len(fields))
+        # 5.12.100: عمودٌ فارغٌ في الآخر يأخذ عرض الخانات المخفيّة في
+        # «عادي» — فلا تتمدّد خانتا الرقم والوزن على عرض الشاشة
+        self._spacer_col = len(fields) + 1
+        g.setColumnStretch(self._spacer_col, 0)
+        self._apply_entry_kind()
 
         # ترتيب التنقّل هو ترتيب الخانات القابلة للكتابة: المشتقّات
         # (المقيد والقائم وبعد الخصم) تُتخطّى فلا يقف المؤشر عندها.
@@ -433,6 +469,49 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
                     require={self.wo_no:
                              lambda: bool(self.wo_no.text().strip())})
         return box
+
+    # ══ نوع الإدخال: عادي · تفصيلي (5.12.100) ══
+    def is_normal(self):
+        return self.b_normal.isChecked()
+
+    def _entry_kind_changed(self, *_):
+        from ui.widgets.common import save_pref
+        save_pref(ENTRY_KIND_PREF, "normal" if self.is_normal() else "detail",
+                  self.user.get("username", ""))
+        self._apply_entry_kind()
+        self.render_batch()
+
+    def _apply_entry_kind(self):
+        """«عادي»: رقم التشغيل والوزن فقط (الوزن = الوزن المقيد)، والعيار
+        عيار النظام؛ و«تفصيلي»: السطر كاملاً كما كان."""
+        normal = self.is_normal()
+        keep = (self.wo_no, self.gold)
+        hidden = 0
+        g = self._entry_grid
+        for c, (label, widget, stretch, cap) in enumerate(self._entry_cols):
+            show = (not normal) or widget in keep
+            widget.setVisible(show)
+            cap.setVisible(show)
+            g.setColumnStretch(c, stretch if show else 0)
+            if not show:
+                hidden += stretch
+            if widget is self.gold:
+                cap.setText("الوزن" if normal else "الذهب")
+                widget.setToolTip("الوزن المقيد للطقم" if normal else "")
+        g.setColumnStretch(self._spacer_col, hidden)
+        if normal:
+            # لا يبقى في السطر المخفيّ ما يُضاف صامتاً
+            self._calc = True
+            try:
+                for w in (self.small, self.big, self.after, self.diamond):
+                    w.setValue(0)
+                self.notes.clear()
+            finally:
+                self._calc = False
+            i = self.karat.findData(kv.active())
+            if i >= 0:
+                self.karat.setCurrentIndex(i)
+            self.recalc()
 
     def _lock_italian(self, *_):
         """رقم تشغيلٍ تجميعي ⇒ موديله «ايطاليات» لا يُغيَّر؛ وغيره حرّ."""
@@ -811,8 +890,28 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
             if any(b["wo_no"] == wo_no for b in self.batch):
                 raise ValueError(
                     f"رقم التشغيل {wo_no} مضاف مسبقاً في هذه الدفعة")
+            normal = self.is_normal()
+            if normal and self.gold.value() <= 0:
+                raise ValueError("أدخل الوزن")
             if self.gold.value() + self.small.value() + self.big.value() <= 0:
                 raise ValueError("أدخل وزناً واحداً على الأقل")
+            if normal:
+                # «عادي»: لا موديل مكتوب — موديل الرقم المحفوظ إن وُجد
+                # (لا الموديل الباقي في الخانة المخفيّة)، ولا مكوّنات
+                with db(readonly=True) as conn:
+                    m = inventory.saved_model(conn, wo_no) or ""
+                self.batch.append({
+                    "model_no": inventory.model_for(wo_no, m) or "",
+                    "wo_no": wo_no, "gold": self.gold.value(),
+                    "small_stones": 0.0, "big_stones": 0.0,
+                    "discount_rate": self.rate, "diamond": 0.0,
+                    "wage18": float(config.DEFAULT_WAGE_PER_GRAM),
+                    "karat": kv.active(), "notes": ""})
+                self._clear_entry()
+                self.wo_no.setFocus()
+                self.render_batch()
+                order_notice.show(self, self.batch[-1]["model_no"])
+                return True
             self.batch.append({
                 "model_no": inventory.model_for(
                     wo_no, self.model_no.currentText()) or "",
@@ -886,17 +985,26 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         _calc()
 
         f = QtWidgets.QFormLayout()
-        f.addRow("رقم الموديل:", w_model)
-        f.addRow("رقم التشغيل:", w_no)
-        # بترتيب سطر الإدخال نفسه: المكوّنات ثم الملاحظة ثم العيار
-        f.addRow("الذهب:", w_gold)
-        f.addRow("الفصوص:", w_small)
-        f.addRow("الأحجار:", w_big)
-        f.addRow("نسبة الخصم %:", w_rate)
-        f.addRow("💎 الماس (للعرض):", w_dia)
-        f.addRow("ملاحظات:", w_notes)
-        f.addRow("العيار:", w_karat)
-        f.addRow(prev)
+        if self.is_normal() and not self._row_detailed(b):
+            # 5.12.100: «عادي» — الرقم والوزن (المقيد) فقط
+            f.addRow("رقم التشغيل:", w_no)
+            f.addRow("الوزن:", w_gold)
+            for w in (w_model, w_small, w_big, w_rate, w_dia, w_notes,
+                      w_karat, prev):
+                w.setParent(dlg)
+                w.hide()
+        else:
+            f.addRow("رقم الموديل:", w_model)
+            f.addRow("رقم التشغيل:", w_no)
+            # بترتيب سطر الإدخال نفسه: المكوّنات ثم الملاحظة ثم العيار
+            f.addRow("الذهب:", w_gold)
+            f.addRow("الفصوص:", w_small)
+            f.addRow("الأحجار:", w_big)
+            f.addRow("نسبة الخصم %:", w_rate)
+            f.addRow("💎 الماس (للعرض):", w_dia)
+            f.addRow("ملاحظات:", w_notes)
+            f.addRow("العيار:", w_karat)
+            f.addRow(prev)
         box = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Save
             | QtWidgets.QDialogButtonBox.Cancel)
@@ -972,6 +1080,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         fill(self.grid, self._headers(), rows)
         two_line_header(self.grid, [self.HEAD_SHOWN.get(h, h)
                                     for h in self._headers()])
+        self._hide_detail_cols()
         fit_columns(self.grid, self.COL_W)
         if rows:
             self._bold_row(len(rows) - 1)
@@ -986,6 +1095,30 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
             + (f"   |   💎 الماس (للعرض): {_nf.f2(t_dia)} جم"
                if t_dia > 0 else ""))
         self.recalc()
+
+    @staticmethod
+    def _row_detailed(b):
+        """سطرٌ فيه ما لا يُرى في «عادي»: مكوّنات أو ماس أو ملاحظة أو عيارٌ
+        غير عيار النظام."""
+        return bool(float(b.get("small_stones") or 0)
+                    or float(b.get("big_stones") or 0)
+                    or float(b.get("diamond") or 0)
+                    or (b.get("notes") or "").strip()
+                    or int(b.get("karat") or kv.active()) != kv.active())
+
+    def _hide_detail_cols(self):
+        """«عادي»: الجدول برقم التشغيل والوزن المقيد (والموديل إن كان لسطرٍ
+        موديلٌ محفوظ) — وسطرٌ تفصيليٌّ في الدفعة يُظهر الأعمدة كلها فلا
+        يختفي شيءٌ من بياناته."""
+        normal = self.is_normal() and not any(
+            self._row_detailed(b) for b in self.batch)
+        has_model = any((b.get("model_no") or "").strip()
+                        for b in self.batch)
+        always = {"", "رقم التشغيل", "الوزن المقيد"}
+        for c, h in enumerate(self.COLS):
+            hide = normal and h not in always and not (
+                h == "رقم الموديل" and has_model)
+            self.grid.setColumnHidden(c, hide)
 
     def _headers(self):
         """عناوين الجدول — بلا لاحقة عيارٍ لأن لكل سطرٍ عياره."""
