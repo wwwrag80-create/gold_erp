@@ -75,9 +75,8 @@ SKIP_NAMES = {".boot_pending", "__pycache__", "Thumbs.db", "desktop.ini",
               ".DS_Store", "usb_mirror.json", ".resume", ".resume_key",
               RESTORE_DIR, ".restore_plan.json", ".restore_done.json"}
 EXACT_PREFIX = "app_code"               # الكود يُطابَق تماماً (لا إضافة فقط)
-# إعداداتٌ عامة وحدها: ولا مفتاح النشر ولا مفتاح توقيع التحديثات أبداً
-SETTINGS_FILES = ("cloud_public.env", "update_source.json",
-                  "update_keys.json")
+# إعداداتٌ عامة وحدها: ولا مفتاح النشر أبداً
+SETTINGS_FILES = ("cloud_public.env", "update_source.json")
 SQLITE_HEAD = b"SQLite format 3\x00"
 
 PROGRAM_DIR = None                      # للفحص: مجلد «البرنامج» بدل الـexe

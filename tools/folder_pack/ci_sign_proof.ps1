@@ -35,7 +35,7 @@ SignedUninstaller=yes
   & "$PSScriptRoot\sign.ps1" "$tmp\tosign.exe"
   if ($LASTEXITCODE -ne 0) { $ok = $false }
   $env:PROOF_IN = "$tmp\tosign.exe"; $env:PROOF_OUT = $Out
-  python -c "import os; from services import customer_setup as cs, update_sign as us, p256; cs.stamp(os.environ['PROOF_IN'], os.environ['PROOF_OUT'], 'https://ci-placeholder.example', 'sb_publishable_ci_placeholder', 'https://ci-updates.example', us._b64(p256.public_bytes(20261224)))"
+  python -c "import os; from services import customer_setup as cs; cs.stamp(os.environ['PROOF_IN'], os.environ['PROOF_OUT'], 'https://ci-placeholder.example', 'sb_publishable_ci_placeholder', 'https://ci-updates.example')"
   if ($LASTEXITCODE -ne 0) { $ok = $false }
   $a = (Get-AuthenticodeSignature "$tmp\tosign.exe").Status
   $b = (Get-AuthenticodeSignature $Out).Status

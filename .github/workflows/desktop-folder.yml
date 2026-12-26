@@ -309,8 +309,7 @@ jobs:
           Get-Process gold_erp, QtWebEngineProcess -ErrorAction SilentlyContinue | Stop-Process -Force
           $seed = Join-Path $env:APPDATA "JadeiteERP"
           $envf = Join-Path $seed "cloud_public.env"; $srcf = Join-Path $seed "update_source.json"
-          $keyf = Join-Path $seed "update_keys.json"
-          Remove-Item $envf, $srcf, $keyf -ErrorAction SilentlyContinue
+          Remove-Item $envf, $srcf -ErrorAction SilentlyContinue
           $ok = $true
           # توقيعٌ بشهادة فحصٍ مؤقتة ثم الختم كما يفعله زرّ المدير
           ./tools/folder_pack/ci_sign_proof.ps1 -Setup "setup_out\$env:SETUP_NAME" -Out "$PWD\setup_out\stamped.exe"
@@ -327,7 +326,6 @@ jobs:
           $j = Get-Content out\about_setup.json -Encoding UTF8 -Raw | ConvertFrom-Json
           Write-Host ($j | ConvertTo-Json -Depth 4)
           if ($j.version -ne $env:VER) { Write-Host "✘ version $($j.version)"; $ok = $false }
-          if ($j.updates_signed -ne $true) { Write-Host "✘ stamp: owner's update key not installed"; $ok = $false }
           if (-not ($j.cloud.url -and $j.cloud.key)) { Write-Host "✘ installed program does not see the stamped settings"; $ok = $false }
           if ($j.data_dir -notmatch "TreeSoft_System\\Data") { Write-Host "✘ data dir $($j.data_dir)"; $ok = $false }
           # ترقية بملف غير مختوم: لا تكتب فوق الإعداد الموجود
@@ -342,7 +340,7 @@ jobs:
           if (Test-Path "$app\gold_erp.exe") { Write-Host "✘ uninstall left the program"; $ok = $false }
           if (Test-Path $lnk) { Write-Host "✘ uninstall left the shortcut"; $ok = $false }
           if (-not (Test-Path $j.data_dir)) { Write-Host "✘ uninstall touched the data folder"; $ok = $false }
-          Remove-Item $envf, $srcf, $keyf -ErrorAction SilentlyContinue
+          Remove-Item $envf, $srcf -ErrorAction SilentlyContinue
           if (-not $ok) { exit 1 }
           Write-Host "✔ setup: one file installs, opens, keeps settings on upgrade, uninstalls without touching data"
 

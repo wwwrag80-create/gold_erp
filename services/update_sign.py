@@ -1,21 +1,14 @@
 # -*- coding: utf-8 -*-
-"""توقيع التحديثات: لا يُثبَّت عند عميلٍ إلا ما وقّعه صاحب البرنامج (5.12.98).
+"""توقيع التحديثات — **أُلغي في 5.12.99** بطلب صاحب البرنامج.
 
-كان الجهاز يقبل أي حزمةٍ في مساحة التحديثات ما دامت بصمتها كما في البيان —
-والبيان والحزمة في المكان نفسه، فمن كتب فيه (بكلمة مرورٍ مسروقة مثلاً) شغّل ما
-يشاء على كل جهاز. الآن:
+في 5.12.98 كان جهاز العميل يرفض كل تحديثٍ غير موقّع بمفتاح جهاز المدير. ألغيت
+الآن هذه الشروط كلها: الأجهزة تقبل التحديث كما كانت قبل 5.12.98، ولا مفتاح
+يُولَّد ولا رمز استرداد ولا نوافذ.
 
-* **مفتاح التوقيع** يُولَّد على جهاز المدير وحده عند أول نشر، ولا يخرج منه: لا
-  إلى السحابة ولا GitHub ولا الفلاشة (وعلى ويندوز محميٌّ بحساب المستخدم).
-* كل حزمةٍ تُنشر تحمل `update.sig`: توقيع محتواها كله، ومعها
-  `services/update_keys.json`: المفتاح **العام** وحده.
-* جهاز العميل يحفظ المفتاح العام من أول تحديثٍ موقّع (أو من ملف تثبيته)، وبعدها
-  لا يقبل إلا ما وُقّع به — ولو وُضعت حزمةٌ غريبة في مساحة التحديثات نفسها.
-* **رمز الاسترداد**: المفتاح نفسه حروفاً تُكتب على ورقة. إن تلف جهاز المدير
-  أُدخل في الجهاز الجديد فيتابع النشر.
-
-جهاز المدير (وفيه المفتاح) يقبل الحزمة غير الموقّعة من الملفات: هو الذي يجرّبها
-ثم يوقّعها بالنشر.
+وبقي هنا شيءٌ واحد للانتقال فقط: أجهزةٌ ثبّتت 5.12.98 وحفظت مفتاح المدير ما
+زالت تفحص التوقيع **قبل** أن يصلها 5.12.99. فإن كان على جهاز المدير مفتاحٌ من
+5.12.98 تُوقَّع به الحزمة المنشورة بصمت (`transition_key`) — فيصل التحديث
+إليها أيضاً، ثم لا يفحص أحدٌ شيئاً بعده. وبلا مفتاحٍ تُنشر كما هي.
 """
 import base64
 import hashlib
@@ -23,7 +16,6 @@ import io
 import json
 import os
 import re
-import sys
 import zipfile
 from pathlib import Path
 
@@ -37,11 +29,7 @@ HEAD = b"GOLD-ERP-UPDATE-v1\n"
 
 
 class SignatureError(ValueError):
-    """الحزمة ليست من صاحب البرنامج أو عُدّلت بعد توقيعها."""
-
-
-class NeedCode(ValueError):
-    """التحديثات توقَّع بمفتاحٍ ليس على هذا الجهاز — يلزم رمز الاسترداد."""
+    """توقيعٌ لا يطابق محتوى الحزمة (للتحقق بعد النشر)."""
 
 
 def _user(name):
@@ -67,7 +55,7 @@ def _valid(text):
         return None
 
 
-# ── المفتاح الخاص: جهاز المدير وحده ───────────────────────────────────
+# ── مفتاح 5.12.98 إن بقي على جهاز المدير ───────────────────────────────
 
 def _dpapi(raw, protect):
     """حماية ويندوز: لا يُفتح الملف إلا بحساب المستخدم نفسه على جهازه."""
@@ -93,6 +81,14 @@ def _dpapi(raw, protect):
         free(C.cast(dst.p, C.c_void_p))
 
 
+def transition_key():
+    """مفتاح 5.12.98 على هذا الجهاز (عدد) إن وُجد — أو None. لا يُولَّد أبداً."""
+    try:
+        return load_private()
+    except ValueError:                 # رمزٌ خاطئ في متغيّر البيئة: بلا توقيع
+        return None
+
+
 def load_private():
     """المفتاح الخاص على هذا الجهاز (عدد) — أو None."""
     code = (os.environ.get(CODE_ENV) or "").strip()
@@ -109,44 +105,6 @@ def load_private():
         return None
 
 
-def save_private(d, noted=False):
-    raw, win = int(d).to_bytes(32, "big"), sys.platform.startswith("win")
-    p = _user(PRIVATE)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".part")
-    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump({"v": 1, "dpapi": win, "noted": bool(noted),
-                   "data": _b64(_dpapi(raw, True) if win else raw)}, f)
-    os.replace(tmp, p)
-    if load_private() != int(d):
-        raise OSError("تعذّر حفظ مفتاح التوقيع على هذا الجهاز")
-
-
-def noted(mark=False):
-    """هل كتب المدير رمز الاسترداد؟ — `mark`: كتبه الآن. وإلا يُعرض عليه بعد كل
-    نشرٍ حتى يكتبه (ولو انقطع النشر الأول)."""
-    p = _user(PRIVATE)
-    try:
-        d = json.loads(p.read_text(encoding="utf-8"))
-        if mark and not d.get("noted"):
-            d["noted"] = True
-            p.write_text(json.dumps(d), encoding="utf-8")
-        return bool(d.get("noted"))
-    except Exception:                                   # noqa: BLE001
-        return True                    # لا ملف: المفتاح من متغيّر البيئة
-
-
-# ── رمز الاسترداد ─────────────────────────────────────────────────────
-
-def to_code(d):
-    """المفتاح حروفاً وأرقاماً (11 مجموعة من 5) — آخرها يكشف خطأ الكتابة."""
-    raw = int(d).to_bytes(32, "big")
-    raw += hashlib.sha256(raw).digest()[:2]
-    s = base64.b32encode(raw).decode("ascii").rstrip("=")
-    return "-".join(s[i:i + 5] for i in range(0, len(s), 5))
-
-
 def from_code(code):
     s = re.sub(r"[^A-Z2-7]", "", str(code or "").upper()
                .replace("0", "O").replace("1", "I").replace("8", "B"))
@@ -160,49 +118,6 @@ def from_code(code):
     if not 1 <= d < p256.N:
         raise ValueError("رمز الاسترداد غير صحيح")
     return d
-
-
-# ── المفاتيح العامة الموثوقة على هذا الجهاز ───────────────────────────
-
-def _read_keys(text):
-    try:
-        got = [_valid(k) for k in json.loads(text).get("keys") or []]
-        return [k for k in got if k]
-    except Exception:                                   # noqa: BLE001
-        return []
-
-
-def pin(keys):
-    p = _user(KEYS)
-    text = json.dumps({"keys": [_b64(k) for k in keys]})
-    try:
-        if not p.exists() or p.read_text(encoding="utf-8") != text:
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text, encoding="utf-8")
-    except OSError:
-        pass
-
-
-def trusted():
-    """[المفتاح العام] الذي يقبله هذا الجهاز — أو [] إن لم يصله توقيعٌ بعد.
-
-    ما حُفظ أولاً هو الحَكَم (ويكتبه ملف التثبيت المختوم لعميلٍ جديد)؛ وإلا
-    فمن كود البرنامج المثبَّت، ويُحفظ من ساعته."""
-    try:
-        got = _read_keys(_user(KEYS).read_text(encoding="utf-8"))
-        if got:
-            return got
-    except Exception:                                   # noqa: BLE001
-        pass
-    got = []
-    try:
-        got = _read_keys(Path(__file__).with_name(KEYS)
-                         .read_text(encoding="utf-8"))
-    except Exception:                                   # noqa: BLE001
-        pass
-    if got:
-        pin(got)
-    return got
 
 
 # ── التوقيع والتحقق ───────────────────────────────────────────────────
@@ -252,74 +167,5 @@ def signer(package):
     return pub
 
 
-def guard(package):
-    """هل يُثبَّت هذا الملف على هذا الجهاز؟ — "signed" · "owner" · "first"،
-    أو `SignatureError` فلا يُمسّ شيء."""
-    pub, keys = signer(package), trusted()
-    if not keys:
-        return "first"                 # لم يصل هذا الجهازَ توقيعٌ بعد
-    if pub in keys:
-        return "signed"
-    if pub is None and load_private() is not None:
-        return "owner"                 # جهاز المدير يجرّب قبل أن ينشر
-    raise SignatureError(
-        "هذا الملف غير موقّعٍ من صاحب البرنامج، فلم يُثبَّت شيء.\n"
-        "حدّث بزرّ «⬆ تحديث» داخل البرنامج، أو اطلب من صاحب البرنامج الملف "
-        "الذي ينتهي اسمه بـ «_factories».")
-
-
-def learn(package):
-    """بعد تثبيت حزمةٍ موقّعةٍ مقبولة: تُحفظ المفاتيح العامة التي تحملها."""
-    pub = signer(package)
-    if pub is None:
-        return
-    with zipfile.ZipFile(str(package)) as z:
-        for n in z.namelist():
-            if n.endswith("services/" + KEYS):
-                got = _read_keys(z.read(n).decode("utf-8"))
-                if pub in got:
-                    return pin(got)
-    if not trusted():
-        pin([pub])
-
-
-# ── النشر من جهاز المدير ──────────────────────────────────────────────
-
-def key_for_publish(published_key=""):
-    """المفتاح الخاص للنشر — يُولَّد أول مرة. `published_key`: معرّف مفتاح
-    البيان المنشور. لا يُولَّد مفتاحٌ جديد حيث تنتظر الأجهزة مفتاحاً آخر."""
-    d, keys = load_private(), trusted()
-    if d is not None:
-        pub = p256.public_bytes(d)
-        if not keys or pub in keys:
-            return d
-        raise NeedCode("مفتاح التوقيع على هذا الجهاز ليس الذي تعرفه أجهزة "
-                       "العملاء — أدخل رمز الاسترداد")
-    if keys or published_key:
-        raise NeedCode("تحديثاتك موقّعةٌ بمفتاحٍ على جهازٍ آخر — أدخل رمز "
-                       "الاسترداد لتنشر من هذا الجهاز")
-    d = p256.new_private()
-    save_private(d)
-    return d
-
-
-def restore_code(code, published_key=""):
-    """يُدخل رمز الاسترداد على هذا الجهاز — بعد التأكد أنه مفتاح العملاء."""
-    d = from_code(code)
-    pub, keys = p256.public_bytes(d), trusted()
-    if (keys and pub not in keys) or (
-            not keys and published_key and key_id(pub) != published_key):
-        raise ValueError("الرمز صحيح الكتابة لكنه ليس المفتاح الذي تعرفه "
-                         "أجهزة العملاء")
-    save_private(d, noted=True)
-    return pub
-
-
 def keys_json(d):
     return json.dumps({"keys": [_b64(p256.public_bytes(d))]})
-
-
-def public_line():
-    """المفتاح العام لملف تثبيت العميل الجديد — أو ""."""
-    keys = trusted()
-    return _b64(keys[0]) if keys else ""

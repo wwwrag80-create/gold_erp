@@ -10,8 +10,7 @@
 1. **نسخة احتياطية قبل أي شيء**: تُؤخذ نسخة كاملة من قاعدة البيانات
    وملفات النظام، فإن فشل التحديث تُستعاد النسخة تلقائياً.
 2. **التحقق من سلامة الحزمة**: بصمة SHA-256 تُطابَق قبل الفكّ، فلا
-   يُثبَّت ملف تالف أو مبتور — ومن توقيعها (`update_sign`)، فلا يُثبَّت
-   إلا ما وقّعه صاحب البرنامج.
+   يُثبَّت ملف تالف أو مبتور.
 3. **البيانات لا تُمسّ إطلاقاً**: الحزمة تحمل الكود فقط؛ مجلد
    `data` (قواعد المصانع والإعدادات والصور) مستثنى كلياً.
 4. **التحقق من الإصدار**: لا يُثبَّت إصدار أقدم من القائم إلا بتأكيد
@@ -163,16 +162,9 @@ def apply_update(package_path, allow_older=False, on_step=None):
             except Exception:
                 pass
 
-    # 5.12.98: توقيع صاحب البرنامج قبل أي شيء — وما ليس منه لا يُفكّ أصلاً
-    from services import update_sign
-    if not Path(str(package_path)).exists():
-        raise ValueError("ملف التحديث غير موجود")
-    if zipfile.is_zipfile(str(package_path)):
-        update_sign.guard(package_path)
+    # 5.12.99: أُلغي شرط التوقيع (5.12.98) — يُقبل التحديث كما كان قبله
     if _frozen():
-        out = _apply_frozen(package_path, allow_older, step)
-        update_sign.learn(package_path)
-        return out
+        return _apply_frozen(package_path, allow_older, step)
     info = inspect(package_path)
     if info["is_older"] and not allow_older:
         raise ValueError(
@@ -237,7 +229,6 @@ def apply_update(package_path, allow_older=False, on_step=None):
         raise
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    update_sign.learn(package_path)
 
     return {"version": info["version"], "files": copied,
             "rollback": str(snap), "notes": info["notes"]}

@@ -102,7 +102,7 @@ def with_source(data, url, root="", sign_with=None):
     رابط المشروع **وحده** (لا مفاتيح) — فكل مصنعٍ ثبّتها يعرف من أين يقرأ
     التحديثات التالية ولو لم يكن برنامجه مربوطاً بالسحابة.
 
-    `sign_with`: المفتاح الخاص — تُضاف المفاتيح العامة ثم تُوقَّع (5.12.98)."""
+    `sign_with`: مفتاح 5.12.98 إن بقي — تُوقَّع به للانتقال فقط (5.12.99)."""
     import io
     import zipfile
     from services import update_sign
@@ -239,10 +239,11 @@ def _verify_once(url, version, sha256):
     if hashlib.sha256(data).hexdigest() != sha256 or \
             man.get("sha256") != sha256:
         raise ValueError("التحقق فشل: بصمة الحزمة المنشورة لا تطابق")
-    from services import update_sign
-    pub = update_sign.signer(data)
-    if pub is None or update_sign.key_id(pub) != man.get("key"):
-        raise ValueError("التحقق فشل: الحزمة المنشورة بلا توقيعك")
+    if man.get("key"):                 # موقّعة للانتقال: التوقيع سليم؟
+        from services import update_sign
+        pub = update_sign.signer(data)
+        if pub is None or update_sign.key_id(pub) != man["key"]:
+            raise ValueError("التحقق فشل: توقيع الحزمة المنشورة لا يطابق")
     return len(data)
 
 
@@ -279,11 +280,10 @@ def publish_package(path, url=None, key=None, keep=KEEP, force=False,
         raise ValueError(
             f"الإصدار المنشور {pub.get('version')} ليس أقدم من {ver} — "
             "لا يُنشر شيء")
-    # 5.12.98: التوقيع بمفتاح هذا الجهاز (يُولَّد أول مرة) — وإن كانت الأجهزة
-    # تنتظر مفتاحاً آخر توقّف النشر هنا قبل رفع أي شيء
+    # 5.12.99: أُلغي التوقيع. وإن بقي على هذا الجهاز مفتاحٌ من 5.12.98
+    # تُوقَّع به بصمت ليصل التحديث إلى أجهزةٍ ما زالت تفحصه — ولا يُولَّد مفتاح
     from services import p256, update_sign
-    step("توقيع التحديث…")
-    d = update_sign.key_for_publish(str((pub or {}).get("key") or ""))
+    d = update_sign.transition_key()
     p = Path(str(path))
     # 5.12.36: «عنوان التحديثات» داخل الحزمة المنشورة — ونسخةٌ منها بجوار
     # الملف تُرسل مرةً للمصانع التي لم تُربط بعد
@@ -304,7 +304,7 @@ def publish_package(path, url=None, key=None, keep=KEEP, force=False,
     man = {"product": PRODUCT, "version": ver,
            "date": datetime.now().strftime("%Y-%m-%d %H:%M"),
            "url": name, "sha256": sha, "size": len(data),
-           "key": update_sign.key_id(p256.public_bytes(d)),
+           "key": update_sign.key_id(p256.public_bytes(d)) if d else "",
            "notes": str(info.get("notes") or "")[:4000]}
     _upload(url, key, MANIFEST,
             json.dumps(man, ensure_ascii=False, indent=1).encode("utf-8"),
@@ -318,7 +318,6 @@ def publish_package(path, url=None, key=None, keep=KEEP, force=False,
         removed, left, warn = [], 0, f"تعذّر حذف الحزم القديمة: {e}"
     step("التحقق كما يفعل كل مصنع…")
     size = verify(url, ver, sha)
-    update_sign.pin([p256.public_bytes(d)])
-    return {"show_code": not update_sign.noted(), "version": ver, "size": size, "removed": removed, "left": left,
+    return {"version": ver, "size": size, "removed": removed, "left": left,
             "previous": (pub or {}).get("version") or "", "warn": warn,
             "factory_copy": factory_copy}

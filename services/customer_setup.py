@@ -15,9 +15,6 @@
      `%APPDATA%/JadeiteERP/cloud_public.env` (ولا يغلب ملفاً موجوداً) —
      وهو الملف الذي تقرأ منه نسخة المجلد إعدادات الاتصال أصلاً.
 
-والمفتاح العام لتوقيع التحديثات (`update_sign`) يُختم معها: فلا يقبل جهاز
-العميل من أول يومٍ إلا تحديثاً وقّعه المدير.
-
 شكل الختم في آخر الملف: <نص الإعدادات UTF-8> + طوله (8 خانات hex)
 + العلامة `MAGIC` (16 حرفاً). الملف الأصلي قبله لا يتغيّر بايتاً.
 """
@@ -67,7 +64,7 @@ def is_secret_key(key):
     return False
 
 
-def payload(url, key, update_url="", update_key=""):
+def payload(url, key, update_url=""):
     """نص الإعدادات المختوم — بالصيغة نفسها التي يكتبها البرنامج احتياطاً."""
     url = str(url or "").strip().rstrip("/")
     key = str(key or "").strip()
@@ -79,15 +76,13 @@ def payload(url, key, update_url="", update_key=""):
     if is_secret_key(key):
         raise SetupError("المفتاح الموجود مفتاح خدمة سري — لا يوضع في ملف "
                          "عميل أبداً")
-    for v in (url, key, update_url, update_key):
+    for v in (url, key, update_url):
         if any(c in v for c in "\r\n\0") or not v.isascii():
             raise SetupError("إعدادات الاتصال فيها رموز غير متوقعة")
     txt = ("# public connection settings (installer stamp) - no service keys\n"
            f"SUPABASE_URL={url}\nSUPABASE_PUBLISHABLE_KEY={key}\n")
     if update_url.startswith("https://"):
         txt += f"UPDATE_URL={update_url}\n"
-    if update_key:                    # 5.12.98: المفتاح **العام** للتحديثات
-        txt += f"UPDATE_KEY={update_key}\n"
     data = txt.encode("utf-8")
     if len(data) > MAX_PAYLOAD:
         raise SetupError("إعدادات الاتصال أطول من المتوقع")
@@ -144,7 +139,7 @@ def _signature(f):
     return (at, pos, size) if pos and size else None
 
 
-def stamp(src, dst, url, key, update_url="", update_key=""):
+def stamp(src, dst, url, key, update_url=""):
     """ينسخ ملف التثبيت العام إلى `dst` ويختم آخره بإعدادات الاتصال.
 
     ختمٌ سابق في الأصل يُزال أولاً (لا ختمان)، والأصل نفسه لا يُمسّ.
@@ -152,7 +147,7 @@ def stamp(src, dst, url, key, update_url="", update_key=""):
     5.12.98: وإن كان الملف موقّعاً بشهادة فالختم يوضع **داخل خانة التوقيع**
     (لا تدخل في حساب ويندوز للتوقيع) — وإلا لقال ويندوز إن الملف عُدّل.
     """
-    data = payload(url, key, update_url, update_key)
+    data = payload(url, key, update_url)
     src, dst = Path(src), Path(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_name(dst.name + ".part")
@@ -347,8 +342,7 @@ def make_for_customer(out_dir=None, api=None, creds=None):
     src = download(info, cache_dir())
     out = Path(out_dir or default_out_dir()) / OUT_NAME.format(
         v=info["version"])
-    from services import update_sign
-    stamp(src, out, url, key, upd, update_sign.public_line())
+    stamp(src, out, url, key, upd)
     got = read_stamp(out) or {}
     if got.get("SUPABASE_URL") != url.rstrip("/") \
             or got.get("SUPABASE_PUBLISHABLE_KEY") != key:
