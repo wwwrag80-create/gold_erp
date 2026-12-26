@@ -280,6 +280,13 @@ def tick(now=None):
     _hold_lid(on)
     last = _STATE["last"]
     _STATE["last"] = now
+    # 5.12.108: عنوان الرابط لشاشة الحسابات عند المدير العام (إن اختير ذلك)
+    try:
+        from services import link_share
+        if link_share.tick(now):
+            did.append("share")
+    except Exception:                                  # noqa: BLE001
+        pass
     if link_on():
         if last and now - last > WAKE_GAP:
             did.append("wake")           # استيقظ الجهاز — يعود الرابط

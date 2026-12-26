@@ -1435,6 +1435,8 @@ background:#F3ECDD;color:var(--brown)}
 .pill.workshop{background:#F4E6DD;color:#8A4B2A}
 .pill.purchase{background:#ECE6F5;color:#6B4FA0}
 .pill.purchase_return{background:#F6E4EF;color:#9A3F78}
+.pill.cash_purchase{background:#E8EBEF;color:#46505E}
+.pill.cash_purchase_return{background:#F0E6EA;color:#7A4A5E}
 @media (max-width:640px){.mmain{padding:12px}.kpi .v{font-size:19px}
 .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .kpi{padding:10px 12px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));
@@ -3666,7 +3668,10 @@ MOVE_KINDS = (("supply", "الوارد"), ("sale", "المبيعات"),
               ("other", "أخرى"), ("all", "الكل"))
 # 5.12.106: التسكيرات وفواقد الورشة وما سواهما لوحةٌ واحدة «أخرى» — كل
 # عمليةٍ فيها باسمها (مبيعات تسكير · فواقد الورشة …) وتُفرز به
-MOVE_MERGED = {"other": ("fixing", "workshop", "other")}
+# 5.12.108: و«المشتريات» ومرتجعها للذهب وحده — فالنقدية (شاشة «المشتريات»
+# بالريال) هنا باسمها «مشتريات نقدية» و«مرتجع مشتريات نقدية»
+MOVE_MERGED = {"other": ("cash_purchase", "cash_purchase_return", "fixing",
+                         "workshop", "other")}
 _MOVE_OLD = {"fixing": "other", "workshop": "other"}   # روابط محفوظة قديمة
 
 # البحث في الكشف — و5.8.6: «فرز» بالعملية (مبيعات · مرتجع · قبض · صرف · …):
@@ -3774,7 +3779,8 @@ def _amount_val(d):
 # بطرفيه: المدين والدائن — لا بحسابٍ واحدٍ منه
 _SIDES_GROUPS = ("manual", "workshop", "other")
 # وعمود «البيان»: بيان المستخدم، وإلا وصف القيد لما وصفه بيانٌ بطبيعته
-_DESC_GROUPS = ("supply", "manual", "workshop", "other")
+_DESC_GROUPS = ("supply", "manual", "workshop", "other", "cash_purchase",
+                "cash_purchase_return")
 MOVES_DEFAULT = "today"
 
 _MOVES_CSS = """

@@ -137,11 +137,30 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'rpc_version') THEN
     EXECUTE 'SELECT rpc_version()' INTO v;
   END IF;
-  IF COALESCE(v, '') NOT IN ('3.0.0', '3.1.0', '3.2.0') THEN
+  IF COALESCE(v, '') NOT IN ('3.0.0', '3.1.0', '3.2.0', '3.3.0') THEN
     UPDATE factory_users SET admin_token = encode(gen_random_bytes(24), 'hex')
      WHERE role = 'super_admin';
   END IF;
 END $$;
+
+-- 2.5) رابط المدير لكل حساب (3.3.0)
+-- ───────────────────────────────────────────────────────────────
+-- الرابط يولد على جهاز الحساب نفسه (Tailscale) — فلا يعرفه المدير العام
+-- وقت إنشاء الحساب. حين يُفعَّل على جهازه ويُترك خيار «المدير العام يفتح
+-- هذا الرابط من جهازه» مختاراً يرسل الجهازُ **عنوانَ الرابط وحده** إلى هنا
+-- (لا بيانات)، فيظهر في «الحسابات» لنسخه. وإلغاء الخيار أو إيقاف الرابط
+-- يحذفه. ولا يكتبه إلا جهازٌ مسجّل للحساب (`factory_devices`)، ولا يقرؤه
+-- إلا المدير العام برمزه — ولا وصول مباشر إلى الجدول بالمفتاح العام.
+CREATE TABLE IF NOT EXISTS factory_links (
+  tenant_id   TEXT NOT NULL,
+  device_id   TEXT NOT NULL,
+  url         TEXT NOT NULL,
+  mode        TEXT NOT NULL DEFAULT 'funnel',
+  device_name TEXT DEFAULT '',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, device_id)
+);
+ALTER TABLE factory_links ENABLE ROW LEVEL SECURITY;
 
 -- 3) إنشاء حساب (يتحقق من الرمز الإداري أولاً)
 CREATE OR REPLACE FUNCTION admin_create_user(
@@ -225,6 +244,9 @@ BEGIN
      AND fu.is_active;
   IF ok = 0 THEN RAISE EXCEPTION 'رمز إداري غير صالح'; END IF;
   DELETE FROM factory_users fu WHERE fu.username = p_username;
+  -- 3.3.0: منشأةٌ لم يبقَ لها حساب — لا يبقى رابطها هنا
+  DELETE FROM factory_links l WHERE NOT EXISTS (
+    SELECT 1 FROM factory_users fu WHERE fu.tenant_id = l.tenant_id);
   RETURN 'ok';
 END $$;
 
@@ -520,10 +542,62 @@ GRANT EXECUTE ON FUNCTION admin_set_profile(TEXT,TEXT,TEXT)
 GRANT EXECUTE ON FUNCTION admin_get_profile(TEXT,TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION auth_profile(TEXT,TEXT,INT) TO anon, authenticated;
 
+-- 6.47) رابط المدير لكل حساب (3.3.0) — الجدول في 2.5
+CREATE OR REPLACE FUNCTION device_link(
+  p_tenant TEXT, p_device TEXT, p_url TEXT, p_mode TEXT, p_name TEXT
+) RETURNS TEXT LANGUAGE plpgsql SECURITY DEFINER AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM factory_devices d
+                  WHERE d.tenant_id = p_tenant AND d.device_id = p_device)
+  THEN
+    RAISE EXCEPTION 'هذا الجهاز غير مسجّل للحساب — سجّل الخروج ثم ادخل من جديد';
+  END IF;
+  IF COALESCE(TRIM(p_url), '') = '' THEN
+    DELETE FROM factory_links l
+     WHERE l.tenant_id = p_tenant AND l.device_id = p_device;
+    RETURN 'removed';
+  END IF;
+  -- عنوان رابط البرنامج وحده: لا يُقبل أي عنوانٍ آخر
+  IF length(p_url) > 300
+     OR p_url !~ '^https://[a-z0-9][a-z0-9.-]*\.ts\.net/m/[A-Za-z0-9_-]{8,64}$'
+  THEN
+    RAISE EXCEPTION 'صيغة الرابط غير صحيحة';
+  END IF;
+  INSERT INTO factory_links(tenant_id, device_id, url, mode, device_name)
+  VALUES (p_tenant, p_device, p_url,
+          CASE WHEN p_mode = 'serve' THEN 'serve' ELSE 'funnel' END,
+          left(COALESCE(p_name, ''), 60))
+  ON CONFLICT (tenant_id, device_id) DO UPDATE
+     SET url = EXCLUDED.url, mode = EXCLUDED.mode,
+         device_name = EXCLUDED.device_name, updated_at = now();
+  RETURN 'ok';
+END $$;
+
+CREATE OR REPLACE FUNCTION admin_list_links(p_token TEXT)
+RETURNS TABLE (
+  tenant_id TEXT, url TEXT, mode TEXT, device_name TEXT,
+  updated_at TIMESTAMPTZ
+) LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE ok INT;
+BEGIN
+  SELECT COUNT(*) INTO ok FROM factory_users fu
+   WHERE fu.admin_token = p_token AND fu.role = 'super_admin'
+     AND fu.is_active;
+  IF ok = 0 THEN RAISE EXCEPTION 'رمز إداري غير صالح'; END IF;
+  RETURN QUERY
+  SELECT l.tenant_id, l.url, l.mode, COALESCE(l.device_name, ''),
+         l.updated_at
+  FROM factory_links l ORDER BY l.updated_at DESC;
+END $$;
+
+GRANT EXECUTE ON FUNCTION device_link(TEXT,TEXT,TEXT,TEXT,TEXT)
+  TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION admin_list_links(TEXT) TO anon, authenticated;
+
 -- 6.5) إصدار الدوال — يكشف تشغيل نسخة قديمة على الخادم
 CREATE OR REPLACE FUNCTION rpc_version()
 RETURNS TEXT LANGUAGE sql SECURITY DEFINER AS $$
-  SELECT '3.2.0'::TEXT;
+  SELECT '3.3.0'::TEXT;
 $$;
 GRANT EXECUTE ON FUNCTION rpc_version() TO anon, authenticated;
 

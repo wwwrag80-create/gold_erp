@@ -28,11 +28,14 @@ FILTERS = (("all", "الكل"),) + tuple(
 SHORT = {"sale": "مبيعات", "sale_return": "مرتجع", "receipt": "قبض",
          "payment": "صرف", "supply": "توريد", "purchase": "مشتريات",
          "purchase_return": "مرتجع مشتريات",
+         "cash_purchase": "مشتريات نقدية",
+         "cash_purchase_return": "مرتجع مشتريات نقدية",
          "manual": "قيد يومي", "fixing": "تسكير", "workshop": "فواقد الورشة",
          "other": "أخرى"}
 COLOR = {"sale": "#1E7B45", "sale_return": "#B4232A", "receipt": "#1E6B8F",
          "payment": "#8B5E1E", "supply": "#A8822E", "purchase": "#6B4FA0",
-         "purchase_return": "#9A3F78",
+         "purchase_return": "#9A3F78", "cash_purchase": "#5A6472",
+         "cash_purchase_return": "#7A4A5E",
          "manual": "#555555", "fixing": "#2F6F6F", "workshop": "#8A4B2A",
          "other": "#777777"}
 COLS = ["النوع", "رقم المستند", "الجهة", "الوزن", "الأجور / النقد",
@@ -107,7 +110,7 @@ class DailyMovesScreen(QtWidgets.QWidget):
         self.tbl.setColumnCount(len(COLS))
         self.tbl.setHorizontalHeaderLabels(COLS)
         self.tbl.cellDoubleClicked.connect(lambda r, _c: self.view(r))
-        fit_columns(self.tbl, [9, 12, 26, 11, 13, 7, 9, 13])
+        fit_columns(self.tbl, [13, 11, 24, 10, 13, 7, 9, 13])
         self.hint = QtWidgets.QLabel(
             "نقرٌ مزدوج على السطر يفتح المستند · «🖼 الصور» صور موديلاته "
             "بأرقام باركودها")

@@ -81,7 +81,7 @@ def fake_urlopen(req, timeout=None, **_k):
         raise urllib.error.HTTPError(url, 404, "Not Found", {},
                                      io.BytesIO(b"{}"))
     if fn == "rpc_version":
-        return _Resp(json.dumps("3.2.0").encode())
+        return _Resp(json.dumps("3.3.0").encode())
     return _Resp(b"[]")
 
 
@@ -115,7 +115,7 @@ check("المفتاح الخاطئ: «المفتاح غير صحيح لهذا ا
       and CALLS[-1].startswith("https://abcd.supabase.co/rest/v1/rpc/"), r)
 r = cloud_auth.probe(GOOD_URL + "/rest/v1/", GOOD_KEY)
 check("الصحيح: يُقبل ويُقرأ إصدار دوال الخادم (والرابط يُنظَّف)",
-      r["ok"] and r["rpc"] and r["version"] == "3.2.0"
+      r["ok"] and r["rpc"] and r["version"] == "3.3.0"
       and CALLS[-1] == GOOD_URL + "/rest/v1/rpc/rpc_version", (r, CALLS[-1]))
 r = cloud_auth.probe("https://nofns.supabase.co", GOOD_KEY)
 check("دوال الإدارة غير منفّذة: الإعدادات صحيحة · ويقول نفّذ admin_rpc.sql",

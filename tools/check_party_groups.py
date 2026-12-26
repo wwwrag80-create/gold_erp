@@ -270,6 +270,70 @@ check("والمشتريات ومرتجعها مفصولان في المصدر", 
             "مشتريات", "مرتجع مشتريات", "مرتجع مبيعات")]
     == ["purchase", "purchase_return", "sale_return"])
 
+print("── 6ب) 5.12.108: «المشتريات» للذهب وحده — والنقدية في «أخرى» باسمها")
+from models import purchases, set_purchases as sp  # noqa: E402
+
+with db() as c:
+    SH = entities.add_entity(c, "مكتبة القلم", "supplier", username="t",
+                             vat_number="300000000000013")
+    purchases.create_purchase(c, "expense", SH, "أحبار وورق", 400, 60, D, "t",
+                              pay_mode="cash")
+    purchases.create_purchase(c, "expense", SH, "قهوة وماء", 100, 15, D, "t")
+    purchases.create_purchase(c, "expense", SH, "أحبار مرتجعة", 50, 7.5, D,
+                              "t", pay_mode="cash", is_return=True)
+    w1 = inv.create_return_stub(c, "GP-1", 5, 0, 0, 0.5, 15, "t")["id"]
+    w2 = inv.create_return_stub(c, "GP-2", 3, 0, 0, 0.5, 15, "t")["id"]
+    invoices.create_purchase(c, SUP, [
+        {"work_order_id": w1, "wage_override": 10},
+        {"work_order_id": w2, "wage_override": 10}], D, "t", apply_vat=False)
+    invoices.create_purchase_return(
+        c, SUP, [{"work_order_id": w2, "wage_override": 10}], D, "t",
+        apply_vat=False)
+    sp.create_purchase(c, SUP, D, "INV-77", [
+        {"wo_no": "1", "registered": 10, "karat": 18, "wage": 12}], "t",
+        pricing="wage", mode="free")
+
+
+def page(g):
+    with db(readonly=True) as cc:
+        x = mweb.moves_page(cc, B, "", {"g": g})
+    x = x["body"] if isinstance(x, dict) else x
+    return x.decode("utf-8") if isinstance(x, bytes) else x
+
+
+def tile(h, title):
+    m = re.search(rf"<b>{title}</b><span class=\"n\">(\d+)</span>", h)
+    return int(m.group(1)) if m else None
+
+
+with db(readonly=True) as c:
+    got = {g: [(d["op"], d["party"], d["weight"], d["cash"]) for d in
+               day_feed.period(c, D, D, g)["docs"]]
+           for g in ("purchase", "purchase_return", "cash_purchase",
+                     "cash_purchase_return")}
+check("لوحة «المشتريات»: فاتورة شاشة المشتريات والضريبية — بمورّدها ووزن"
+      " الفاتورة", sorted(got["purchase"], key=lambda x: x[2]) == [
+          ("مشتريات", "مورد الأطقم", 8.0, 80.0),
+          ("مشتريات ضريبية", "مورد الأطقم", 10.0, 138.0)], got["purchase"])
+check("ولوحة «مرتجع المشتريات»: مرتجع الذهب وحده", got["purchase_return"] == [
+    ("مرتجع مشتريات", "مورد الأطقم", 3.0, 30.0)], got["purchase_return"])
+check("والنقدية باسمها ومورّدها: «مشتريات نقدية» و«مرتجع مشتريات نقدية»",
+      [x[:2] for x in got["cash_purchase"]] == [
+          ("مشتريات نقدية", "مكتبة القلم")] * 2
+      and got["cash_purchase_return"] == [
+          ("مرتجع مشتريات نقدية", "مكتبة القلم", 0.0, 57.5)], got)
+hb, hr, ho = page("purchase"), page("purchase_return"), page("other")
+check("لا نقدية في لوحتي الذهب", "مشتريات نقدية" not in hb + hr
+      and "مكتبة القلم" not in hb + hr and "مورد الأطقم" in hb)
+check("و«أخرى» تجمعها مع التسكير والفواقد — كلٌّ باسم عمليته ويُفرز به", all(
+    f'data-op="{o}"' in ho for o in ("مشتريات نقدية", "مرتجع مشتريات نقدية",
+                                     "فواقد الورشة"))
+      and "مورد الأطقم" not in ho)
+check("والأعداد على اللوحات: المشتريات 2 · مرتجعها 1 · وأخرى فيها النقدية",
+      (tile(ho, "المشتريات"), tile(ho, "مرتجع المشتريات")) == (2, 1)
+      and tile(ho, "أخرى") == len(re.findall(r'<tr data-s=', ho)),
+      [tile(ho, t) for t in ("المشتريات", "مرتجع المشتريات", "أخرى")])
+
 print("── 7) جوال المدير بلا جهاز: كل جهةٍ وكل اسمٍ محفوظ")
 with db(readonly=True) as c:
     us = [x["u"] for x in mweb.offline_list(c, B, True)]

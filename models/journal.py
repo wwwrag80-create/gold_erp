@@ -253,6 +253,12 @@ def _doc_info(conn, src, sid, cache):
                 if "vat_applied" in r.keys() and not r["vat_applied"]:
                     label = ("مرتجع مبيعات" if r["kind"] == "sale_return"
                              else "مبيعات عادية")
+    elif src == "purchases":
+        # 5.12.108: مرتجع المشتريات النقدية كان يظهر باسم «مشتريات»
+        r = conn.execute("SELECT * FROM purchases WHERE id=?",
+                         (sid,)).fetchone()
+        if r and "is_return" in r.keys() and r["is_return"]:
+            label = "مرتجع مشتريات"
     elif src == "set_purchases":
         r = conn.execute("SELECT * FROM set_purchases WHERE id=?",
                          (sid,)).fetchone()

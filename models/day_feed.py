@@ -25,6 +25,11 @@ GROUPS = (
     ("purchase", "المشتريات"),
     # 5.12.106: مرتجع المشتريات بابٌ مستقل (كان داخل «المشتريات»)
     ("purchase_return", "مرتجع المشتريات"),
+    # 5.12.108: «المشتريات» للذهب وحده (شاشة «المشتريات/مرتجع المشتريات»
+    # والمشتريات الضريبية) — والنقدية (شاشة «المشتريات» بالريال: أصول ·
+    # مصروفات · مستلزمات) بابٌ باسمها
+    ("cash_purchase", "مشتريات نقدية"),
+    ("cash_purchase_return", "مرتجع مشتريات نقدية"),
     # 5.6.0: القيد اليومي والتسكير بابان مستقلان (كانا في «عمليات أخرى»)
     ("manual", "القيود اليومية"),
     ("fixing", "التسكيرات"),
@@ -257,6 +262,7 @@ def _buy_group(op):
 
 
 BUYS = ("purchase", "purchase_return")
+CASH_BUYS = ("cash_purchase", "cash_purchase_return")
 
 
 def _group(d):
@@ -271,8 +277,10 @@ def _group(d):
         return "receipt" if op == "قبض" else "payment"
     if src == "work_orders":
         return "supply"
-    if src in ("purchases", "set_purchases"):
+    if src == "set_purchases":
         return _buy_group(op)
+    if src == "purchases":
+        return "cash_" + _buy_group(op)
     if src == "fixing_ops":
         return "fixing"
     if src == "workshop_losses":
@@ -297,6 +305,8 @@ def _doc(conn, d, rev_of, rev_src):
            "reversed_by": rev_of.get(d["eid"], ""),
            "reverses": rev_src.get(d["eid"], ""), "party": "",
            "detail": None}
+    if g in CASH_BUYS:                 # باسمها: لا تلتبس بمشتريات الذهب
+        doc["op"] = GROUP_LABEL[g]
     try:
         if g in ("sale", "sale_return") or (
                 g in BUYS and d.get("src") == "invoices"):
@@ -310,20 +320,40 @@ def _doc(conn, d, rev_of, rev_src):
     if doc["detail"] is None:
         doc["lines"] = _lines(conn, d["eid"])
         # 5.12.106: التسكير طرفُه جهتُه — لا «مركز التسكير» الذي يعبر به
+        # 5.12.108: والمشتريات (نقديةً أو ضريبية) موردُها — لا حساب المصروف
         doc["party"] = (_fixing_party(conn, d.get("sid"))
-                        if g == "fixing" else "") or _line_party(doc["lines"])
+                        if g == "fixing" else
+                        _supplier(conn, d.get("src"), d.get("sid"))
+                        if g in BUYS + CASH_BUYS else ""
+                        ) or _line_party(doc["lines"])
         doc["sides"] = _sides(doc["lines"])
     else:
         doc["party"] = doc["detail"].get("party", "")
         if g in ("supply",):
             doc["lines"] = []
     doc["weight"] = _weight_of(doc)
+    if doc["src"] == "set_purchases" and doc["weight"]:
+        # 5.12.108: قيد المشتريات الضريبية يحمل الوزن مرتين (المخزون
+        # و«المشتريات» مقابل المورد والمقابل) — فوزنها وزن فاتورتها
+        r = conn.execute("SELECT total_weight w FROM set_purchases WHERE"
+                         " id=?", (d.get("sid"),)).fetchone()
+        if r and r["w"]:
+            doc["weight"] = round(float(r["w"]), 3)
     return doc
 
 
 def _fixing_party(conn, sid):
     r = conn.execute("SELECT e.name FROM fixing_ops f JOIN entities e ON"
                      " e.id=f.customer_id WHERE f.id=?", (sid,)).fetchone()
+    return r["name"] if r else ""
+
+
+def _supplier(conn, src, sid):
+    """مورد فاتورة المشتريات (`purchases` · `set_purchases`) بالاسم."""
+    if src not in ("purchases", "set_purchases"):
+        return ""
+    r = conn.execute(f"SELECT e.name FROM {src} p JOIN entities e ON"
+                     " e.id=p.supplier_id WHERE p.id=?", (sid,)).fetchone()
     return r["name"] if r else ""
 
 

@@ -312,10 +312,10 @@ for fn in ("admin_update_user(TEXT,TEXT,TEXT,TEXT,TEXT)",
            "admin_set_profile(TEXT,TEXT,TEXT)", "admin_get_profile(TEXT,TEXT)",
            "auth_profile(TEXT,TEXT,INT)"):
     check(f"صلاحية تنفيذ {fn.split('(')[0]}", f"GRANT EXECUTE ON FUNCTION {fn}" in sql)
-check("rpc_version = 3.2.0 والعميل يطلبه",
-      "SELECT '3.2.0'::TEXT" in sql and cloud_auth.RPC_EXPECTED == "3.2.0")
+check("rpc_version = 3.3.0 والعميل يطلبه",
+      "SELECT '3.3.0'::TEXT" in sql and cloud_auth.RPC_EXPECTED == "3.3.0")
 check("إعادة تشغيل الملف لا تجدّد رموز المدير",
-      "NOT IN ('3.0.0', '3.1.0', '3.2.0')" in sql)
+      "NOT IN ('3.0.0', '3.1.0', '3.2.0', '3.3.0')" in sql)
 
 print(f"\n{len(OK)} ✔  ·  {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

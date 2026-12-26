@@ -2,12 +2,14 @@
 """لوحة المدير العام — الحسابات وإيقاف المصانع، وصيانة هذا الجهاز.
 
 **منذ 4.29 لا تحمل السحابة أي بيانات لمصنع.** كل مشترك يعمل على جهازه
-ويحفظ نسخه عليه، والمدير لا يرى بيانات أحد ولا «يدخل كـ» أحد (أُلغي
-انتحال الشخصية مع إلغاء الرفع). ما بقي للمدير سحابياً:
+ويحفظ نسخه عليه، ولا «يدخل كـ» أحدٌ أحداً (أُلغي انتحال الشخصية مع إلغاء
+الرفع). ما بقي للمدير سحابياً:
 
 * **الحسابات**: إنشاء حساب مصنع (أو مستخدم إضافي لمصنع قائم) وحذفه.
 * **الإيقاف**: إيقاف حساب، أو المصنع كله بكل حساباته — فيتوقّف
   البرنامج عنده خلال دقائق (`services/licensing.AccountGuard`).
+* **رابط المدير لكل حساب** (5.12.108): عنوانُه وحده، يرسله جهاز الحساب إن
+  فُعِّل عليه وتُرك خيار المدير العام في نافذته (`services/link_share`).
 
 وتبويب «هذا الجهاز» لنسخ المدير المحلية وصيانة قاعدته — كأي مصنع.
 """
@@ -23,7 +25,9 @@ from ui.widgets.flow_layout import FlowLayout
 from ui.widgets.table_fit import fit_columns
 
 USER_COLS = ["اسم المستخدم", "المنشأة", "هوية المنشأة", "الصلاحية",
-             "نوع النظام", "الاشتراك حتى", "الأجهزة", "الحالة"]
+             "نوع النظام", "الاشتراك حتى", "الأجهزة", "الحالة",
+             "رابط المدير"]
+LINK_COL = len(USER_COLS) - 1
 
 # 5.12.99: آخر قائمة حساباتٍ جُلبت — تُعرض إن تعذّرت السحابة لحظتها بدل
 # جدولٍ فارغ (على جهاز المدير العام وحده: أسماء وهويات بلا كلمات مرور)
@@ -177,8 +181,9 @@ class SuperAdminScreen(QtWidgets.QWidget):
         lay.addWidget(title_label("الإدارة العامة"))
         note = QtWidgets.QLabel(
             "كل مشترك يعمل على جهازه ويحفظ بياناته ونسخه عليه — لا يُرفع "
-            "منها شيء ولا يُستقبل. السحابة فيها الحسابات وحالتها فقط: "
-            "إنشاء المستخدمين وإيقاف الحسابات من هنا.")
+            "منها شيء ولا يُستقبل. السحابة فيها الحسابات وحالتها، وعنوان "
+            "رابط المدير لمن فعّله على جهازه: إنشاء المستخدمين وإيقاف "
+            "الحسابات ونسخ روابطها من هنا.")
         note.setObjectName("cardSub")
         note.setWordWrap(True)
         lay.addWidget(note)
@@ -227,6 +232,11 @@ class SuperAdminScreen(QtWidgets.QWidget):
         btn_plan.setToolTip("نوع النظام · الشاشات الظاهرة · آخر يوم في "
                             "الاشتراك · عدد الأجهزة — للحساب المحدَّد")
         btn_plan.clicked.connect(self.edit_plan)
+        # 5.12.108: رابط المدير لكل حساب — يُنسخ ويُفتح من جهاز المدير العام
+        btn_link = kit.PushButton("🔗 رابط المدير لهذا الحساب")
+        btn_link.setObjectName("homeBtn")
+        btn_link.setToolTip("رابط الحساب المحدَّد: نسخ · فتح · هل يعمل الآن")
+        btn_link.clicked.connect(lambda *_: self.show_link())
         # 5.5: تعديل أي حساب · وتجهيز قائمته وهويته قبل تسليمه
         btn_edit = kit.PushButton("✎ تعديل الحساب")
         btn_edit.setToolTip("الاسم الظاهر · اسم المنشأة أو المحل · كلمة مرور "
@@ -295,8 +305,8 @@ class SuperAdminScreen(QtWidgets.QWidget):
         sv.setContentsMargins(0, 0, 4, 0)
         sv.setSpacing(10)
         sv.addWidget(_group("الحساب المحدَّد في الجدول",
-                            [btn_plan, btn_prof, btn_edit, btn_add,
-                             btn_toggle, btn_del]))
+                            [btn_link, btn_plan, btn_prof, btn_edit,
+                             btn_add, btn_toggle, btn_del]))
         sv.addWidget(_group("المنشأة المحدَّدة كاملةً",
                             [btn_fac_stop, btn_fac_go]))
         sv.addWidget(_group("أدوات", [btn_load, btn_diag2, btn_cloud,
@@ -311,6 +321,8 @@ class SuperAdminScreen(QtWidgets.QWidget):
         self.side_scroll.setFixedWidth(side.sizeHint().width() + 16)
 
         self.users_table = make_table()
+        self.users_table.cellDoubleClicked.connect(
+            lambda _r, c: self.show_link() if c == LINK_COL else None)
         note = QtWidgets.QLabel(
             "الحساب الجديد يُنشأ بهويةٍ فريدة، وكلمة المرور تُجزَّأ "
             "(PBKDF2) ولا تُخزَّن نصاً صريحاً. سلّم العميل نفس الملف "
@@ -530,17 +542,67 @@ class SuperAdminScreen(QtWidgets.QWidget):
             except Exception as pe:
                 plan_msg = (f"\n\n⚠ لم تُحفظ الخطة: {pe}\n"
                             "اضبطها لاحقاً من «⚙ النوع والشاشات…».")
-            info(self, f"أُنشئ حساب «{fac}».\n\n"
-                       f"اسم المستخدم : {r['username']}\n"
-                       f"هوية المنشأة  : {r['tenant_id']}{plan_msg}\n\n"
-                       f"سلّم العميل الملف التنفيذي مع اسم المستخدم "
-                       f"وكلمة المرور فقط.")
             self.nu_factory.clear()
             self.nu_user.clear()
             self.nu_pass.clear()
             self.load_users()
+            self.show_link(
+                {"tenant_id": r["tenant_id"], "full_name": fac},
+                head=f"✔ أُنشئ حساب «{fac}».\n\n"
+                     f"اسم المستخدم : {r['username']}\n"
+                     f"هوية المنشأة  : {r['tenant_id']}{plan_msg}\n\n"
+                     f"سلّم العميل الملف التنفيذي مع اسم المستخدم "
+                     f"وكلمة المرور فقط.")
         except Exception as e:
             err(self, e)
+
+    # ══ 5.12.108: رابط المدير لكل حساب ══
+    def _fetch_links(self, tid=None):
+        """يجلب الروابط (في خيطٍ جانبي): ما أرسلته أجهزة الحسابات وما على
+        هذا الجهاز. ولحسابٍ واحد يعيد (روابطه، هل دوال الخادم قديمة؟)."""
+        from services import cloud_auth, link_share
+        ids = [u.get("tenant_id") for u in getattr(self, "users", []) or []]
+        local = link_share.local_links(ids + [tid])
+        try:
+            cloud = cloud_auth.list_links()
+        except Exception:                          # noqa: BLE001
+            if tid is None or not local.get(tid):
+                raise
+            cloud = {}
+        self.links = (cloud or {}, local, cloud is None)
+        return self._links_of(tid)
+
+    def _links_of(self, tid):
+        from services import link_share
+        cloud, local, old = getattr(self, "links", None) or ({}, {}, False)
+        return link_share.merged(tid, cloud, local), old
+
+    def show_link(self, account=None, head=""):
+        """نافذة رابط الحساب: نسخ · فتح · حاله الآن — أو كيف يُفعَّل."""
+        try:
+            from ui.account_link_dialog import AccountLinkDialog
+            u = account or self._selected_user()
+            tid = u.get("tenant_id")
+            links, old = self._links_of(tid)
+            dlg = AccountLinkDialog(
+                self, u.get("full_name") or u.get("username") or tid,
+                lambda: self._fetch_links(tid), head=head, links=links,
+                need_sql=old)
+            if not links:
+                dlg.refresh()
+            dlg.exec_()
+            self._fill_links()
+        except Exception as e:
+            err(self, e)
+
+    def _fill_links(self):
+        for i, u in enumerate(getattr(self, "users", []) or []):
+            it = self.users_table.item(i, LINK_COL)
+            if it is not None:
+                it.setText(self._link_text(u.get("tenant_id")))
+
+    def _link_text(self, tid):
+        return "🔗 نسخ" if self._links_of(tid)[0] else "—"
 
     def _admin(self, fn):
         """ينفّذ عمليةً إدارية — وإن غاب الرمز الإداري أو انتهى طُلبت كلمة
@@ -624,6 +686,10 @@ class SuperAdminScreen(QtWidgets.QWidget):
         if plans is None:      # تعذّرت الخطط وحدها: آخر ما حُفظ لها
             plans = (load_list_cache().get("plans") or {})
         self.users, self.plans = list(users or []), dict(plans or {})
+        try:
+            cloud_call(self._fetch_links, self)
+        except Exception:                          # noqa: BLE001
+            pass                 # تعذّرت الروابط وحدها: القائمة لا تتوقف لها
         self._fill_users()
         save_list_cache(self.users, self.plans)
         self._retry_n = 0
@@ -750,9 +816,10 @@ class SuperAdminScreen(QtWidgets.QWidget):
                          u.get("tenant_id", ""),
                          "المدير العام" if sup else "حساب",
                          pk, pe, pd,
-                         "نشط" if u.get("is_active") else "موقوف"))
+                         "نشط" if u.get("is_active") else "موقوف",
+                         self._link_text(u.get("tenant_id"))))
         fill(self.users_table, USER_COLS, rows)
-        fit_columns(self.users_table, [16, 22, 18, 10, 10, 14, 10, 8])
+        fit_columns(self.users_table, [13, 18, 22, 10, 10, 13, 8, 8, 10])
 
     def delete_user(self):
         """يحذف حساب مصنع نهائياً من السحابة."""

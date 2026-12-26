@@ -33,7 +33,7 @@ LOGIN_TRIES = 2
 LOGIN_RETRY_WAIT = 1.2
 
 # إصدار دوال الخادم المتوقَّع — إن اختلف فالترقية لم تُنفَّذ
-RPC_EXPECTED = "3.2.0"
+RPC_EXPECTED = "3.3.0"
 # أدنى إصدارٍ تعمل به إدارة الحسابات (3.1.0 تضيف الخطط والأجهزة)
 RPC_MIN = "3.0.0"
 
@@ -792,6 +792,39 @@ def set_profile(tenant_id, nav_nodes=None, identity=None, timeout=40):
         v = _first(v)
         v = (list(v.values())[0] if isinstance(v, dict) and v else 0)
     return int(v or 0)
+
+
+# ── رابط المدير لكل حساب (3.3.0) ──
+
+def report_link(tenant_id, url, mode="funnel", timeout=15):
+    """جهاز الحساب يرسل عنوان رابطه (أو يحذفه بعنوانٍ فارغ) — العنوان وحده.
+
+    يُستدعى من `services.link_share` بإذن صاحب الجهاز (الخيار في نافذة
+    الرابط)، ولا يقبله الخادم إلا من جهازٍ مسجّل للحساب."""
+    from services import plan
+    return _rpc("device_link", {
+        "p_tenant": tenant_id, "p_device": plan.device_id(),
+        "p_url": url or "", "p_mode": mode or "funnel",
+        "p_name": plan.device_name()}, timeout=timeout)
+
+
+def list_links(timeout=15):
+    """روابط الحسابات للمدير العام: {tenant_id: [{url, mode, device, at}]} —
+    الأحدث أولاً. None إن لم تُرقَّ دوال الخادم إلى 3.3.0."""
+    try:
+        rows = _admin_call("admin_list_links", {"p_token": _need_token()},
+                           timeout=timeout) or []
+    except ValueError as e:
+        if _missing_fn(e):
+            return None
+        raise
+    out = {}
+    for r in rows:
+        out.setdefault(r.get("tenant_id") or "", []).append({
+            "url": r.get("url") or "", "mode": r.get("mode") or "funnel",
+            "device": r.get("device_name") or "",
+            "at": r.get("updated_at") or ""})
+    return out
 
 
 def reset_devices(tenant_id):

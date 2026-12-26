@@ -14,6 +14,9 @@
   * الخادم لا يردّ ⇒ يُعاد وحده، ثم سطرٌ واضح وآخر قائمةٍ محفوظة (لا جدول
     فارغ ولا نافذة «فشل»).
   * دوال الخادم غير منفَّذة ⇒ السطر يقول نفّذ admin_rpc.sql.
+  * 5.12.108: رابط المدير لكل حساب — يظهر بعد الإنشاء متى فُعِّل على جهاز
+    الحساب واختير ذلك في نافذته، ويُنسخ من الشاشة؛ ولا يصل بلا اختيار،
+    ويُحذف بإلغائه أو إيقاف الرابط، ولا يقرؤه أحدٌ سوى المدير العام.
 
 يلزمه PostgreSQL 16 (`/usr/lib/postgresql/*/bin`) و`psycopg2` — وإن غابا
 يُتخطّى بلا فشل.
@@ -208,6 +211,7 @@ os.environ["SUPABASE_URL"] = f"http://127.0.0.1:{srv.server_port}"
 os.environ["SUPABASE_PUBLISHABLE_KEY"] = "sb_publishable_test_only"
 import config  # noqa: E402
 
+_BY_TENANT = config.DB_PATH           # مسارٌ يتبع الحساب المفتوح (2ب)
 config.DB_PATH = pathlib.Path(T) / "t.db"
 from PyQt5 import QtWidgets  # noqa: E402
 
@@ -219,7 +223,7 @@ for _l, f in main.prepare_steps():
 from services import cloud_auth, licensing  # noqa: E402
 
 cloud_auth._retry_pause = lambda s: None
-check("الخادم يجيب: إصدار الدوال 3.2.0",
+check("الخادم يجيب: إصدار الدوال 3.3.0",
       cloud_auth.server_version() == cloud_auth.RPC_EXPECTED,
       cloud_auth.server_version())
 
@@ -240,6 +244,40 @@ sas.info = lambda p, m, *a, **k: MSG.append(("info", str(m)))
 sas.ask = lambda *a, **k: True
 sas.RETRY_WAIT = 0.01
 plan_dialog.PlanDialog.exec_ = lambda self: QtWidgets.QDialog.Accepted
+from ui import account_link_dialog as ald  # noqa: E402
+
+LINKS = []                                 # نوافذ «رابط المدير» التي فُتحت
+LIVE = {"ok": True}
+
+
+def _wait(dlg, n=100):
+    from PyQt5 import QtTest
+    for _ in range(n):
+        app.processEvents()
+        if dlg._job is None:
+            break
+        QtTest.QTest.qWait(20)
+
+
+def _shown(self):
+    _wait(self)
+    _wait(self)
+    LINKS.append({"title": self.windowTitle(), "note": self.note.text(),
+                  "urls": [r["url"].text() for r in self._rows],
+                  "state": [r["state"].text() for r in self._rows],
+                  "sql": not self.btn_sql.isHidden(),
+                  "head": " ".join(x.text() for x in self.findChildren(
+                      QtWidgets.QLabel))})
+    if self._rows:
+        self._rows[0]["copy"].click()
+    self.done(0)
+    return 0
+
+
+ald.AccountLinkDialog.exec_ = _shown
+from services import link_share  # noqa: E402
+
+link_share.is_live = lambda url, timeout=12: LIVE["ok"]
 scr = sas.SuperAdminScreen(me)
 scr.resize(1300, 800)
 scr.show()
@@ -273,6 +311,14 @@ for kind, (fac, usr) in KINDS.items():
     scr.create_factory_user()
 errs = [m for m in MSG if m[0] == "err"]
 check("إنشاء حساب مصنع · محلات · عميل — بلا خطأ", not errs, errs)
+check("وبعد الإنشاء تُفتح نافذة «رابط المدير» للحساب المضاف ببياناته",
+      [x["title"] for x in LINKS] == [f"رابط المدير — «{f}»" for f, _u in
+                                      KINDS.values()]
+      and all(u in x["head"] for x, (_f, u) in zip(LINKS, KINDS.values())),
+      LINKS)
+check("ولا رابط مخمَّن قبل تفعيله على جهازه: تقول ما يُفعل", all(
+    not x["urls"] and "لم يصل رابط هذا الحساب بعد" in x["note"]
+    and not x["sql"] for x in LINKS), LINKS)
 check("ويظهرون في الجدول فوراً بأنواعهم",
       {u["username"] for u in scr.users} == {"owner", "amal", "noor", "wafa"}
       and {scr.plans[u["tenant_id"]]["type"] for u in scr.users
@@ -329,6 +375,163 @@ scr.delete_user()
 check("حذف حساب", row_of("amal2") < 0 and not [m for m in MSG
                                               if m[0] == "err"], MSG[-2:])
 
+print("── 2ب) رابط المدير لكل حساب (5.12.108)")
+from database.database import db  # noqa: E402
+from services import models_web as mw, plan as _plan, tenant_db  # noqa: E402
+
+DEV_GM = _plan.device_id()
+_plan.device_id = lambda: "dev-amal-0001"      # جهاز الحساب لا جهاز المدير
+_plan.device_name = lambda: "AMAL-PC"
+cloud_auth.reset_devices(amal_t)
+cloud_auth.login("amal", "Pass#1234")          # يُسجَّل جهازه
+config.DB_PATH = _BY_TENANT                    # لكل حسابٍ قاعدته
+tenant_db.set_active_tenant(amal_t)
+for _l, f in main.prepare_steps():
+    f()
+with db() as c:
+    tok = mw.ensure_token(c)
+    mw.set_enabled(c, True, "t")
+    mw.set_mode(c, "funnel", "t")
+    mw._set(c, mw.K_TS_DNS, "amal-pc.tail1234.ts.net")
+URL = f"https://amal-pc.tail1234.ts.net/m/{tok}"
+_clock = [1000.0]
+
+
+def beat():
+    """نظرةٌ من الحارس — وينتظر خيط الإرسال."""
+    _clock[0] = max(_clock[0], time.time()) + 3600 * 2
+    link_share._S["next"] = 0.0
+    HITS.clear()
+    link_share.tick(_clock[0])
+    for _ in range(100):
+        if not link_share._S["busy"]:
+            break
+        time.sleep(0.02)
+    return "device_link" in HITS
+
+
+link_share.kick = lambda: None
+check("رابطٌ مفعَّل بلا اختيار: لا يُرسل شيء", not beat())
+from ui import link_quick_dialog as lqd  # noqa: E402
+
+amal_user = {"username": "amal", "role": "factory"}
+box = lqd.share_box(amal_user)
+check("والخيار ظاهرٌ في نافذة الرابط على جهاز الحساب", box is not None
+      and box.text() == "المدير العام يفتح هذا الرابط من جهازه"
+      and box.isChecked())
+check("ولا يظهر للمدير العام نفسه (رابطه معه)", lqd.share_box(
+    {"username": "owner", "is_super": True}) is None)
+lqd.save_share(box, amal_user)                 # ما يفعله زر «تفعيل»
+check("بعد «تفعيل» يصل عنوان الرابط إلى الخادم", beat()
+      and not link_share._S["err"], link_share._S["err"])
+check("ولا يُعاد إرساله ما لم يتغيّر", not beat())
+check("إلا تأكيداً يومياً", link_share._job(time.time() + 25 * 3600)
+      == (URL, "funnel"))
+
+
+def gm(name="amal"):
+    """شاشة المدير العام على جهازه: تُحدَّث وتُفتح نافذة الحساب."""
+    tenant_db.set_active_tenant(None)
+    scr.load_users()
+    select(name)
+    LINKS.clear()
+    scr.show_link()
+    tenant_db.set_active_tenant(amal_t)
+    return LINKS[0]
+
+
+_local = link_share.local_links
+link_share.local_links = lambda tids: {}       # جهازٌ آخر غير جهاز الحساب
+got = gm()
+check("فيظهر في شاشة الحسابات عند المدير العام ومعه حاله", got["urls"] == [URL]
+      and got["state"] == ["✔ يعمل الآن"] and "AMAL-PC" in got["head"], got)
+check("و«📋 نسخ الرابط» ينسخه كاملاً",
+      QtWidgets.QApplication.clipboard().text() == URL)
+check("وعموده في الجدول يقول أيُّ حسابٍ له رابط", scr.users_table.item(
+    row_of("amal"), sas.LINK_COL).text() == "🔗 نسخ" and scr.users_table.item(
+    row_of("wafa"), sas.LINK_COL).text() == "—")
+LIVE["ok"] = None
+check("وجهازٌ مطفأ يقال ذلك (لا «يعمل»)", "لا يردّ الآن" in gm()["state"][0])
+LIVE["ok"] = True
+link_share.local_links = _local
+got = link_share.local_links([amal_t, None])
+check("وحسابٌ على هذا الجهاز نفسه: رابطه معروفٌ بلا خادم",
+      got.get(amal_t, {}).get("url") == URL, got)
+check("ولا يتكرّر الرابط الواحد", gm()["urls"] == [URL])
+link_share.local_links = lambda tids: {}
+with db() as c:
+    tok2 = mw.regenerate(c, "t")
+check("«رابط جديد» يصل بدل القديم وحده", beat() and gm()["urls"] == [
+    f"https://amal-pc.tail1234.ts.net/m/{tok2}"])
+box.setChecked(False)                          # يزيل العلامة على جهاز الحساب
+check("إزالة العلامة تحذفه من عند المدير العام", beat()
+      and gm()["urls"] == [] and not beat())
+lqd.save_share(lqd.share_box(amal_user), amal_user)
+check("والرفض يبقى رفضاً بعد «تفعيل» جديد", not beat())
+box.setChecked(True)
+beat()
+with db() as c:
+    mw.set_enabled(c, False, "t")
+check("وإيقاف الرابط يحذفه كذلك", gm()["urls"] != [] and beat()
+      and gm()["urls"] == [])
+with db() as c:
+    mw.set_enabled(c, True, "t")
+beat()
+
+
+def refused(tid, dev, url):
+    try:
+        cloud_auth._rpc("device_link", {"p_tenant": tid, "p_device": dev,
+                                        "p_url": url, "p_mode": "funnel",
+                                        "p_name": ""})
+        return ""
+    except ValueError as e:
+        return str(e)
+
+
+check("الخادم يرفض جهازاً غير مسجّل للحساب، وعنواناً ليس رابط البرنامج",
+      "غير مسجّل" in refused(amal_t, "x", URL)
+      and "صيغة الرابط" in refused(amal_t, "dev-amal-0001",
+                                   "https://evil.example/m/abcdefgh1")
+      and "صيغة الرابط" in refused(amal_t, "dev-amal-0001",
+                                   URL + "'><script>"))
+con = psycopg2.connect(DSN)
+cur = con.cursor()
+cur.execute("GRANT SELECT ON factory_links TO anon; SET ROLE anon;"
+            " SELECT COUNT(*) FROM factory_links")
+seen = cur.fetchone()[0]
+con.rollback()
+cur.execute("SELECT COUNT(*) FROM factory_links")
+check("ولا يقرأ الجدولَ حاملُ المفتاح العام (0 من 1)",
+      (seen, cur.fetchone()[0]) == (0, 1), seen)
+con.close()
+try:
+    cloud_auth._rpc("admin_list_links", {"p_token": "x"})
+    bad = ""
+except ValueError as e:
+    bad = str(e)
+check("ولا القائمةَ إلا رمزُ المدير العام", "رمز إداري" in bad, bad)
+sql("DROP FUNCTION admin_list_links(TEXT); DROP FUNCTION"
+    " device_link(TEXT,TEXT,TEXT,TEXT,TEXT);")
+got = gm()
+check("خادمٌ لم يُرقَّ: القائمة تعمل، والنافذة تقول نفّذ admin_rpc.sql وتنسخه",
+      "✔" in scr.list_state.text() and got["urls"] == []
+      and "admin_rpc.sql" in got["note"] and got["sql"]
+      and "'3.3.0'::TEXT" in ald.sql_text(), got)
+with db() as c:
+    mw.regenerate(c, "t")
+beat()
+check("وجهاز الحساب لا يتعطّل: يعيد المحاولة بعد ساعة",
+      "غير موجودة على الخادم" in link_share._S["err"]
+      and 3000 < link_share._S["next"] - time.time() <= 3600,
+      (link_share._S, time.time()))
+sql((ROOT / "cloud" / "admin_rpc.sql").read_text(encoding="utf-8"))
+check("وبعد تنفيذه تصل الروابط من جديد", beat() and len(gm()["urls"]) == 1)
+tenant_db.clear_active_tenant()
+config.DB_PATH = pathlib.Path(T) / "t.db"
+_plan.device_id = lambda: DEV_GM
+MSG.clear()
+
 print("── 3) الرمز الإداري مفقود — يُجدَّد بحساب المدير العام")
 cloud_auth.clear_admin_token()
 ASKED = []
@@ -373,8 +576,15 @@ sql((ROOT / "cloud" / "admin_rpc.sql").read_text(encoding="utf-8"))
 scr.load_users()
 check("وبعد تنفيذه تعود القائمة", "✔" in scr.list_state.text()
       and row_of("wafa") >= 0, scr.list_state.text())
-check("إعادة تنفيذ admin_rpc.sql 3.2.0 لا تُبطل رمز المدير",
+check("إعادة تنفيذ admin_rpc.sql لا تُبطل رمز المدير",
       bool(cloud_auth.admin_token()) and "✔" in scr.list_state.text())
+
+cloud_auth.delete_user("amal")
+con = psycopg2.connect(DSN)
+cur = con.cursor()
+cur.execute("SELECT COUNT(*) FROM factory_links")
+check("حذف آخر حسابٍ للمنشأة يحذف رابطها", cur.fetchone()[0] == 0)
+con.close()
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 srv.shutdown()
