@@ -19,40 +19,16 @@ BAD_CSS = "color:#9A1414;font-weight:bold;font-size:15px;"
 WAIT_CSS = "color:#776b5e;font-size:14px;"
 
 
-SHARE_TEXT = "المدير العام يفتح هذا الرابط من جهازه"
-
-
-def share_box(user):
-    """5.12.108: خيارٌ ظاهر — أيصل عنوان الرابط إلى المدير العام (شاشة
-    الحسابات عنده)؟ يُحفظ عند التفعيل، وإلغاؤه يحذفه من هناك. None للمدير
-    العام نفسه (رابطه معه) وللحساب المحلي بلا هوية."""
+def report_link(user):
+    """5.12.109: فور تفعيل الرابط يصل عنوانه وحده إلى شاشة «الحسابات» عند
+    المالك (فروعه وحساباته) — تلقائياً بلا خيارٍ ولا تدخّل. لا شيء على
+    جهاز المالك نفسه ولا على حسابٍ بلا هوية."""
     from services import link_share, tenant_db
     user = user or {}
     if user.get("is_super") or user.get("role") == "super_admin" \
             or not tenant_db.active_tenant():
-        return None
-    from database.database import db
-    try:
-        with db(readonly=True) as conn:
-            on = link_share.choice(conn)
-    except Exception:                                       # noqa: BLE001
-        on = None
-    box = kit.CheckBox(SHARE_TEXT)
-    box.setToolTip("يصل عنوان الرابط وحده إلى شاشة «الحسابات» عند المدير العام"
-                   " فيتابع هذا الحساب من جهازه — وأزل العلامة لإيقاف ذلك")
-    box.setChecked(on is not False)
-    box.toggled.connect(lambda on_: link_share.set_shared(
-        on_, user.get("username")))
-    return box
-
-
-def save_share(box, user):
-    """بعد «تفعيل»: ما في الخيار الظاهر هو المختار."""
-    if box is None:
         return
     try:
-        from services import link_share
-        link_share.set_shared(box.isChecked(), (user or {}).get("username"))
         link_share.kick()
     except Exception:                                       # noqa: BLE001
         pass
@@ -88,9 +64,6 @@ class LinkQuickDialog(QtWidgets.QDialog):
         self.btn_fix = kit.PushButton("")
         self.btn_fix.hide()
         lay.addWidget(self.btn_fix)
-        self.share = share_box(self.user)
-        if self.share is not None:
-            lay.addWidget(self.share)
         self.btn_check.clicked.connect(lambda *_: self.check())
         self.btn_on.clicked.connect(lambda *_: self.activate())
         self.btn_more.clicked.connect(lambda *_: self.open_full())
@@ -115,7 +88,7 @@ class LinkQuickDialog(QtWidgets.QDialog):
                   lambda res: self._activated(res, then))
 
     def _activated(self, res, then):
-        save_share(self.share, self.user)
+        report_link(self.user)
         self._kick_keeper()
         if res.get("ok"):
             self._say(True, "✔ مفعّل")

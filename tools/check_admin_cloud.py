@@ -14,9 +14,9 @@
   * الخادم لا يردّ ⇒ يُعاد وحده، ثم سطرٌ واضح وآخر قائمةٍ محفوظة (لا جدول
     فارغ ولا نافذة «فشل»).
   * دوال الخادم غير منفَّذة ⇒ السطر يقول نفّذ admin_rpc.sql.
-  * 5.12.108: رابط المدير لكل حساب — يظهر بعد الإنشاء متى فُعِّل على جهاز
-    الحساب واختير ذلك في نافذته، ويُنسخ من الشاشة؛ ولا يصل بلا اختيار،
-    ويُحذف بإلغائه أو إيقاف الرابط، ولا يقرؤه أحدٌ سوى المدير العام.
+  * رابط المدير لكل حساب (تلقائي 5.12.109) — فروع المالك وحساباته: يظهر
+    بعد الإنشاء متى فُعِّل الرابط على جهاز الحساب، تلقائياً بلا خيارٍ ولا
+    تدخّل، ويُنسخ من الشاشة؛ ويُحذف بإيقاف الرابط، ولا يقرؤه سوى المالك.
 
 يلزمه PostgreSQL 16 (`/usr/lib/postgresql/*/bin`) و`psycopg2` — وإن غابا
 يُتخطّى بلا فشل.
@@ -411,22 +411,16 @@ def beat():
 
 
 link_share.kick = lambda: None
-check("رابطٌ مفعَّل بلا اختيار: لا يُرسل شيء", not beat())
 from ui import link_quick_dialog as lqd  # noqa: E402
 
 amal_user = {"username": "amal", "role": "factory"}
-box = lqd.share_box(amal_user)
-check("والخيار ظاهرٌ في نافذة الرابط على جهاز الحساب", box is not None
-      and box.text() == "المدير العام يفتح هذا الرابط من جهازه"
-      and box.isChecked())
-check("ولا يظهر للمدير العام نفسه (رابطه معه)", lqd.share_box(
-    {"username": "owner", "is_super": True}) is None)
-lqd.save_share(box, amal_user)                 # ما يفعله زر «تفعيل»
-check("بعد «تفعيل» يصل عنوان الرابط إلى الخادم", beat()
+check("رابطٌ مفعَّل يُرسل عنوانه تلقائياً (بلا خيارٍ ولا تدخّل)", beat()
       and not link_share._S["err"], link_share._S["err"])
 check("ولا يُعاد إرساله ما لم يتغيّر", not beat())
 check("إلا تأكيداً يومياً", link_share._job(time.time() + 25 * 3600)
       == (URL, "funnel"))
+check("ولا خيار ولا ذكرٌ للمدير العام في نافذة الرابط على جهاز الحساب",
+      not hasattr(lqd, "share_box") and not hasattr(lqd, "save_share"))
 
 
 def gm(name="amal"):
@@ -463,17 +457,10 @@ with db() as c:
     tok2 = mw.regenerate(c, "t")
 check("«رابط جديد» يصل بدل القديم وحده", beat() and gm()["urls"] == [
     f"https://amal-pc.tail1234.ts.net/m/{tok2}"])
-box.setChecked(False)                          # يزيل العلامة على جهاز الحساب
-check("إزالة العلامة تحذفه من عند المدير العام", beat()
-      and gm()["urls"] == [] and not beat())
-lqd.save_share(lqd.share_box(amal_user), amal_user)
-check("والرفض يبقى رفضاً بعد «تفعيل» جديد", not beat())
-box.setChecked(True)
-beat()
 with db() as c:
     mw.set_enabled(c, False, "t")
-check("وإيقاف الرابط يحذفه كذلك", gm()["urls"] != [] and beat()
-      and gm()["urls"] == [])
+check("وإيقاف الرابط على جهاز الحساب يحذفه من عند المدير العام",
+      gm()["urls"] != [] and beat() and gm()["urls"] == [] and not beat())
 with db() as c:
     mw.set_enabled(c, True, "t")
 beat()

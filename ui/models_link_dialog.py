@@ -210,11 +210,6 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         self.always_state.setObjectName("cardSub")
         self.always_state.setWordWrap(True)
         g.addWidget(self.always_state, 7, 1, 1, 4)
-        # 5.12.108: أيصل عنوان الرابط إلى المدير العام؟ (لغير المدير العام)
-        from ui.link_quick_dialog import share_box
-        self.share = share_box(self.user)
-        if self.share is not None:
-            g.addWidget(self.share, 8, 1, 1, 4)
         g.setColumnStretch(4, 1)
 
         acts = QtWidgets.QHBoxLayout()
@@ -545,8 +540,8 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         uname = self.user.get("username")
 
         def _done(res):
-            from ui.link_quick_dialog import save_share
-            save_share(self.share, self.user)
+            from ui.link_quick_dialog import report_link
+            report_link(self.user)
             self._show_activate(res)
             self._keeper_now()
         self._run(lambda: mw.activate(uname), _done,
