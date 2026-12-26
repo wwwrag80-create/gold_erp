@@ -97,8 +97,8 @@ def wipe_local(conn, keep_admin=True):
                   else "debit")
         conn.execute(
             "INSERT OR IGNORE INTO accounts(code,name,type,parent_id,"
-            "is_postable,nature,balance_type) VALUES(?,?,?,?,?,?,?)",
-            (code, name, atype, pid, postable, nature, btype))
+            "is_postable,nature,balance_type) VALUES(?,?,?,?,?,?,'both')",
+            (code, name, atype, pid, postable, nature))
     # مرور ثانٍ لربط الآباء الذين أُنشئوا بعد أبنائهم
     for code, _n, _t, parent, _p, _b in ACCOUNTS:
         if not parent:

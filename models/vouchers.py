@@ -175,7 +175,7 @@ def expense_default_account(conn, entity_id):
 def expense_accounts(conn):
     """الحسابات التي يُحمَّل عليها سند صرف: كل مصروفٍ قابلٍ للترحيل."""
     return conn.execute(
-        "SELECT id, code, name, balance_type FROM accounts WHERE"
+        "SELECT id, code, name FROM accounts WHERE"
         " type='expense' AND is_active=1 AND is_postable=1"
         " ORDER BY code").fetchall()
 
@@ -209,14 +209,6 @@ def _resolve_expense(conn, kind, entity_id, target_acc, cash_amount, gold18,
     if not acc or acc["type"] != "expense" or not acc["is_postable"] \
             or not acc["is_active"]:
         raise ValueError("اختر حساب مصروفٍ قابلاً للترحيل لتحميل السند عليه")
-    if gold18 and acc["balance_type"] == "cash":
-        raise ValueError(
-            f"«{acc['code']} — {acc['name']}» حسابٌ نقدي لا يقبل الذهب —"
-            " اختر حساباً بالذهب، أو اجعل الذهب في سندٍ مستقل")
-    if cash_amount and acc["balance_type"] == "gold":
-        raise ValueError(
-            f"«{acc['code']} — {acc['name']}» حسابٌ وزني لا يقبل النقد —"
-            " اختر حساباً نقدياً أو بالنقد والذهب")
     return aid, EXPENSE_LABEL[t]
 
 

@@ -93,6 +93,23 @@ def cols(scr):
             if not scr.items_table.isColumnHidden(c)]
 
 
+def full_cols(scr):
+    """التفصيلية كما كانت: بلا «العدد» و«العيار» المقابلين للعادية."""
+    return [c for c in scr.COLS if c not in scr.DETAIL_HIDDEN]
+
+
+def five(scr):
+    """5.12.106: الباركود ثم العدد ثم الوزن ثم العيار ثم الأجر."""
+    return [scr.barcode, scr.line_pieces, scr.line_reg, scr.line_karat,
+            scr.line_wage]
+
+
+def heads(scr):
+    return [" ".join(scr.items_table.horizontalHeaderItem(c).text().split())
+            for c in range(scr.items_table.columnCount())
+            if not scr.items_table.isColumnHidden(c)]
+
+
 def pref(key):
     with db(readonly=True) as c:
         r = c.execute("SELECT value FROM app_settings WHERE key=?",
@@ -114,33 +131,41 @@ s.barcode.setText("K1")
 s._wo_lookup()
 s.add_item()
 app.processEvents()
-check("تفصيلية: الجدول بكل أعمدته", len(cols(s)) == len(s.COLS), cols(s))
+check("تفصيلية: الجدول بكل أعمدته كما كان", cols(s) == full_cols(s), cols(s))
+check("وفيها «الوزن المقيد» باسمه", "الوزن المقيد" in heads(s), heads(s))
 if OUT:
     s.grab().save(f"{OUT}/sale_full.png")
 b.b_simple.click()
 app.processEvents()
-check("عادية: الباركود والوزن المقيد والأجر فقط",
-      shown(s) == [s.barcode, s.line_reg, s.line_wage],
+check("عادية: الباركود ثم العدد ثم الوزن ثم العيار ثم الأجر",
+      shown(s) == five(s),
       [c[3].text() for c in s._entry_cols if c[1].isVisibleTo(s)])
-check("والجدول: الباركود والوزن المقيد والأجر/جم والأجرة",
-      cols(s) == list(s.SIMPLE_COLS), cols(s))
+check("والجدول: الباركود والعدد والوزن والعيار والأجر/جم والأجرة",
+      cols(s) == list(s.SIMPLE_COLS) and [h for h in heads(s) if h][:4]
+      == ["الباركود", "العدد", "الوزن", "العيار"], (cols(s), heads(s)))
+check("و«الوزن المقيد» لا يظهر في أي عنوانٍ ظاهر في العادية",
+      not [x.text() for x in s.findChildren(QtWidgets.QLabel)
+           if x.isVisibleTo(s) and "المقيد" in x.text()],
+      [x.text() for x in s.findChildren(QtWidgets.QLabel)
+       if x.isVisibleTo(s) and "المقيد" in x.text()])
 check("وعرض خانة الباركود لم يتمدّد", abs(s.barcode.width() - w_bar)
       <= 14, (w_bar, s.barcode.width()))
 check("والاختيار محفوظ", pref(b.key) == "simple", pref(b.key))
 s.edit_item(0)
-check("تعديل السطر في «عادية»: الرقم والوزن والأجر فقط",
-      DLG and DLG[-1] == ["الباركود:", "الوزن المقيد:", "الأجر/جم:"],
+check("تعديل السطر في «عادية»: الباركود والعدد والوزن والعيار والأجر",
+      DLG and DLG[-1] == ["الباركود:", "العدد:", "الوزن:", "العيار:",
+                          "الأجر/جم:"],
       DLG[-1:])
 s.barcode.setText("K2")
 s._wo_lookup()
 nav = next(n for n in s._enter_navs if s.barcode in n.chain)
-i0 = nav.chain.index(s.barcode)
-j1 = nav._step(i0, 1)
-j2 = nav._step(j1, 1) if j1 is not None else None
-check("Enter: الرقم ← الوزن ← الأجر (السلسلة تتخطّى المخفيّ)",
-      j1 is not None and nav.chain[j1] is s.line_reg
-      and j2 is not None and nav.chain[j2] is s.line_wage,
-      (j1, j2))
+walk, j = [], nav.chain.index(s.barcode)
+while j is not None and len(walk) < 5:
+    walk.append(nav.chain[j])
+    j = nav._step(j, 1)
+check("Enter: الباركود ← العدد ← الوزن ← العيار ← الأجر", walk == five(s),
+      [type(x).__name__ for x in walk])
+s.line_pieces.setValue(3)
 s.add_item()
 check("الإضافة في «عادية» بوزن البطاقة كاملاً",
       len(s.items) == 2 and abs(s.items[1]["weight"] - 12.0) < 0.01,
@@ -153,6 +178,12 @@ app.processEvents()
 with db(readonly=True) as c:
     inv = c.execute("SELECT id, total_weight FROM invoices WHERE"
                     " is_deleted=0 ORDER BY id DESC").fetchone()
+with db(readonly=True) as c:
+    PCS = [tuple(r) for r in c.execute(
+        "SELECT pieces, karat FROM invoice_items WHERE invoice_id=?"
+        " ORDER BY id", (inv["id"] if inv else 0,))]
+check("والعدد محفوظ في السطر: 1 ثم 3 المكتوبة", [p[0] for p in PCS] == [1, 3],
+      PCS)
 check("ترحيل الفاتورة في «عادية»: القيد بالوزن نفسه (24)",
       inv and abs(inv["total_weight"] - 24.0) < 0.01 and "OK" in MSGS,
       (inv and dict(inv), MSGS[-2:]))
@@ -166,14 +197,14 @@ print("── آخر اختيارٍ يعود · والمشتريات وحدها"
 common._prefs().clear() if hasattr(common, "_prefs") else None
 s2 = make(ss.SalesScreen)
 check("شاشة مبيعات جديدة: «عادية» محفوظة", s2.is_simple_kind()
-      and shown(s2) == [s2.barcode, s2.line_reg, s2.line_wage])
+      and shown(s2) == five(s2))
 p = make(PurchaseInvoicesScreen)
 check("المشتريات باختيارها هي (تفصيلية كما كانت)",
       not p.is_simple_kind() and len(shown(p)) == 11)
 p.inv_layout.b_simple.click()
 app.processEvents()
 check("والمشتريات «عادية» حين تُختار",
-      shown(p) == [p.barcode, p.line_reg, p.line_wage]
+      shown(p) == five(p)
       and cols(p) == list(p.SIMPLE_COLS), cols(p))
 common._prefs().clear() if hasattr(common, "_prefs") else None
 p2 = make(PurchaseInvoicesScreen)
@@ -181,7 +212,7 @@ check("وتعود محفوظة", p2.is_simple_kind())
 p2.inv_layout.b_full.click()
 app.processEvents()
 check("والعودة إلى «تفصيلية» تُظهر كل شيء", len(shown(p2)) == 11
-      and len(cols(p2)) == len(p2.COLS))
+      and cols(p2) == full_cols(p2))
 if OUT:
     p.grab().save(f"{OUT}/pur_simple.png")
 

@@ -33,12 +33,6 @@ class AddSubDialog(QtWidgets.QDialog):
         self.setMinimumWidth(460)
         self.name = kit.LineEdit()
         self.name.setPlaceholderText("اسم الحساب الجديد")
-        self.measure = kit.ComboBox()
-        for key, label in coa.MEASURE_LABELS.items():
-            self.measure.addItem(label, key)
-        i = self.measure.findData(parent_acc["balance_type"])
-        if i >= 0:
-            self.measure.setCurrentIndex(i)
 
         form = QtWidgets.QFormLayout(self)
         form.addRow(big_label(f"تحت: {parent_acc['code']} — {parent_acc['name']}"))
@@ -49,9 +43,8 @@ class AddSubDialog(QtWidgets.QDialog):
         inherit.setObjectName("cardSub")
         form.addRow(inherit)
         form.addRow("اسم الحساب:", self.name)
-        form.addRow("نوع القياس:", self.measure)
         note = QtWidgets.QLabel(
-            "الكود يُولَّد آلياً من كود الأب، ولا يُطلب إدخاله. عند إضافة "
+            "يقبل الذهب والنقد معاً كسائر الحسابات. الكود يُولَّد آلياً من كود الأب، ولا يُطلب إدخاله. عند إضافة "
             "أول فرع يتحوّل الحساب الأب إلى حساب تجميعي لا يقبل الحركات "
             "المباشرة (ما لم تكن له حركة تاريخية).")
         note.setObjectName("cardSub")
@@ -283,7 +276,7 @@ class CoaScreen(QtWidgets.QWidget):
                 coa.TYPE_LABELS.get(r["type"], r["type"]),
                 coa.NATURE_LABELS.get(r["nature"], r["nature"]),
                 str(r["account_level"] or 1),
-                coa.MEASURE_ENUM.get(r["balance_type"], "BOTH"),
+                coa.MEASURE,
                 "نعم" if r["is_postable"] else "— تجميعي —",
                 "نشط" if r["is_active"] else "مجمَّد",
                 r["system_tag"] or ""]
@@ -483,8 +476,7 @@ class CoaScreen(QtWidgets.QWidget):
                 return
             with db() as conn:
                 res = coa.add_sub_account(conn, parent_id, dlg.name.text(),
-                                          self.user["username"],
-                                          dlg.measure.currentData())
+                                          self.user["username"])
             info(self, f"تم إنشاء الحساب {res['code']} — {res['name']}\n"
                        f"ورث النوع «{coa.TYPE_LABELS.get(res['type'])}» "
                        f"والطبيعة «{coa.NATURE_LABELS.get(res['nature'])}» "

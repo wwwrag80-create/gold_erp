@@ -533,13 +533,14 @@ def _next_child_code(conn, parent_code):
     raise ValueError("تعذّر إيجاد كود حساب متاح — راجع شجرة الحسابات")
 
 
-def _create_sub_account(conn, parent_code, name, acc_type, balance_type):
+def _create_sub_account(conn, parent_code, name, acc_type):
+    """حساب الجهة تحت مجموعتها — يقبل الذهب والنقد كغيره (5.12.106)."""
     code, parent_id = _next_child_code(conn, parent_code)
     nature = "credit" if acc_type in ("liability", "equity", "revenue") else "debit"
     cur = conn.execute(
         "INSERT INTO accounts(code,name,type,parent_id,is_postable,nature,"
-        "balance_type) VALUES(?,?,?,?,1,?,?)",
-        (code, name, acc_type, parent_id, nature, balance_type))
+        "balance_type) VALUES(?,?,?,?,1,?,'both')",
+        (code, name, acc_type, parent_id, nature))
     return cur.lastrowid
 
 
@@ -598,8 +599,6 @@ def add_entity(conn, name, entity_type, phone="", vat_number="", username=None,
         label = "الموظف" if entity_type == "employee" else "العامل"
         if basic_salary <= 0:
             raise ValueError(f"أدخل الراتب الأساسي {'لل' + label[2:]}")
-        if open_gold:
-            raise ValueError(f"لا يوجد رصيد افتتاحي وزني {'لل' + label[2:]}")
     if entity_type == "partner" and not 0 <= share_percent <= 100:
         raise ValueError("نسبة الحصة يجب أن تكون بين 0 و100")
     dup = name_exists(conn, name, entity_type)
@@ -613,26 +612,26 @@ def add_entity(conn, name, entity_type, phone="", vat_number="", username=None,
 
     if entity_type == "partner":
         account_id = _create_sub_account(
-            conn, PARTNER_CURRENT_PARENT, f"جاري الشريك: {name}", "equity", "both")
+            conn, PARTNER_CURRENT_PARENT, f"جاري الشريك: {name}", "equity")
         capital_account_id = _create_sub_account(
-            conn, PARTNER_CAPITAL_PARENT, f"رأس مال الشريك: {name}", "equity", "both")
+            conn, PARTNER_CAPITAL_PARENT, f"رأس مال الشريك: {name}", "equity")
     elif entity_type == "employee":
         # حساب السلف (أصل) + حساب المستحقات (خصم) — كل منهما مستقل
         account_id = _create_sub_account(
             conn, PARENT_CODE["employee"], PREFIX["employee"] + name,
-            "asset", "cash")
+            "asset")
         capital_account_id = _create_sub_account(
             conn, EMPLOYEE_ACCRUED_PARENT, f"مستحقات الموظف: {name}",
-            "liability", "cash")
+            "liability")
     elif entity_type == "worker":
         # العامل: حسابه الشخصي (سلف) + مستحقاته تحت 2250، مستقلان
         # تماماً عن حسابات الموظفين فلا يختلط قسم التصنيع بالإدارة.
         account_id = _create_sub_account(
             conn, PARENT_CODE["employee"], PREFIX["worker"] + name,
-            "asset", "cash")
+            "asset")
         capital_account_id = _create_sub_account(
             conn, WORKER_ACCRUED_PARENT, f"مستحقات العامل: {name}",
-            "liability", "cash")
+            "liability")
     elif custom is not None:
         # 5.8.4: نوعٌ أنشأه المستخدم — حسابٌ تحت حسابه الرقابي بكودٍ من كوده
         from models import coa
@@ -643,14 +642,13 @@ def add_entity(conn, name, entity_type, phone="", vat_number="", username=None,
                              " في الشجرة")
         account_id = conn.execute(
             "INSERT INTO accounts(code,name,type,parent_id,is_postable,"
-            "nature,balance_type,account_level) VALUES(?,?,?,?,1,?,?,?)",
+            "nature,balance_type,account_level) VALUES(?,?,?,?,1,?,'both',?)",
             (coa.next_child_code(conn, par["id"]), custom["prefix"] + name,
              custom["side"], par["id"],
              "debit" if custom["side"] == "asset" else "credit",
-             custom["balance_type"], (par["account_level"] or 1) + 1)
+             (par["account_level"] or 1) + 1)
         ).lastrowid
     else:
-        bal_type = "cash" if entity_type in ("supplier", "employee") else "both"
         if group_id and entity_type in ("customer", "other"):
             # 4.79: عميلٌ (أو جهة) يُنشأ داخل مجموعته — «عملاء الرميزان»
             # مثلاً — بكودٍ من كودها (1601 ← 160101)
@@ -660,13 +658,13 @@ def add_entity(conn, name, entity_type, phone="", vat_number="", username=None,
             lvl = (coa.get_account(conn, gid)["account_level"] or 1) + 1
             account_id = conn.execute(
                 "INSERT INTO accounts(code,name,type,parent_id,is_postable,"
-                "nature,balance_type,account_level) VALUES(?,?,?,?,1,?,?,?)",
+                "nature,balance_type,account_level) VALUES(?,?,?,?,1,?,'both',?)",
                 (coa.next_child_code(conn, gid), PREFIX[entity_type] + name,
-                 atype, gid, "debit", bal_type, lvl)).lastrowid
+                 atype, gid, "debit", lvl)).lastrowid
         else:
             account_id = _create_sub_account(
                 conn, PARENT_CODE[entity_type], PREFIX[entity_type] + name,
-                ACC_TYPE[entity_type], bal_type)
+                ACC_TYPE[entity_type])
 
     if entity_type in ("employee", "worker"):
         # كلاهما يُسجَّل في `employees` لتوحيد منطق الرواتب، ويُميَّز
@@ -956,7 +954,7 @@ def ensure_employee_accrual_accounts(conn, username="system"):
     for r in rows:
         acc = _create_sub_account(
             conn, EMPLOYEE_ACCRUED_PARENT, f"مستحقات الموظف: {r['name']}",
-            "liability", "cash")
+            "liability")
         conn.execute("UPDATE entities SET capital_account_id=? WHERE id=?",
                      (acc, r["id"]))
         made += 1
@@ -1048,7 +1046,7 @@ def _to_staff(conn, e, new_type, username):
     else:
         cap = _create_sub_account(conn, dest,
                                   _accrued_label(new_type, e["name"]),
-                                  "liability", "cash")
+                                  "liability")
     moved.append(dest)
     emp = e["employee_id"]
     if emp and conn.execute("SELECT 1 FROM employees WHERE id=?",

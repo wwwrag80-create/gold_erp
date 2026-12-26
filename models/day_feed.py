@@ -23,6 +23,8 @@ GROUPS = (
     ("payment", "سندات الصرف"),
     ("supply", "الوارد من التصنيع (توريد)"),
     ("purchase", "المشتريات"),
+    # 5.12.106: مرتجع المشتريات بابٌ مستقل (كان داخل «المشتريات»)
+    ("purchase_return", "مرتجع المشتريات"),
     # 5.6.0: القيد اليومي والتسكير بابان مستقلان (كانا في «عمليات أخرى»)
     ("manual", "القيود اليومية"),
     ("fixing", "التسكيرات"),
@@ -250,22 +252,27 @@ def _lines(conn, eid):
                 " ORDER BY l.id", (eid,))]
 
 
+def _buy_group(op):
+    return "purchase_return" if op.startswith("مرتجع") else "purchase"
+
+
+BUYS = ("purchase", "purchase_return")
+
+
 def _group(d):
     src, op = d.get("src"), d.get("op") or ""
     if src == "invoices":
         # 5.12.74: فاتورة المشتريات ومرتجعها (شاشة المشتريات) بابُ المشتريات
         if "مشتريات" in op:
-            return "purchase"
+            return _buy_group(op)
         # 5.8.0: «مرتجع مبيعات ضريبي (إشعار دائن)» مرتجعٌ أيضاً
         return "sale_return" if op.startswith("مرتجع") else "sale"
-    if src == "set_purchases":
-        return "purchase"
     if src == "vouchers":
         return "receipt" if op == "قبض" else "payment"
     if src == "work_orders":
         return "supply"
     if src in ("purchases", "set_purchases"):
-        return "purchase"
+        return _buy_group(op)
     if src == "fixing_ops":
         return "fixing"
     if src == "workshop_losses":
@@ -292,7 +299,7 @@ def _doc(conn, d, rev_of, rev_src):
            "detail": None}
     try:
         if g in ("sale", "sale_return") or (
-                g == "purchase" and d.get("src") == "invoices"):
+                g in BUYS and d.get("src") == "invoices"):
             doc["detail"] = _invoice(conn, d["sid"])
         elif g in ("receipt", "payment"):
             doc["detail"] = _voucher(conn, d["sid"])
@@ -302,7 +309,9 @@ def _doc(conn, d, rev_of, rev_src):
         doc["detail"] = None
     if doc["detail"] is None:
         doc["lines"] = _lines(conn, d["eid"])
-        doc["party"] = _line_party(doc["lines"])
+        # 5.12.106: التسكير طرفُه جهتُه — لا «مركز التسكير» الذي يعبر به
+        doc["party"] = (_fixing_party(conn, d.get("sid"))
+                        if g == "fixing" else "") or _line_party(doc["lines"])
         doc["sides"] = _sides(doc["lines"])
     else:
         doc["party"] = doc["detail"].get("party", "")
@@ -310,6 +319,12 @@ def _doc(conn, d, rev_of, rev_src):
             doc["lines"] = []
     doc["weight"] = _weight_of(doc)
     return doc
+
+
+def _fixing_party(conn, sid):
+    r = conn.execute("SELECT e.name FROM fixing_ops f JOIN entities e ON"
+                     " e.id=f.customer_id WHERE f.id=?", (sid,)).fetchone()
+    return r["name"] if r else ""
 
 
 def _acc_name(account):
@@ -346,7 +361,7 @@ def _weight_of(doc):
     det = doc.get("detail") or {}
     if doc["group"] in ("sale", "sale_return", "supply") and det:
         return round(float(det.get("weight") or 0), 3)
-    if doc["group"] == "purchase" and doc.get("src") == "invoices" and det:
+    if doc["group"] in BUYS and doc.get("src") == "invoices" and det:
         return round(float(det.get("weight") or 0), 3)
     if doc["group"] in ("receipt", "payment") and det:
         return round(float(det.get("gold_equiv") or 0), 3)
@@ -382,7 +397,8 @@ def _totals(key, docs):
 
 
 def period(conn, date_from, date_to, group=None, limit=1500):
-    """مستندات فترةٍ (يومٍ أو أكثر) بتفصيلها — وبنوعٍ واحدٍ إن طُلب (5.6.0).
+    """مستندات فترةٍ (يومٍ أو أكثر) بتفصيلها — وبنوعٍ واحدٍ إن طُلب (5.6.0)،
+    أو بأنواعٍ معاً (`group` مجموعة: لوحة «أخرى» في رابط المدير).
 
     {"from","to","group","docs":[…الأحدث أولاً],"counts":{نوع: عدد},
      "totals": إجماليات النوع المختار (أو كل نوعٍ إن لم يُختر)}.
@@ -391,11 +407,13 @@ def period(conn, date_from, date_to, group=None, limit=1500):
     rows = journal.day_book(conn, date_from, date_to, limit=20000)
     rev_of, rev_src = _reversals(conn)
     counts = {k: 0 for k, _t in GROUPS}
+    want = (None if group in (None, "", "all") else
+            {group} if isinstance(group, str) else set(group))
     pick = []
     for d in rows:
         g = _group(d)
         counts[g] += 1
-        if group in (None, "", "all") or g == group:
+        if want is None or g in want:
             pick.append(d)
     pick = pick[-int(limit):] if limit else pick
     docs = [_doc(conn, d, rev_of, rev_src) for d in pick]

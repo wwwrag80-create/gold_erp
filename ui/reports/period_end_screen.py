@@ -448,13 +448,14 @@ class PeriodEndScreen(QtWidgets.QWidget):
     # ═══════════════════════════════════════ 5) المقدمة والمستحقة
     def _tab_prepaid(self):
         w = QtWidgets.QWidget()
+        from models import coa
         with db(readonly=True) as conn:
             # مصروفات نقدية فقط — لا فواقد ذهبٍ وزنية ولا حسابات التسويات
             # الآلية (إهلاك · زكاة · نهاية خدمة · خسائر ائتمانية)
             exp = _accounts(conn, "a.type='expense'"
-                            " AND COALESCE(a.balance_type,'cash')"
-                            " IN ('cash','both')"
-                            " AND a.code NOT IN ('5860','5870','5880','5950')")
+                            " AND a.code NOT IN ('5860','5870','5880','5950')"
+                            + "".join(f" AND a.id<>{int(i)}"
+                                      for i in coa.weight_ids(conn)))
             cash = _accounts(conn, "a.code IN ('1400','1410','1500')"
                              " OR a.parent_id IN (SELECT id FROM accounts"
                              " WHERE code='1010')")

@@ -716,8 +716,8 @@ def _tpl_invoice(conn, invoice_id):
     # الوزن القائم · الذهب · الفصوص · الأحجار · الأحجار بعد الخصم ·
     # الأجر · الأجور
     body_rows = ""
-    # 5.12.74: الفاتورة المختصرة — الباركود والوزن المقيد والأجر والأجور
-    # فقط. تُبنى مع المفصّلة في صفحة المتصفح، وزرٌّ في شريط العارض يبدّل
+    # 5.12.74: الفاتورة العادية — 5.12.106: الباركود والعدد والوزن والعيار
+    # والأجر والأجور فقط. تُبنى مع المفصّلة في صفحة المتصفح، وزرٌّ في شريط العارض يبدّل
     # بينهما (`browser_print`) — وتُفتح على نوعها المختار (`_by_layout`)
     simple_rows = ""
     t_reg = t_standing = t_gold = t_small = t_big = t_after = 0.0
@@ -729,7 +729,7 @@ def _tpl_invoice(conn, invoice_id):
     def _dcell(v):
         return [tdw(_w(v, 2) if v else "")] if _dia_on else []
     # 5.2.1: عدد الأطقم في صفّ اسم العميل — كل سطرٍ له وزن (لا «أجر فقط»)
-    n_sets = 0
+    n_sets = t_pcs = 0
     for it in items:
         wo = conn.execute("SELECT * FROM work_orders WHERE id=?",
                           (it["work_order_id"],)).fetchone()
@@ -750,9 +750,7 @@ def _tpl_invoice(conn, invoice_id):
                 tdw("—"), tdw("أجر فقط" + (f" — {_nt}" if _nt else "")),
                 tdw(""), tdw(""), tdw(""), tdw(""), tdw(""), tdw(""),
                 *_dcell(0), tdw("—"), tdw(_w(it["wages"], 2))) + "</tr>"
-            simple_rows += "<tr>" + cells(
-                tdw("أجر فقط" + (f" — {_nt}" if _nt else "")), tdw(""),
-                tdw("—"), tdw(_w(it["wages"], 2))) + "</tr>"
+            simple_rows += _simple_wage_row(_nt, it["wages"])
             continue
         # الرقم التجميعي سجلٌّ واحد يحمل **الرصيد الكلي**، فطباعة
         # أعمدته كما هي تُظهر كل الرصيد بدل الوزن المُدخل في السطر.
@@ -788,13 +786,12 @@ def _tpl_invoice(conn, invoice_id):
             *_dcell(_dv),
             tdw(_w(_krate(it["wage_per_gram"]), 2)),
             tdw(_w(it["wages"], 2))) + "</tr>"
-        simple_rows += "<tr>" + cells(
-            tdw(en(shown_no(wo["work_order_no"]) if wo else "—")),
-            tdw(_gw(reg)), tdw(_w(_krate(it["wage_per_gram"]), 2)),
-            tdw(_w(it["wages"], 2))) + "</tr>"
+        _row, _np = _simple_row(it, wo)
+        simple_rows += _row
+        t_pcs += _np
     if not body_rows:
         body_rows = f'<tr><td {TD} colspan="9">لا توجد أصناف</td></tr>'
-        simple_rows = f'<tr><td {TD} colspan="4">لا توجد أصناف</td></tr>'
+        simple_rows = f'<tr><td {TD} colspan="6">لا توجد أصناف</td></tr>'
 
     gold_bal = cash_bal = 0.0
     if cust:
@@ -886,18 +883,16 @@ def _tpl_invoice(conn, invoice_id):
 
     items_tbl = (f"{TBL}<tr>{head_cells}</tr>{body_rows}"
                  f"<tr>{total_cells}</tr></table>")
-    s_head = cells(_th("الباركود", 34),
-                   _th(f"الوزن<br/>{_u}", 24),
-                   _th("الأجر", 18), _th("الأجور", 24))
-    s_total = cells(thw("الإجمالي"), thw(_gw(t_reg)), thw("—"),
-                    thw(_w(inv["total_wages"], 2)))
     items_tbl = _by_layout(conn, invoices.trade_of(inv), items_tbl,
-                           f"{TBL}<tr>{s_head}</tr>{simple_rows}"
-                           f"<tr>{s_total}</tr></table>")
+                           _simple_table(simple_rows, t_pcs, t_reg,
+                                         inv["total_wages"]))
+    _wlbl = _by_layout(conn, invoices.trade_of(inv),
+                       f"إجمالي الوزن (المقيد) — {_u}",
+                       f"إجمالي الوزن — {_u}")
     body = f'''{info}{_fatoora_block(conn, inv, cust, edoc)}
     {items_tbl}
     {TBL}
-      <tr><td {TH} width="70%">إجمالي الوزن (المقيد) — {_u}</td>
+      <tr><td {TH} width="70%">{_wlbl}</td>
           <td>{_gw(t_reg)}</td></tr>
       <tr><th>إجمالي الأجور</th>
           <td>{_w(inv['total_wages'], 2)}</td></tr>
@@ -912,6 +907,41 @@ def _tpl_invoice(conn, invoice_id):
     return (_header(kind, inv["invoice_no"], inv["invoice_date"],
                     show_meta=False) + body
             + _footer(""))            # البيان في مربع البيانات أعلاه
+
+
+def _simple_row(it, wo):
+    """سطر الفاتورة العادية (5.12.106): الباركود · العدد · الوزن · العيار ·
+    الأجر · الأجور — كشاشتها. الوزن والأجر **بعيار السطر** المكتوب بجانبهما
+    (كما أُدخلا)، والإجمالي بعيار النظام. يعيد (السطر، عدده)."""
+    from models import invoices
+    from services import karat_view as kv
+    k = int(it["karat"] or 0) or int(kv.active())
+    n = invoices.line_pieces(it["pieces"], wo)
+    return "<tr>" + cells(
+        tdw(en(shown_no(wo["work_order_no"]) or "—") if wo else "—"),
+        tdw(en(n) if n else "—"),
+        tdw(_w(kv.g(it["registered_weight"], k), 2)), tdw(en(k)),
+        tdw(_w(kv.rate(it["wage_per_gram"], k), 2)),
+        tdw(_w(it["wages"], 2))) + "</tr>", n
+
+
+def _simple_wage_row(note, wages):
+    """سطر «أجر فقط» في الفاتورة العادية: بيانه ومبلغه."""
+    return "<tr>" + cells(
+        tdw("أجر فقط" + (f" — {note}" if note else "")), tdw("—"), tdw(""),
+        tdw("—"), tdw("—"), tdw(_w(wages, 2))) + "</tr>"
+
+
+def _simple_table(rows, pieces, reg18, wages):
+    """جدول الفاتورة العادية برأسه وإجماليه — واحدٌ للفاتورة وللمجمّعة."""
+    def th(label, pct):
+        return f'<th width="{pct}%" style="width:{pct}%;">{label}</th>'
+    head = cells(th("الباركود", 27), th("العدد", 10), th("الوزن (جم)", 18),
+                 th("العيار", 10), th("الأجر/جم", 15), th("الأجور", 20))
+    tot = cells(thw("الإجمالي"), thw(en(pieces) if pieces else "—"),
+                thw(_gw(reg18)), thw(en(_kactive())), thw("—"),
+                thw(_w(wages, 2)))
+    return f"{TBL}<tr>{head}</tr>{rows}<tr>{tot}</tr></table>"
 
 
 def _disc_rows(inv):
@@ -3512,7 +3542,8 @@ def _tpl_work_order(conn, wo_id, entry_id=None):
 
     head = cells(thw("الباركود"), thw("الذهب"), thw("الفصوص"),
                  thw("الأحجار"), thw("بعد الخصم"), thw("الذهب القائم"),
-                 thw("الوزن المقيد"))
+                 # 5.12.106: دفعةٌ «عادي» (بلا فصوصٍ ولا أحجار): «الوزن»
+                 thw("الوزن المقيد" if t_small or t_big else "الوزن"))
     foot = cells(thw("الإجمالي"), thw(_gw(t_gold)), thw(_gw(t_small)),
                  thw(_gw(t_big)), thw(_gw(t_after)), thw(_gw(t_stand)),
                  thw(_gw(t_reg)))
@@ -5483,14 +5514,15 @@ def _invoice_model_groups(conn, ids):
 
 
 def _gallery(models, per_row=3, sets=None, per_page=None, with_bg=False,
-             min_count=1):
+             min_count=1, wlabel="الوزن المقيد"):
     """شبكة صور: تحت كل صورة عدد الأطقم ثم اسم الموديل — ومع `sets`
     (5.3.3) أرقام باركود أطقمه بوزن كلٍّ منها داخل إطاره.
 
     5.12.7: ومن نافذة خيارات الطباعة: `per_page` صورٌ في الصفحة (أنسب
     شبكةٍ لها)، و`with_bg` الصورة بخلفيتها، و`min_count` الموديلات التي
     عددها كذا فأكثر. بلا `per_page` (رابط المدير) الشبكة القديمة: ثلاثٌ
-    في الصف بلا تقسيم صفحات."""
+    في الصف بلا تقسيم صفحات. `wlabel` اسم عمود الوزن: «الوزن» في الفاتورة
+    العادية (5.12.106)."""
     from models import models_catalog as mc
     total = len(models)
     models = [(name, n) for name, n in models if n >= int(min_count or 1)]
@@ -5527,7 +5559,7 @@ def _gallery(models, per_row=3, sets=None, per_page=None, with_bg=False,
                 f'<td class="gww">{_gw(it[2] if len(it) > 2 else it[1])}'
                 f'</td></tr>' for it in its)
             wos = (f'<table class="gwos" cellspacing="0" cellpadding="0">'
-                   f'<tr><th>الباركود</th><th>الوزن المقيد</th>'
+                   f'<tr><th>الباركود</th><th>{wlabel}</th>'
                    f'<th>الوزن القائم</th></tr>{trs}</table>')
         cells_.append(
             f'<td class="g"><div class="gimg">{img}</div>'
@@ -5567,6 +5599,11 @@ def _invoice_totals(conn, ids):
         " COALESCE(SUM(it.wages),0) wg FROM invoice_items it"
         f" WHERE it.invoice_id IN ({q})", list(ids)).fetchone()
     return int(r["n"] or 0), float(r["wt"] or 0.0), float(r["wg"] or 0.0)
+
+
+def _invoice_wlabel(conn, trade):
+    """«الوزن» والفاتورة عادية، و«الوزن المقيد» في التفصيلية (5.12.106)."""
+    return "الوزن" if invoice_layout(conn, trade) == "s" else "الوزن المقيد"
 
 
 def _tpl_invoice_models(conn, invoice_id=0, per_page=None, with_bg=False,
@@ -5622,7 +5659,8 @@ def _tpl_invoice_models(conn, invoice_id=0, per_page=None, with_bg=False,
             f' — {en(n)} طقم · {_gw(wt)} {_kunit()} · أجور {_w(wg, 2)}</div>'
             + _gallery(models, sets=_invoice_model_sets(conn, [invoice_id]),
                        per_page=per_page, with_bg=with_bg,
-                       min_count=min_count))
+                       min_count=min_count, wlabel=_invoice_wlabel(
+                           conn, "purchase" if _buy else "sale")))
 
 
 def _tpl_supply_models(conn, wo_id=0, per_page=None, with_bg=False,
@@ -5910,7 +5948,8 @@ def _tpl_invoices_models_combined(conn, _id=0, invoice_ids=None,
                  f'{_gw(pw)} {_kunit()} · أجور {_w(pg, 2)}</div>'
                  + (_gallery(models, sets=_invoice_model_sets(conn, part),
                              per_page=per_page, with_bg=with_bg,
-                             min_count=min_count)
+                             min_count=min_count,
+                             wlabel=_invoice_wlabel(conn, "sale"))
                     if models else
                     '<div style="text-align:center;padding:12px">—</div>'))
     return head + body
@@ -7132,7 +7171,7 @@ def _tpl_customer_board(conn, _id=0, date_from=None, date_to=None,
     buy = trm["buy"]
     by_id = {r["account_id"]: r for r in res["rows"]}
     if account_ids is None:
-        rows = cb.by_paid([r for r in res["rows"] if r["active"]], side)
+        rows = cb.by_paid([r for r in res["rows"] if cb.moved(r, side)], side)
     else:
         rows = [by_id[a] for a in account_ids if a in by_id]
     gold = side != "cash"
@@ -7618,6 +7657,7 @@ def _tpl_invoices_combined(conn, _id=0, invoice_ids=None):
         "SELECT it.*, w.work_order_no, w.model_no, w.gold_weight,"
         " w.small_stones, w.big_stones, w.stones_after_discount,"
         " w.standing_gold, COALESCE(w.is_bulk,0) is_bulk,"
+        " COALESCE(w.pieces,0) card_pieces,"
         " COALESCE(w.is_service,0) is_service FROM invoice_items it"
         " LEFT JOIN work_orders w ON w.id=it.work_order_id"
         f" WHERE it.invoice_id IN ({q}) ORDER BY it.invoice_id, it.id",
@@ -7650,6 +7690,7 @@ def _tpl_invoices_combined(conn, _id=0, invoice_ids=None):
         lines = sorted(by_kind[kind], key=lambda x: (rank[x["invoice_id"]],
                                                      x["id"]))
         body_rows = simple_rows = ""
+        t_pcs = 0
         t = {"reg": 0.0, "st": 0.0, "g": 0.0, "sm": 0.0, "bg": 0.0,
              "af": 0.0}
         for it in lines:
@@ -7661,8 +7702,7 @@ def _tpl_invoices_combined(conn, _id=0, invoice_ids=None):
                 body_rows += "<tr>" + cells(
                     tdw("—"), tdw(lbl), tdw(""), tdw(""), tdw(""), tdw(""),
                     tdw(""), tdw(""), tdw("—"), tdw(_w(wages, 2))) + "</tr>"
-                simple_rows += "<tr>" + cells(
-                    tdw(lbl), tdw(""), tdw("—"), tdw(_w(wages, 2))) + "</tr>"
+                simple_rows += _simple_wage_row(nt, wages)
                 continue
             n_all += 1
             reg = float(it["registered_weight"] or 0)
@@ -7688,10 +7728,9 @@ def _tpl_invoices_combined(conn, _id=0, invoice_ids=None):
                 tdw(_gw(sm)), tdw(_gw(bg)), tdw(_gw(af)),
                 tdw(_w(_krate(it["wage_per_gram"]), 2)),
                 tdw(_w(wages, 2))) + "</tr>"
-            simple_rows += "<tr>" + cells(
-                tdw(wo_no), tdw(_gw(reg)),
-                tdw(_w(_krate(it["wage_per_gram"]), 2)),
-                tdw(_w(wages, 2))) + "</tr>"
+            _row, _np = _simple_row(it, it if it["work_order_no"] else None)
+            simple_rows += _row
+            t_pcs += _np
         k_invs = [invs[i] for i in order if invs[i]["kind"] == kind]
         wg = sum(float(v["total_wages"] or 0) for v in k_invs)
         vat = sum(float(v["vat_amount"] or 0) for v in k_invs
@@ -7715,14 +7754,11 @@ def _tpl_invoices_combined(conn, _id=0, invoice_ids=None):
             thw(_gw(t["g"])), thw(_gw(t["sm"])), thw(_gw(t["bg"])),
             thw(_gw(t["af"])), thw("—"), thw(_w(wg, 2)))
         tbl = f"{TBL}<tr>{head}</tr>{body_rows}<tr>{tot}</tr></table>"
-        s_head = cells(_th("الباركود", 34),
-                       _th(f"الوزن<br/>{_u}", 24),
-                       _th("الأجر", 18), _th("الأجور", 24))
-        s_tot = cells(thw("الإجمالي"), thw(_gw(t["reg"])), thw("—"),
-                      thw(_w(wg, 2)))
-        tbl = _by_layout(conn, "purchase" if _buy_all else "sale", tbl,
-                         f"{TBL}<tr>{s_head}</tr>{simple_rows}"
-                         f"<tr>{s_tot}</tr></table>")
+        _trade = "purchase" if _buy_all else "sale"
+        tbl = _by_layout(conn, _trade, tbl,
+                         _simple_table(simple_rows, t_pcs, t["reg"], wg))
+        _wlbl = _by_layout(conn, _trade, f"إجمالي الوزن (المقيد) — {_u}",
+                           f"إجمالي الوزن — {_u}")
         bal_rows = ""
         if one_party and bi == len(kinds) - 1:
             cust = conn.execute("SELECT account_id FROM entities WHERE id=?",
@@ -7750,7 +7786,7 @@ def _tpl_invoices_combined(conn, _id=0, invoice_ids=None):
         blocks += f'''{bar}
     {tbl}
     {TBL}
-      <tr><td {TH} width="70%">إجمالي الوزن (المقيد) — {_u}</td>
+      <tr><td {TH} width="70%">{_wlbl}</td>
           <td>{_gw(t["reg"])}</td></tr>
       <tr><th>إجمالي الأجور</th><td>{_w(wg, 2)}</td></tr>
       {_disc_rows(disc)}

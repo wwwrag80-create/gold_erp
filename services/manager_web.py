@@ -8,7 +8,7 @@
      ولكلّ قسمٍ جدول حساباته بأرصدتها (ذهب · نقد). إضافة الحساب باسمه:
      يكتب أول حرف فتظهر الأسماء المتقاربة.
   ③ **فواتير / حركة المصنع** — لوحاتٌ بالأنواع: الوارد · المبيعات · المرتجعات · القبض
-     · الصرف · القيود اليومية · التسكير. يُختار نوعٌ وفترةٌ فيظهر سجلّه: كل
+     · الصرف · المشتريات ومرتجعها · القيود اليومية · أخرى. يُختار نوعٌ وفترةٌ فيظهر سجلّه: كل
      عمليةٍ بطرفها ووزن ما أخذ، ولها «عرض الصور» و«عرض الفاتورة».
   ④ **كشف حساب** — يُكتب الاسم فيظهر كشفه، ولكل حركةٍ الصور والفاتورة.
   ⑤ **تسجيل عمليات** — بيع · مرتجع · قبض · صرف · قيد يومي · توريد، بخانات
@@ -764,6 +764,13 @@ def offline_list(conn, base, unlocked=False):
                                   k=r["karat"]), 20)
                 except Exception:                # noqa: BLE001
                     pass
+    if ok("customers"):
+        # 5.12.106: كل جهةٍ بأقسامها محفوظةٌ على الجوال، وصفحة كل اسم بحركته
+        try:
+            for u, every in _mw().board_offline_urls(conn, base):
+                agg(u, every)
+        except Exception:                        # noqa: BLE001
+            pass
     if ok("moves"):
         for k, _t in MOVE_KINDS:
             agg(_link(base, "/moves", g=k), 60)
@@ -777,11 +784,32 @@ def offline_list(conn, base, unlocked=False):
             " MAX(e.id) x FROM journal_lines l JOIN journal_entries e"
             " ON e.id=l.entry_id AND e.is_deleted=0 GROUP BY l.account_id"):
         fp[r["a"]] = f'{r["n"]}.{r["m"]}.{r["c"]}.{r["g"]}.{r["x"]}'
+    # 5.12.106: المشتريات النقدية لا تمرّ بحساب المورد — بصمتها لصفحته
+    buys = {}
+    if ok("customers"):
+        try:
+            for r in conn.execute(
+                    "SELECT n.account_id a, COUNT(*) n, MAX(e.id) x,"
+                    " ROUND(SUM(p.total),2) t FROM purchases p JOIN entities n"
+                    " ON n.id=p.supplier_id JOIN journal_entries e ON"
+                    " e.source_table='purchases' AND e.source_id=p.id AND"
+                    " e.is_deleted=0 GROUP BY n.account_id"):
+                buys[r["a"]] = f'b{r["n"]}.{r["x"]}.{r["t"]}'
+        except Exception:                        # noqa: BLE001
+            pass
     if ok("boxes"):
         # 5.12.96: جدول حسابات كل حسابٍ رئيسي في الأقسام (العملاء · الشركاء…)
         try:
             from services import ledger_web
             out += ledger_web.offline_urls(conn, base, load_boxes(conn), fp, ok)
+        except Exception:                        # noqa: BLE001
+            pass
+    if ok("customers"):
+        try:
+            for u, ids in _mw().who_offline_urls(conn, base):
+                f_ = "-".join(d[a] for d in (fp, buys) for a in ids if a in d)
+                if f_:
+                    out.append({"u": u, "f": f_, "r": 86400})
         except Exception:                        # noqa: BLE001
             pass
     if ok("stmt"):
@@ -1057,6 +1085,10 @@ _ICON = {
     "purchase": '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/>'
                 '<path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0'
                 ' 0 0 1.95-1.57l1.65-7.43H5.12"/>',
+    "purchase_return": '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21"'
+                       ' r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 '
+                       '1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43"/><path d="m13'
+                       ' 3-3 3 3 3"/><path d="M10 6h6"/>',
     "other": '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>'
              '<circle cx="5" cy="12" r="1"/>',
     "all": '<path d="M3 3h7v7H3z"/><path d="M14 3h7v7h-7z"/>'
@@ -1401,6 +1433,8 @@ background:#F3ECDD;color:var(--brown)}
 .pill.manual{background:#ECECEC;color:#444}
 .pill.fixing{background:#E2F0EF;color:#2F6F6F}
 .pill.workshop{background:#F4E6DD;color:#8A4B2A}
+.pill.purchase{background:#ECE6F5;color:#6B4FA0}
+.pill.purchase_return{background:#F6E4EF;color:#9A3F78}
 @media (max-width:640px){.mmain{padding:12px}.kpi .v{font-size:19px}
 .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .kpi{padding:10px 12px}.tiles{grid-template-columns:repeat(2,minmax(0,1fr));
@@ -2446,7 +2480,7 @@ def home(conn, base, csrf):
         tile("boxes", "الصناديق", "أقسامك وحساباتها وأرصدتها — ذهباً "
              "ونقداً", _link(base, "/boxes"), True),
         tile("moves", MOVES_TITLE, "الوارد · المبيعات · المرتجعات · القبض"
-             " · الصرف · القيود · التسكير", _link(base, "/moves"), True),
+             " · الصرف · المشتريات · القيود · أخرى", _link(base, "/moves"), True),
         tile("stmt", "كشف حساب", "اكتب الاسم يظهر كشفه — مع الصور والفواتير",
              _link(base, "/stmt"), True),
         tile("ops", "تسجيل عمليات", "بيع · مرتجع · قبض · صرف · قيد · توريد",
@@ -2464,7 +2498,8 @@ def home(conn, base, csrf):
         tile("received", "الوارد بتاريخ", "البضاعة الواردة بموديلاتها",
              _link(base, tab="received")),
         tile("customers", "العملاء — المبيعات والسداد",
-             "من يسدّد ومن يتأخر", _link(base, tab="customers")),
+             "اختر الجهة ونشاطهم: عملاء · موردون · غيرهم",
+             _link(base, tab="customers")),
         tile("analytics", AN_TITLE, "المبيعات · المرتجعات · المباع الفعلي ·"
              " التحصيل — لكل عميل كشاشة البرنامج", _link(base, "/analytics")),
         tile("pnl", pnl, "لوحة الأرباح كما في البرنامج",
@@ -3625,11 +3660,14 @@ _ACTS_JS = r"""
 MOVES_TITLE = "الفواتير والحركة"    # 5.7.4: كان «حركة المصنع»
 
 MOVE_KINDS = (("supply", "الوارد"), ("sale", "المبيعات"),
-              ("sale_return", "المرتجعات"), ("receipt", "القبض"),
+              ("sale_return", "المرتجعات"), ("purchase", "المشتريات"),
+              ("purchase_return", "مرتجع المشتريات"), ("receipt", "القبض"),
               ("payment", "الصرف"), ("manual", "القيود اليومية"),
-              ("fixing", "التسكير"), ("workshop", "فواقد الورشة"),
-              ("purchase", "المشتريات"),
-              ("other", "عمليات أخرى"), ("all", "الكل"))
+              ("other", "أخرى"), ("all", "الكل"))
+# 5.12.106: التسكيرات وفواقد الورشة وما سواهما لوحةٌ واحدة «أخرى» — كل
+# عمليةٍ فيها باسمها (مبيعات تسكير · فواقد الورشة …) وتُفرز به
+MOVE_MERGED = {"other": ("fixing", "workshop", "other")}
+_MOVE_OLD = {"fixing": "other", "workshop": "other"}   # روابط محفوظة قديمة
 
 # البحث في الكشف — و5.8.6: «فرز» بالعملية (مبيعات · مرتجع · قبض · صرف · …):
 # قائمةٌ تُبنى من عمليات الكشف نفسه (`data-op`) بعددها، والمعروض يُجمع تحتها
@@ -3687,7 +3725,8 @@ def _sum_attr(d):
 def _inv_group(d):
     """مستند فاتورة: مبيعات أو مرتجع — أو مشتريات من شاشتها (5.12.74)."""
     return d["group"] in ("sale", "sale_return") or (
-        d["group"] == "purchase" and d.get("src") == "invoices")
+        d["group"] in ("purchase", "purchase_return")
+        and d.get("src") == "invoices")
 
 
 def _amount_txt(d):
@@ -3772,23 +3811,24 @@ def _move_note(d):
 
 def moves_page(conn, base, csrf, query):
     from models import day_feed
-    g = query.get("g") if query.get("g") in dict(MOVE_KINDS) else ""
+    g = _MOVE_OLD.get(query.get("g"), query.get("g"))
+    g = g if g in dict(MOVE_KINDS) else ""
     # 5.12.72: تُفتح على **اليوم** (كانت «كل الحركة» منذ 5.7.3) — وبقية
     # الفترات بأزرارها؛ الأحدث أولاً، وآخر LATEST_ROWS مستنداً
     d1, d2, key = _period(query, MOVES_DEFAULT)
-    data = day_feed.period(conn, d1, d2, g or "all",
+    data = day_feed.period(conn, d1, d2, MOVE_MERGED.get(g, g or "all"),
                            limit=(LATEST_ROWS if key == "all" else 1500)
                            if g else 1)
-    counts = data["counts"]
+    counts = dict(data["counts"])
     total = sum(counts.values())
+    for k, parts in MOVE_MERGED.items():
+        counts[k] = sum(counts.get(p, 0) for p in parts)
     tiles = "".join(
         f'<a class="tile{" main" if k == g else ""}" style="min-height:118px"'
         f' href="{_e(_link(base, "/moves", g=k, per=key if key not in ("custom", MOVES_DEFAULT) else None, **({"from": d1, "to": d2} if key == "custom" else {})))}">'
         f'{icon(k, 32)}<b>{_e(t)}</b><span class="n">'
         f'{total if k == "all" else counts.get(k, 0)}</span></a>'
-        for k, t in MOVE_KINDS
-        if k in ("all", "supply", "sale", "sale_return", "receipt", "payment",
-                 "manual", "fixing", "workshop") or counts.get(k))
+        for k, t in MOVE_KINDS)
     keep = {"g": g}
     head = (f'<div class="ptitle"><h2>{icon("moves", 22)}{MOVES_TITLE}</h2>'
             f'<span class="hint">{_e(_span(d1, d2))} — اختر نوعاً يظهر '
@@ -3851,7 +3891,7 @@ def moves_page(conn, base, csrf, query):
                '<div id="mnone" class="empty" style="display:none">لا نتائج'
                '</div>' + _more_note(max(0, int(
                    (data.get("count") if g == "all"
-                    else (data.get("counts") or {}).get(g)) or 0)
+                    else counts.get(g)) or 0)
                    - len(docs))) if rows else
                f'<div class="empty">لا {_e(title)} في {_e(_span(d1, d2))}'
                '</div>') + '</div>')

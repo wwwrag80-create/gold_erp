@@ -107,6 +107,11 @@ def _entity_rows(conn, entity_type=None, as_of=None, entity_id=None):
     الاستعلام لكل جهة كان يعني مئات الاستعلامات على مصنع بمئة عميل،
     فيتجمّد التقرير قبل أن يظهر.
     """
+    from models import entities
+    if entity_type and not entity_id and (
+            entity_type in entities.DUAL_TYPES
+            or str(entity_type).startswith(entities.GROUP_PREFIX)):
+        return _member_rows(conn, entity_type, as_of)
     q = ("SELECT e.id eid, e.name, e.phone, e.entity_type,"
          " a.code, l.gold_debit, l.gold_credit, l.cash_debit,"
          " l.cash_credit, en.entry_date"
@@ -129,6 +134,33 @@ def _entity_rows(conn, entity_type=None, as_of=None, entity_id=None):
         p.append(entity_id)
     q += " ORDER BY e.id, en.entry_date, en.id, l.id"
     return conn.execute(q, p).fetchall()
+
+
+def _member_rows(conn, etype, as_of=None):
+    """الشركاء والموظفون والعمال ومجموعات الدليل (5.12.106): بأسطر «المبيعات
+    والسداد» نفسها — حسابا الموظف معاً، والشريك بحسابه الجاري."""
+    from models import customer_board as cb
+    members = cb._members(conn, etype)
+    owner = {a: m for m in members for a in m["account_ids"]}
+    if not owner:
+        return []
+    q = ",".join("?" * len(owner))
+    p = list(owner)
+    extra = ""
+    if as_of:
+        extra = " AND en.entry_date<=?"
+        p.append(as_of)
+    out = []
+    for r in conn.execute(
+            "SELECT l.account_id aid, l.gold_debit, l.gold_credit,"
+            " l.cash_debit, l.cash_credit, en.entry_date FROM journal_lines l"
+            " JOIN journal_entries en ON en.id=l.entry_id AND en.is_deleted=0"
+            f" WHERE l.account_id IN ({q})" + extra
+            + " ORDER BY en.entry_date, en.id, l.id", p).fetchall():
+        m = owner[r["aid"]]
+        out.append(dict(r, eid=m["account_id"], name=m["name"],
+                        phone=m["phone"], entity_type=etype, code=m["code"]))
+    return out
 
 
 def report(conn, entity_type="customer", as_of=None, entity_id=None):

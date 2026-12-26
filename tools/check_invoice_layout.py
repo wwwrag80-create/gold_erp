@@ -9,6 +9,7 @@
 والرابط) لا يخلط أعمدة أحدهما بالآخر.
 """
 import datetime
+import http.server
 import json
 import os
 import pathlib
@@ -176,6 +177,17 @@ else:
     out = pathlib.Path(tempfile.mkdtemp())
     (out / "v.html").write_text(page, encoding="utf-8")
     (out / "l.html").write_text(link, encoding="utf-8")
+    # من خادمٍ كما يفتحها الجوال — ذاكرة صفحات file:// لا تثبت بعد إعادة
+    # التحميل متى كان الجهاز مشغولاً
+    class _H(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a):
+            super().__init__(*a, directory=str(out))
+
+        def log_message(self, *a):
+            pass
+    web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _H)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    home = f"http://127.0.0.1:{web.server_address[1]}"
     code = """
 const {chromium}=require('playwright');(async()=>{
 const b=await chromium.launch(),g=await b.newPage(),o=[];
@@ -187,8 +199,7 @@ o.push(await st());await g.reload();o.push(await st());
 await g.goto('@L@');o.push(await st());await g.click('#jvlf');
 await g.reload();o.push(await st());
 console.log(JSON.stringify(o));await b.close();})()""".replace(
-        "@V@", (out / "v.html").as_uri()).replace(
-        "@L@", (out / "l.html").as_uri())
+        "@V@", f"{home}/v.html").replace("@L@", f"{home}/l.html")
     r = subprocess.run(["node", "-e", code], capture_output=True, text=True,
                        timeout=60)
     try:

@@ -239,7 +239,7 @@ INV_LAYOUT_CSS = (
 # 5.12.100: «عادية · تفصيلية» كاسم الاختيار في الشاشتين
 _INV_BAR = (
     '<button id="jvls" class="jv-lay" @S@ onclick="jvLayout(\'s\')"'
-    ' title="الباركود والوزن المقيد والأجر والأجور فقط">📄 عادية'
+    ' title="الباركود والعدد والوزن والعيار والأجر والأجور">📄 عادية'
     '</button>'
     '<button id="jvlf" class="jv-lay on" @S@ onclick="jvLayout(\'f\')"'
     ' title="كل الأعمدة: الموديل والذهب والفصوص والأحجار">📋 تفصيلية'
@@ -349,7 +349,7 @@ def build_page(doc_type, doc_id, auto_print=True, viewer=False, **kw):
     script = ""
     extra_css = ""
     # 5.12.74: الفاتورة بقالبين — مفصّلة (كما كانت) ومختصرة (الباركود
-    # والوزن المقيد والأجر والأجور). وتُفتح على نوعها المختار في شاشتها
+    # والعدد والوزن والعيار والأجر والأجور). وتُفتح على نوعها المختار في شاشتها
     inv_bar = inv_layout_bar(inner)
     if inv_bar:
         extra_css += INV_LAYOUT_CSS

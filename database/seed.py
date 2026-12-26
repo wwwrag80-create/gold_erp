@@ -1,10 +1,14 @@
 # -*- coding: utf-8 -*-
 """البيانات الافتتاحية: شجرة الحسابات (5 مستويات)، مراكز التكلفة، المستخدمون.
-كل حساب يحمل: طبيعته (مدين/دائن) ونوع الرصيد الذي يقبله (نقد/ذهب/كلاهما)."""
+كل حساب يحمل طبيعته (مدين/دائن) ويقبل الذهب والنقد معاً (5.12.106)."""
 from database.database import db
 from services.auth import hash_password
 
-# (code, name, type, parent_code, is_postable, balance_type)
+# (code, name, type, parent_code, is_postable, غالبُ رصيده)
+# 5.12.106: العمود الأخير **وصفٌ لا قيد** — ما يقع على الحساب عادةً. كان
+# يُحفظ في `balance_type` فيرفض السندُ ذهباً لموظف؛ والآن كل حسابٍ في كل
+# فرعٍ يقبل الذهب والنقد (`open_all_accounts`). ويبقى الوصف لقوائم الاختيار
+# وحدها: حسابات الأوزان لا تظهر في قائمة مشتريات المصروفات (`WEIGHT_CODES`).
 ACCOUNTS = [
     # ═══ 1) الأصول ═══
     ("1000", "الأصول", "asset", None, 0, "both"),
@@ -216,6 +220,9 @@ ACCOUNTS = [
 
 CREDIT_TYPES = ("liability", "equity", "revenue")
 
+# حسابات الأوزان في الدليل القياسي — لقوائم الاختيار لا للمنع (5.12.106)
+WEIGHT_CODES = tuple(a[0] for a in ACCOUNTS if a[5] == "gold")
+
 # ══ الحسابات المقابلة (Contra) — طبيعتها عكس نوعها ══
 # مجمّع الإهلاك ومخصص الخسائر الائتمانية أصلان رصيدهما دائن (يُطرحان
 # من الأصل)، ومردودات المبيعات إيرادٌ رصيده مدين (يُطرح من المبيعات).
@@ -265,12 +272,12 @@ def seed_initial_data() -> None:
         if conn.execute("SELECT COUNT(*) c FROM accounts").fetchone()["c"]:
             return  # سبق التأسيس
         ids = {}
-        for code, name, typ, parent, postable, bal in ACCOUNTS:
+        for code, name, typ, parent, postable, _bal in ACCOUNTS:
             cur = conn.execute(
                 "INSERT INTO accounts(code,name,type,parent_id,is_postable,"
-                "nature,balance_type) VALUES(?,?,?,?,?,?,?)",
+                "nature,balance_type) VALUES(?,?,?,?,?,?,'both')",
                 (code, name, typ, ids.get(parent), postable,
-                 _nature(typ, code), bal))
+                 _nature(typ, code)))
             ids[code] = cur.lastrowid
         for u, p, full, role in USERS:
             conn.execute(
@@ -551,6 +558,18 @@ def rename_polish2(conn):
     return n
 
 
+def open_all_accounts(conn):
+    """كل حسابٍ في الدليل يقبل الذهب والنقد (5.12.106) — ومعها أنواع الجهات
+    التي أنشأها المستخدم. لا يمسّ رصيداً ولا قيداً. يعيد عدد ما فُتح."""
+    n = conn.execute("UPDATE accounts SET balance_type='both'"
+                     " WHERE COALESCE(balance_type,'')<>'both'").rowcount
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table'"
+                    " AND name='entity_types'").fetchone():
+        conn.execute("UPDATE entity_types SET balance_type='both'"
+                     " WHERE COALESCE(balance_type,'')<>'both'")
+    return n
+
+
 def ensure_new_accounts() -> None:
     """يضيف الحسابات الناقصة ويعيد هيكلة الشجرة دون المساس بالأرصدة."""
     with db() as conn:
@@ -575,21 +594,22 @@ def ensure_new_accounts() -> None:
                              (1 if used else 0, parent_code))
 
         # إضافة كل الحسابات الناقصة (بترتيب الشجرة لضمان وجود الآباء)
-        for code, name, typ, parent, postable, bal in ACCOUNTS:
+        for code, name, typ, parent, postable, _bal in ACCOUNTS:
             if code in ids:
                 # حسابٌ نقله المستخدم يحمل طبيعة مكانه الجديد — لا تُفرض
                 conn.execute(
-                    "UPDATE accounts SET nature=?, balance_type=? WHERE code=?"
+                    "UPDATE accounts SET nature=? WHERE code=?"
                     " AND COALESCE(parent_locked,0)=0",
-                    (_nature(typ, code), bal, code))
+                    (_nature(typ, code), code))
                 continue
             cur = conn.execute(
                 "INSERT INTO accounts(code,name,type,parent_id,is_postable,"
-                "nature,balance_type) VALUES(?,?,?,?,?,?,?)",
+                "nature,balance_type) VALUES(?,?,?,?,?,?,'both')",
                 (code, name, typ, ids.get(parent), postable,
-                 _nature(typ, code), bal))
+                 _nature(typ, code)))
             ids[code] = cur.lastrowid
 
+        open_all_accounts(conn)
         ensure_system_tags(conn)
         restore_gold_sale_pair(conn)
         from models.coa import recompute_levels

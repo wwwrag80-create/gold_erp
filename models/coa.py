@@ -26,10 +26,8 @@ TYPE_LABELS = {"asset": "أصول", "liability": "خصوم", "equity": "حقوق
                "revenue": "إيرادات", "expense": "مصروفات",
                "bridge": "حساب وسيط"}
 NATURE_LABELS = {"debit": "مدين", "credit": "دائن"}
-MEASURE_LABELS = {"cash": "نقد فقط (CASH_ONLY)",
-                  "gold": "ذهب فقط (GOLD_ONLY)",
-                  "both": "نقد وذهب (BOTH)"}
-MEASURE_ENUM = {"cash": "CASH_ONLY", "gold": "GOLD_ONLY", "both": "BOTH"}
+# 5.12.106: كل حسابٍ يقبل الذهب والنقد — لا «نقدي فقط» ولا «وزني فقط»
+MEASURE = "ذهب ونقد"
 
 
 def get_account(conn, account_id):
@@ -123,10 +121,10 @@ def next_child_code(conn, parent_id):
 
 
 def add_sub_account(conn, parent_id, name, username, measurement=None):
-    """يضيف حساباً فرعياً يرث نوع الأب وطبيعته آلياً.
+    """يضيف حساباً فرعياً يرث نوع الأب وطبيعته آلياً — ولا يُطلب سوى الاسم.
 
-    لا يُطلب من المستخدم سوى الاسم؛ ونوع القياس يرث الأب أيضاً ما لم
-    يُحدَّد صراحةً."""
+    `measurement` لا أثر له منذ 5.12.106 (كل حسابٍ يقبل الذهب والنقد)؛
+    بقي لئلا تنكسر النداءات القديمة."""
     name = (name or "").strip()
     if not name:
         raise ValueError("أدخل اسم الحساب")
@@ -144,9 +142,9 @@ def add_sub_account(conn, parent_id, name, username, measurement=None):
     level = (parent["account_level"] or 1) + 1
     cur = conn.execute(
         "INSERT INTO accounts(code,name,type,parent_id,is_postable,nature,"
-        "balance_type,account_level,is_active) VALUES(?,?,?,?,1,?,?,?,1)",
-        (code, name, parent["type"], parent_id, parent["nature"],
-         measurement or parent["balance_type"], level))
+        "balance_type,account_level,is_active)"
+        " VALUES(?,?,?,?,1,?,'both',?,1)",
+        (code, name, parent["type"], parent_id, parent["nature"], level))
     new_id = cur.lastrowid
     # الأب صار تجميعياً — يتوقف عن قبول الحركات ما لم تكن له حركة سابقة
     if not has_movement(conn, parent_id):
@@ -156,7 +154,7 @@ def add_sub_account(conn, parent_id, name, username, measurement=None):
                f"{code} — {name} تحت {parent['code']}")
     return {"id": new_id, "code": code, "name": name, "level": level,
             "type": parent["type"], "nature": parent["nature"],
-            "measurement": measurement or parent["balance_type"]}
+            "measurement": "both"}
 
 
 def rename_account(conn, account_id, new_name, username):
@@ -293,11 +291,16 @@ def transactional_accounts(conn):
         " WHERE is_postable=1 AND is_active=1 ORDER BY code").fetchall()
 
 
-def measurement_of(conn, account_id):
-    """نوع القياس: cash / gold / both — تُبنى عليه حقول السندات."""
-    r = conn.execute("SELECT balance_type FROM accounts WHERE id=?",
-                     (account_id,)).fetchone()
-    return r["balance_type"] if r else "both"
+def weight_ids(conn):
+    """حسابات الأوزان (فواقد الورشة ومقابلات الذهب) وما فُتح تحتها — تُستبعد
+    من **قوائم** المصروفات النقدية كي لا تطول بها؛ ولا يُمنع شيءٌ عليها."""
+    from database.seed import WEIGHT_CODES
+    from models.accounts import subtree_ids_by_code
+    out = set()
+    for code in WEIGHT_CODES:
+        if not str(code).startswith("1"):
+            out.update(subtree_ids_by_code(conn, code) or [])
+    return out
 
 
 def recompute_levels(conn):

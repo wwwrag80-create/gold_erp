@@ -112,8 +112,11 @@ check("السطر: الوزن = الوزن المقيد · بلا فصوص/أح�
       and b["karat"] == kv.active(), b)
 check("والموديل الباقي في الخانة المخفيّة لا يلتصق بالطقم",
       (b["model_no"] or "") == "", b["model_no"])
-check("الجدول: الباركود والوزن المقيد فقط",
-      cols(s) == ["", "الباركود", "الوزن المقيد"], cols(s))
+check("الجدول: الباركود والوزن فقط — بكلمة «الوزن» (5.12.106)",
+      cols(s) == ["", "الباركود", "الوزن المقيد"]
+      and s.grid.horizontalHeaderItem(
+          s.COLS.index("الوزن المقيد")).text() == "الوزن"
+      and "المقيد" not in s.totals.text(), (cols(s), s.totals.text()))
 s.wo_no.setText("N-2")
 s.gold.setValue(0)
 check("وزنٌ فارغ يُرفض", not s.add_row() and "أدخل الوزن" in MSGS[-1],

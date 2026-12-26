@@ -7,7 +7,7 @@ from PyQt5 import QtCore, QtWidgets
 from ui import kit
 
 from database.database import db
-from models import coa, editing, entities, inventory, vouchers
+from models import editing, entities, inventory, vouchers
 from models.accounts import list_postable
 from services import drafts, gold_math, karat_view as kv
 from ui.widgets.draft_keeper import keep as keep_draft
@@ -69,7 +69,7 @@ class NewGoldAccountDialog(QtWidgets.QDialog):
             with db() as conn:
                 res = coa.add_sub_account(
                     conn, acc_id(conn, GOLD_GROUP), self.name.text().strip(),
-                    self.username, measurement="gold")
+                    self.username)
             self.account_id = res["id"]
             self.accept()
         except Exception as e:
@@ -110,8 +110,6 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         self.account_combo = search_combo(
             "اكتب رقم الحساب أو اسمه — أي حساب في شجرة الحسابات…")
         self.account_combo.currentIndexChanged.connect(self.show_balances)
-        self.account_combo.currentIndexChanged.connect(
-            self._apply_measurement_safe)
         self._acc_ent = {}
         self.target_stack = QtWidgets.QStackedWidget()
         self.target_stack.addWidget(self.entity_combo)
@@ -119,9 +117,6 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
 
         self.date = date_edit()
         self.balances = big_label()
-        self.measure_note = QtWidgets.QLabel()
-        self.measure_note.setObjectName("warn")
-        self.measure_note.setWordWrap(True)
 
         # ── شبكة أسطر السند: تسمح بأعيرة مختلفة ونقد في السند الواحد ──
         self.rows = []
@@ -296,7 +291,6 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         lay.addLayout(head)
         info_row = QtWidgets.QHBoxLayout()
         info_row.addWidget(self.balances, 1)
-        info_row.addWidget(self.measure_note)
         lay.addLayout(info_row)
         panels = QtWidgets.QHBoxLayout()
         panels.addWidget(gold_box, 1)
@@ -352,7 +346,6 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         self.target_stack.setCurrentIndex(
             0 if self.target_mode.currentData() == "entity" else 1)
         self.show_balances()
-        self._apply_measurement()
 
     def recalc_equiv(self):
         """المكافئ المعروض بعيار المصنع.
@@ -418,12 +411,6 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
             return "entity", self._acc_ent[aid]
         return "account", aid
 
-    def _apply_measurement_safe(self, *_):
-        try:
-            self._apply_measurement()
-        except Exception:
-            pass
-
     def _select_entity(self, entity_id):
         """يختار حساب الجهة في الحقل العام."""
         for aid, eid in self._acc_ent.items():
@@ -433,34 +420,6 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
                     self.account_combo.setCurrentIndex(i)
                 return True
         return False
-
-    def _apply_measurement(self):
-        """يربط حقول النقد/الذهب بنوع قياس الحساب المختار: حساب نقدي
-        فقط (CASH_ONLY) يُعطَّل فيه إدخال الوزن، والعكس صحيح."""
-        mode, val = self._current_target()
-        measure = "both"
-        if val is not None:
-            with db() as conn:
-                if mode == "entity":
-                    ent = entities.get_entity(conn, val)
-                    if ent:
-                        measure = coa.measurement_of(conn, ent["account_id"])
-                else:
-                    measure = coa.measurement_of(conn, val)
-        gold_ok = measure in ("gold", "both")
-        cash_ok = measure in ("cash", "both")
-        for w in (self.g_weight, self.g_karat):
-            w.setEnabled(gold_ok)
-        self.c_amount.setEnabled(cash_ok)
-        if not gold_ok:
-            self.g_weight.setValue(0)
-        if not cash_ok:
-            self.c_amount.setValue(0)
-        self.measure_note.setText(
-            "" if measure == "both" else
-            ("هذا الحساب نقدي فقط (CASH_ONLY) — إدخال الوزن معطَّل."
-             if measure == "cash" else
-             "هذا الحساب وزني فقط (GOLD_ONLY) — إدخال المبلغ معطَّل."))
 
     def _reload_exp_accounts(self):
         """حسابات المصروف التي يُحمَّل عليها سند الصرف — مرةً لكل تحديث."""
@@ -972,7 +931,6 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
                 " AND account_id IS NOT NULL")}
         self._reload_exp_accounts()
         self.show_balances()
-        self._apply_measurement()
         self.kind_changed()
         self.recalc_equiv()
         self._restore_draft()

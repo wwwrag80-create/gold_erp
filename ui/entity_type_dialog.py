@@ -40,9 +40,6 @@ class NewEntityTypeDialog(QtWidgets.QDialog):
             self.side[k] = rb
             sl.addWidget(rb)
         self.side["asset"].setChecked(True)
-        self.bal = kit.ComboBox()
-        for k, lbl in et.BALANCES:
-            self.bal.addItem(lbl, k)
         self.note = QtWidgets.QLabel("")
         self.note.setObjectName("cardSub")
         self.note.setWordWrap(True)
@@ -53,7 +50,6 @@ class NewEntityTypeDialog(QtWidgets.QDialog):
         form.addRow("اسم النوع (الجمع):", self.plural)
         form.addRow("اسم الجهة الواحدة:", self.label)
         form.addRow("طبيعة الأرصدة:", side_box)
-        form.addRow("الأرصدة:", self.bal)
         bb = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
         bb.button(QtWidgets.QDialogButtonBox.Ok).setText("إنشاء النوع")
@@ -88,7 +84,7 @@ class NewEntityTypeDialog(QtWidgets.QDialog):
             with db() as conn:
                 self.code = et.create(
                     conn, self.plural.text(), self.label.text(), self._side(),
-                    self.bal.currentData(), self.username)
+                    username=self.username)
             self.accept()
         except Exception as e:                      # noqa: BLE001
             err(self, e)

@@ -218,7 +218,7 @@ def create_pay_account(conn, name, kind="cash", username=None):
     cur = conn.execute(
         "INSERT INTO accounts(code,name,type,parent_id,is_postable,nature,"
         "balance_type,account_level,is_active)"
-        " VALUES(?,?,'asset',?,1,'debit','cash',?,1)",
+        " VALUES(?,?,'asset',?,1,'debit','both',?,1)",
         (code, name, parent["id"], int(parent["account_level"] or 1) + 1))
     try:
         from services.audit import log_action

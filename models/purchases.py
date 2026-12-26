@@ -73,11 +73,14 @@ def purchase_accounts(conn, kind):
     if kind == "asset":
         from models.assets import depreciable_accounts
         return depreciable_accounts(conn)
+    from models import coa
+    weight = coa.weight_ids(conn)      # فواقد الورشة ليست مشتريات
     return [dict(r) for r in conn.execute(
         "SELECT id, code, name FROM accounts WHERE type='expense'"
-        " AND is_active=1 AND is_postable=1 AND balance_type<>'gold'"
+        " AND is_active=1 AND is_postable=1"
         " AND code NOT IN (%s) ORDER BY code"
-        % ",".join("?" * len(_NOT_PURCHASABLE)), _NOT_PURCHASABLE)]
+        % ",".join("?" * len(_NOT_PURCHASABLE)), _NOT_PURCHASABLE)
+        if r["id"] not in weight]
 
 
 def ensure_schema(conn):

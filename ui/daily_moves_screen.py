@@ -27,10 +27,12 @@ FILTERS = (("all", "الكل"),) + tuple(
     (k, t) for k, t in day_feed.GROUPS)
 SHORT = {"sale": "مبيعات", "sale_return": "مرتجع", "receipt": "قبض",
          "payment": "صرف", "supply": "توريد", "purchase": "مشتريات",
+         "purchase_return": "مرتجع مشتريات",
          "manual": "قيد يومي", "fixing": "تسكير", "workshop": "فواقد الورشة",
          "other": "أخرى"}
 COLOR = {"sale": "#1E7B45", "sale_return": "#B4232A", "receipt": "#1E6B8F",
          "payment": "#8B5E1E", "supply": "#A8822E", "purchase": "#6B4FA0",
+         "purchase_return": "#9A3F78",
          "manual": "#555555", "fixing": "#2F6F6F", "workshop": "#8A4B2A",
          "other": "#777777"}
 COLS = ["النوع", "رقم المستند", "الجهة", "الوزن", "الأجور / النقد",

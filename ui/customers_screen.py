@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """العملاء — المبيعات والمرتجع والسداد والباقي لكل عميل.
 
-5.12.102: وفوقها **الجهة**: العملاء · الموردون · الجهات الأخرى · وكل نوعٍ
-أنشأه المستخدم. ومن نشتري منهم تنعكس شاشتهم: مشترياتنا منهم ومرتجعنا وما
+5.12.102: وفوقها **الجهة** — 5.12.106: كل جهةٍ تحتها حسابات: العملاء ·
+الموردون · الشركاء · الموظفون · العمال · الجهات الأخرى · وكل نوعٍ أنشأه
+المستخدم أو مجموعةٍ أضافها في الدليل (`customer_board.party_types`). ومن نشتري منهم تنعكس شاشتهم: مشترياتنا منهم ومرتجعنا وما
 سدّدناه لهم والباقي لهم (`customer_board.mode_of`).
 
 شاشةٌ تجيب عن سؤال الإدارة: **من يسدّد ومن يتأخّر؟**
@@ -80,6 +81,21 @@ BUY_HINTS = {
     "آخر سداد": "تاريخ آخر ما سدّدناه لهم حتى نهاية الفترة",
 }
 
+# 5.12.106: وللموظف والعامل — راتبه وأجره لا بضاعته
+STAFF_HINTS = dict(BUY_HINTS, **{
+    "المستحقات": "ما استحقوه في الفترة: الرواتب والأجور من مسير الرواتب أو "
+                 "بقيدٍ يومي",
+    "المرتجع": "قيدٌ يومي جعلهم مدينين مقابل جهةٍ أو بضاعة",
+    "صافي المستحقات": "المستحقات − المرتجع",
+    "السداد": "ما صرفناه لهم: السلف والرواتب وسندات الصرف — ذهباً أو نقداً — "
+              "بعد طرح ما أعادوه بسند قبض",
+    "الباقي": "رصيدٌ سابق + صافي المستحقات − السداد + حركاتٌ أخرى = رصيد "
+              "حسابيه (السلف والمستحقات) معاً: موجبٌ لهم علينا، وسالبٌ لنا "
+              "عليهم",
+    "نسبة المرتجع": "المرتجع ÷ (رصيد سابق + المستحقات)",
+    "نسبة السداد": "السداد ÷ المستحق لهم (رصيد سابق + صافي المستحقات)",
+})
+
 HINTS = {
     "رصيد سابق": "الرصيد قبل بداية الفترة، ومعه الرصيد الافتتاحي للعميل: "
                  "بطاقته، وأرصدة أول المدة، والقيد اليومي الذي طرفه "
@@ -123,13 +139,15 @@ class CustomersScreen(QtWidgets.QWidget):
         # ── الجهة ونشاطها (5.12.102) ──
         self.party = kit.ComboBox()
         self.party.setMinimumWidth(170)
+        self.party.setMaximumWidth(280)      # لا تتمدّد مع عرض الشاشة
         self.party.setToolTip(
-            "أي الجهات تعرض: العملاء، الموردين، أو أي نوعٍ أنشأته — يُحفظ"
-            " اختيارك")
+            "أي الجهات تعرض: العملاء، الموردين، الشركاء، الموظفين… وكل جهةٍ"
+            " تضيفها وتحتها حسابات تظهر هنا وحدها — يُحفظ اختيارك")
         self.mode = kit.ComboBox()
         self.mode.addItem("نبيع لهم (مبيعات)", cb.SALE)
         self.mode.addItem("نشتري منهم (مشتريات)", cb.BUY)
         self.mode.setToolTip("نشاط هذه الجهات — يُحفظ لكل نوعٍ وحده")
+        self.mode.setMaximumWidth(260)
         self.mode_lbl = QtWidgets.QLabel("نشاطهم:")
         self._fill_parties(load_pref("customers.party", "customer"))
         self.party.currentIndexChanged.connect(self._party_changed)
@@ -210,6 +228,7 @@ class CustomersScreen(QtWidgets.QWidget):
             self.tabs.setCurrentIndex(int(load_pref("customers.tab", "0")))
         except Exception:
             pass
+        self._pick_tab = True        # القسم يُختار عند الفتح وتغيير الجهة
         self.tabs.currentChanged.connect(self._tab_changed)
 
         # ── الأزرار ──
@@ -269,6 +288,7 @@ class CustomersScreen(QtWidgets.QWidget):
         who.addWidget(self.mode)
         who.addSpacing(8)
         who.addWidget(self.intro, 1)
+        who.addStretch(0 if self.intro.isVisibleTo(self) else 1)
         lay.addLayout(who)
         lay.addLayout(bar)
         # 5.11.19: شريط المتأخرين في السداد — لا يظهر إلا إن وُجدوا
@@ -347,6 +367,7 @@ class CustomersScreen(QtWidgets.QWidget):
 
     def _party_changed(self, *_):
         save_pref("customers.party", self.etype(), self.user.get("username"))
+        self._pick_tab = True
         self._sync_mode()
         self._apply_terms()
         self.refresh()
@@ -371,8 +392,10 @@ class CustomersScreen(QtWidgets.QWidget):
         self.c_sales.title_lbl.setText(t["sales"])
         self.c_rem.title_lbl.setText(t["rem_card"])
         self.sort_by.setItemText(self.sort_by.findData("sales"),
-                                 "الأعلى مشتريات" if buy else "الأعلى مبيعات")
+                                 f"الأعلى {t['sales'][2:]}")
         self.intro.setText(
+            "ما استحقوه وما صُرف لهم — ذهباً ونقداً — وما بقي لهم؛ "
+            "نقرةٌ مزدوجة تفتح كشف الحساب." if t["staff"] else
             "ما اشتريناه منهم وأرجعناه وسدّدناه وما بقي لهم — "
             "نقرةٌ مزدوجة تفتح كشف الحساب." if buy else
             "ما اشتروه وأرجعوه وسدّدوه وما بقي عليهم — "
@@ -392,7 +415,8 @@ class CustomersScreen(QtWidgets.QWidget):
 
     def over_cols(self):
         t = self.t
-        return [{"العميل": t["one"], "آخر بيع": t["last_sale"]}.get(c, c)
+        return [{"العميل": t["one"], "آخر بيع": t["last_sale"],
+                 "عدد الفواتير": t["count"]}.get(c, c)
                 for c in OVER_COLS]
 
     # ══════════ الأقسام المنقولة ══════════
@@ -494,17 +518,41 @@ class CustomersScreen(QtWidgets.QWidget):
                 self.res = cb.board(conn, d_from, dstr(self.d_to),
                                     self.etype())
             self._update_late()
+            self._open_tab()
             self._render()
         except Exception as e:
             err(self, e)
 
-    def _visible(self):
+    def _open_tab(self):
+        """5.12.106: من تعاملهم نقدٌ كله (مشتريات نقدية) يُفتح لهم قسم النقد
+        — لا جدول ذهبٍ كله أصفار. ولغيرهم القسم الذي اختاره المستخدم."""
+        if not self._pick_tab:
+            return
+        self._pick_tab = False
+        try:
+            want = int(load_pref("customers.tab", "0"))
+        except Exception:                            # noqa: BLE001
+            want = 0
+        if want == 0 and cb.only_cash(self.res["rows"]):
+            want = 1
+        if want != self.tabs.currentIndex():
+            self.tabs.blockSignals(True)             # لا يُحفظ اختياراً
+            self.tabs.setCurrentIndex(want)
+            self.tabs.blockSignals(False)
+
+    def _side(self):
+        """قسم التبويب المفتوح — و«نظرة عامة» بلا قسم."""
+        return {0: "gold", 1: "cash"}.get(self.tabs.currentIndex())
+
+    def _visible(self, side=None):
         if not self.res:
             return []
         rows = self.res["rows"]
-        if self.hide_idle.isChecked():
-            rows = [r for r in rows if r["active"]]
         q = self.search.text().strip()
+        if self.hide_idle.isChecked():
+            # في كل قسمٍ من له فيه حركة — والبحث يجد الاسم في أيّهما
+            rows = [r for r in rows if r["active"]
+                    and (q or cb.moved(r, side))]
         if q:
             from models import entities
             nq = entities.normalize_name(q)
@@ -530,8 +578,7 @@ class CustomersScreen(QtWidgets.QWidget):
                 f"{self._late_days} يوماً — عرض القائمة")
 
     def _count_word(self):
-        return {"customer": "عميلاً", "supplier": "مورداً"}.get(
-            self.etype(), "جهة")
+        return cb.COUNT_WORD.get(self.etype(), "جهة")
 
     def show_late(self):
         try:
@@ -551,10 +598,9 @@ class CustomersScreen(QtWidgets.QWidget):
             err(self, e)
 
     def _render(self):
-        rows = self._visible()
-        self._fill_side(self.t_gold, rows, "gold")
-        self._fill_side(self.t_cash, rows, "cash")
-        self._fill_over(self.t_over, rows)
+        self._fill_side(self.t_gold, self._visible("gold"), "gold")
+        self._fill_side(self.t_cash, self._visible("cash"), "cash")
+        self._fill_over(self.t_over, self._visible())
         self._cards()
         self._selection_changed()
 
@@ -733,7 +779,8 @@ class CustomersScreen(QtWidgets.QWidget):
                                 QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
 
     def _headers(self, t):
-        hints = BUY_HINTS if self.t["buy"] else HINTS
+        hints = (STAFF_HINTS if self.t["staff"] else
+                 BUY_HINTS if self.t["buy"] else HINTS)
         for c in range(t.columnCount()):
             h = t.horizontalHeaderItem(c)
             if h is not None and h.text() in hints:
@@ -746,7 +793,7 @@ class CustomersScreen(QtWidgets.QWidget):
     def _cards(self):
         if not self.res:
             return
-        rows = self._visible()
+        rows = self._visible(self._side())
         total = len(self.res["rows"])
         active = sum(1 for r in self.res["rows"] if r["active"])
         self.c_count.set_value(
@@ -795,7 +842,8 @@ class CustomersScreen(QtWidgets.QWidget):
         parts = [f"<b>{r['name']}</b>"]
         if r["n_sales"]:
             parts.append(
-                f"{r['n_sales']:,} فاتورة · متوسطها "
+                f"{r['n_sales']:,} "
+                f"{'استحقاق' if self.t['staff'] else 'فاتورة'} · متوسطها "
                 f"{_nf.f2(kv.g(r['avg_sale_gold']))} {kv.unit()} و"
                 f"{_nf.f2(r['avg_sale_cash'])} ريال")
         if r["last_sale"]:
@@ -827,9 +875,10 @@ class CustomersScreen(QtWidgets.QWidget):
             d_from = (None if self.since_start.isChecked()
                       else dstr(self.d_from))
             with db(readonly=True) as conn:
-                res = cb.detail(conn, r["account_id"], d_from,
+                res = cb.detail(conn, r["account_ids"], d_from,
                                 dstr(self.d_to),
-                                cb.BUY if self.t["buy"] else cb.SALE)
+                                cb.BUY if self.t["buy"] else cb.SALE,
+                                self.etype())
         except Exception as e:
             err(self, e)
             return
@@ -837,7 +886,9 @@ class CustomersScreen(QtWidgets.QWidget):
                                    self.on_drill_account and
                                    (lambda: self.on_drill_account(
                                        r["account_id"])),
-                                   buy=self.t["buy"])
+                                   buy=self.t["buy"],
+                                   **({"staff": True} if self.t["staff"]
+                                      else {}))
         self._detail_dlg = dlg
         dlg.exec_()
 
@@ -849,8 +900,8 @@ class CustomersScreen(QtWidgets.QWidget):
     def add_account(self):
         try:
             with db(readonly=True) as conn:
-                taken = {x["account_id"] for x in (self.res or {}).get(
-                    "rows", [])}
+                taken = {a for x in (self.res or {}).get("rows", [])
+                         for a in x["account_ids"]}
                 accs = [dict(a) for a in conn.execute(
                     "SELECT id, code, name FROM accounts WHERE is_postable=1"
                     " ORDER BY code").fetchall() if a["id"] not in taken]
@@ -1060,9 +1111,10 @@ class MovementDetailDialog(QtWidgets.QDialog):
     COLS = ["التاريخ", "العملية", "رقم المستند", "الحساب المقابل",
             "يُحسب في", "ذهب", "نقد", "لماذا", "البيان"]
 
-    def __init__(self, parent, name, res, on_ledger=None, buy=False):
+    def __init__(self, parent, name, res, on_ledger=None, buy=False,
+                 staff=False):
         super().__init__(parent)
-        self.buy = buy
+        self.buy, self.staff = buy, staff
         self.setWindowTitle(f"تفصيل الحركة — {name}")
         self.setLayoutDirection(QtCore.Qt.RightToLeft)
         self.resize(1180, 640)
@@ -1070,7 +1122,7 @@ class MovementDetailDialog(QtWidgets.QDialog):
         self.filter = kit.ComboBox()
         self.filter.addItem("كل الأعمدة", "")
         for k in cb.KINDS:
-            self.filter.addItem(_ek_label(k, buy), k)
+            self.filter.addItem(_ek_label(k, buy, staff), k)
         self.filter.currentIndexChanged.connect(self._render)
         self.table = make_table()
         enhance(self.table, key="customers_detail")
@@ -1087,6 +1139,9 @@ class MovementDetailDialog(QtWidgets.QDialog):
             b.clicked.connect(lambda: (self.accept(), on_ledger()))
             head.addWidget(b)
         note = QtWidgets.QLabel(
+            "ما قُيّد له من راتبٍ أو أجر = مستحقات · وما صُرف له من سلفةٍ أو "
+            "راتبٍ أو سند صرف — ذهباً أو نقداً — = سداد · وما أعاده بسند قبض "
+            "ينقص السداد · والافتتاحي = رصيد سابق." if staff else
             "القيد اليومي يُقرأ بحسابه المقابل: دائنٌ مقابل جهةٍ أو بضاعةٍ أو "
             "مصروف = مشتريات · مدينٌ مقابل جهةٍ أو بضاعة = مرتجع · مدينٌ مقابل "
             "صندوقٍ أو خزينةٍ أو خصم = سداد · مقابل «الأرصدة الافتتاحية» = رصيد "
@@ -1132,12 +1187,12 @@ class MovementDetailDialog(QtWidgets.QDialog):
         t = self.res["totals"]
         u = kv.unit()
         self.totals.setText("   ·   ".join(
-            f"{_ek_label(c, self.buy)}: {_nf.f2(kv.g(t[c]['gold']))} {u}"
+            f"{_ek_label(c, self.buy, self.staff)}: {_nf.f2(kv.g(t[c]['gold']))} {u}"
             f" / {_nf.f2(t[c]['cash'])} ريال"
             for c in cb.KINDS if abs(t[c]["gold"]) > 0.005
             or abs(t[c]["cash"]) > 0.005))
 
 
-def _ek_label(cat, buy=False):
-    from models.entry_kind import BUY_LABELS, LABELS
-    return (BUY_LABELS if buy else LABELS).get(cat, cat)
+def _ek_label(cat, buy=False, staff=False):
+    from models import entry_kind
+    return entry_kind.labels(buy, staff).get(cat, cat)

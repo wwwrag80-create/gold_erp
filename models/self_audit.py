@@ -67,8 +67,7 @@ def _fix_staff_structure(conn, username):
                              (cap,))
                 made.append("ربط حساب مستحقاته")
             else:
-                cap = en._create_sub_account(conn, dest, label, "liability",
-                                             "cash")
+                cap = en._create_sub_account(conn, dest, label, "liability")
                 made.append("حساب مستحقات")
             conn.execute("UPDATE entities SET capital_account_id=? WHERE"
                          " id=?", (cap, e["id"]))

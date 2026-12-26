@@ -4154,7 +4154,9 @@ def main():
         _scr44.refresh()
         # الترتيب الأحدث: المقيد والقائم والعيار والأجر في آخر السطر
         # 5.0: «💎 الماس» بعد الأحجار بعد الخصم — للعرض لا للمقيد
-        _order44 = [_scr44.model_no, _scr44.barcode, _scr44.line_gold,
+        # 5.12.106: «العدد» بعد الباركود (للعادية — يُتخطّى في التفصيلية)
+        _order44 = [_scr44.model_no, _scr44.barcode, _scr44.line_pieces,
+                    _scr44.line_gold,
                     _scr44.line_small, _scr44.line_big, _scr44.line_after,
                     _scr44.line_diamond,
                     _scr44.line_reg, _scr44.line_standing,
@@ -4163,7 +4165,8 @@ def main():
               _scr44._chain == _order44 and len(_scr44._enter_navs) >= 1)
         # 4.93: صورة الموديل بعد رقمه، و«الحساب» أُخفي من الجدول
         check("وأعمدة الجدول بالترتيب نفسه بعد عمود الأزرار",
-              _scr44.COLS == ["", "الموديل", "الصورة", "الباركود",
+              [c for c in _scr44.COLS if c not in _scr44.DETAIL_HIDDEN]
+              == ["", "الموديل", "الصورة", "الباركود",
                               "العيار", "الوزن المقيد", "الوزن القائم",
                               "الذهب", "الفصوص", "الأحجار",
                               "الأحجار بعد الخصم", "💎 الماس", "الأجر/جم",
@@ -9337,8 +9340,10 @@ def main():
     check("وقائمة الدخل أُزيلت من الرابط (ورابطها القديم يفتح اللوحة)",
           "قائمة الدخل" not in _pg113 and "<title>الأرباح والخسائر"
           in _pg113)
+    # 5.12.106: ومن لا حركة له مخفيٌّ في آخر الجدول (يجده البحث)
     _rem113 = [float(x.replace(",", "")) for x in _re113.findall(
-        r'<td class="rem(?: cr)?">([-\d.,]+)</td>', _cb113[0])]
+        r'<td class="rem(?: cr)?">([-\d.,]+)</td>', "".join(
+            t for t in _cb113[0].split("<tr ") if " idle" not in t[:40]))]
     check("العملاء: بلا «نظرة عامة»، والأعلى مديونيةً أولاً",
           "نظرة عامة" not in _cb113[3] and len(_rem113) >= 2
           and _rem113 == sorted(_rem113, reverse=True), str(_rem113[:6]))
@@ -9544,7 +9549,8 @@ def main():
                                     "jv-box", "jv-note", "jvUndo",
                                     "jvClear", "contentEditable")))
     import re as _re117
-    # 5.12.74: في المتصفح جدولان — المفصّلة (10 أعمدة) والمختصرة (4)
+    # 5.12.74: في المتصفح جدولان — المفصّلة (10 أعمدة) والعادية (6:
+    # باركود · عدد · وزن · عيار · أجر/جم · أجور)
     _full117, _, _simp117 = _hv117.partition('class="inv-simple"')
     _w117 = [int(x) for x in _re117.findall(
         r'<th width="(\d+)%"', _full117)]
@@ -9552,7 +9558,7 @@ def main():
         r'<th width="(\d+)%"', _simp117)]
     check("فاتورة الطباعة: عرضٌ صريح لكل عمود (مجموعه 100) فلا يُقصّ الأخير",
           len(_w117) == 10 and sum(_w117) == 100
-          and len(_s117) == 4 and sum(_s117) == 100, str((_w117, _s117)))
+          and len(_s117) == 6 and sum(_s117) == 100, str((_w117, _s117)))
     try:
         from PIL import Image as _Im117
         import base64 as _b64

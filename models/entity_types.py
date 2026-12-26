@@ -24,7 +24,6 @@ ASSET_PARENT = "1030"              # الأصول المتداولة — الذ�
 LIABILITY_PARENT = "2010"          # الخصوم المتداولة
 SIDES = (("asset", "مدينون لنا (أصول) — مثل العملاء"),
          ("liability", "دائنون لنا (خصوم) — مثل الموردين"))
-BALANCES = (("both", "ذهب ونقد"), ("cash", "نقد فقط"))
 
 _CACHE = {"key": None, "rows": None}
 
@@ -113,7 +112,11 @@ def codes(conn=None):
 
 def create(conn, plural, label="", side="asset", balance_type="both",
            username=None):
-    """ينشئ نوعاً جديداً وحسابه الرقابي في الشجرة — ويعيد مفتاحه."""
+    """ينشئ نوعاً جديداً وحسابه الرقابي في الشجرة — ويعيد مفتاحه.
+
+    أرصدته ذهبٌ ونقد دائماً (5.12.106)؛ `balance_type` بقي للنداءات
+    القديمة ولا أثر له."""
+    balance_type = "both"
     from models import coa
     from models.entities import TYPE_LABELS, normalize_name
     ensure_schema(conn)
@@ -123,8 +126,6 @@ def create(conn, plural, label="", side="asset", balance_type="both",
         raise ValueError("اكتب اسم النوع — مثال: «مكاتب الصيانة»")
     if side not in dict(SIDES):
         raise ValueError("اختر طبيعة النوع: مدينون لنا أو دائنون لنا")
-    if balance_type not in dict(BALANCES):
-        raise ValueError("اختر الأرصدة: ذهب ونقد، أو نقد فقط")
     taken = {normalize_name(v) for v in dict.values(TYPE_LABELS)}
     taken |= {normalize_name(x) for x in ("العملاء", "الموردون", "الموردين",
                                           "الشركاء", "الموظفون", "الموظفين",

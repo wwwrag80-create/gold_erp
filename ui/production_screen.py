@@ -151,8 +151,7 @@ class NewDestDialog(QtWidgets.QDialog):
             with db() as conn:
                 res = coa.add_sub_account(
                     conn, acc_id(conn, _a.GOLD_GROUP),
-                    self.name.text().strip(), self.username,
-                    measurement="gold")
+                    self.name.text().strip(), self.username)
             self.account_id = res["id"]
             self.accept()
         except Exception as e:
@@ -266,8 +265,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         # «تفصيلي»: السطر كاملاً (الموديل والذهب والفصوص والأحجار…)
         from ui.widgets.common import load_pref
         self.b_normal = kit.RadioButton("عادي")
-        self.b_normal.setToolTip("الباركود والوزن فقط — والوزن هو الوزن"
-                                 " المقيد")
+        self.b_normal.setToolTip("الباركود والوزن فقط")
         self.b_detail = kit.RadioButton("تفصيلي")
         self.b_detail.setToolTip("الموديل والذهب والفصوص والأحجار والماس"
                                  " والملاحظات والعيار")
@@ -497,7 +495,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
                 hidden += stretch
             if widget is self.gold:
                 cap.setText("الوزن" if normal else "الذهب")
-                widget.setToolTip("الوزن المقيد للطقم" if normal else "")
+                widget.setToolTip("وزن الطقم" if normal else "")
         g.setColumnStretch(self._spacer_col, hidden)
         if normal:
             # لا يبقى في السطر المخفيّ ما يُضاف صامتاً
@@ -1081,6 +1079,11 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         two_line_header(self.grid, [self.HEAD_SHOWN.get(h, h)
                                     for h in self._headers()])
         self._hide_detail_cols()
+        # 5.12.106: «الوزن» في «عادي» — لا «الوزن المقيد»
+        word = self._weight_word()
+        if word == "الوزن":
+            self.grid.horizontalHeaderItem(
+                self.COLS.index("الوزن المقيد")).setText(word)
         fit_columns(self.grid, self.COL_W)
         if rows:
             self._bold_row(len(rows) - 1)
@@ -1090,8 +1093,8 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
                                edit_tip="تعديل هذا السطر كاملاً",
                                del_tip="حذف هذا السطر من الدفعة")
         self.totals.setText(
-            f"عدد أطقم الدفعة: {len(self.batch)}   |   إجمالي الوزن "
-            f"المقيد: {_nf.f2(kv.g(total18))} {kv.unit()}"
+            f"عدد أطقم الدفعة: {len(self.batch)}   |   إجمالي {word}: "
+            f"{_nf.f2(kv.g(total18))} {kv.unit()}"
             + (f"   |   💎 الماس (للعرض): {_nf.f2(t_dia)} جم"
                if t_dia > 0 else ""))
         self.recalc()
@@ -1105,6 +1108,11 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
                     or float(b.get("diamond") or 0)
                     or (b.get("notes") or "").strip()
                     or int(b.get("karat") or kv.active()) != kv.active())
+
+    def _weight_word(self):
+        """«الوزن» والدفعة كلها «عادي»، و«الوزن المقيد» متى وُجد تفصيل."""
+        return ("الوزن" if self.is_normal() and not any(
+            self._row_detailed(b) for b in self.batch) else "الوزن المقيد")
 
     def _hide_detail_cols(self):
         """«عادي»: الجدول بالباركود والوزن المقيد (والموديل إن كان لسطرٍ
@@ -1241,6 +1249,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
             # الحد الفاصل: ما تحته يُخزَّن بمكافئ 18 دائماً مهما كان
             # عيار السطر — فالميزان لا يتزن إلا بوحدة واحدة.
             batch = [_to_store(b) for b in self.batch]
+            _word = self._weight_word()
             with busy(self, "جارٍ ترحيل الدفعة…", stage="ترحيل توريد"):
                 with db() as conn:
                     if self.is_editing:
@@ -1300,10 +1309,14 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
                               f"{res['moved_dest'][0]} إلى "
                               f"{res['moved_dest'][1]}.")
             else:
-                lines = "\n".join(f"• {i['work_order_no']}: مقيد "
-                                  f"{_nf.f2(kv.g(i['registered_weight']), sep=False)} / قائم "
-                                  f"{_nf.f2(kv.g(i['standing_gold']), sep=False)} {kv.unit()}"
-                                  for i in res["items"])
+                def _one(i):
+                    reg = _nf.f2(kv.g(i["registered_weight"]), sep=False)
+                    if _word == "الوزن":
+                        return f"• {i['work_order_no']}: {reg} {kv.unit()}"
+                    std = _nf.f2(kv.g(i["standing_gold"]), sep=False)
+                    return (f"• {i['work_order_no']}: مقيد {reg} / قائم "
+                            f"{std} {kv.unit()}")
+                lines = "\n".join(_one(i) for i in res["items"])
                 if res.get("dest_name"):
                     lines = f"إلى حساب: {res['dest_name']}\n" + lines
             was_editing = bool(self.is_editing)
@@ -1323,7 +1336,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
             posted(self, (f"تم ترحيل فاتورة الوارد {_sno} (قيد رقم "
                           f"{res.get('entry_id')})\n" if _sno else
                           f"تم ترحيل الدفعة بقيد رقم {res.get('entry_id')}\n")
-                   + "إجمالي الوزن المقيد: "
+                   + f"إجمالي {_word}: "
                        f"{_nf.f2(kv.g(res.get('total_registered') or 0), sep=False)} "
                        f"{kv.unit()}\n{lines}", "work_orders",
                    (res.get("items") or [{}])[0].get("id"),

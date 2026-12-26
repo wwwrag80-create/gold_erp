@@ -923,19 +923,25 @@ check("وعمود «البيان» في الجدول بنصّ القيد",
 code, h = call("GET", "moves", {"g": "manual", "per": "all"})
 check("و«كل الحركة» بزرّها يُظهر القديم", "قيدٌ قديم قبل خمسة أيام" in h)
 code, h = call("GET", "moves", {})
-check("لوحة «فواقد الورشة» بين اللوحات (ولو بلا عمليات)",
-      "فواقد الورشة" in h and "g=workshop" in h)
-code, h = call("GET", "moves", {"g": "workshop"})
-check("وتُظهر عمليات خزينة التصنيع بطرفيها وبيانها",
-      code == 200 and "فاقد مرحلة الصبّ" in h and 'class="sides"' in h
-      and "خزينة التصنيع" in h and "WL-" in h, h[-1500:])
+check("لوحة واحدة «أخرى» للفواقد والتسكيرات، ولوحتا المشتريات ومرتجعها"
+      " (5.12.106)", "<b>أخرى</b>" in h and "g=other" in h
+      and "<b>المشتريات</b>" in h and "<b>مرتجع المشتريات</b>" in h
+      and "g=purchase_return" in h and "g=workshop" not in h
+      and "g=fixing" not in h and "<b>فواقد الورشة</b>" not in h
+      and "<b>التسكير</b>" not in h)
+code, h2 = call("GET", "moves", {"g": "workshop"})
 code, h = call("GET", "moves", {"g": "other"})
-check("ولم تعد في «عمليات أخرى»", "فاقد مرحلة الصبّ" not in h)
+check("والرابط المحفوظ القديم للفواقد يفتح «أخرى»",
+      "فاقد مرحلة الصبّ" in h2 and "أخرى —" in h2)
+check("«أخرى» تُظهر الفاقد باسم عمليته وبطرفيه وبيانه",
+      code == 200 and "فاقد مرحلة الصبّ" in h and 'class="sides"' in h
+      and "خزينة التصنيع" in h and "WL-" in h
+      and 'data-op="فواقد الورشة"' in h, h[-1500:])
 with db(readonly=True) as c:
     _off = [x["u"] for x in mweb.offline_list(c, "/" + TOK, True)]
-check("ونسخة الجوال تحفظ اللوحة و«كل الحركة» بزرّها (فواقد الورشة أيضاً)",
-      any(u.endswith("/moves?g=workshop") for u in _off)
-      and any(u.endswith("/moves?per=all&g=workshop") for u in _off),
+check("ونسخة الجوال تحفظ «أخرى» والمشتريات و«كل الحركة» بزرّها",
+      all(any(u.endswith(f"/moves?{x}") for u in _off) for x in (
+          "g=other", "per=all&g=other", "g=purchase", "g=purchase_return")),
       [u for u in _off if "moves" in u][:6])
 
 print()

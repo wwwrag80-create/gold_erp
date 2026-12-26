@@ -47,7 +47,7 @@ def accrued_account_id(conn, employee_id):
         from models.entities import _create_sub_account
         acc = _create_sub_account(conn, ACCRUED,
                                   f"مستحقات الموظف: {row['name']}",
-                                  "liability", "cash")
+                                  "liability")
         conn.execute("UPDATE entities SET capital_account_id=? WHERE id=?",
                      (acc, row["id"]))
         return acc

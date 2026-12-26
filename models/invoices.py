@@ -389,7 +389,10 @@ def _fetch_cart_lines(conn, cart, kind, skip_ids=None, invoice_date=None):
                     # 5.5: الفاتورة الضريبية بالأطقم — سعر الطقم وعدد قطعه
                     # وسطر الأصل في الإشعار الدائن (يُتجاهل في غيرها)
                     "piece_price": c.get("piece_price"),
+                    # 5.12.106: وعدد السطر في الفاتورة العادية — للعرض والطباعة،
+                    # لا يدخل الوزن ولا الأجر ولا القيد
                     "pieces": int(c.get("pieces") or 0),
+                    "pieces_given": c.get("pieces") not in (None, ""),
                     "src_item_id": c.get("src_item_id"),
                     "gold_price": c.get("gold_price")})
     return out
@@ -981,6 +984,8 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
                  li.get("src_item_id"),
                  float(_tx.line_tx(li, tx).get("gold_price") or 0),
                  _icur.lastrowid))
+        else:
+            _set_pieces(conn, _icur.lastrowid, li, wo)
         if li.get("wage_only"):
             continue                 # أجرٌ فقط: لا مخزون يتحرّك
         if kind == "sale_return" and not wo["is_bulk"] and not li.get("acc"):
@@ -1162,6 +1167,44 @@ def last_wage(conn, wo_id):
     return dict(r) if r else None
 
 
+def line_pieces(pieces, wo):
+    """عدد السطر في الفاتورة العادية (5.12.106): المكتوب، وإلا عدد قطع بطاقة
+    الطقم، وإلا فالطقم المفرد واحد. والرقم التجميعي بلا عددٍ مكتوب: 0 —
+    رصيدٌ وزني لا يُعرف عدده فلا يُخترع له رقم."""
+    n = int(pieces or 0)
+    if n > 0:
+        return n
+    keys = wo.keys() if wo is not None else ()
+    if "is_bulk" in keys and wo["is_bulk"]:
+        return 0
+    # `card_pieces`: صفٌّ جُمع فيه السطر وبطاقته (المعاينة المجمّعة)
+    c = next((c for c in ("card_pieces", "pieces") if c in keys), None)
+    return max(1, int((wo[c] if c else 0) or 1))
+
+
+def _set_pieces(conn, item_id, li, wo):
+    """يحفظ عدد السطر — المكتوب، وإلا عدد البطاقة، وإلا واحد كما تقترح
+    الشاشة؛ فالمسجَّل من رابط المدير كالمسجَّل منها. وسطر الأجر بلا عدد."""
+    n = (int(li.get("pieces") or 0) if li.get("pieces_given")
+         or li.get("wage_only") else line_pieces(0, wo) or 1)
+    if n:
+        conn.execute("UPDATE invoice_items SET pieces=? WHERE id=?",
+                     (n, item_id))
+
+
+def last_pieces(conn, wo):
+    """العدد المقترح للطقم: آخر ما كُتب له في فاتورة، وإلا عدد بطاقته، وإلا
+    واحد (5.12.106)."""
+    if wo["is_bulk"]:
+        return 1
+    r = conn.execute(
+        "SELECT it.pieces FROM invoice_items it JOIN invoices i ON"
+        " i.id=it.invoice_id WHERE it.work_order_id=? AND i.is_deleted=0"
+        " AND it.pieces>0 ORDER BY i.invoice_date DESC, i.id DESC,"
+        " it.id DESC LIMIT 1", (wo["id"],)).fetchone()
+    return line_pieces(r["pieces"] if r else 0, wo)
+
+
 def get_invoice_full(conn, invoice_id):
     """الفاتورة مع كل أطقمها — لتعبئة الشاشة عند التعديل. تُستخدم
     القيم المخزَّنة تاريخياً بجدول invoice_items (وزن السطر وأجره) لا
@@ -1176,7 +1219,7 @@ def get_invoice_full(conn, invoice_id):
         "SELECT it.id item_id, it.work_order_id, it.registered_weight,"
         " it.wage_per_gram, it.wages, COALESCE(it.karat,0) karat,"
         " COALESCE(it.line_note,'') line_note, it.stock_account_id,"
-        " COALESCE(it.diamond,0) diamond,"
+        " COALESCE(it.diamond,0) diamond, COALESCE(it.pieces,0) pieces,"
         " w.work_order_no, w.is_bulk, COALESCE(w.is_service,0) is_service,"
         " w.gold_weight, w.small_stones, w.big_stones, w.stones_after_discount"
         " FROM invoice_items it JOIN work_orders w ON w.id=it.work_order_id"
@@ -1758,9 +1801,17 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
             if li.get("diamond_given"):
                 conn.execute("UPDATE invoice_items SET diamond=? WHERE id=?",
                              (li.get("diamond") or 0.0, prev["id"]))
+            # 5.12.106: والعدد والعيار وصفان — تغييرهما وحدهما يُحفظ بلا
+            # أثرٍ في وزنٍ أو قيد (الوزن هنا بمكافئ 18 على أي حال)
+            if li.get("pieces_given"):
+                conn.execute("UPDATE invoice_items SET pieces=? WHERE id=?",
+                             (li.get("pieces") or 0, prev["id"]))
+            if li.get("karat"):
+                conn.execute("UPDATE invoice_items SET karat=? WHERE id=?",
+                             (int(li["karat"]), prev["id"]))
 
         if prev is None:
-            conn.execute(
+            _nc = conn.execute(
                 "INSERT INTO invoice_items(invoice_id,work_order_id,"
                 "registered_weight,wage_per_gram,wages,karat,"
                 "stock_account_id,line_note,diamond)"
@@ -1768,6 +1819,7 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
                 (invoice_id, wid, w, wage, wages,
                  int(li.get("karat") or 0), li.get("acc"),
                  li.get("note") or "", li.get("diamond") or 0.0))
+            _set_pieces(conn, _nc.lastrowid, li, wo)
             if _svc:
                 dg += wages
                 added.append(f"{wo['work_order_no']} {_nf.f2(wages)}")

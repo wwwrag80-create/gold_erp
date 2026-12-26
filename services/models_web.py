@@ -2451,6 +2451,7 @@ _JS = """
    if(!whole){tn+=cn;tw+=cw;}});
   // 4.59: الطلبات — بالعميل أو رقم الطلب أو رقم موديلٍ فيه
   // 4.73: والعملاء — باسم العميل أو رقم حسابه
+  document.body.classList.toggle('srch',!!v);
   document.querySelectorAll('.order,tr.crow,.dayd').forEach(function(o){
    var hit=!v||(o.getAttribute('data-s')||'').indexOf(v)>=0;
    o.style.display=hit?'':'none'; if(hit)n++;});
@@ -2460,6 +2461,17 @@ _JS = """
     ' موديل · '+tn+' طقم · '+fmt(tw)+'</b>';}
  }
  if(q){q.addEventListener('input',run); if(q.value){run();}}
+ // 5.12.106: العملاء والجهات — الاسم يفتح نشاطه، و«المبيعات/السداد…» تفرز
+ document.addEventListener('click',function(e){var t=e.target;
+  var c=t.closest&&t.closest('a[data-cat]');
+  if(c){e.preventDefault();var k=c.getAttribute('data-cat');
+   document.querySelectorAll('a[data-cat]').forEach(function(a){
+    a.classList.toggle('on',a===c);});
+   document.querySelectorAll('tr.crow[data-cat]').forEach(function(r){
+    r.classList.toggle('catoff',!!k&&r.getAttribute('data-cat')!==k);});return;}
+  if(t.closest&&t.closest('a,button,input,select,label'))return;
+  var g=t.closest&&t.closest('tr.go[data-href]');
+  if(g)location.href=g.getAttribute('data-href');});
  // عدد الصور في الصف — يُحفظ في الجهاز نفسه
  var cb=document.querySelectorAll('.cols button[data-c]');
  function setCols(n){
@@ -2670,6 +2682,7 @@ def page_html(conn, query, base):
     unit = _e(kv.unit())
 
     pnl_title = _e(_pnl_title())
+    pbar = btitle = ""                   # للعملاء والجهات وحدها
     seg = "".join(
         f'<a class="{"on" if view == k else ""}" href="'
         f'{_e(_link(base, tab=tab, view=k, sort=sort, day=query.get("day")))}'
@@ -2683,7 +2696,15 @@ def page_html(conn, query, base):
                      ("stones", "💎 أحجار فقط")))
 
     if tab == "customers":
-        body, summary, tools, seg = _board(conn, query, base)
+        w = (_who_page(conn, query, base)
+             if str(query.get("who") or "").isdigit() else None)
+        if not w and query.get("late") == "1":
+            w = _late_page(conn, query, base) + ("المتأخرون في السداد",)
+        body, summary, tools, seg = (w or _board(conn, query, base))[:4]
+        pbar = "" if w else _party_bar(conn, query, base)
+        btitle = _board_title(conn, query, base)
+        if w:
+            btitle = f"{w[4]} — {btitle.split(' — ')[0 if query.get('late') == '1' and not query.get('who') else -1]}"
     elif tab == "pnl":
         body, summary, tools, seg = _pnl(conn, query, base)
     elif tab == "received":
@@ -2714,7 +2735,7 @@ def page_html(conn, query, base):
            f' فيعرض لك أقرب موديلات الدليل إليه">📷 بحث بالصورة</a>'
            if tab == "guide" else "")
     title = ((pnl_title if tab == "pnl" else
-              "العملاء — المبيعات والسداد" if board else "دليل الموديلات")
+              _e(btitle) if board else "دليل الموديلات")
              + (f" — {_e(co)}" if co else ""))
     cols = "".join(f'<button type="button" data-c="{c}">{c}</button>'
                    for c in COLS)
@@ -2733,7 +2754,8 @@ def page_html(conn, query, base):
                if tab == "pnl" else "")
     again = (_link(base, tab=tab, side=query.get("side"),
                    **{k: query.get(k)
-                      for k in ("from", "to", "all", "f", "party", "dim", "per",
+                      for k in ("from", "to", "all", "f", "party", "act",
+                                "who", "late", "days", "sort", "dim", "per",
                                 "m", "pv")})
              if board else
              _link(base, tab=tab, view=view, sort=sort,
@@ -2752,7 +2774,7 @@ def page_html(conn, query, base):
  على سطح المكتب</button><input id="q" type="search"
  placeholder="{hint}"></div>
 </div>{nav}<div id="instmsg" class="instmsg" style="display:none"></div></header><main>
-<div class="top"><nav class="seg">{seg}</nav><span class="sep"></span>
+{pbar}<div class="top"><nav class="seg">{seg}</nav><span class="sep"></span>
 {tools}
 {cols_bar}</div>
 <section class="sum">{summary}<div id="pick" class="pick"
@@ -2784,12 +2806,27 @@ padding:8px 6px;border-bottom:2px solid var(--line);line-height:1.3}
 white-space:nowrap;font-variant-numeric:tabular-nums}
 .board td.n{text-align:right;font-weight:600}
 .board tr.crow:nth-child(even) td{background:#fbf8f2}
+body:not(.srch) .board tr.idle{display:none}
 .board tr.tot td{background:#2b2723;color:#fff;font-weight:700}
 .board td.rem{font-weight:700}
 .g-ok{color:var(--in);font-weight:600} .g-mid{color:#8a6d1d;font-weight:600}
 .g-low{color:#b0791c;font-weight:600} .g-bad{color:#b3261e;font-weight:600}
 .cr{color:var(--in)} .late{color:#b3261e}
 form.tools label{display:flex;gap:4px;align-items:center;font-size:13px}
+.sum a.tap{color:inherit;text-decoration:none;display:block}
+.sum a.tap div{height:100%;box-sizing:border-box;cursor:pointer}
+.sum a.tap:hover div{background:#FFF6E0}
+.pbar{margin-bottom:6px}.plbl{font-weight:700;color:#6b5a45;font-size:13.5px}
+.board tr.go{cursor:pointer}.board tr.go:hover td{background:#FFF6E0!important}
+.board a.who{color:inherit;text-decoration:none;display:block}
+.board td small{color:#8a7a66;font-weight:400;white-space:normal}
+.board tr.catoff{display:none!important}
+.board .c-sales{color:#8a6a1e}.board .c-returns{color:#b3261e}
+.board .c-paid{color:var(--in)}.board .c-open,.board .c-other{color:#8a7a66}
+.btn.sm{display:inline-flex;gap:4px;align-items:center;font-size:12.5px;
+padding:5px 11px;border-radius:9px;text-decoration:none;font-weight:700}
+.btn.gold{background:var(--gold);color:#fff}
+.btn.gh{background:#fff;border:1px solid var(--line);color:var(--brown)}
 """
 
 _GRADE_CSS = {"مسدَّد": "g-ok", "ممتاز": "g-ok", "جيد": "g-mid",
@@ -3075,22 +3112,248 @@ def _board_period(query):
     return (None if all_ else frm), frm, to, all_
 
 
-def _board(conn, query, base):
+def _board_ctx(conn, query, base):
+    """ما تقرؤه اللوحة من الرابط: الجهة ونشاطها والفترة والترتيب والقسم —
+    و`keep` ما يخالف الافتراضي وحده، فالرابط واحدٌ كل يوم والنسخة المحفوظة
+    على الجوال تُفتح به."""
     from models import customer_board as cb
-    from services import karat_view as kv
-    # «نظرة عامة» أُلغيت من الرابط (4.89) — ورابطها المحفوظ يفتح الذهب
+    from services import year_db
     side = query.get("side") if query.get("side") in (
         "gold", "cash", "aging") else "gold"
     d_from, frm, to, all_ = _board_period(query)
     # 5.12.102: الجهة كما في الشاشة — العملاء أو الموردون أو أي نوعٍ أنشأه
     # المستخدم، ومن نشتري منهم بأسماء الشراء
-    parties = cb.party_types()
+    parties = cb.party_types(conn)
     party = query.get("party") if query.get("party") in dict(
         parties) else "customer"
-    res = cb.board(conn, d_from, to, party)
+    # 5.12.106: ونشاطهم كالشاشة — محفوظُ البرنامج ما لم يُختر هنا غيره
+    saved = cb.mode_of(conn, party)
+    mode = query.get("act") if (party not in cb.FIXED_MODE and query.get(
+        "act") in (cb.SALE, cb.BUY)) else saved
+    # 5.11.18: الترتيب باختيار المدير — الأعلى رصيداً (الافتراضي) أو سداداً
+    srt = query.get("sort") if query.get("sort") in (
+        "remaining", "paid", "sales", "name") else "remaining"
+    return {"side": side, "d_from": d_from, "from": frm, "to": to,
+            "all": all_, "parties": parties, "party": party, "mode": mode,
+            "sort": srt, "keep": {
+                "party": None if party == "customer" else party,
+                "act": None if mode == saved else mode,
+                "from": None if all_ else frm,
+                "to": None if to == year_db.ref_today().isoformat() else to,
+                "sort": None if srt == "remaining" else srt}}
+
+
+def _cust_link(base, side="gold", **keep):
+    return _link(base, tab="customers",
+                 side=None if side == "gold" else side, **keep)
+
+
+def _party_bar(conn, query, base):
+    """سطر «الجهة» ثم «نشاطهم» أعلى اللوحة — كشاشة «المبيعات والسداد» في
+    البرنامج (5.12.106)."""
+    from models import customer_board as cb
+    x = _board_ctx(conn, query, base)
+    pick = "".join(
+        f'<a class="{"on" if x["party"] == k else ""}" href="'
+        f'{_e(_cust_link(base, x["side"], **dict(x["keep"], party=None if k == "customer" else k, act=None)))}">'
+        f'{_e(t)}</a>' for k, t in x["parties"])
+    act = ""
+    if x["party"] not in cb.FIXED_MODE:
+        saved = cb.mode_of(conn, x["party"])
+        act = ('<span class="plbl">نشاطهم</span><nav class="seg">' + "".join(
+            f'<a class="{"on" if x["mode"] == k else ""}" href="'
+            f'{_e(_cust_link(base, x["side"], **dict(x["keep"], act=None if k == saved else k)))}">'
+            f'{t}</a>' for k, t in ((cb.SALE, "نبيع لهم"),
+                                    (cb.BUY, "نشتري منهم"))) + "</nav>")
+    return (f'<div class="top pbar"><span class="plbl">الجهة</span>'
+            f'<nav class="seg">{pick}</nav>{act}</div>')
+
+
+def _who_page(conn, query, base):
+    """نشاط اسمٍ واحد: كل عملياته — الأحدث أولاً — وفي أي عمودٍ حُسبت،
+    وصورها وفاتورتها (5.12.106). هو «تفصيل الحركة» في البرنامج بأرقامه."""
+    from models import customer_board as cb
+    from services import karat_view as kv
+    from services import manager_web as _mweb
+    x = _board_ctx(conn, query, base)
+    who = int(query["who"])
+    m = next((r for r in cb._members(conn, x["party"])
+              if r["account_id"] == who), None)
+    if m is None:
+        return None
+    trm = cb.terms(x["party"], x["mode"])
+    res = cb.detail(conn, m["account_ids"], x["d_from"], x["to"], x["mode"],
+                    x["party"])
+    t = res["totals"]
+    u = _e(kv.unit())
+
+    def rem(d):
+        return (t["open"][d] + t["sales"][d] - t["returns"][d]
+                - t["paid"][d] + t["other"][d])
+
+    def card(title, g, c, css=""):
+        return (f'<div{css}>{_e(title)}<b>{_nf.f2(kv.g(g))} '
+                f'<small>{u}</small></b>{_nf.f2(c)} ريال</div>')
+    summary = (
+        card(trm["sales"], t["sales"]["gold"], t["sales"]["cash"])
+        + card("المرتجع", t["returns"]["gold"], t["returns"]["cash"],
+               ' class="out"')
+        + card("السداد", t["paid"]["gold"], t["paid"]["cash"], ' class="in"')
+        + card("الباقي", rem("gold"), rem("cash")))
+    rows = list(reversed(res["rows"]))
+    cats = [k for k in cb.KINDS if any(r["cat"] == k for r in rows)]
+    names = {r["cat"]: r["cat_label"] for r in rows}
+    seg = ('<a class="on" href="#" data-cat="">الكل</a>' + "".join(
+        f'<a href="#" data-cat="{k}">{_e(names[k])}</a>' for k in cats))
+    keep = x["keep"]
+    tools = (
+        f'<a class="btn sm gh" href="{_e(_cust_link(base, x["side"], **keep))}">'
+        f'→ {_e(trm["plural"])}</a>'
+        '<form class="tools" method="get" action="' + _e(base) + '">'
+        + "".join(f'<input type="hidden" name="{k}" value="{_e(v)}">'
+                  for k, v in (("tab", "customers"), ("side", x["side"]),
+                               ("party", x["party"]), ("act", keep["act"]),
+                               ("sort", keep["sort"]), ("who", who),
+                               ("f", "1")) if v not in (None, ""))
+        + f'<label>من <input type="date" name="from" value="{_e(x["from"])}">'
+          f'</label><label>إلى <input type="date" name="to" value="'
+          f'{_e(x["to"])}"></label><label><input type="checkbox" name="all"'
+          f' value="1"{" checked" if x["all"] else ""}> منذ البداية</label>'
+          '<button type="submit">عرض</button></form>'
+        + (f'<a class="btn sm gh" href="'
+           f'{_e(_mweb._link(base, "/stmt", acc=who))}">كشف الحساب</a>'))
+    shown = rows[:_mweb.LATEST_ROWS]
+    trs = []
+    for r in shown:
+        sg = -1.0 if r["cat"] in ("returns", "paid") else 1.0
+        s_ = _e(" ".join(str(v) for v in (
+            r["date"], r["op"], r["doc_no"], r["name"], r["desc"],
+            r["cat_label"]) if v).lower())
+        prev = r["op"] == "رصيد سابق"
+        trs.append(
+            f'<tr class="crow" data-s="{s_}" data-cat="{r["cat"]}">'
+            f'<td>{_e("" if prev else r["date"])}</td><td>{_e(r["op"])}</td>'
+            f'<td>{_e(r["doc_no"] or "—")}</td><td class="n">{_e(r["name"])}'
+            + (f'<br><small>{_e(r["desc"])}</small>' if r["desc"] else "")
+            + f'</td><td><b class="c-{r["cat"]}">{_e(r["cat_label"])}</b></td>'
+            f'<td>{_nf.f2(kv.g(r["gold"] * sg)) if r["gold"] else ""}</td>'
+            f'<td>{_nf.f2(r["cash"] * sg) if r["cash"] else ""}</td><td>'
+            + ("" if prev else _mweb._doc_links(base, r["src"], r["sid"],
+                                                r["eid"])) + '</td></tr>')
+    if not trs:
+        body = '<div class="empty">لا عمليات في هذه الفترة</div>'
+    else:
+        body = ("<table><thead><tr>" + "".join(
+            f"<th>{h}</th>" for h in (
+                "التاريخ", "العملية", "المستند", "الطرف / البيان", "يُحسب في",
+                f"الذهب ({u})", "النقد (ريال)", "")) + "</tr></thead><tbody>"
+            + "".join(trs) + "</tbody></table>"
+            + _mweb._more_note(len(rows) - len(shown)))
+    return body, summary, tools, seg, m["name"]
+
+
+def _late_page(conn, query, base):
+    """من هم المتأخرون في السداد: نافذة البرنامج نفسها بأعمدتها وعدد أيامها
+    — والاسم يفتح نشاطه (5.12.106)."""
+    from models import customer_board as cb
+    from services import karat_view as kv
+    x = _board_ctx(conn, query, base)
+    trm = cb.terms(x["party"], x["mode"])
+    raw = str(query.get("days") or "")
+    d0 = cb.late_days(conn)
+    days = min(3650, max(1, int(raw))) if raw.isdigit() else d0
+    rows = cb.late_payers(conn, days, etype=x["party"])
+    u, keep = _e(kv.unit()), x["keep"]
+    summary = (
+        f'<div class="out">⚠ متأخرون في السداد<b>{len(rows):,}</b>'
+        f'لم يسدّدوا منذ أكثر من {days} يوماً</div>'
+        f'<div>عليهم ذهب<b>{_nf.f2(kv.g(sum(r["gold"] for r in rows)))}</b>'
+        f'{u}</div><div>عليهم نقد<b>{_nf.f2(sum(r["cash"] for r in rows))}</b>'
+        'ريال</div>')
+    seg = (f'<a href="{_e(_cust_link(base, x["side"], **keep))}">→ '
+           f'{_e(trm["plural"])}</a><a class="on" href="#">المتأخرون في '
+           'السداد</a>')
+    tools = (
+        '<form class="tools" method="get" action="' + _e(base) + '">'
+        + "".join(f'<input type="hidden" name="{k}" value="{_e(v)}">'
+                  for k, v in (("tab", "customers"), ("side", x["side"]),
+                               ("party", keep["party"]), ("act", keep["act"]),
+                               ("late", "1")) if v)
+        + f'<label>لم يسدّد منذ أكثر من <input type="number" name="days" '
+          f'min="1" max="3650" value="{days}" style="width:80px"> يوماً'
+          '</label><button type="submit">عرض</button></form>')
+    if not rows:
+        return ('<div class="empty">لا متأخرين في هذه المدة</div>', summary,
+                tools, seg)
+    trs = []
+    for r in rows:
+        href = _e(_cust_link(base, x["side"], **keep, who=r["account_id"]))
+        s_ = _e(f'{r["name"]} {r.get("code") or ""} {r["phone"]}'.lower())
+        trs.append(
+            f'<tr class="crow go" data-href="{href}" data-s="{s_}">'
+            f'<td class="n"><a class="who" href="{href}">{_e(r["name"])}</a>'
+            f'</td><td>{_e(r["phone"] or "—")}</td>'
+            f'<td>{_e(r["last_paid"] or "لم يسدّد أبداً")}</td>'
+            f'<td class="late"><b>{r["days"]:,}</b>'
+            + (" <small>منذ آخر بيع</small>" if r["never"] else "") + '</td>'
+            f'<td>{_nf.f2(kv.g(r["gold"])) if r["gold"] > 0.005 else "—"}</td>'
+            f'<td>{_nf.f2(r["cash"]) if r["cash"] > 0.005 else "—"}</td></tr>')
+    body = ("<table><thead><tr>" + "".join(
+        f"<th>{h}</th>" for h in (_e(trm["one"]), "الجوال", "آخر سداد",
+                                  "الأيام", f"عليه ذهب ({u})",
+                                  "عليه نقد (ريال)"))
+        + "</tr></thead><tbody>" + "".join(trs) + "</tbody></table>")
+    return body, summary, tools, seg
+
+
+def board_offline_urls(conn, base):
+    """[(الرابط، كل كم ثانية)] صفحات الجهات بأقسامها — كما تطلبها أزرارها."""
+    from models import customer_board as cb
+    out = []
+    for k, _t in cb.party_types(conn):
+        p = None if k == "customer" else k
+        for side in ("gold", "cash", "aging"):
+            if (k, side) != ("customer", "gold"):     # تلك أُدرجت أصلاً
+                out.append((_cust_link(base, side, party=p), 300))
+        if cb.mode_of(conn, k) == cb.SALE and k != "partner":
+            out += [(_cust_link(base, side, party=p, late="1"), 300)
+                    for side in ("gold", "cash")]
+    return out
+
+
+def who_offline_urls(conn, base):
+    """[(رابط نشاط الاسم، حساباته)] — للقسمين: الذهب والنقد."""
+    from models import customer_board as cb
+    out = []
+    for k, _t in cb.party_types(conn):
+        p = None if k == "customer" else k
+        for m in cb._members(conn, k):
+            out += [(_cust_link(base, side, party=p, who=m["account_id"]),
+                     m["account_ids"]) for side in ("gold", "cash")]
+    return out
+
+
+def _board_title(conn, query, base):
+    from models import customer_board as cb
+    x = _board_ctx(conn, query, base)
+    return cb.terms(x["party"], x["mode"])["title"]
+
+
+def _board(conn, query, base):
+    from models import customer_board as cb
+    from services import karat_view as kv
+    # «نظرة عامة» أُلغيت من الرابط (4.89) — ورابطها المحفوظ يفتح الذهب
+    x = _board_ctx(conn, query, base)
+    side, frm, to, all_ = x["side"], x["from"], x["to"], x["all"]
+    party, srt, keep = x["party"], x["sort"], x["keep"]
+    res = cb.board(conn, x["d_from"], to, party, x["mode"])
     trm = cb.terms(party, res["mode"])
     buy = trm["buy"]
     rows = res["rows"]
+    # 5.12.106: من تعاملهم نقدٌ كله (مشتريات نقدية) يُفتح لهم قسم النقد —
+    # لا جدول ذهبٍ كله أصفار
+    no_gold = side in ("gold", "cash") and cb.only_cash(rows)
+    side = "cash" if no_gold else side
 
     def fmt(sd, v):
         return _nf.f2(kv.g(v)) if sd == "gold" else _nf.f2(v)
@@ -3104,16 +3367,11 @@ def _board(conn, query, base):
     def srch(r):
         return _e(f'{r["name"]} {r.get("code") or ""}'.lower())
 
-    # 5.11.18: الترتيب باختيار المدير — الأعلى رصيداً (الافتراضي) أو سداداً
-    srt = query.get("sort") if query.get("sort") in (
-        "remaining", "paid", "sales", "name") else "remaining"
-    keep = {"from": None if all_ else frm, "to": to,
-            "all": "1" if all_ else None, "f": "1",
-            "sort": None if srt == "remaining" else srt,
-            "party": None if party == "customer" else party}
     seg = "".join(
+        '<span class="off" title="لا حركة ذهب لهم">الذهب</span>'
+        if k == "gold" and no_gold else
         f'<a class="{"on" if side == k else ""}" href="'
-        f'{_e(_link(base, tab="customers", side=k, **keep))}">{t}</a>'
+        f'{_e(_cust_link(base, k, **keep))}">{t}</a>'
         for k, t in (("gold", "الذهب"), ("cash", "النقد"),
                      ("aging", "أعمار الديون")))
     tools = (
@@ -3121,9 +3379,10 @@ def _board(conn, query, base):
         '<input type="hidden" name="tab" value="customers">'
         f'<input type="hidden" name="side" value="{_e(side)}">'
         '<input type="hidden" name="f" value="1">'
-        '<label>الجهة <select name="party" data-auto>' + "".join(
-            f'<option value="{_e(k)}"{" selected" if party == k else ""}>'
-            f'{_e(t)}</option>' for k, t in parties) + '</select></label>'
+        + (f'<input type="hidden" name="party" value="{_e(party)}">'
+           if keep["party"] else "")
+        + (f'<input type="hidden" name="act" value="{_e(keep["act"])}">'
+           if keep["act"] else "") +
         f'<label>من <input type="date" name="from" value="{_e(frm)}"></label>'
         f'<label>إلى <input type="date" name="to" value="{_e(to)}"></label>'
         f'<label><input type="checkbox" name="all" value="1"'
@@ -3132,8 +3391,8 @@ def _board(conn, query, base):
             f'<option value="{k}"{" selected" if srt == k else ""}>{t}</option>'
             for k, t in (("remaining", "الأعلى رصيداً"),
                          ("paid", "الأعلى سداداً"),
-                         ("sales", "الأعلى مشتريات" if buy
-                          else "الأعلى مبيعات"), ("name", "بالاسم")))
+                         ("sales", f'الأعلى {trm["sales"][2:]}'),
+                         ("name", "بالاسم")))
         + '</select></label>'
         '<button type="submit">عرض</button></form>')
     if side == "aging":
@@ -3146,8 +3405,11 @@ def _board(conn, query, base):
     u = _e(kv.unit()) if ps == "gold" else "ريال"
     active = sum(1 for r in rows if r["active"])
     owing = sum(1 for r in rows if r[ps]["remaining"] > 0.005)
+    # في كل قسمٍ من له فيه حركة كالشاشة — ومن سواه يجده البحث باسمه
+    here = sum(1 for r in rows if cb.moved(r, ps))
     summary = (
-        f'<div>{_e(trm["plural"])}<b>{len(rows):,}</b>{active:,} بحركة</div>'
+        f'<div>{_e(trm["plural"])}<b>{here:,}</b>{active:,} بحركة من '
+        f'{len(rows):,}</div>'
         f'<div>{trm["sales"]}<b>{fmt(ps, s["sales"])}</b>{u} · صافيها '
         f'{fmt(ps, s["net"])}</div>'
         f'<div class="out">المرتجع<b>{fmt(ps, s["returns"])}</b>{u} · '
@@ -3156,14 +3418,16 @@ def _board(conn, query, base):
         f'{pct(s["paid_pct"])} من المستحق</div>'
         f'<div>الباقي<b>{fmt(ps, s["remaining"])}</b>{u} · '
         + (f'لهم رصيد: {owing:,}</div>' if buy else f'على {owing:,} '
-           + ("عميلاً</div>" if party == "customer" else "جهة</div>")))
+           + _e(cb.COUNT_WORD.get(party, "جهة")) + "</div>"))
     # 5.11.19: المتأخرون في السداد — كتنبيه البرنامج
     try:
-        late = cb.late_payers(conn, etype=party)
+        late = [] if buy else cb.late_payers(conn, etype=party)
         if late:
-            summary += (f'<div class="out">⚠ متأخرون في السداد<b>{len(late):,}'
-                        f'</b>لم يسدّدوا منذ أكثر من {cb.late_days(conn)} يوماً'
-                        '</div>')
+            # 5.12.106: النقر على اللوحة يعرض من هم — كشاشة البرنامج
+            href = _cust_link(base, side, **keep, late="1")
+            summary += (f'<a class="tap" href="{_e(href)}"><div class="out">'
+                        f'⚠ متأخرون في السداد<b>{len(late):,}</b>لم يسدّدوا'
+                        f' منذ أكثر من {cb.late_days(conn)} يوماً ‹</div></a>')
     except Exception:                            # noqa: BLE001
         pass
 
@@ -3174,6 +3438,7 @@ def _board(conn, query, base):
     else:
         rows = sorted(rows, key=lambda r: (-r[side][srt], -r[other][srt],
                                            r["name"]))
+    rows.sort(key=lambda r: not cb.moved(r, side))
     # 5.12.97: بلا عمود «رصيد سابق» — الباقي يشمله أصلاً (سابق + صافي
     # المبيعات − السداد + حركات أخرى)، فما كان على العميل قبل الفترة في
     # باقيه مباشرةً. و«حركات أخرى» تُخفى إن خلَت
@@ -3189,9 +3454,13 @@ def _board(conn, query, base):
             and not (buy and c[1] == "grade")]
     head = [c[0] for c in cols]
 
+    def _href(r):
+        return _cust_link(base, side, **keep, who=r["account_id"])
+
     def cell(r, key, x):
         if key is None:
-            return f'<td class="n">{_e(r["name"])}</td>'
+            return (f'<td class="n"><a class="who" href="{_e(_href(r))}">'
+                    f'{_e(r["name"])}</a></td>')
         if key in ("ret_pct", "paid_pct"):
             warn = (key == "ret_pct" and x[key] is not None
                     and x[key] >= 20)
@@ -3204,7 +3473,9 @@ def _board(conn, query, base):
             cr = " cr" if x[key] < -0.005 else ""
             return f'<td class="rem{cr}">{fmt(side, x[key])}</td>'
         return f'<td>{fmt(side, x[key])}</td>'
-    trs = [f'<tr class="crow" data-s="{srch(r)}">'
+    trs = [f'<tr class="crow go{"" if cb.moved(r, side) else " idle"}" '
+           f'data-href="{_e(_href(r))}" '
+           f'data-s="{srch(r)}">'
            + "".join(cell(r, k, r[side]) for _t, k in cols) + "</tr>"
            for r in rows]
     t2 = cb._side({k: sum(r[side][k] for r in rows) for k in cb.KINDS},
@@ -3212,7 +3483,7 @@ def _board(conn, query, base):
 
     def tcell(key):
         if key is None:
-            return f'<td class="n">الإجمالي ({len(rows)})</td>'
+            return f'<td class="n">الإجمالي ({here})</td>'
         if key in ("ret_pct", "paid_pct"):
             return f"<td>{pct(t2[key])}</td>"
         if key in ("last", "grade"):
@@ -3220,8 +3491,8 @@ def _board(conn, query, base):
         return f"<td>{fmt(side, t2[key])}</td>"
     foot = ('<tr class="tot">' + "".join(tcell(k) for _t, k in cols)
             + "</tr>")
-    if not rows:
-        return ('<div class="empty">لا أسماء في هذه الفترة</div>', summary,
+    if not here:
+        return ('<div class="empty">لا حركة في هذه الفترة</div>', summary,
                 tools, seg)
     body = ("<table><thead><tr>"
             + "".join(f"<th>{_e(h)}</th>" for h in head)
@@ -3241,7 +3512,7 @@ def _aging(conn, query, base, to, keep, tools, seg, party="customer"):
     t = aging.totals(rows)
     dims = "".join(
         f'<a class="{"on" if dim == k else ""}" href="'
-        f'{_e(_link(base, tab="customers", side="aging", dim=k, **keep))}">'
+        f'{_e(_cust_link(base, "aging", dim=k, **keep))}">'
         f'{x}</a>'
         for k, x in (("both", "نقد وذهب معاً"), ("gold", "الذهب فقط"),
                      ("cash", "النقد فقط")))

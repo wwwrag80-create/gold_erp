@@ -61,10 +61,8 @@ with db() as c:
                          " ON a.id=e.account_id WHERE e.id=?", (CUST,)).fetchone()[0]
     SUP_ACC = c.execute("SELECT a.code FROM entities e JOIN accounts a"
                         " ON a.id=e.account_id WHERE e.id=?", (SUP,)).fetchone()[0]
-    CASH_ONLY = c.execute("SELECT code FROM accounts WHERE is_postable=1 AND"
-                          " is_active=1 AND balance_type='cash' ORDER BY code"
-                          " LIMIT 1").fetchone()
-    CASH_ONLY = CASH_ONLY[0] if CASH_ONLY else None
+    CLOSED = c.execute("SELECT COUNT(*) FROM accounts WHERE"
+                       " balance_type<>'both'").fetchone()[0]
 
 print("── 1) بيانات الباركود")
 with db(readonly=True) as c:
@@ -115,11 +113,11 @@ pick("1200")
 check("الذهب المشغول ← أرقام الباركود تلقائياً", w.pages.currentIndex() == S.M_WO)
 w.method_btns[S.M_WEIGHT].click()
 check("ويُختار غيرها بلا ارتداد", w.pages.currentIndex() == S.M_WEIGHT)
-if CASH_ONLY:
-    pick(CASH_ONLY)
-    check("حسابٌ نقدي: الذهب والعيارات مغلقة",
-          not w.w_gold.isEnabled() and not w.method_btns[S.M_KARAT].isEnabled()
-          and w.w_wage.isEnabled())
+pick("1500")
+check("كل حساب يقبل الذهب والنقد: البنك بوزنه وعياراته وأجوره (5.12.106)",
+      CLOSED == 0 and w.w_gold.isEnabled()
+      and w.method_btns[S.M_KARAT].isEnabled() and w.w_wage.isEnabled(),
+      CLOSED)
 
 print("── 3) وزن وأجور · عيارات")
 pick(CUST_ACC)
@@ -149,8 +147,8 @@ check("والعيارات دائنة بالمكافئ", abs(w.lines[2]["gold"] +
 
 print("── 4) أرقام الباركود")
 w.set_method(S.M_WO)
-check("الجهة مفتوحة في أرقام الباركود: أي حسابٍ يقبل الذهب (5.12.86)",
-      w.party.isEnabled() and w.party.currentData() == "1200",
+check("الجهة مفتوحة في أرقام الباركود: أي حساب، والمختار يبقى (5.12.106)",
+      w.party.isEnabled() and w.party.currentData() == SUP_ACC,
       w.party.currentData())
 pick("1200")
 w.o_no.setText("55001")

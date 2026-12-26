@@ -62,15 +62,103 @@ KINDS = ("open", "sales", "returns", "paid", "other")
 
 SALE, BUY = "sale", "buy"
 MODE_KEY = "customer_board.mode."
-FIXED_MODE = {"customer": SALE, "supplier": BUY}
+# الموظف والعامل: ما استحقوه لهم وما صُرف لهم سدادٌ — كالمورد في اتجاهه
+STAFF = ("employee", "worker")
+FIXED_MODE = {"customer": SALE, "supplier": BUY, "employee": BUY,
+              "worker": BUY}
+_PLURALS = {"supplier": "الموردين", "employee": "الموظفين"}
+_ONE = {"customer": "العميل", "supplier": "المورد", "partner": "الشريك",
+        "employee": "الموظف", "worker": "العامل"}
+# «على 5 …» — تمييز العدد
+COUNT_WORD = {"customer": "عميلاً", "supplier": "مورداً",
+              "partner": "شريكاً", "employee": "موظفاً", "worker": "عاملاً"}
+
+
+# ══ 5.12.106: كل جهةٍ تحتها حسابات ══
+# «ابغا اي جهه تحتها حسابات مثل الشركاء وغيرهم، ومستقبلاً ممكن اضيف ناس
+# اتعامل معهم باسم جهه معين». فالقائمة لا تُكتب هنا اسماً اسماً: العملاء
+# والموردون أولاً، ثم الشركاء والموظفون والعمال والجهات الأخرى متى وُجد
+# تحتها حساب، ثم كل نوعٍ أنشأه المستخدم، ثم كل مجموعةٍ أضافها في دليل
+# الحسابات وتحتها حسابات («acc:رقمها»). فما يُضاف غداً يظهر وحده.
+
+def _groups(conn):
+    """[(المفتاح، الاسم)] مجموعات الدليل التي أضافها المستخدم وتحتها حسابات
+    حركة — بترتيب الكود، والأعلى وحدها (ما تحتها ضمنها).
+
+    ليست منها رؤوس الدليل، ولا ما يتبع نوعاً معروفاً (فرعٌ تحت
+    «إجمالي العملاء» عملاء)، ولا النقدية والمخازن والأصول الثابتة
+    والضريبة والإيرادات والمصروفات — تلك ليست جهاتٍ يُتعامل معها."""
+    from models import coa, entities, entity_types
+    from models.accounts import subtree_ids, subtree_ids_by_code
+    system = coa._program_codes()
+    skip = set()
+    for code in (["1010", "1020", "1700", "1900", "2020"]
+                 + [entities.PARENT_CODE[t] for t in ("customer", "supplier",
+                    "other", "employee", "worker")]
+                 + [entities.EMPLOYEE_ACCRUED_PARENT,
+                    entities.WORKER_ACCRUED_PARENT, entities.PARTNER_GROUP,
+                    entities.PARTNER_CAPITAL_PARENT,
+                    entities.PARTNER_CURRENT_PARENT]
+                 + list(entity_types.control_codes())):
+        skip.update(subtree_ids_by_code(conn, code) or [])
+    # رؤوس الدليل: تحتها كل شيء، فليست جهةً بعينها
+    heads = {"1000", "1005", "1030", "2000", "2010", "3000"}
+    out, inside = [], set()
+    for r in conn.execute(
+            "SELECT a.id, a.code, a.name FROM accounts a WHERE a.type IN"
+            " ('asset','liability','equity') AND COALESCE(a.is_active,1)=1"
+            " AND EXISTS (SELECT 1 FROM accounts k WHERE k.parent_id=a.id)"
+            " ORDER BY LENGTH(a.code), a.code").fetchall():
+        if r["id"] in skip or r["id"] in inside or r["code"] in heads:
+            continue
+        ids = subtree_ids(conn, r["id"])
+        q = ",".join("?" * len(ids))
+        kids = {k["code"] for k in conn.execute(
+            f"SELECT code FROM accounts WHERE id IN ({q}) AND id<>?"
+            " AND is_postable=1", [*ids, r["id"]])}
+        # حسابٌ من البرنامج («عهد الموظفين» مثلاً) يظهر متى فُتح تحته حساب
+        if not (kids - system if r["code"] in system else kids):
+            continue
+        inside.update(ids)
+        out.append((f"{entities.GROUP_PREFIX}{r['id']}", r["name"]))
+    return out
+
+
+def _has_accounts(conn, etype):
+    if conn.execute("SELECT 1 FROM entities WHERE entity_type=? AND"
+                    " is_deleted=0 AND COALESCE(is_internal,0)=0 LIMIT 1",
+                    (etype,)).fetchone():
+        return True
+    return bool(_members(conn, etype))
 
 
 def party_types(conn=None):
-    """[(المفتاح، الجمع)] لما تعرضه اللوحة: العملاء · الموردون · الجهات
-    الأخرى · وكل نوعٍ أنشأه المستخدم."""
+    """[(المفتاح، الجمع)] لما تعرضه اللوحة — كل جهةٍ تحتها حسابات، بترتيبٍ
+    ثابت: العملاء · الموردون · الشركاء · الموظفون · العمال · الجهات الأخرى
+    · ما أنشأه المستخدم من أنواع · ثم مجموعاته في الدليل."""
+    from models import entities, entity_types
+    if conn is None:
+        from database.database import db
+        with db(readonly=True) as c:
+            return party_types(c)
+    out = [(t, plural_of(t)) for t in ("customer", "supplier")]
+    out += [(t, plural_of(t)) for t in ("partner", "employee", "worker",
+                                        "other") if _has_accounts(conn, t)]
+    out += [(t, entities.PLURALS[t]) for t in entity_types.codes()]
+    return out + _groups(conn)
+
+
+def plural_of(etype, conn=None):
     from models import entities
-    return [(t, "الموردين" if t == "supplier" else entities.PLURALS[t])
-            for t in entities.trade_types()]
+    if str(etype).startswith(entities.GROUP_PREFIX):
+        if conn is None:
+            from database.database import db
+            with db(readonly=True) as c:
+                return plural_of(etype, c)
+        r = conn.execute("SELECT name FROM accounts WHERE id=?",
+                         (entities.ledger_root(conn, etype),)).fetchone()
+        return r["name"] if r else "الجهات"
+    return _PLURALS.get(etype) or entities.PLURALS.get(etype) or "الجهات"
 
 
 def mode_of(conn, etype):
@@ -83,7 +171,11 @@ def mode_of(conn, etype):
         m = ""
     if m in (SALE, BUY):
         return m
-    from models import entity_types
+    from models import entities, entity_types
+    if str(etype).startswith(entities.GROUP_PREFIX):
+        r = conn.execute("SELECT type FROM accounts WHERE id=?",
+                         (entities.ledger_root(conn, etype),)).fetchone()
+        return BUY if r and r["type"] == "liability" else SALE
     row = entity_types.get(etype) or {}
     return BUY if row.get("side") == "liability" else SALE
 
@@ -97,21 +189,31 @@ def set_mode(conn, etype, mode, username=None):
 def terms(etype="customer", mode=SALE):
     """أسماء الأعمدة واللوحات بحسب الجهة ونشاطها — واحدةٌ في الشاشة والقالب
     ورابط المدير."""
-    plural = dict(party_types()).get(etype, "الجهات")
-    one = {"customer": "العميل", "supplier": "المورد"}.get(etype, "الجهة")
+    plural = plural_of(etype)
+    one = _ONE.get(etype, "الجهة")
     buy = mode == BUY
+    staff = etype in STAFF
+    # للموظف والعامل: «المستحقات» مكان «المشتريات» — راتبه لا بضاعته
+    sales = ("المستحقات" if staff else "المشتريات" if buy else "المبيعات")
     return {
-        "one": one, "plural": plural, "buy": buy,
+        "one": one, "plural": plural, "buy": buy, "staff": staff,
         "open": "رصيد سابق",
-        "sales": "المشتريات" if buy else "المبيعات",
+        "sales": sales,
         "returns": "المرتجع",
-        "net": "صافي المشتريات" if buy else "صافي المبيعات",
+        "net": f"صافي {sales}",
         "paid": "السداد", "other": "حركات أخرى", "remaining": "الباقي",
-        "last_sale": "آخر شراء" if buy else "آخر بيع",
-        "title": f"{plural} — {'المشتريات' if buy else 'المبيعات'} والسداد",
+        "last_sale": ("آخر استحقاق" if staff else
+                      "آخر شراء" if buy else "آخر بيع"),
+        "count": "عدد الاستحقاقات" if staff else "عدد الفواتير",
+        "title": f"{plural} — {sales} والسداد",
         "rem_card": (f"الباقي ل{plural[1:]}" if buy and plural.startswith("ال")
                      else f"الباقي لـ {plural}" if buy
                      else f"الباقي على {plural}")}
+
+
+# مستندات الرواتب والسلف: دائنها استحقاقٌ ومدينها سداد
+_STAFF_SRC = ("payroll_ledger", "mfg_salaries")
+STAFF_SOURCES = ",".join(f"'{s}'" for s in _STAFF_SRC)
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -193,10 +295,8 @@ def display_name(name):
 
 
 def _type_accounts(conn, etype="customer"):
-    return {r["account_id"] for r in conn.execute(
-        "SELECT account_id FROM entities WHERE entity_type=?"
-        " AND is_deleted=0 AND COALESCE(is_internal,0)=0",
-        (etype,)).fetchall()}
+    return {a for m in _members(conn, etype) if not m["added"]
+            for a in m["account_ids"]}
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -204,7 +304,14 @@ def _type_accounts(conn, etype="customer"):
 # ══════════════════════════════════════════════════════════════════
 
 def _members(conn, etype="customer"):
-    """جهات النوع المسجّلة ثم الحسابات المضافة إليه — بلا تكرار."""
+    """جهات النوع المسجّلة، ثم الحسابات المضافة إليه، ثم ما أُنشئ من حساباتٍ
+    تحته في الدليل بلا بطاقة — بلا تكرار.
+
+    `account_ids` كل حسابات السطر: واحدٌ إلا للموظف والعامل (سلفه ومستحقاته
+    معاً). والشريك بحسابه الجاري: رأس ماله ليس تعاملاً (5.12.106)."""
+    from models import entities
+    if etype in entities.DUAL_TYPES:
+        return _dual_members(conn, etype)
     out, seen = [], set()
     for r in conn.execute(
             "SELECT e.id eid, e.name, e.phone, e.account_id,"
@@ -217,23 +324,108 @@ def _members(conn, etype="customer"):
         if r["account_id"] in seen:
             continue
         seen.add(r["account_id"])
-        out.append({"account_id": r["account_id"], "code": r["code"],
+        out.append({"account_id": r["account_id"],
+                    "account_ids": [r["account_id"]], "code": r["code"],
                     "name": r["name"], "phone": r["phone"] or "",
                     "entity_id": r["eid"], "added": False,
                     "limit_cash": float(r["lim_c"] or 0),
                     "limit_gold": float(r["lim_g"] or 0)})
+    _add_extra(conn, etype, out, seen)
+    for m in _tree_members(conn, etype):
+        if m["account_id"] not in seen:
+            seen.add(m["account_id"])
+            out.append(m)
+    return out
+
+
+def _row(aid, code, name, ids=None, phone="", entity_id=None, added=False):
+    return {"account_id": aid, "account_ids": list(ids or [aid]),
+            "code": code, "name": name, "phone": phone or "",
+            "entity_id": entity_id, "added": added,
+            "limit_cash": 0.0, "limit_gold": 0.0}
+
+
+def _add_extra(conn, etype, out, seen):
+    """ما أضافه المستخدم بزرّ «إضافة حساب من الشجرة»."""
     for aid in extra_accounts(conn, etype):
         if aid in seen:
             continue
         a = conn.execute("SELECT code, name FROM accounts WHERE id=?",
                          (aid,)).fetchone()
-        if not a:
+        if a:
+            seen.add(aid)
+            out.append(_row(aid, a["code"], display_name(a["name"]),
+                            added=True))
+
+
+def _dual_members(conn, etype):
+    """الشركاء والموظفون والعمال — من مكان حساباتهم في الدليل كما يقرؤهم
+    الأستاذ المساعد، سطرٌ لكل شخص."""
+    from models import coa, entities
+    capital = (entities._dual_roots(conn, etype)[1] if etype == "partner"
+               else set())
+    system = coa._program_codes()
+    out, seen = [], set()
+    for d in entities._dual_ledger(conn, etype)[1]:
+        ids = [a for a in d["account_ids"] if a not in capital]
+        if not ids:
             continue
-        seen.add(aid)
-        out.append({"account_id": aid, "code": a["code"],
-                    "name": display_name(a["name"]),
-                    "phone": "", "entity_id": None, "added": True,
-                    "limit_cash": 0.0, "limit_gold": 0.0})
+        if d["id"] is None and d["code"] in system:
+            # حساب البرنامج العام («جاري الشركاء») ليس شخصاً: يظهر باسمه
+            # كاملاً إن رُحّل عليه هو نفسه، وإلا فلا
+            if not conn.execute(
+                    "SELECT 1 FROM journal_lines l JOIN journal_entries e ON"
+                    " e.id=l.entry_id AND e.is_deleted=0 WHERE l.account_id=?"
+                    " LIMIT 1", (ids[0],)).fetchone():
+                continue
+            d = dict(d, name=conn.execute(
+                "SELECT name FROM accounts WHERE id=?",
+                (ids[0],)).fetchone()["name"])
+        seen.update(ids)
+        first = d["account_id"] if d["account_id"] in ids else ids[0]
+        out.append(_row(first, d["code"], d["name"], ids, d["phone"],
+                        d["id"]))
+    _add_extra(conn, etype, out, seen)
+    return out
+
+
+def _tree_members(conn, etype):
+    """حسابات الحركة تحت مجموعة النوع في الدليل بلا بطاقة جهة — ولمجموعةٍ
+    أضافها المستخدم: كل ما تحتها."""
+    from models import entities
+    from models.accounts import subtree_ids
+    root = entities.ledger_root(conn, etype)
+    ids = subtree_ids(conn, root) if root else []
+    if not ids:
+        return []
+    group = str(etype).startswith(entities.GROUP_PREFIX)
+    q = ",".join("?" * len(ids))
+    out = []
+    for a in conn.execute(
+            "SELECT a.id, a.code, a.name, COALESCE(a.is_active,1) act,"
+            " (SELECT e.id FROM entities e WHERE e.is_deleted=0 AND"
+            "  (e.account_id=a.id OR e.capital_account_id=a.id)) eid,"
+            " EXISTS (SELECT 1 FROM entities e WHERE e.is_deleted=1 AND"
+            "  e.account_id=a.id) gone"
+            f" FROM accounts a WHERE a.id IN ({q}) AND a.id<>?"
+            " AND a.is_postable=1 ORDER BY a.code", [*ids, root]).fetchall():
+        if a["eid"] and not group:
+            continue                  # جهةٌ من نوعٍ آخر: تظهر في نوعها
+        if a["gone"] or not a["act"]:
+            r = conn.execute(         # محذوفٌ أو مجمَّد: يبقى ما دام له رصيد
+                "SELECT COALESCE(SUM(l.gold_debit-l.gold_credit),0) g,"
+                " COALESCE(SUM(l.cash_debit-l.cash_credit),0) c"
+                " FROM journal_lines l JOIN journal_entries e ON"
+                " e.id=l.entry_id AND e.is_deleted=0 WHERE l.account_id=?",
+                (a["id"],)).fetchone()
+            if abs(r["g"]) < 0.0005 and abs(r["c"]) < 0.005:
+                continue
+        ent = conn.execute("SELECT name, phone FROM entities WHERE id=?",
+                           (a["eid"],)).fetchone() if a["eid"] else None
+        out.append(_row(a["id"], a["code"],
+                        ent["name"] if ent else display_name(a["name"]),
+                        phone=ent["phone"] if ent else "",
+                        entity_id=a["eid"]))
     return out
 
 
@@ -259,6 +451,21 @@ def _side(d, kind):
     # ستين قد سدّد كل ما عليه — ونسبته من الإجمالي (٦٠٪) تظلمه.
     x["paid_pct"] = _pct(x["paid"], x["due"])
     return x
+
+
+def moved(row, side=None):
+    """هل للسطر حركةٌ أو رصيد في هذا القسم (ذهب · نقد)؟ — وبلا قسم: فيهما.
+
+    5.12.106: مورد المشتريات النقدية لا ذهب له، فكان في قسم الذهب صفراً في
+    كل عمود؛ يظهر في قسم النقد حيث تعامله."""
+    return any(abs(row[s][k]) > 0.0005 for s in (
+        (side,) if side else ("gold", "cash")) for k in KINDS)
+
+
+def only_cash(rows):
+    """كل تعامل هؤلاء نقدٌ بلا ذهب — فيُفتح لهم قسم النقد."""
+    return (not any(moved(r, "gold") for r in rows)
+            and any(moved(r, "cash") for r in rows))
 
 
 def by_paid(rows, side="gold"):
@@ -326,7 +533,7 @@ def _cols_of(conn, table):
 def _buy_sql(conn, buy):
     """(وصلات، شروط الفئة، شرط «فاتورة شراء»، شرط «سدادٌ لهم») لنشاط الشراء.
 
-    فاتورة المشتريات: من شاشة «المشتريات/مرتجع المشتريات» (`invoices` بنوع
+    فاتورة المشتريات على الحساب (والنقدية من `direct_buys`): من شاشة «المشتريات/مرتجع المشتريات» (`invoices` بنوع
     `trade`)، ومن «المشتريات الضريبية» (`set_purchases`)، ومن المشتريات
     العامة (`purchases`)، وطقمٌ ورد من حسابهم (`work_orders`)."""
     joins, whens = "", []
@@ -353,6 +560,51 @@ def _buy_sql(conn, buy):
     return joins, " ".join(whens), "(" + " OR ".join(bought) + ")"
 
 
+# ══ 5.12.106: المشتريات النقدية ══
+# «هناك جهات نشاطهم من المشتريات النقدية من شاشة المشتريات … رصيدهم 0 وكل
+# عمود لهم صفر». الفاتورة المدفوعة نقداً أو من البنك تخرج من الصندوق رأساً
+# ولا تمرّ بحساب المورد، فلا سطر له في الدفتر تقرؤه اللوحة. فتُقرأ من
+# فاتورتها: **مشترياتٌ منه وسدادٌ له في اليوم نفسه** — وباقيه كما في دفتره
+# (صفرٌ منها). ومرتجعها المستردّ نقداً مرتجعٌ ونقصٌ في السداد.
+
+def direct_buys(conn, account_ids, date_to=None):
+    """فواتير «المشتريات» المدفوعة رأساً من الصندوق أو البنك لهذه الحسابات
+    — بترتيب التاريخ."""
+    ids = [int(a) for a in account_ids]
+    cols = _cols_of(conn, "purchases")
+    if not ids or "supplier_id" not in cols:
+        return []
+    from models.accounts import subtree_ids_by_code
+    boxes = ",".join(str(int(a)) for a in
+                     subtree_ids_by_code(conn, _ek.CASH_GROUP) or [0])
+    ret = "COALESCE(p.is_return,0)" if "is_return" in cols else "0"
+    out = []
+    for k in range(0, len(ids), 400):
+        part = ids[k:k + 400]
+        q = ",".join("?" * len(part))
+        out += [{"aid": r["aid"], "eid": r["eid"], "sid": r["sid"],
+                 "date": str(r["d"])[:10], "doc_no": r["no"] or "",
+                 "desc": r["descr"] or "", "ret": bool(r["is_ret"]),
+                 "amount": round(abs(r["amt"]), 2), "box": r["box"]}
+                for r in conn.execute(
+            f"SELECT p.id sid, p.purchase_no no, p.description descr,"
+            f" {ret} is_ret, n.account_id aid, e.id eid, e.entry_date d,"
+            " SUM(COALESCE(b.cash_credit,0)-COALESCE(b.cash_debit,0)) amt,"
+            " MAX(x.name) box"
+            " FROM purchases p JOIN entities n ON n.id=p.supplier_id"
+            " JOIN journal_entries e ON e.source_table='purchases'"
+            " AND e.source_id=p.id AND e.is_deleted=0"
+            f" JOIN journal_lines b ON b.entry_id=e.id AND b.account_id IN ({boxes})"
+            " JOIN accounts x ON x.id=b.account_id"
+            f" WHERE n.account_id IN ({q}) AND e.entry_date<=?"
+            " AND NOT EXISTS (SELECT 1 FROM journal_lines l WHERE"
+            "  l.entry_id=e.id AND l.account_id=n.account_id)"
+            " GROUP BY e.id", [*part, date_to or "9999-12-31"]).fetchall()
+            if abs(r["amt"]) >= 0.005]
+    out.sort(key=lambda x: (x["date"], x["eid"]))
+    return out
+
+
 def board(conn, date_from=None, date_to=None, etype="customer", mode=None):
     """لوحة العملاء خلال الفترة. `date_from` فارغاً = منذ البداية.
 
@@ -374,8 +626,12 @@ def board(conn, date_from=None, date_to=None, etype="customer", mode=None):
                                        "cash": _side({}, "cash")},
                 "date_from": date_from, "date_to": date_to,
                 "etype": etype, "mode": mode}
-    ids = [m["account_id"] for m in members]
+    # الحساب ← سطره: للموظف حسابان في سطرٍ واحد (5.12.106)
+    owner = {a: m["account_id"] for m in members for a in m["account_ids"]}
+    whole = {m["account_id"]: m["account_ids"] for m in members}
+    ids = list(owner)
     marks = ",".join("?" * len(ids))
+    staff = etype in STAFF
 
     # **القيد الافتتاحي** بمصدره (بطاقة الجهة، أرصدة أول المدة، فتح
     # السنة…). والقيد اليومي لا يُحكم عليه جملةً: يُقرأ بحساباته
@@ -402,12 +658,14 @@ def board(conn, date_from=None, date_to=None, etype="customer", mode=None):
                    WHEN e.source_table='vouchers' AND v.kind='payment'
                         THEN 'paid'
                    WHEN e.source_table='vouchers' AND v.kind='receipt'
-                        THEN 'paysale'
+                        THEN '{'payback' if staff else 'paysale'}'
+                   WHEN e.source_table IN ({STAFF_SOURCES}) THEN 'dir'
                    {whens}"""
         subs = (f"WHEN e.source_table='invoices' AND NOT {buy}"
                 " THEN 'sold:' || i.kind"
                 # التسكير بأثره: ما صار لهم مشتريات، وما سقط عنّا سداد
-                " WHEN e.source_table='fixing_ops' THEN CASE WHEN"
+                f" WHEN e.source_table IN ('fixing_ops',{STAFF_SOURCES})"
+                " THEN CASE WHEN"
                 " l.gold_credit>l.gold_debit OR l.cash_credit>l.cash_debit"
                 " THEN 'fix:+' ELSE 'fix:-' END")
         doc = bought
@@ -464,8 +722,9 @@ def board(conn, date_from=None, date_to=None, etype="customer", mode=None):
         GROUP BY aid, cat, before, sub, reid"""
     agg = {aid: {"gold": {}, "cash": {}, "n_sales": 0, "fix_cash": 0.0,
                  "other_parts": {"gold": {}, "cash": {}},
-                 "ls": "", "lp": ""} for aid in ids}
+                 "ls": "", "lp": ""} for aid in whole}
     kinds = _ek.Kinds(conn)
+    done = set()                 # (السطر، القيد) المقروء بحسابيه معاً
 
     def _add(a, cat, g, c, sub=""):
         # المبيعات والرصيد مدينان بطبعهما، والمرتجع والسداد دائنان:
@@ -482,7 +741,8 @@ def board(conn, date_from=None, date_to=None, etype="customer", mode=None):
 
     for r in conn.execute(q, (*open_params, *_ek.READ_SOURCES[2:],
                               date_from, *ids, date_to)).fetchall():
-        a = agg[r["aid"]]
+        me = owner[r["aid"]]
+        a = agg[me]
         g, c = float(r["g"] or 0), float(r["c"] or 0)
         if buying:                      # من جهتهم: الدائن لهم هو الموجب
             g, c = -g, -c
@@ -492,7 +752,10 @@ def board(conn, date_from=None, date_to=None, etype="customer", mode=None):
         cat = r["cat"]
         if cat == "read":
             # القيد يُقسَّم بحساباته المقابلة — والمجموع كما هو
-            sp = kinds.split(r["reid"], [r["aid"]], buying)
+            if (me, r["reid"]) in done:
+                continue
+            done.add((me, r["reid"]))
+            sp = kinds.split(r["reid"], whole[me], buying)
             m = -1.0 if buying else 1.0
             cats = set(sp["gold"]) | set(sp["cash"])
             for k in cats:
@@ -509,6 +772,20 @@ def board(conn, date_from=None, date_to=None, etype="customer", mode=None):
             # تصير عليه الفاتورة — فيُحسب في «المبيعات» لا في «حركات
             # أخرى». وليس فاتورةً فلا يُعدّ في عدد الفواتير ولا آخر بيع.
             _add(a, "sales", g, c)
+            continue
+        if cat == "payback":
+            # ما أعاده الموظف لنا بسند قبض يُنقص ما سُدّد له
+            _add(a, "paid", g, c)
+            continue
+        if cat == "dir":
+            # مسير الرواتب والسلف: ما قُيّد له استحقاق، وما صُرف له سداد
+            if (r["sub"] or "").endswith("+"):
+                _add(a, "sales", g, c)
+                a["n_sales"] += int(r["n"] or 0)
+                a["ls"] = max(a["ls"], r["d"] or "")
+            else:
+                _add(a, "paid", g, c)
+                a["lp"] = max(a["lp"], r["d"] or "")
             continue
         if cat == "fixing" and buying:
             plus = (r["sub"] or "").endswith("+")
@@ -536,6 +813,18 @@ def board(conn, date_from=None, date_to=None, etype="customer", mode=None):
         elif cat == "paid":
             a["lp"] = max(a["lp"], r["d"] or "")
 
+    for p in (direct_buys(conn, ids, date_to) if buying else ()):
+        a = agg[owner[p["aid"]]]
+        if not p["ret"]:
+            a["ls"] = max(a["ls"], p["date"])
+            a["lp"] = max(a["lp"], p["date"])
+        if p["date"] < date_from:
+            continue                    # دُفعت في يومها: لا رصيد سابق منها
+        v = -p["amount"] if p["ret"] else p["amount"]
+        _add(a, "returns" if p["ret"] else "sales", 0.0, v)
+        _add(a, "paid", 0.0, -v)
+        a["n_sales"] += 0 if p["ret"] else 1
+
     paid_kind = "payment" if buying else "receipt"
     # آخر بيعٍ وآخر سدادٍ حتى نهاية الفترة — من أي تاريخ (وما قبل
     # الفترة يُحمل رصيداً، فتاريخه يُقرأ هنا من المستندات)
@@ -558,7 +847,7 @@ def board(conn, date_from=None, date_to=None, etype="customer", mode=None):
             WHERE e.is_deleted=0 AND l.account_id IN ({marks})
               AND e.entry_date <= ?
             GROUP BY aid""", (*ids, date_to)).fetchall():
-        a = agg[r["aid"]]
+        a = agg[owner[r["aid"]]]
         a["ls"] = max(a["ls"], r["ls"] or "")
         a["lp"] = max(a["lp"], r["lp"] or "")
     last = {aid: (a["ls"], a["lp"]) for aid, a in agg.items()}
@@ -610,7 +899,8 @@ def board(conn, date_from=None, date_to=None, etype="customer", mode=None):
 #  تفصيل الحركة — لماذا وقع كل قيدٍ في عموده؟
 # ══════════════════════════════════════════════════════════════════
 
-def detail(conn, account_id, date_from=None, date_to=None, mode=SALE):
+def detail(conn, account_id, date_from=None, date_to=None, mode=SALE,
+           etype="customer"):
     """حركة الحساب قيداً قيداً، ومع كل قيدٍ العمودُ الذي حُسب فيه.
 
     **لماذا**: اللوحة أرقامٌ مجمّعة، ومن رأى «مرتجع ٥ جم» لعميلٍ لم
@@ -618,15 +908,24 @@ def detail(conn, account_id, date_from=None, date_to=None, mode=SALE):
     فتُعرض كل حركة بعمودها، والقيد اليومي المقسوم بين عمودين سطرين،
     والمجاميع تساوي أرقام اللوحة بالضبط (مفحوصٌ في smoke_flow).
 
+    `account_id` رقمٌ أو قائمة: للموظف سلفه ومستحقاته معاً (5.12.106).
+
     يُرجع {"rows": [...], "totals": {cat: {"gold", "cash"}}}.
     """
     from models import journal
     date_to = date_to or _today().isoformat()
-    rows = journal.statement(conn, [int(account_id)], date_from or None,
-                             date_to)
+    ids = ([int(account_id)] if isinstance(account_id, int)
+           else [int(x) for x in account_id])
+    staff = etype in STAFF
+    rows = []
+    for one in ids:
+        rows += journal.statement(conn, [one], date_from or None, date_to)
+    if len(ids) > 1:
+        rows.sort(key=lambda r: (r["op"] != "رصيد سابق",
+                                 str(r["date"])[:10], r["eid"] or 0))
     buying = mode == BUY
     m = -1.0 if buying else 1.0
-    labels = _ek.BUY_LABELS if buying else _ek.LABELS
+    labels = _ek.labels(buying, staff)
     kinds = _ek.Kinds(conn)
     open_ids = _opening.entry_ids(conn, [r["eid"] for r in rows
                                          if r["op"] != "رصيد سابق"],
@@ -657,6 +956,7 @@ def detail(conn, account_id, date_from=None, date_to=None, mode=SALE):
                     "doc_no": r.get("doc_no") or "",
                     "name": r.get("name") or "—",
                     "desc": r.get("desc") or "", "eid": r["eid"],
+                    "src": r.get("src"), "sid": r.get("sid"),
                     "cat": cat, "cat_label": labels[cat],
                     "gold": round(g, 3), "cash": round(c, 2), "why": why})
 
@@ -672,7 +972,7 @@ def detail(conn, account_id, date_from=None, date_to=None, mode=SALE):
             _put(r, "open", g, c, "قيدٌ افتتاحي بمصدره")
             continue
         if _ek.is_read_source(src):
-            sp = kinds.split(r["eid"], [int(account_id)], buying)
+            sp = kinds.split(r["eid"], ids, buying)
             for cat in KINDS:
                 pg = pc = 0.0
                 for dim, v in (("gold", g), ("cash", c)):
@@ -704,6 +1004,15 @@ def detail(conn, account_id, date_from=None, date_to=None, mode=SALE):
                 cat = "returns" if "مرتجع" in (r["op"] or "") else "sales"
             why = "فاتورة " + ("مرتجع" if cat == "returns" else
                                "شراء" if buying else "بيع")
+        elif buying and src in _STAFF_SRC:
+            for pg, pc in ((g, 0.0), (0.0, c)):
+                due = pg + pc > 0
+                _put(r, "sales" if due else "paid", pg, pc,
+                     "استحقاق راتبٍ أو أجر" if due
+                     else "صُرف له: راتبٌ أو سلفة")
+            continue
+        elif staff and src == "vouchers" and r["op"] == "قبض":
+            cat, why = "paid", "سند قبض — أعاده لنا فنقص ما سُدّد له"
         elif buying and src == "vouchers":
             cat, why = (("paid", "سند صرف — سدادٌ له") if r["op"] == "صرف"
                         else ("sales", "سند قبض — استلمنا منه فصار له:"
@@ -727,6 +1036,22 @@ def detail(conn, account_id, date_from=None, date_to=None, mode=SALE):
             cat = "other"
             why = r["op"] or "حركة"
         _put(r, cat, g, c, why)
+
+    # المشتريات النقدية: فاتورةٌ وسدادها من الصندوق — كما تحسبها اللوحة
+    paid_now = [p for p in (direct_buys(conn, ids, date_to) if buying else ())
+                if p["date"] >= (date_from or "")]
+    for p in paid_now:
+        v = -p["amount"] if p["ret"] else p["amount"]
+        r = dict(p, op="مرتجع مشتريات نقدية" if p["ret"]
+                 else "مشتريات نقدية", name=p["box"], src="purchases")
+        _put(r, "returns" if p["ret"] else "sales", 0.0, v,
+             "فاتورة مرتجع" if p["ret"] else "فاتورة شراء")
+        _put(r, "paid", 0.0, -v, (f"استُردّت في «{p['box']}» مباشرة"
+                                  if p["ret"] else
+                                  f"دُفعت من «{p['box']}» مباشرة — سداد"))
+    if paid_now:
+        out.sort(key=lambda x: (x["op"] != "رصيد سابق", x["date"],
+                                x["eid"] or 0))
 
     # المرتجع والسداد يُعرضان موجبَين في اللوحة — وكذا مجموعهما هنا
     for k in ("returns", "paid"):
@@ -812,7 +1137,8 @@ def late_payers(conn, days=None, today=None, etype="customer"):
     except Exception:
         end = _today()
     out = []
-    if mode_of(conn, etype) == BUY:       # ما علينا لهم ليس تأخّراً منهم
+    # ما علينا لهم ليس تأخّراً منهم — ومسحوبات الشريك ليست ديناً متأخراً
+    if mode_of(conn, etype) == BUY or etype == "partner":
         return []
     for r in board(conn, None, to, etype)["rows"]:
         g, c = r["gold"]["remaining"], r["cash"]["remaining"]

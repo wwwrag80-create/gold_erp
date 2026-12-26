@@ -110,8 +110,8 @@ def ensure_accounts(conn):
             continue                 # الدليل لم يُؤسَّس بعد — يضيفه التأسيس
         conn.execute(
             "INSERT INTO accounts(code,name,type,parent_id,is_postable,"
-            "nature,balance_type) VALUES(?,?,?,?,1,?,?)",
-            (code, name, typ, p["id"] if p else None, nature, bal))
+            "nature,balance_type) VALUES(?,?,?,?,1,?,'both')",
+            (code, name, typ, p["id"] if p else None, nature))
 
 
 def is_free(conn, invoice_id):

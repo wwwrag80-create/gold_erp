@@ -23,9 +23,8 @@
 """
 
 # جذر النقدية وشبه النقدية في شجرة الحسابات. المطابقة تخصّ ما تحته
-# وحده: الصندوق والبنك وما يُضاف من فروع. ولا يصحّ أخذ كل حسابٍ
-# `balance_type='cash'` — فالسيارات وأجهزة الكمبيوتر كذلك، ولا يُطابَق
-# كشفُ مصرفٍ بسيارة.
+# وحده: الصندوق والبنك وما يُضاف من فروع. ولا يصحّ أخذ كل أصلٍ —
+# فالسيارات وأجهزة الكمبيوتر كذلك، ولا يُطابَق كشفُ مصرفٍ بسيارة.
 CASH_ROOT = "1010"
 
 
@@ -41,11 +40,11 @@ def bank_accounts(conn):
         " ORDER BY a.code", (CASH_ROOT,)))
     if rows:
         return [dict(r) for r in rows]
-    # شجرةٌ غير قياسية (قاعدةٌ نُقلت أو عُدّلت يدوياً): يُكتفى بالنقدي
+    # شجرةٌ غير قياسية (قاعدةٌ نُقلت أو عُدّلت يدوياً): حسابات النقد بكودها
     return [dict(r) for r in conn.execute(
         "SELECT id, code, name FROM accounts"
         " WHERE is_active=1 AND is_postable=1 AND type='asset'"
-        "   AND balance_type='cash'"
+        "   AND (code LIKE '14%' OR code LIKE '15%')"
         " ORDER BY code")]
 
 

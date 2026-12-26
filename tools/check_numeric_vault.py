@@ -78,7 +78,8 @@ def _exec(dlg):
         form = dlg.findChild(QtWidgets.QFormLayout)
         for r in range(form.rowCount()):
             lab = form.itemAt(r, QtWidgets.QFormLayout.LabelRole)
-            if lab and lab.widget() and lab.widget().text() == "الوزن المقيد:":
+            if lab and lab.widget() and lab.widget().text() in (
+                    "الوزن المقيد:", "الوزن:"):
                 form.itemAt(r, QtWidgets.QFormLayout.FieldRole).widget(
                 ).setValue(EDIT_REG.pop())
         return QtWidgets.QDialog.Accepted

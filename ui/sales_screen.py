@@ -202,8 +202,10 @@ class _WageDelegate(QtWidgets.QStyledItemDelegate):
 class NewReturnItemDialog(QtWidgets.QDialog):
     """إدخال طقم غير مسجّل عائد بمرتجع — بوزنه ومكوّناته."""
 
-    def __init__(self, parent, wo_no, sale=False):
+    def __init__(self, parent, wo_no, sale=False, karat=None):
         super().__init__(parent)
+        # الأوزان والأجر بعيار السطر — وبه تُحفظ (5.12.106)
+        u = self._unit = kv.unit(karat)
         self.setWindowTitle(f"طقم غير مسجّل: {wo_no}")
         self.setMinimumWidth(420)
         self.gold = wspin()
@@ -225,11 +227,11 @@ class NewReturnItemDialog(QtWidgets.QDialog):
         note.setWordWrap(True)
         f = QtWidgets.QFormLayout()
         f.addRow(note)
-        f.addRow(f"الذهب ({kv.unit()}):", self.gold)
-        f.addRow(f"الفصوص ({kv.unit()}):", self.small)
-        f.addRow(f"الأحجار ({kv.unit()}):", self.big)
+        f.addRow(f"الذهب ({u}):", self.gold)
+        f.addRow(f"الفصوص ({u}):", self.small)
+        f.addRow(f"الأحجار ({u}):", self.big)
         f.addRow("نسبة خصم الأحجار %:", self.rate)
-        f.addRow(f"الأجر/جم {kv.active()}:", self.wage)
+        f.addRow(f"الأجر/{u}:", self.wage)
         f.addRow(self.preview)
         box = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
@@ -245,10 +247,10 @@ class NewReturnItemDialog(QtWidgets.QDialog):
         reg = gold_math.registered_weight(
             self.gold.value(), self.small.value(), self.big.value(),
             self.rate.value() / 100.0)
-        self.preview.setText(f"الوزن المقيد: {_nf.f2(reg)} {kv.unit()}")
+        self.preview.setText(f"الوزن: {_nf.f2(reg)} {self._unit}")
 
     def values(self):
-        """القيم كما أدخلها المستخدم — بعيار المصنع لا بمكافئ 18.
+        """القيم كما أدخلها المستخدم — بعيار السطر لا بمكافئ 18.
 
         التحويل عند الحفظ وحده (`add_item`)، فتبقى النافذة تعرض ما
         كُتب فيها حرفياً.
@@ -261,17 +263,18 @@ class NewReturnItemDialog(QtWidgets.QDialog):
 class BulkWeightDialog(QtWidgets.QDialog):
     """نافذة إدخال الوزن المطلوب من رقمٍ تجميعي (00010 أو 0010)."""
 
-    def __init__(self, parent, available, is_sale, wo_no=""):
+    def __init__(self, parent, available, is_sale, wo_no="", karat=None):
         super().__init__(parent)
+        u = kv.unit(karat)           # المتاح والمطلوب بعيار السطر
         self.setWindowTitle(f"الرقم التجميعي {wo_no}".strip())
         self.w = wspin()
         form = QtWidgets.QFormLayout(self)
         form.addRow(QtWidgets.QLabel(
-            f"الرصيد التجميعي المتاح حالياً: {_nf.f2(available)} {kv.unit()}"
+            f"الرصيد التجميعي المتاح حالياً: {_nf.f2(available)} {u}"
             if is_sale else
-            f"الرصيد التجميعي الحالي: {_nf.f2(available)} {kv.unit()} "
+            f"الرصيد التجميعي الحالي: {_nf.f2(available)} {u} "
             "(المرتجع يزيده)"))
-        form.addRow(f"الوزن المطلوب ({kv.unit()}):", self.w)
+        form.addRow(f"الوزن المطلوب ({u}):", self.w)
         box = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
         box.accepted.connect(self.accept)
@@ -444,8 +447,8 @@ class InvoiceLayoutBox(QtWidgets.QFrame):
     """«نوع الفاتورة: عادية · تفصيلية» (5.12.96، و5.12.100 بالشاشة) — آخر
     اختيارٍ يُحفظ.
 
-    عادية: الباركود والوزن المقيد والأجر — في سطر الإدخال والجدول
-    والطباعة. وتفصيلية: كل الخانات والأعمدة (الموديل والذهب والفصوص
+    عادية: الباركود والعدد والوزن والعيار والأجر (5.12.106) — في سطر
+    الإدخال والجدول والطباعة. وتفصيلية: كل الخانات والأعمدة (الموديل والذهب والفصوص
     والأحجار…). القيد واحدٌ في الحالين."""
     changed = QtCore.pyqtSignal()
 
@@ -456,7 +459,7 @@ class InvoiceLayoutBox(QtWidgets.QFrame):
         self.key = INVOICE_LAYOUT_KEYS.get(trade, INVOICE_LAYOUT_KEYS["sale"])
         self.username = username or ""
         self.b_simple = kit.RadioButton("عادية")
-        self.b_simple.setToolTip("الباركود والوزن المقيد والأجر فقط —"
+        self.b_simple.setToolTip("الباركود والعدد والوزن والعيار والأجر —"
                                  " في الإدخال والجدول والطباعة")
         self.b_full = kit.RadioButton("تفصيلية")
         self.b_full.setToolTip("كل الخانات والأعمدة: الموديل والصورة والذهب"
@@ -546,7 +549,7 @@ class _Panel(QtWidgets.QFrame):
         g.setHorizontalSpacing(8)
         g.setVerticalSpacing(0)
         g.setContentsMargins(10, 2, 10, 2)
-        t = QtWidgets.QLabel(title)
+        t = self.title = QtWidgets.QLabel(title)
         t.setObjectName("chipTitle")
         # 5.0.5: العنوان ينكسر سطرين في الشاشة الضيّقة بدل أن يفرض عرضه
         # على صفّ اللوحات كلّه فيظهر شريط السحب الأفقي
@@ -568,6 +571,9 @@ class _Panel(QtWidgets.QFrame):
         self.sub.setVisible(bool(sub))
         self.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
                            QtWidgets.QSizePolicy.Maximum)
+
+    def set_title(self, title):
+        self.title.setText(title)
 
     def set_value(self, value, sub=None):
         self.value.setText(value)
@@ -628,8 +634,7 @@ class NewSourceDialog(QtWidgets.QDialog):
             with db() as conn:
                 res = coa.add_sub_account(
                     conn, acc_id(conn, invoices.GOLD_GROUP),
-                    self.name.text().strip(), self.username,
-                    measurement="gold")
+                    self.name.text().strip(), self.username)
             self.account_id = res["id"]
             self.accept()
         except Exception as e:
@@ -663,8 +668,10 @@ class SalesScreen(QtWidgets.QWidget):
     # 4.93: صورة الموديل بعد رقمه، و«الحساب» أُخفي من الجدول (يظهر في
     # تلميح الباركود وفي نافذة تأكيد الترحيل)
     # 5.0: «💎 الماس» بعد الأحجار — للعرض، لا يدخل المقيد ولا الأجرة
-    COLS = ["", "الموديل", "الصورة", "الباركود", "العيار", "الوزن المقيد",
-            "الوزن القائم", "الذهب", "الفصوص", "الأحجار",
+    # 5.12.106: «العدد» بعد الباركود و«العيار» بعد الوزن للفاتورة العادية —
+    # عمودان لا يظهران في التفصيلية (عيارها قبل المقيد كما كان)
+    COLS = ["", "الموديل", "الصورة", "الباركود", "العدد", "العيار",
+            "الوزن المقيد", "العيار ", "الوزن القائم", "الذهب", "الفصوص", "الأحجار",
             "الأحجار بعد الخصم", "💎 الماس", "الأجر/جم", "الأجرة (ريال)"]
     # 5.0.5: العناوين الطويلة تُعرض سطرين في رأس الجدول — فلا يُقصّ
     # عنوانٌ في الشاشة الضيقة، ويملأ الجدول العرض بلا سحبٍ أفقي
@@ -674,13 +681,14 @@ class SalesScreen(QtWidgets.QWidget):
                   "الأحجار بعد الخصم": "الأحجار\nبعد الخصم",
                   "الأجرة (ريال)": "الأجرة\n(ريال)"}
     # أوزان العرض (مجموعها 100): عمود الأزرار يكفيه القليل
-    COL_W = [5, 8, 7, 8, 6, 7, 7, 7, 7, 7, 8, 7, 7, 9]
+    COL_W = [5, 7, 7, 8, 5, 5, 7, 5, 6, 6, 6, 6, 7, 6, 6, 8]
     # عمود الصورة ومقاس مصغّرتها — 5.1.2: أصغر (كان 46) فيقصر الصفّ
     # ويتّسع الجدول لصفوفٍ أكثر؛ والنقر على الموديل يكبّر الصورة
     C_PIC, PIC = 2, 32
-    C_DIA = 11                    # عمود الماس
+    C_DIA = 13                    # عمود الماس
+    C_PCS, C_REG, C_KARAT2 = 4, 6, 7        # العدد · الوزن · العيار بعده
     # خانتا الأجر — تُكتبان في مكانهما (4.59)
-    C_WAGE, C_AMOUNT = 12, 13
+    C_WAGE, C_AMOUNT = 14, 15
     WAGE_COLS = (C_WAGE, C_AMOUNT)
 
     # ══ 5.12.74: الشاشة نفسها للمشتريات (`ui.purchase_invoices_screen`) ══
@@ -928,6 +936,16 @@ class SalesScreen(QtWidgets.QWidget):
         # يُنهي بـEnter فينتقل التركيز فيقع البحث، ومن ينقر بالفأرة
         # على الخانة التالية يجد البيانات جاهزةً كذلك.
         self.barcode.editingFinished.connect(self._wo_lookup)
+        # 5.12.106: «العدد» في الفاتورة العادية — عدد قطع السطر، يُحفظ معه
+        # ويُطبع، ولا يدخل الوزن ولا الأجر
+        self.line_pieces = kit.SpinBox()
+        self.line_pieces.setRange(1, 9999)
+        self.line_pieces.setButtonSymbols(
+            QtWidgets.QAbstractSpinBox.NoButtons)
+        self.line_pieces.setAlignment(QtCore.Qt.AlignCenter)
+        self.line_pieces.setToolTip(
+            "عدد القطع في هذا السطر — يظهر في الفاتورة، ولا يغيّر الوزن ولا"
+            " الأجر")
         self.line_reg = wspin()
         self.line_reg.setToolTip(
             "الوزن المقيد — صاحب الأثر المالي والمخزني. يظهر تلقائياً "
@@ -1008,6 +1026,7 @@ class SalesScreen(QtWidgets.QWidget):
         fields = [
             ("رقم الموديل", self.model_no, 2),
             ("الباركود", self.barcode, 3),
+            ("العدد", self.line_pieces, 1),
             ("الذهب", self.line_gold, 2),
             ("الفصوص", self.line_small, 2),
             ("الأحجار", self.line_big, 2),
@@ -1054,6 +1073,8 @@ class SalesScreen(QtWidgets.QWidget):
             g.addWidget(box_w, 1, c)
             g.setColumnStretch(c, st)
             self._entry_cols.append((widget, box_w, st, cap))
+            if widget is self.line_reg:
+                self._reg_cap = cap        # «الوزن» في العادية (5.12.106)
         # 5.12.100: عمودٌ فارغٌ بعد الزرّين يأخذ عرض الخانات المخفيّة في
         # «عادية» — فلا تتمدّد الخانات الباقية على عرض الشاشة
         self._spacer_col = len(fields) + 1
@@ -1582,6 +1603,7 @@ class SalesScreen(QtWidgets.QWidget):
                        {"weight_line": True, "weight": i["weight"],
                         "wage": i["wage"], "karat": i.get("karat") or 0,
                         "diamond": i.get("diamond") or 0,
+                        "pieces": i.get("pieces") or 0,
                         "model": i["wo"].get("model_no") or "",
                         "parts": self._parts_of(i),
                         "photo": i.get("photo") or ""}
@@ -1589,6 +1611,7 @@ class SalesScreen(QtWidgets.QWidget):
                        {"wo_id": i["wo"]["id"], "weight": i["weight"],
                         "wage": i["wage"], "karat": i.get("karat") or 0,
                         "diamond": i.get("diamond") or 0,
+                        "pieces": i.get("pieces") or 0,
                         "photo": i.get("photo") or ""})
                       for i in self.items],
         }
@@ -1617,7 +1640,8 @@ class SalesScreen(QtWidgets.QWidget):
                                 "small": 0.0, "big": 0.0, "after": 0.0,
                                 "standing": float(it.get("weight") or 0)}),
                             model=it.get("model") or "",
-                            diamond=float(it.get("diamond") or 0)))
+                            diamond=float(it.get("diamond") or 0),
+                            pieces=it.get("pieces")))
                         ph = it.get("photo") or ""
                         if ph and pathlib.Path(ph).is_file():
                             items[-1]["photo"] = ph
@@ -1631,7 +1655,7 @@ class SalesScreen(QtWidgets.QWidget):
                         wo, float(it.get("weight") or 0),
                         float(it.get("wage") or 0),
                         int(it.get("karat") or 0) or kv.active(),
-                        diamond=it.get("diamond")))
+                        diamond=it.get("diamond"), pieces=it.get("pieces")))
                     ph = it.get("photo") or ""
                     if ph and pathlib.Path(ph).is_file():
                         items[-1]["photo"] = ph
@@ -1906,10 +1930,16 @@ class SalesScreen(QtWidgets.QWidget):
         return int(self.line_karat.currentData() or kv.active())
 
     # ══ نوع الفاتورة: عادية · تفصيلية (5.12.100) ══
-    # «عادية»: الباركود والوزن المقيد والأجر — في سطر الإدخال والجدول
-    # والطباعة. و«تفصيلية»: كل شيءٍ كما كان. القيد واحدٌ في الحالين.
-    SIMPLE_COLS = ("", "الباركود", "الوزن المقيد", "الأجر/جم",
-                   "الأجرة (ريال)")
+    # «عادية» (5.12.106): الباركود ← العدد ← الوزن ← العيار ← الأجر — في سطر
+    # الإدخال والجدول والطباعة. و«تفصيلية»: كل شيءٍ كما كان. القيد واحدٌ
+    # في الحالين.
+    SIMPLE_COLS = ("", "الباركود", "العدد", "الوزن المقيد", "العيار ",
+                   "الأجر/جم", "الأجرة (ريال)")
+    DETAIL_HIDDEN = ("العدد", "العيار ")
+
+    def _reg_word(self):
+        """«الوزن» في الفاتورة العادية، و«الوزن المقيد» في التفصيلية."""
+        return "الوزن" if self.is_simple_kind() else "الوزن المقيد"
 
     def is_simple_kind(self):
         box = self.__dict__.get("inv_layout")
@@ -1917,25 +1947,29 @@ class SalesScreen(QtWidgets.QWidget):
 
     def _apply_layout_kind(self, render=True):
         simple = self.is_simple_kind()
-        keep = (self.barcode, self.line_reg, self.line_wage)
+        keep = (self.barcode, self.line_pieces, self.line_reg,
+                self.line_karat, self.line_wage)
         hidden = 0
         g = self._entry_grid
         for c, (widget, box_w, st, cap) in enumerate(self._entry_cols):
-            show = (not simple) or widget in keep
+            show = widget in keep if simple \
+                else widget is not self.line_pieces
             box_w.setVisible(show)
             cap.setVisible(show)
             g.setColumnStretch(c, st if show else 0)
             if not show:
                 hidden += st
-        g.setColumnStretch(self._spacer_col, hidden)
+        # التفصيلية بعرضها كما كان: لا يُحجز مكانٌ لخانة «العدد» المخفيّة
+        g.setColumnStretch(self._spacer_col, hidden if simple else 0)
+        self._reg_cap.setText(self._reg_word())
+        self.p_weight.set_title("إجمالي " + self._reg_word())
         if simple:
-            # لا يبقى في الخانات المخفيّة ما يُضاف صامتاً: عيار النظام،
-            # وبلا موديلٍ مكتوب (موديل الطقم من بطاقته كما هو)
-            i = self.line_karat.findData(kv.active())
-            if i >= 0 and self.line_karat.currentIndex() != i:
-                self.line_karat.setCurrentIndex(i)
+            # لا يبقى في الخانات المخفيّة ما يُضاف صامتاً: بلا موديلٍ مكتوب
+            # (موديل الطقم من بطاقته كما هو)
             if self.model_no.isEnabled():
                 self.model_no.setCurrentText("")
+        elif self._wo is None:
+            self.line_pieces.setValue(1)
         if render:
             self.render_items()
 
@@ -1943,7 +1977,8 @@ class SalesScreen(QtWidgets.QWidget):
         simple = self.is_simple_kind()
         for c, h in enumerate(self.COLS):
             self.items_table.setColumnHidden(
-                c, simple and h not in self.SIMPLE_COLS)
+                c, h not in self.SIMPLE_COLS if simple
+                else h in self.DETAIL_HIDDEN)
 
     def _clear_entry(self):
         """يُفرغ سطر الإدخال — والعيار يبقى كما اختاره المستخدم.
@@ -1961,6 +1996,7 @@ class SalesScreen(QtWidgets.QWidget):
                       self.line_gold, self.line_small, self.line_big,
                       self.line_after, self.line_diamond):
                 w.setValue(0)
+            self.line_pieces.setValue(1)
             self.line_wage.set_zero(False)
             self.line_wage.setToolTip("")
         finally:
@@ -1997,6 +2033,11 @@ class SalesScreen(QtWidgets.QWidget):
                 if bulk else "")
             if mn:
                 self.model_no.setCurrentText(str(mn))
+            try:                       # العدد: آخر ما كُتب للطقم أو بطاقته
+                with db(readonly=True) as conn:
+                    self.line_pieces.setValue(invoices.last_pieces(conn, wo))
+            except Exception:
+                self.line_pieces.setValue(1)
             if wo["is_bulk"]:
                 # الرقم التجميعي رصيدٌ وزني لا قطعة: لا تُنسخ بطاقته
                 # (فهي الرصيد كله) — يُكتب الوزن المطلوب وحده.
@@ -2355,7 +2396,7 @@ class SalesScreen(QtWidgets.QWidget):
         self.render_items()
 
     def _item_from_wo(self, wo, weight, wage, karat, item_id=None,
-                      parts=None, diamond=None):
+                      parts=None, diamond=None, pieces=None):
         """سطرُ سلّةٍ كامل: الوزن والأجر بعياره، والمكوّنات معه.
 
         المكوّنات تُقرأ من بطاقة الطقم ما لم تُمرَّر صراحةً — فالسطر
@@ -2376,6 +2417,7 @@ class SalesScreen(QtWidgets.QWidget):
             diamond = self._card_diamond(wo, weight, k)
         return {"wo": wo, "weight": round(float(weight or 0), 3),
                 "wage": float(wage or 0), "karat": k, "item_id": item_id,
+                "pieces": invoices.line_pieces(pieces, wo),
                 "diamond": round(float(diamond or 0), 3), **parts}
 
     @staticmethod
@@ -2449,7 +2491,8 @@ class SalesScreen(QtWidgets.QWidget):
                         # يُحدِّث. الرقم التجميعي يتكرّر في الفاتورة
                         # بأسطرٍ مستقلة، ولا يميّزها إلا هذا الرقم.
                         item_id=it["item_id"],
-                        diamond=float(it["diamond"] or 0)))
+                        diamond=float(it["diamond"] or 0),
+                        pieces=it["pieces"]))
                     cart[-1]["acc"] = it["stock_account_id"]
                 # 5.12.52: صور الأسطر المحفوظة مع الفاتورة
                 from models import line_photos
@@ -2580,7 +2623,8 @@ class SalesScreen(QtWidgets.QWidget):
                              "wage": d["wage"] or kv.rate(float(
                                  old["wage_per_gram"] or 0), k)}
                 if d["gold"] <= 0 and reg_view <= 0:
-                    dlg = NewReturnItemDialog(self, no, sale=direct_sale)
+                    dlg = NewReturnItemDialog(self, no, sale=direct_sale,
+                                              karat=k)
                     if dlg.exec_() != QtWidgets.QDialog.Accepted:
                         return
                     d = dlg.values()
@@ -2632,7 +2676,7 @@ class SalesScreen(QtWidgets.QWidget):
                 weight = reg_view
                 if weight <= 0:
                     dlg = BulkWeightDialog(self, avail, is_sale,
-                                           wo["work_order_no"])
+                                           wo["work_order_no"], karat=k)
                     if dlg.exec_() != QtWidgets.QDialog.Accepted:
                         return
                     weight = dlg.value()
@@ -2709,8 +2753,9 @@ class SalesScreen(QtWidgets.QWidget):
                      and self._wo["work_order_no"] == wo["work_order_no"])
             dia = (self.line_diamond.value() if _same or parts is not None
                    and self.line_diamond.value() > 0 else None)
-            self.items.append(self._item_from_wo(wo, weight, wage, k,
-                                                 parts=parts, diamond=dia))
+            self.items.append(self._item_from_wo(
+                wo, weight, wage, k, parts=parts, diamond=dia,
+                pieces=self.line_pieces.value()))
             if self.__dict__.get("_line_photo"):
                 self.items[-1]["photo"] = self._line_photo
             self._clear_entry()
@@ -2763,10 +2808,11 @@ class SalesScreen(QtWidgets.QWidget):
                 "diamond_weight": 0.0}
 
     def _weight_item(self, weight, wage, k, parts, model="", diamond=0.0,
-                     item_id=None):
+                     item_id=None, pieces=None):
         it = self._item_from_wo(self._weight_card(weight, parts, k, model),
                                 weight, wage, k, item_id=item_id,
-                                parts=dict(parts), diamond=diamond)
+                                parts=dict(parts), diamond=diamond,
+                                pieces=pieces)
         it["weight_line"] = True
         return it
 
@@ -2799,7 +2845,8 @@ class SalesScreen(QtWidgets.QWidget):
             model = self.model_no.currentText().strip()
             self.items.append(self._weight_item(
                 weight, wage, k, parts, model=model,
-                diamond=self.line_diamond.value()))
+                diamond=self.line_diamond.value(),
+                pieces=self.line_pieces.value()))
             if self.__dict__.get("_line_photo"):
                 self.items[-1]["photo"] = self._line_photo
             self._clear_entry()
@@ -2882,7 +2929,7 @@ class SalesScreen(QtWidgets.QWidget):
         لم تُغادَر خانته) يُعتمد قبل قراءة السطر."""
         for w in (self.line_reg, self.line_standing, self.line_gold,
                   self.line_small, self.line_big, self.line_after,
-                  self.line_wage):
+                  self.line_wage, self.line_pieces):
             try:
                 w.interpretText()
             except Exception:
@@ -3021,7 +3068,7 @@ class SalesScreen(QtWidgets.QWidget):
         نوافذ لتصحيح سطرٍ واحد — فصارت نافذةً واحدة فيها ما في
         السطر، تُفتح من زرّ السطر نفسه فلا تُخطئ صاحبها.
 
-        والوزن المقيد للطقم المفرد يبقى محروساً: تغييره يخالف بطاقة
+        والوزن المقيد («الوزن» في العادية) للطقم المفرد يبقى محروساً: تغييره يخالف بطاقة
         الطقم، فيُسأل عنه صراحةً قبل القبول.
         """
         r = self.items_table.currentRow() if row is None else int(row)
@@ -3059,6 +3106,9 @@ class SalesScreen(QtWidgets.QWidget):
         w_reg, w_stand = wspin(), wspin()
         w_gold, w_small, w_big, w_after = wspin(), wspin(), wspin(), wspin()
         w_wage = mspin()
+        w_pcs = kit.SpinBox()
+        w_pcs.setRange(1, 9999)
+        w_pcs.setValue(max(1, int(it.get("pieces") or 1)))
         w_dia = wspin()
         w_dia.setValue(float(it.get("diamond") or 0))
         w_reg.setValue(float(it.get("weight") or 0))
@@ -3076,12 +3126,14 @@ class SalesScreen(QtWidgets.QWidget):
 
         f = QtWidgets.QFormLayout()
         if self.is_simple_kind():
-            # 5.12.100: «عادية» — الباركود والوزن المقيد والأجر فقط
+            # 5.12.106: «عادية» — الباركود والعدد والوزن والعيار والأجر
             f.addRow("الباركود:", QtWidgets.QLabel(self._wo_label(it)))
-            f.addRow("الوزن المقيد:", w_reg)
+            f.addRow("العدد:", w_pcs)
+            f.addRow("الوزن:", w_reg)
+            f.addRow("العيار:", w_karat)
             f.addRow("الأجر/جم:", w_wage)
             f.addRow(agreed)
-            for _w in (w_model, w_karat, w_stand, w_gold, w_small, w_big,
+            for _w in (w_model, w_stand, w_gold, w_small, w_big,
                        w_after, w_dia):
                 _w.setParent(dlg)
                 _w.hide()
@@ -3098,6 +3150,8 @@ class SalesScreen(QtWidgets.QWidget):
             f.addRow("💎 الماس (للعرض):", w_dia)
             f.addRow("الأجر/جم:", w_wage)
             f.addRow(agreed)
+            w_pcs.setParent(dlg)
+            w_pcs.hide()
         box = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Save
             | QtWidgets.QDialogButtonBox.Cancel)
@@ -3108,13 +3162,15 @@ class SalesScreen(QtWidgets.QWidget):
         lay.addWidget(box)
         if dlg.exec_() != QtWidgets.QDialog.Accepted:
             return
+        if self.is_simple_kind():
+            it["pieces"] = w_pcs.value()
         k = int(w_karat.currentData() or k0)
         reg = round(w_reg.value(), 3)
         _w0 = float(it.get("weight") or 0)
         if k == k0 and abs(reg - _w0) <= 0.0051:
             reg = _w0     # لم يُغيَّر: يبقى بدقّته لا بمنزلتي الخانة
         if reg <= 0:
-            err(self, "الوزن المقيد يجب أن يكون أكبر من صفر")
+            err(self, f"{self._reg_word()} يجب أن يكون أكبر من صفر")
             return
         if self._is_weight_item(it):
             # 5.12.53: سطر الذهب بالوزن — لا بطاقة طقمٍ يُقاس عليها: الوزن
@@ -3228,7 +3284,8 @@ class SalesScreen(QtWidgets.QWidget):
         if not saved or weight_moved:
             # جديدٌ لم يُرحَّل، أو محفوظٌ تغيّر وزنه: بطاقةٌ مؤقتة جديدة
             new = self._weight_item(reg, wage, k, new_parts,
-                                    model=model or cur_model, diamond=dia)
+                                    model=model or cur_model, diamond=dia,
+                                    pieces=it.get("pieces"))
             for key in ("photo", "photo_removed"):
                 if it.get(key):
                     new[key] = it[key]
@@ -3510,7 +3567,8 @@ class SalesScreen(QtWidgets.QWidget):
         internal = cid is not None and self._is_internal(cid)
         rows = []
         t = {"reg": 0.0, "standing": 0.0, "gold": 0.0, "small": 0.0,
-             "big": 0.0, "after": 0.0, "wages": 0.0, "diamond": 0.0}
+             "big": 0.0, "after": 0.0, "wages": 0.0, "diamond": 0.0,
+             "pcs": 0}
         n_sets = 0
         n_wt = 0
         for it in self.items:
@@ -3521,7 +3579,7 @@ class SalesScreen(QtWidgets.QWidget):
                 amt = 0.0 if internal else float(it.get("amount") or 0)
                 rows.append(("", "—", "", "أجر فقط" + (
                     f" — {it['note']}" if it.get("note") else ""),
-                    "—", "", "", "", "", "", "", "", "—", amt))
+                    "—", "—", "", "—", "", "", "", "", "", "", "—", amt))
                 t["wages"] += amt
                 continue
             n_sets += 1
@@ -3531,8 +3589,10 @@ class SalesScreen(QtWidgets.QWidget):
             p = self._parts_of(it)
             mn = (wo["model_no"] if "model_no" in wo.keys() else "") or "—"
             wages = gold_math.total_wages(wage, weight)
-            rows.append(("", mn, "", self._wo_label(it), f"عيار {k}",
-                         weight,
+            pcs = int(it.get("pieces") or 0)
+            t["pcs"] += pcs
+            rows.append(("", mn, "", self._wo_label(it), pcs or "—",
+                         f"عيار {k}", weight, f"عيار {k}",
                          p["standing"], p["gold"], p["small"], p["big"],
                          p["after"], float(it.get("diamond") or 0),
                          wage, wages))
@@ -3557,7 +3617,8 @@ class SalesScreen(QtWidgets.QWidget):
                          + (f" + {n_wt} بالوزن" if n_wt and n_sets - n_wt
                             else (f"{n_wt} بالوزن" if n_wt else ""))
                          + (f" + {n_w} أجر" if n_w else ""),
-                         f"عيار {u}", round(kv.g(t['reg']), 3),
+                         t["pcs"] or "—",
+                         f"عيار {u}", round(kv.g(t['reg']), 3), f"عيار {u}",
                          round(kv.g(t["standing"]), 3),
                          round(kv.g(t["gold"]), 3),
                          round(kv.g(t["small"]), 3),
@@ -3567,7 +3628,10 @@ class SalesScreen(QtWidgets.QWidget):
                          round(t["wages"], 2)))
         fill(self.items_table, self.COLS, rows)
         two_line_header(self.items_table,
-                        [self.HEAD_SHOWN.get(h, h) for h in self.COLS],
+                        ["الوزن" if h == "الوزن المقيد"
+                         and self.is_simple_kind()
+                         else self.HEAD_SHOWN.get(h, h).strip()
+                         for h in self.COLS],
                         pad=12)
         # بارتفاع صورة الموديل (4.93). 5.1.2: صفٌّ أقصر (كان 55 بكسلاً
         # بزيادةٍ فوق الخط) — النصّ كاملٌ غير مقصوص، والجدول يتّسع
@@ -3827,6 +3891,8 @@ class SalesScreen(QtWidgets.QWidget):
                       # والمُضاف حديثاً بلا رقم فيُسجَّل سطراً جديداً
                       "item_id": i.get("item_id"),
                       "weight": self._store_w(i),
+                      # 5.12.106: عدد السطر — للعرض والطباعة
+                      "pieces": int(i.get("pieces") or 0),
                       "karat": int(i.get("karat") or kv.active()),
                       # 5.0: الماس للعرض — لا يدخل الوزن ولا الأجرة
                       "diamond": float(i.get("diamond") or 0),
@@ -3859,7 +3925,8 @@ class SalesScreen(QtWidgets.QWidget):
                     + (("دخول الذهب إلى:" if self._is_return()
                         else "خروج الذهب من:") + _acc_txt + "\n"
                        if _by else "")
-                    + f"الوزن المقيد: {_nf.f2(kv.g(tot_w))} {kv.unit()}\n"
+                    + f"{self._reg_word()}: {_nf.f2(kv.g(tot_w))}"
+                    f" {kv.unit()}\n"
                     f"الأجور: {_nf.f2(tot_wage)} ريال\n"
                     + self._disc_confirm_line()
                     + f"التاريخ: {dstr(self.date)}"

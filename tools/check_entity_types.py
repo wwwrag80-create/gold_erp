@@ -64,9 +64,9 @@ check("حسابٌ رقابي «إجمالي مكاتب الصيانة» تحت �
       ctrl["name"] == "إجمالي مكاتب الصيانة" and par == "1030"
       and ctrl["is_postable"] == 0 and ctrl["type"] == "asset"
       and ctrl["code"].startswith("1030"), dict(ctrl))
-check("والدائن تحت الخصوم المتداولة 2010 بطبيعة دائنة ونقدٍ فقط",
+check("والدائن تحت الخصوم المتداولة 2010 بطبيعة دائنة — ذهباً ونقداً (5.12.106)",
       par2 == "2010" and ctrl2["type"] == "liability"
-      and ctrl2["nature"] == "credit" and ctrl2["balance_type"] == "cash",
+      and ctrl2["nature"] == "credit" and ctrl2["balance_type"] == "both",
       dict(ctrl2))
 check("اسم النوع في القواميس كالأنواع الثابتة",
       entities.TYPE_LABELS[shop] == "مكتب صيانة"
@@ -102,8 +102,8 @@ check("حساب الجهة تحت حساب نوعه بكودٍ من كوده و�
       dict(acc_a))
 check("والرصيد الافتتاحي قُيِّد (500 ريال و10 جم)", round(ca, 2) == 500
       and round(ga, 3) == 10, (ga, ca))
-check("جهة الشحن تحت حساب نوعها نقداً فقط", acc_b["parent_id"] == ctrl2["id"]
-      and acc_b["balance_type"] == "cash" and acc_b["type"] == "liability")
+check("جهة الشحن تحت حساب نوعها تقبل الذهب والنقد", acc_b["parent_id"] == ctrl2["id"]
+      and acc_b["balance_type"] == "both" and acc_b["type"] == "liability")
 with db(readonly=True) as c:
     d = entities.directory(c, (shop,))
     ids = {e["id"] for e in entities.list_customers(c)}

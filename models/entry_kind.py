@@ -37,6 +37,14 @@ BUY_LABELS = {"open": "رصيد سابق", "sales": "مشتريات",
               "returns": "مرتجع مشتريات", "paid": "سداد", "other": "أخرى"}
 LABELS = {"open": "رصيد سابق", "sales": "مبيعات", "returns": "مرتجع",
           "paid": "سداد", "other": "أخرى"}
+# 5.12.106: والموظف والعامل — ما لهم استحقاق لا مشتريات
+STAFF_LABELS = dict(BUY_LABELS, sales="مستحقات", returns="مرتجع")
+
+
+def labels(buy=False, staff=False):
+    return STAFF_LABELS if staff else BUY_LABELS if buy else LABELS
+
+
 # وصف القيد اليومي في كشف الحساب بتصنيفه — «قيد يومي · مبيعات»
 JOURNAL_LABELS = {"open": "افتتاحي", "sales": "مبيعات",
                   "returns": "مرتجع", "paid": "سداد", "other": ""}

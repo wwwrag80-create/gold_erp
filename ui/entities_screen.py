@@ -35,10 +35,8 @@ def _hint(t):
         return ""
     side = ("ضمن الأصول المتداولة (مدينون لنا)" if row["side"] == "asset"
             else "ضمن الخصوم المتداولة (دائنون لنا)")
-    bal = "رصيدين: نقدي ووزني (ذهب)" if row["balance_type"] == "both" \
-        else "رصيداً نقدياً"
     return (f"نوعٌ أنشأته: يُنشأ حساب فرعي تحت «إجمالي {row['plural']}» "
-            f"({row['parent_code']}) {side}، يقبل {bal}، بكشف حسابٍ مفصّل"
+            f"({row['parent_code']}) {side}، يقبل رصيدين: نقدي ووزني (ذهب)، بكشف حسابٍ مفصّل"
             " كالعملاء والموردين.")
 
 HINTS = {
@@ -431,8 +429,6 @@ class EntitiesScreen(QtWidgets.QWidget):
         self._show(self.r_share, is_partner)
         self._show(self.r_job, is_emp)
         self._show(self.r_salary, is_emp)
-        self.lbl_gold.setVisible(not is_emp)
-        self.gold_widget.setVisible(not is_emp)
         if is_partner:
             self.lbl_cash.setText("رأس المال التأسيسي نقداً:")
             self.lbl_gold.setText(
@@ -525,8 +521,7 @@ class EntitiesScreen(QtWidgets.QWidget):
                     phone=self.phone.text(), vat_number=self.vat.text(),
                     username=self.user["username"], address=self.address.text(),
                     open_cash=self.open_cash.value(),
-                    open_gold=(0.0 if t in ("employee", "worker")
-                              else kv.store(self.open_gold.value()) * sign),
+                    open_gold=kv.store(self.open_gold.value()) * sign,
                     opening_date=dstr(self.open_date),
                     share_percent=self.share.value(),
                     job_title=self.job_title.text(),

@@ -388,7 +388,7 @@ class PurchaseInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         self.e_pieces.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
         self.e_pieces.setAlignment(QtCore.Qt.AlignCenter)
         self.e_reg = tk.wspin()
-        self.e_reg.setToolTip("وزن الذهب المقيد كما في فاتورة المورد — "
+        self.e_reg.setToolTip("وزن الذهب كما في فاتورة المورد — "
                               "بالعيار المختار بجانبه")
         self.e_reg.valueChanged.connect(self._line_changed)
         # 5.8.1: لا خانة موديل — يبقى الحقل مخفياً للتوافق

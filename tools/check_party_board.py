@@ -144,6 +144,25 @@ with db() as c:
              c, "expense", S, "ردّ", 100, 15, D, "t",
              supplier_invoice_no="E-2", account_code="5820",
              is_return=True))
+    # 5.12.106: المدفوعة نقداً أو من البنك تخرج من الصندوق رأساً ولا تمرّ
+    # بحساب المورد — فكان صفراً في كل عمود
+    step("المشتريات النقدية (460): مشترياتٌ وسدادٌ معاً",
+         {"cash.sales": 460, "cash.paid": 460},
+         lambda: purchases.create_purchase(
+             c, "expense", S, "أدوات", 400, 60, D, "t",
+             supplier_invoice_no="E-3", account_code="5820",
+             pay_mode="cash"))
+    step("وبتحويلٍ من البنك (100) كذلك",
+         {"cash.sales": 100, "cash.paid": 100},
+         lambda: purchases.create_purchase(
+             c, "expense", S, "أدوات", 100, 0, D, "t",
+             tax_treatment="exempt", account_code="5820", pay_mode="bank"))
+    step("ومرتجعها المستردّ نقداً (115): مرتجعٌ ونقصٌ في السداد",
+         {"cash.returns": 115, "cash.paid": -115},
+         lambda: purchases.create_purchase(
+             c, "expense", S, "ردّ أدوات", 100, 15, D, "t",
+             supplier_invoice_no="E-4", account_code="5820",
+             pay_mode="cash", is_return=True))
     step("سند صرفٍ له (300 نقداً) سدادٌ منّا", {"cash.paid": 300},
          lambda: vouchers.create_voucher(
              c, "payment", D, "t", entity_id=S,
@@ -204,6 +223,72 @@ with db() as c:
           and b["n_sales"] >= 3, (b["last_sale"], b["last_paid"],
                                   b["n_sales"]))
 
+print("── 1ب) مورّدٌ كل تعامله مشترياتٌ نقدية (5.12.106)")
+with db() as c:
+    from services.audit import reverse_entry
+    N = entities.add_entity(c, "محل الأدوات", "supplier", username="t",
+                            vat_number=VAT)
+    old = (datetime.date.today() - datetime.timedelta(days=40)).isoformat()
+
+    def cash_buy(e, amt, day=D, **kw):
+        return purchases.create_purchase(
+            c, "expense", e, "أدوات", amt, 0, day, "t",
+            tax_treatment="exempt", account_code="5820", pay_mode="cash",
+            **kw)
+    p1 = cash_buy(N, 500, old)
+    p2 = cash_buy(N, 200)
+    n = row_of(c, N, "supplier")
+    check("مشترياته 700 وسداده 700 والباقي 0 — لا أصفار",
+          near(n["cash"]["sales"], 700) and near(n["cash"]["paid"], 700)
+          and near(n["cash"]["net"], 700) and near(n["cash"]["remaining"], 0)
+          and n["active"], n["cash"])
+    check("ونسبة سداده 100% وعدد فواتيره 2 وآخر شراءٍ وسدادٍ اليوم",
+          near(n["cash"]["paid_pct"], 100) and n["n_sales"] == 2
+          and n["last_sale"] == D and n["last_paid"] == D,
+          (n["cash"]["paid_pct"], n["n_sales"], n["last_sale"]))
+    f = next(r for r in cb.board(c, D, D, "supplier")["rows"]
+             if r["account_id"] == acc(c, N))
+    check("وفي فترة اليوم: فاتورة اليوم وحدها بلا رصيدٍ سابق",
+          near(f["cash"]["sales"], 200) and near(f["cash"]["paid"], 200)
+          and near(f["cash"]["open"], 0) and near(f["cash"]["remaining"], 0),
+          f["cash"])
+    dn = cb.detail(c, acc(c, N), None, D, cb.BUY)
+    check("وتفصيله: كل فاتورةٍ مشترياتٌ وسدادٌ من صندوقها برقمها",
+          [(r["doc_no"], r["cat"], abs(r["cash"])) for r in dn["rows"]]
+          == [(p1["purchase_no"], "sales", 500.0),
+              (p1["purchase_no"], "paid", 500.0),
+              (p2["purchase_no"], "sales", 200.0),
+              (p2["purchase_no"], "paid", 200.0)]
+          and all(r["name"] and r["sid"] for r in dn["rows"])
+          and near(dn["totals"]["sales"]["cash"], 700)
+          and near(dn["totals"]["paid"]["cash"], 700), dn["rows"])
+    check("وأرقام الدفتر كما هي: لا قيد على حسابه", ledger(c, N) == (0, 0))
+    X9 = entity_types.create(c, "محلات الأدوات", label="محل", side="liability",
+                             username="t")
+    M9 = entities.add_entity(c, "محل النور", X9, username="t")
+    cash_buy(M9, 80)
+    check("والجهة التي أنشأها المستخدم كذلك",
+          near(row_of(c, M9, X9)["cash"]["sales"], 80)
+          and near(row_of(c, M9, X9)["cash"]["paid"], 80))
+    from services import manager_web as _mw9, models_web as _md9
+    a9 = acc(c, N)
+    pg9 = _md9._who_page(c, {"party": "supplier", "side": "cash",
+                             "who": str(a9)}, "/m/x")
+    check("ورابط المدير: نشاطه بفواتيره وزرّ عرضها",
+          pg9[0].count("مشتريات نقدية") >= 4 and p2["purchase_no"] in pg9[0]
+          and "700" in pg9[1] and "/doc/purchases/" in pg9[0], pg9[0][:400])
+    f1 = [x["f"] for x in _mw9.offline_list(c, "/m/x")
+          if f"who={a9}" in x["u"]]
+    reverse_entry(c, p2["entry_id"], "t")
+    f2 = [x["f"] for x in _mw9.offline_list(c, "/m/x")
+          if f"who={a9}" in x["u"]]
+    check("ونسخته المحفوظة على الجوال تتجدد مع فواتيره النقدية",
+          f1 and f2 and f1 != f2, (f1, f2))
+    n = row_of(c, N, "supplier")
+    check("وحذف الفاتورة يُخرجها من عموديها",
+          near(n["cash"]["sales"], 500) and near(n["cash"]["paid"], 500)
+          and n["n_sales"] == 1, n["cash"])
+
 print("── 2) الفترة: ما قبلها رصيدٌ سابق بإشارته")
 with db() as c:
     nxt = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
@@ -223,8 +308,9 @@ with db() as c:
     M = entities.add_entity(c, "محل النور", SHOPS, username="t")
     G = entities.add_entity(c, "مندوب الشرق", AGENTS, username="t")
     types = dict(cb.party_types())
-    check("القائمة: العملاء · الموردين · الجهات الأخرى · وما أنشأته",
-          list(types)[:2] == ["customer", "supplier"] and "other" in types
+    # 5.12.106: وما لا حسابات تحته من أنواع البرنامج لا يزاحم القائمة
+    check("القائمة: العملاء · الموردين · وما أنشأته — بلا أنواعٍ فارغة",
+          list(types) == ["customer", "supplier", X9, SHOPS, AGENTS]
           and types[SHOPS] == "محلات الجملة"
           and types[AGENTS] == "مناديب الخارج", types)
     check("النشاط بطبيعة النوع: الدائنون شراء والمدينون بيع",
@@ -406,10 +492,52 @@ with db(readonly=True) as c:
     pg = models_web._board(c, {"party": "supplier"}, "/m/x")
     cu = models_web._board(c, {}, "/m/x")
     ag = models_web._board(c, {"party": "supplier", "side": "aging"}, "/m/x")
-check("رابط المدير: قائمة الجهة، والموردون بمشترياتهم",
-      'name="party"' in pg[2] and "صافي المشتريات" in pg[0]
+    bar = models_web._party_bar(c, {"party": "supplier"}, "/m/x")
+check("رابط المدير: سطر الجهة أعلاه، والموردون بمشترياتهم",
+      ">الجهة<" in bar and ">العملاء<" in bar and ">الموردين<" in bar and "صافي المشتريات" in pg[0]
       and "مورد الأطقم" in pg[0] and "صافي المبيعات" not in pg[0]
       and "party=supplier" in pg[3] and "التقدير" not in pg[0])
+# 5.12.106: من تعامله نقدٌ كله يُفتح لهم قسم النقد — لا جدول ذهبٍ أصفار
+names = lambda t: [t.item(i, 0).text() for i in range(t.rowCount())]  # noqa: E731
+pick("supplier")
+check("مورد المشتريات النقدية في قسم النقد بأرقامه، ولا سطر أصفارٍ له في الذهب",
+      scr.tabs.currentIndex() == 0 and "محل الأدوات" not in names(scr.t_gold)
+      and "مورد الأطقم" in names(scr.t_gold)
+      and "محل الأدوات" in names(scr.t_cash)
+      and "محل الأدوات" in names(scr.t_over)
+      and "500.00" in [scr.t_cash.item(names(scr.t_cash).index("محل الأدوات"),
+                                       k).text() for k in range(12)],
+      (scr.tabs.currentIndex(), names(scr.t_gold), names(scr.t_cash)))
+scr.search.setText("محل الأدوات")
+check("والبحث عنه في الذهب يجده", "محل الأدوات" in names(scr.t_gold))
+scr.search.clear()
+pick(X9)
+check("وجهةٌ كل تعاملها نقد: يُفتح لها قسم النقد وحده بلا أن يُحفظ",
+      scr.tabs.currentIndex() == 1 and "محل النور" in names(scr.t_cash)
+      and cs.load_pref("customers.tab", "0") == "0", scr.tabs.currentIndex())
+shot("cash_only")
+pick("supplier")
+check("ثم يعود القسم المختار مع غيرها", scr.tabs.currentIndex() == 0)
+scr.tabs.setCurrentIndex(1)
+scr.refresh()
+check("والقسم الذي يختاره المستخدم يبقى عند التحديث",
+      scr.tabs.currentIndex() == 1
+      and cs.load_pref("customers.tab", "0") == "1")
+scr.tabs.setCurrentIndex(0)
+with db(readonly=True) as c:
+    w9 = models_web._board(c, {"party": X9}, "/m/x")
+    ws = models_web._board(c, {"party": "supplier"}, "/m/x")
+    wc = models_web._board(c, {"party": "supplier", "side": "cash"}, "/m/x")
+row = lambda h, n: next((x for x in h.split("<tr ") if n in x), "")  # noqa: E731
+check("ورابط المدير كذلك: النقد مفتوح لهم و«الذهب» مطفأ",
+      "محل النور" in w9[0] and ">80.00<" in w9[0]
+      and '<span class="off"' in w9[3], (w9[3], w9[0][-600:]))
+check("وفي الموردين: صفر الذهب مخفيٌّ عن الجدول ويجده البحث، وأرقامه في النقد",
+      "idle" in row(ws[0], "محل الأدوات")[:40]
+      and "idle" not in row(ws[0], "مورد الأطقم")[:40]
+      and "idle" not in row(wc[0], "محل الأدوات")[:40]
+      and ">500.00<" in row(wc[0], "محل الأدوات")
+      and '<span class="off"' not in ws[3], row(ws[0], "محل الأدوات")[:200])
 check("والعملاء فيه كما كانوا", "صافي المبيعات" in cu[0]
       and "عميل البيع" in cu[0] and "party=" not in cu[3])
 check("وأعمار الديون تتبع الجهة المختارة", "عميل البيع" not in ag[0]

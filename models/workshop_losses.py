@@ -109,7 +109,7 @@ def add_loss_type(conn, name, username):
     code = str(n)
     cur = conn.execute(
         "INSERT INTO accounts(code,name,type,parent_id,is_postable,nature,"
-        "balance_type) VALUES(?,?,'expense',?,1,'debit','gold')",
+        "balance_type) VALUES(?,?,'expense',?,1,'debit','both')",
         (code, name, parent["id"]))
     log_action(conn, username, "create", "accounts", cur.lastrowid,
                f"نوع فاقد جديد: {name} ({code})")

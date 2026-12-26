@@ -330,7 +330,7 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         self._wo_hint()
         self.e_reg.setToolTip(
             "وزن الذهب بعيار السطر — تكتبه بيدك" if free else
-            "وزن الذهب المقيد بعيار السطر — الباقي في الخزنة مقترحاً؛ أقلّ "
+            "وزن الذهب بعيار السطر — الباقي في الخزنة مقترحاً؛ أقلّ "
             "منه = بيع جزءٍ من الطقم")
         self._show_balance()
         self._render()
@@ -438,7 +438,7 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         self.e_pieces.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
         self.e_pieces.setAlignment(QtCore.Qt.AlignCenter)
         self.e_reg = tk.wspin()
-        self.e_reg.setToolTip("وزن الذهب المقيد بعيار السطر — الباقي في "
+        self.e_reg.setToolTip("وزن الذهب بعيار السطر — الباقي في "
                               "الخزنة مقترحاً؛ أقلّ منه = بيع جزءٍ من الطقم")
         self.e_reg.valueChanged.connect(self._line_changed)
         self.e_karat = tk.karat_combo()

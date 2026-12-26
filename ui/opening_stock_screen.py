@@ -215,7 +215,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
         self.o_reg = big_label("0.00")
         # 5.12.102: «مختصر» — الباركود والوزن فقط، والوزن هو الوزن المقيد
         self.o_w = wspin()
-        self.o_w.setToolTip("الوزن المقيد للطقم")
+        self.o_w.setToolTip("وزن الطقم")
         self.o_w.valueChanged.connect(self._brief_typed)
         self._syncing = False
         add = kit.PushButton("+ إضافة")
@@ -272,8 +272,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
     def _kind_row(self):
         from ui.widgets.common import load_pref
         self.b_brief = kit.RadioButton("مختصر")
-        self.b_brief.setToolTip("الباركود والوزن فقط — والوزن هو الوزن"
-                                " المقيد")
+        self.b_brief.setToolTip("الباركود والوزن فقط")
         self.b_full = kit.RadioButton("تفصيلي")
         self.b_full.setToolTip("الموديل والذهب والفصوص والأحجار والأجر")
         g = QtWidgets.QButtonGroup(self)
@@ -361,26 +360,14 @@ class OpeningStockScreen(QtWidgets.QWidget):
         if not a:
             self.party_hint.setText("اختر الجهة أولاً.")
             return
-        bt = a.get("balance_type") or "both"
-        kinds = {"cash": "حساب نقدي فقط — الأجور وحدها",
-                 "gold": "حساب ذهب فقط — الوزن وحده",
-                 "both": "حساب ذهب ونقد"}
-        self.party_hint.setText(kinds.get(bt, ""))
-        self.w_gold.setEnabled(bt != "cash")
-        self.w_wage.setEnabled(bt != "gold")
-        if bt == "cash":
-            self.w_gold.setValue(0)
-        if bt == "gold":
-            self.w_wage.setValue(0)
-        self.method_btns[M_KARAT].setEnabled(bt != "cash")
+        # 5.12.106: كل حسابٍ يقبل الذهب والنقد
+        self.party_hint.setText("حساب ذهب ونقد")
         if self.pages.currentIndex() == M_WO:
-            why = stock_home.wo_refusal(a["code"], bt)
+            why = stock_home.wo_refusal(a["code"])
             self.party_hint.setText(
                 f"⚠ لا تدخله أرقام الباركود: {why}" if why else
                 f"أرقام الباركود تدخل «{a['name']}» — و0010 · 00010 تدخل "
                 "«النواعم».")
-        if bt == "cash" and self.pages.currentIndex() == M_KARAT:
-            self.set_method(M_WEIGHT)
 
     def set_method(self, mid):
         self.method_btns[mid].setChecked(True)
