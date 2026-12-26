@@ -421,7 +421,7 @@ EMPTY.write_text(f"SUPABASE_URL={URL}\n", encoding="utf-8")
 app_config.ENV_FILE = EMPTY
 app_config._cache = None
 win2 = MainWindow({"username": "u", "full_name": "مصنع", "role": "admin"})
-check("نسخة المصنع (بلا مفتاح الخدمة): لا زرّ نشر", win2.btn_publish.isHidden())
+check("حساب عميل: لا زرّ نشر", win2.btn_publish.isHidden())
 
 # ── 7) المدير العام بلا مفتاح محفوظ: يلصقه في برنامجه مرةً ويُحفظ على جهازه ──
 ENVF = pathlib.Path(T) / "manager.env"

@@ -27,7 +27,7 @@ class CustomerLinkDialog(QtWidgets.QDialog):
         lay.addWidget(top)
         self.text = QtWidgets.QPlainTextEdit(message)
         self.text.setReadOnly(True)
-        self.text.setMinimumHeight(210)
+        self.text.setMinimumHeight(300)
         lay.addWidget(self.text)
         row = QtWidgets.QHBoxLayout()
         self.btn_wa = kit.PushButton("💬 إرسال بواتساب")

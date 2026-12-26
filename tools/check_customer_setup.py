@@ -99,14 +99,19 @@ for u, k in (("", PUB), ("http://x.co", PUB), (URL, ""),
     check(f"إعدادٌ ناقص أو غريب يُرفض ({u!r}, {k[:6]!r})", bool(e))
 
 print("── 2) العلامة في setup.iss")
-iss = (ROOT / "tools/folder_pack/setup.iss").read_text(encoding="utf-8-sig")
+PACK = ROOT / "tools/folder_pack"
+iss = (PACK / "setup.iss").read_text(encoding="utf-8-sig")
+check("setup.iss وonline.iss يأخذان الختم من common.iss نفسه",
+      '#include "common.iss"' in iss and '#include "common.iss"'
+      in (PACK / "online.iss").read_text(encoding="utf-8-sig"))
+iss += (PACK / "common.iss").read_text(encoding="utf-8-sig")
 check("StampMagic في setup.iss = العلامة في البرنامج",
       f"StampMagic = '{cs.MAGIC.decode()}'" in iss
       and f"StampTail = {cs.TAIL}" in iss and f"MaxPayload = {cs.MAX_PAYLOAD}"
       in iss)
 check("setup.iss بترميز UTF-8 مع BOM (لعربية Inno Setup)",
-      (ROOT / "tools/folder_pack/setup.iss").read_bytes().startswith(
-          b"\xef\xbb\xbf"))
+      all((PACK / n).read_bytes().startswith(b"\xef\xbb\xbf") for n in (
+          "setup.iss", "online.iss", "common.iss", "arabic.iss")))
 check("setup.iss: لا يكتب فوق إعدادٍ موجود، ويكتب cloud_public.env",
       "if FileExists(EnvFile) then" in iss and "cloud_public.env" in iss
       and "{userappdata}\\JadeiteERP" in iss)
@@ -251,8 +256,9 @@ try:
 except Exception:
     pass
 acts = [a.text() for a in win.btn_publish.menu().actions()]
-check("سهم «📤 نشر»: «📦 ملف تثبيت لعميل جديد…»",
-      any("ملف تثبيت لعميل جديد" in t for t in acts), acts)
+check("سهم «📤 نشر»: «🔗 رابط البرنامج لعميل جديد» والملف الكامل",
+      any("رابط البرنامج لعميل جديد" in t for t in acts)
+      and any("ملف تثبيت كامل لعميل جديد" in t for t in acts), acts)
 cs.APIS = (API,)
 publish("9.3.0", body)
 MSG.clear()
@@ -274,6 +280,146 @@ r3 = win.do_customer_setup()
 check("المفتاح المحفوظ مفتاح خدمة: يُرفض", r3 is None and MSG
       and "سري" in MSG[0][1], MSG)
 
+print("── 6) الرابط القصير (5.12.103)")
+SKEY = "sb_secret_service_only"
+STORE, PUTS = {}, []
+
+
+class SB(BaseHTTPRequestHandler):
+    """مساحة تخزين Supabase مصغّرة: الرفع بمفتاح الخدمة، والقراءة للجميع."""
+
+    def _out(self, code, data=b"{}"):
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):  # noqa: N802
+        p = self.path.split("?")[0]
+        if p == "/storage/v1/bucket/app-updates":
+            return self._out(200 if SKEY in str(self.headers.get(
+                "Authorization")) else 403)
+        pre = "/storage/v1/object/public/app-updates/"
+        if p.startswith(pre) and p[len(pre):] in STORE:
+            return self._out(200, STORE[p[len(pre):]])
+        self._out(400, b'{"error":"not_found"}')
+
+    def do_POST(self):  # noqa: N802
+        data = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if SKEY not in str(self.headers.get("Authorization")):
+            return self._out(403)
+        name = self.path.split("/object/app-updates/")[1]
+        PUTS.append(name)
+        STORE[name] = data
+        self._out(200)
+
+    def log_message(self, *a):
+        pass
+
+
+sb = ThreadingHTTPServer(("127.0.0.1", 0), SB)
+threading.Thread(target=sb.serve_forever, daemon=True).start()
+SBU = f"http://127.0.0.1:{sb.server_port}"
+mini = b"MZ" + os.urandom(40_000)
+try:
+    cs.make_link(api=API, creds=(URL, PUB, URL), service=(SBU, SKEY))
+    e = ""
+except cs.SetupError as ex:
+    e = str(ex)
+check("الملف الصغير لم يُنشر بعد: رسالةٌ واضحة ولا رفع",
+      "لم يُنشر بعد" in e and not PUTS, e)
+FILES[cs.ONLINE_NAME] = mini
+FILES[cs.ONLINE_NAME + ".sha256"] = (hashlib.sha256(mini).hexdigest()
+                                     + f"  {cs.ONLINE_NAME}\r\n").encode()
+FILES["Gold_ERP_latest.txt"] = b"x"
+check("الملف الصغير بجوار الكامل لا يغيّر اختيار ملف التثبيت الكامل",
+      cs.find_setup(API)["name"] == "Gold_ERP_Setup_9.3.0.exe")
+res = cs.make_link(api=API, creds=(URL, PUB, URL), service=(SBU, SKEY))
+up_file = T / "up.exe"
+up_file.write_bytes(STORE["setup/Gold_ERP_Setup.exe"])
+check("يُختم ويُرفع: الرابط يعطي الملف الصغير بإعدادات الاتصال العامة",
+      res["uploaded"] and PUTS == ["setup/Gold_ERP_Setup.exe"]
+      and up_file.read_bytes()[:len(mini)] == mini
+      and cs.read_stamp(up_file) == {"SUPABASE_URL": URL,
+                                     "SUPABASE_PUBLISHABLE_KEY": PUB,
+                                     "UPDATE_URL": URL}, res)
+check("ومفتاح الخدمة ليس في الملف ولا في الرابط ولا في الرسالة",
+      SKEY.encode() not in up_file.read_bytes() and SKEY not in str(res))
+check("الرابط قصيرٌ ثابت وفي الرسالة",
+      res["link"] == SBU + "/storage/v1/object/public/app-updates/setup/"
+      "Gold_ERP_Setup.exe" and res["link"] in res["message"]
+      and "الكمبيوتر" in res["message"], res["link"])
+res2 = cs.make_link(api=API, creds=(URL, PUB, URL), service=(SBU, SKEY))
+check("مرةً ثانية بلا تغيير: الرابط نفسه بلا رفع", not res2["uploaded"]
+      and len(PUTS) == 1 and res2["link"] == res["link"])
+check("والملف الكامل المحفوظ لا يُحذف بتنزيل الصغير",
+      (cs.cache_dir() / "Gold_ERP_Setup_9.3.0.exe").exists())
+try:
+    cs.make_link(api=API, creds=(URL, PUB, ""), service=(SBU, "wrong"))
+    e = ""
+except Exception as ex:                          # noqa: BLE001
+    e = str(ex)
+check("مفتاح نشرٍ خاطئ: يُقال السبب", "مفتاح الخدمة" in e, e)
+
+from services import update_publish as up  # noqa: E402
+import ui.customer_link_dialog as cld  # noqa: E402
+
+tenant._state = dict(tenant._state, cloud_url=URL, cloud_key=PUB)
+app_config._cache = None
+up.creds = lambda: (SBU, SKEY)
+SHOWN = []
+cld.CustomerLinkDialog.exec_ = lambda self: SHOWN.append(self) or 1
+MSG.clear()
+r4 = win.do_customer_link()
+check("الزرّ: الرابط جاهزٌ في نافذته بلا رسائل أخرى",
+      r4 and SHOWN and not MSG and SHOWN[0].link == res["link"]
+      and res["link"] in SHOWN[0].text.toPlainText(), (r4, MSG))
+OPENED = []
+QtGui.QDesktopServices.openUrl = staticmethod(
+    lambda u: OPENED.append(bytes(u.toEncoded()).decode()) or True)
+SHOWN[0].btn_wa.click()
+import urllib.parse  # noqa: E402
+
+check("«إرسال بواتساب»: يفتح واتساب والرسالة كاملةٌ بأسطرها",
+      OPENED and OPENED[0].startswith("https://wa.me/?text=")
+      and urllib.parse.unquote(OPENED[0].split("text=", 1)[1])
+      == res["message"], OPENED)
+SHOWN[0].btn_link.click()
+check("«نسخ الرابط وحده»", QtWidgets.QApplication.clipboard().text()
+      == res["link"])
+SHOWN[0].btn_msg.click()
+check("«نسخ الرسالة»", QtWidgets.QApplication.clipboard().text()
+      == res["message"])
+
+print("── 7) «📤 نشر» للمدير العام وحده (5.12.103)")
+cust = mwin.MainWindow({"username": "shop", "full_name": "محل",
+                        "role": "factory", "role_local": "accountant",
+                        "is_super": False})
+n0, SHOWN[:] = len(PUTS), []
+MSG.clear()
+check("حساب عميلٍ على جهازٍ فيه مفتاح النشر: لا زرّ ولا أوامر",
+      up.available() and cust.btn_publish.isHidden()
+      and cust.do_customer_link() is None
+      and cust.do_customer_setup() is None
+      and cust.do_publish_update() is None
+      and len(PUTS) == n0 and not MSG and not SHOWN, MSG)
+check("والمدير العام: ظاهر", not win.btn_publish.isHidden())
+iss2 = (PACK / "online.iss").read_text(encoding="utf-8-sig")
+check("الملف الصغير يبحث في الأماكن نفسها وبالترتيب نفسه",
+      [a.split("/repos/wwwrag80-create/")[1].split("/")[0]
+       for a in old_apis]
+      == [x.split("wwwrag80-create/")[1].split("/")[0]
+          for x in iss2.split("\n") if "Result := 'https://github.com/" in x])
+check("ويطلب البصمة قبل التشغيل", "Page.Add(Url, SetupFile, Sha)" in iss2)
+
+if len(sys.argv) > 1:
+    d = cld.CustomerLinkDialog(win, res["link"].replace(
+        SBU, "https://abcd.supabase.co"), res["message"].replace(
+        SBU, "https://abcd.supabase.co"))
+    d.show()
+    app.processEvents()
+    d.grab().save(str(pathlib.Path(sys.argv[1]) / "link_dialog.png"))
+sb.shutdown()
 srv.shutdown()
 print(f"\n{len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

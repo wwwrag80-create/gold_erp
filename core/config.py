@@ -226,7 +226,7 @@ ICONS_DIR = (BUNDLE_DIR / "assets" / "icons"
              else BASE_DIR / "assets" / "icons")
 
 APP_NAME = "نظام إدارة حسابات الذهب — عيار 18"
-APP_VERSION = "5.12.102"
+APP_VERSION = "5.12.103"
 # بصمة تتغيّر مع كل بناء — تكشف تشغيل نسخة قديمة فوراً
 BUILD_STAMP = "2026-12-26"
 

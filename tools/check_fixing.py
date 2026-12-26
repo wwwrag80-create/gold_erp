@@ -175,7 +175,9 @@ import ui.fixing_screen as fs  # noqa: E402
 
 MSG = []
 fs.confirm_post = lambda *a, **k: True
-fs.info = lambda *a, **k: MSG.append(("info", a[1]))
+POST = []
+fs.posted = lambda w, m, *a, **k: (MSG.append(("info", m)),
+                                   POST.append((a, k)))[0]
 fs.err = lambda *a, **k: MSG.append(("err", str(a[1])))
 scr = fs.FixingScreen({"username": "t"})
 scr.refresh()
@@ -199,6 +201,9 @@ ga, ca = bal(W)
 check("زرّ «تنفيذ تسكير النقد»: يُخصم 1400 بالضبط والذهب كما هو",
       res and ga == gb and round(ca - cb, 2) == 1400.0 and MSG[-1][0] == "info",
       (gb, cb, ga, ca, MSG))
+check("5.12.103: بعد الترحيل «معاينة وطباعة» على سند العملية نفسها",
+      POST and POST[-1] == (("fixing_ops", res["id"]), {"editing": False}),
+      POST[-1:])
 check("السعر الاختياري في قسم الذهب مُعطَّل حتى يُفعَّل",
       not scr.gold.price.isEnabled())
 scr.gold.weight.setValue(1.0)
@@ -228,6 +233,8 @@ ga, ca = bal(W)
 check("حفظ التعديل: يُخصم 500 بدل 1000 (الفرق يعود 500)، والذهب كما هو",
       res8 and round(ca - cb, 2) == -500.0 and ga == gb
       and "تم حفظ التعديل" in MSG[-1][1], (cb, ca, MSG))
+check("والتعديل كسائر الشاشات: رسالةٌ بلا سؤال الطباعة",
+      POST[-1] == (("fixing_ops", res8["id"]), {"editing": True}), POST[-1:])
 check("برقمها نفسه", res8 and res8["op_no"] == no1, (res8, no1))
 check("بعد الحفظ تخرج الشاشة من وضع التعديل", not scr.is_editing
       and scr.gold.box.isEnabled())
@@ -427,6 +434,16 @@ check("وأرقامه: 30,000 قيمة · 300 أجور · 30,300 إجمالي ·
 check("بلا تفاصيل زائدة: لا جدول أثرٍ (مدين/دائن) ولا تفقيط ولا أرصدة بعده",
       "دائن" not in h_buy and "مدين" not in h_buy and "فقط:" not in h_buy
       and "على حساب الجهة" not in h_buy and "مشتريات تسكير ذهب" not in h_buy)
+with db() as conn:
+    _n = fixing.create_fixing(conn, AH, 1.0, 250.0, "2026-12-05", "t",
+                              "بيان النقد هنا", kind="cash", karat=18,
+                              orig_weight=1.0)
+    h_note = pm._tpl_fixing(conn, _n["id"])
+check("5.12.103: «البيان» يُطبع في تسكير الذهب والنقد أيضاً",
+      "بيان النقد هنا" in h_note and "البيان" in h_note)
+check("و«مشتريات» و«مبيعات» من الشاشة: معاينة سند كلٍّ منهما",
+      [p[0] for p in POST if p[0][1] in (r_ui["id"], r_ui2["id"])]
+      == [("fixing_ops", r_ui["id"]), ("fixing_ops", r_ui2["id"])], POST)
 check("وسند «مبيعات تسكير» بلا أجور: لا سطر أجور",
       "مبيعات تسكير" in h_sell and "الأجور" not in h_sell
       and "15,000.00" in h_sell)
