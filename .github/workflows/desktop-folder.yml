@@ -56,37 +56,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           ./tools/folder_pack/build_online.ps1 -Dir web -Ver 9.9.9
           if ($LASTEXITCODE -ne 0) { exit 1 }
-      - name: مؤقت — إعادة ما حدث بالملف المنشور
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          New-Item -ItemType Directory -Force out, pub | Out-Null
-          $ProgressPreference = "SilentlyContinue"
-          Invoke-WebRequest "https://github.com/wwwrag80-create/gold_erp/releases/download/desktop-folder/Gold_ERP_Setup_5.12.104.exe" -OutFile pub\old.exe
-          $app = if (Test-Path "D:\TreeSoft_System") { "D:\TreeSoft_System\Program" } else { "$env:LOCALAPPDATA\JadeiteERP\Program" }
-          $a = "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"
-          $p = Start-Process pub\old.exe -ArgumentList $a -Wait -PassThru; "first install: $($p.ExitCode)"
-          $n0 = (Get-ChildItem "$app\_internal" -Recurse -File).Count
-          $g = Start-Process "$app\gold_erp.exe" -PassThru; Start-Sleep -Seconds 40
-          Get-Process gold_erp, QtWebEngineProcess -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, MainWindowTitle | Out-String | Write-Host
-          $p = Start-Process pub\old.exe -ArgumentList ($a + "/LOG=`"$PWD\out\repro-real.log`"") -Wait -PassThru
-          "REAL program open: exit $($p.ExitCode); files before $n0, after $((Get-ChildItem "$app\_internal" -Recurse -File -ErrorAction SilentlyContinue).Count)"
-          Select-String out\repro-real.log -Pattern "RestartManager|RmShut|clos|suppressed|Abort|in use" -Context 0,3 | Select-Object -First 12 | Out-String | Write-Host
-          Get-Process gold_erp, QtWebEngineProcess -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Seconds 3
-          $p = Start-Process pub\old.exe -ArgumentList $a -Wait -PassThru; "closed, again: $($p.ExitCode)"
-          # البرنامج الصغير مكان البرنامج: يختفي ولا يخرج — كما بجوار الساعة
-          Copy-Item fake\gold_erp.exe "$app\gold_erp.exe" -Force
-          New-Item -ItemType Directory -Force "$app\_internal\libs" | Out-Null
-          Copy-Item "$env:WINDIR\System32\version.dll" "$app\_internal\libs\busy.dll" -Force
-          $n0 = (Get-ChildItem "$app\_internal" -Recurse -File).Count
-          $g = Start-Process "$app\gold_erp.exe" -PassThru; Start-Sleep -Seconds 5
-          $p = Start-Process pub\old.exe -ArgumentList ($a + "/LOG=`"$PWD\out\repro-hidden.log`"") -Wait -PassThru
-          "HIDDEN program open: exit $($p.ExitCode); files before $n0, after $((Get-ChildItem "$app\_internal" -Recurse -File -ErrorAction SilentlyContinue).Count)"
-          Select-String out\repro-hidden.log -Pattern "RestartManager|RmShut|clos|suppressed|Abort|in use" -Context 0,3 | Select-Object -First 12 | Out-String | Write-Host
-          Get-Process gold_erp -ErrorAction SilentlyContinue | Stop-Process -Force
-          $u = Get-ChildItem $app -Filter "unins*.exe" | Select-Object -First 1
-          if ($u) { Start-Process $u.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait; Start-Sleep -Seconds 5 }
-          Remove-Item $app -Recurse -Force -ErrorAction SilentlyContinue
       - name: كما يفتحه العميل
         shell: pwsh
         run: ./tools/folder_pack/ci_online_run.ps1 -Dir web -Show

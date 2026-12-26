@@ -58,7 +58,9 @@ Say ((Files) -eq $before) "and the installed program is untouched"
 # 3) يتوقف في منتصف النسخ (القرص، إلغاء…): النسخة القديمة تعود كاملة.
 #    مجلدٌ باسم آخر ملفٍّ يُنسخ يوقفه بعد أن نُسخ ما قبله
 if ($Fake) {
-  New-Item -ItemType Directory -Force "$app\zz_last.txt" | Out-Null
+  Remove-Item "$app\zz_last.txt" -Force
+  New-Item -ItemType Directory "$app\zz_last.txt" | Out-Null
+  $before = Files
   $c = Run $New "busy-mid.log" @("/CLOSEAPP=1")
   Say ($c -eq 5) "stopped in the middle of copying (exit $c)" "out\busy-mid.log"
   Say ((Files) -eq $before) "the old version is back, complete" "out\busy-mid.log"
