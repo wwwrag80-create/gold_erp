@@ -27,7 +27,7 @@ class CustomerLinkDialog(QtWidgets.QDialog):
         lay.addWidget(top)
         self.text = QtWidgets.QPlainTextEdit(message)
         self.text.setReadOnly(True)
-        self.text.setMinimumHeight(300)
+        self.text.setMinimumHeight(260)
         lay.addWidget(self.text)
         row = QtWidgets.QHBoxLayout()
         self.btn_wa = kit.PushButton("💬 إرسال بواتساب")
@@ -43,6 +43,12 @@ class CustomerLinkDialog(QtWidgets.QDialog):
             b.clicked.connect(lambda _=False, f=fn: f())
             row.addWidget(b)
         lay.addLayout(row)
+        # النص الأول يلتفّ على سطرين فأكثر: ارتفاعٌ يكفيه والرسالةَ والأزرار
+        # معاً (كان المقاس التلقائي أقصر فتركب الأزرار على الرسالة)
+        lay.setStretch(1, 1)
+        w = 580
+        self.resize(w, max(lay.sizeHint().height(),
+                           lay.totalHeightForWidth(w)) + 12)
 
     def _copy(self, text, btn):
         QtWidgets.QApplication.clipboard().setText(text)

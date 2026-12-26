@@ -412,7 +412,18 @@ check("الملف الصغير يبحث في الأماكن نفسها وبال�
           for x in iss2.split("\n") if "Result := 'https://github.com/" in x])
 check("ويطلب البصمة قبل التشغيل", "Page.Add(Url, SetupFile, Sha)" in iss2)
 
+d0 = cld.CustomerLinkDialog(win, res["link"], res["message"])
+d0.show()
+app.processEvents()
+check("نافذة الرابط: الأزرار أسفل الرسالة لا فوقها، والرسالة كلها ظاهرة",
+      d0.btn_wa.geometry().top() >= d0.text.geometry().bottom()
+      and not d0.text.verticalScrollBar().maximum(),
+      (d0.btn_wa.geometry(), d0.text.geometry(),
+       d0.text.verticalScrollBar().maximum()))
+d0.close()
 if len(sys.argv) > 1:
+    from ui import theme
+    theme.apply(app)
     d = cld.CustomerLinkDialog(win, res["link"].replace(
         SBU, "https://abcd.supabase.co"), res["message"].replace(
         SBU, "https://abcd.supabase.co"))
