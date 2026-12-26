@@ -281,8 +281,8 @@ def _find_online(api):
     assets = _assets(api)
     a, sha = assets.get(ONLINE_NAME), assets.get(ONLINE_NAME + ".sha256")
     if not a or not sha or not a.get("browser_download_url"):
-        raise SetupError("الملف الصغير لم يُنشر بعد — يُجهَّز بعد كل إصدارٍ "
-                         "بنحو ساعة. أعد المحاولة لاحقاً")
+        raise SetupError("ملف الرابط يُجهَّز الآن على الخادم — لم يُنشر بعد. "
+                         "أعد المحاولة بعد دقائق")
     return {"name": ONLINE_NAME, "url": a["browser_download_url"],
             "size": int(a.get("size") or 0),
             "sha_url": sha.get("browser_download_url")}

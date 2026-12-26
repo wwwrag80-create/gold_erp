@@ -89,6 +89,34 @@ sb = t.verticalScrollBar()
 check("يُفتح على آخر العمليات (الشريط في آخره)", sb.maximum() > 0
       and sb.value() == sb.maximum(), (sb.value(), sb.maximum()))
 check("وآخر صفٍّ محدّد", t.currentRow() == n - 1, t.currentRow())
+
+
+def _lum(ix):
+    from PyQt5 import QtGui
+    im = t.viewport().grab(t.visualRect(ix)).toImage()
+    return [QtGui.QColor(im.pixel(x, y)).lightness()
+            for x in range(6, im.width() - 10)
+            for y in range(6, im.height() - 6)]
+
+
+# 5.12.104: كان حبر التحديد الغامق يُفرض على الصفّ الأسود فلا يُقرأ
+from ui import theme as _th  # noqa: E402
+_was = app.styleSheet()
+_th.apply(app)
+pump(200)
+t.setCurrentCell(n - 1, 0)
+pump(200)
+check("   (والسطر محدّدٌ فعلاً وقت القياس)",
+      [i.row() for i in t.selectionModel().selectedRows()] == [n - 1])
+_l = _lum(t.model().index(n - 1, 0))
+check("5.12.104: سطر «الإجمالي» مقروءٌ وهو محدّد (أبيض على أسود)",
+      max(_l) - min(_l) > 120, (min(_l), max(_l)))
+_btns = [b.text() for b in gl.findChildren(QtWidgets.QPushButton)]
+check("5.12.104: لا زرّ «عكس بمستند جديد» في الكشف، و«تعديل» باقٍ",
+      not any("بمستند" in b for b in _btns)
+      and any("تعديل" in b for b in _btns), _btns)
+app.setStyleSheet(_was)
+pump(200)
 check("شريط السحب داخل الكشف ظاهرٌ دائماً",
       t.verticalScrollBarPolicy() == QtCore.Qt.ScrollBarAlwaysOn and sb.isVisible())
 d = getattr(t, "scrollDelagate", None)

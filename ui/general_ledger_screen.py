@@ -201,9 +201,6 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
             " نفسها وأوزانها وأجورها — للجهة نفسها أو لغيرها — فتتبعها حركة"
             " الأطقم كأي عملية. والفاتورة الأصلية تبقى كما هي")
         btn_resell.clicked.connect(self.resell_doc)
-        btn_del = kit.PushButton("↩ عكس بمستندٍ جديد")
-        btn_del.setObjectName("danger")
-        btn_del.clicked.connect(self.delete_doc)
         # 5.11.18: رصيدٌ بقي فيه كسر (0.01 لا يُصفَّر بخصم) — يُصفَّر تماماً
         btn_frac = kit.PushButton("⚖ تصفير الكسور")
         btn_frac.setToolTip(
@@ -223,7 +220,6 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         actions.addWidget(btn_merge)
         actions.addWidget(btn_combo)
         actions.addWidget(btn_resell)
-        actions.addWidget(btn_del)
         actions.addWidget(btn_frac)
         actions.addStretch(1)
         actions.addWidget(btn_print)
@@ -250,8 +246,7 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         lay.addLayout(actions)
         note = QtWidgets.QLabel(
             "التعديل يفتح الشاشة الأصلية معبّأة بالبيانات؛ عند الحفظ يُلغى "
-            "أثر القيد القديم ويُرحَّل قيد جديد داخل معاملة واحدة. الحذف "
-            "يعكس الأثر المالي والمخزني بالكامل.")
+            "أثر القيد القديم ويُرحَّل قيد جديد داخل معاملة واحدة.")
         note.setObjectName("cardSub")
         note.setWordWrap(True)
         lay.addWidget(note)
@@ -1082,23 +1077,6 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                 from services import print_manager
                 print_manager.preview_document(
                     self, "voucher" if is_v else "invoice", res["new_id"])
-        except Exception as e:
-            err(self, e)
-
-    def delete_doc(self):
-        row = self._selected()
-        if not row:
-            err(self, "اختر سطر مستند من الكشف أولاً")
-            return
-        # 5.7.0: البيع والمرتجع والقبض والصرف والقيد والتسكير تُحذف ويُعكس
-        # قيدها ويتحرّر رقمها للمستند التالي؛ والضريبية تُعكس بمرتجع
-        from models import doc_delete
-        try:
-            if not ask(self, doc_delete.confirm_text(int(row["eid"]))):
-                return
-            info(self, doc_delete.delete_document(int(row["eid"]),
-                                                  self.user["username"]))
-            self.load()
         except Exception as e:
             err(self, e)
 

@@ -327,7 +327,7 @@ try:
 except cs.SetupError as ex:
     e = str(ex)
 check("الملف الصغير لم يُنشر بعد: رسالةٌ واضحة ولا رفع",
-      "لم يُنشر بعد" in e and not PUTS, e)
+      "لم يُنشر بعد" in e and "بعد دقائق" in e and not PUTS, e)
 FILES[cs.ONLINE_NAME] = mini
 FILES[cs.ONLINE_NAME + ".sha256"] = (hashlib.sha256(mini).hexdigest()
                                      + f"  {cs.ONLINE_NAME}\r\n").encode()

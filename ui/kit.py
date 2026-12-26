@@ -1538,6 +1538,13 @@ if ACTIVE:
             # و«النصّ المحدَّد» يبقى لون الخلية نفسه — لا أبيض فوق التظليل
             option.palette.setColor(QtGui.QPalette.Text, ink)
             option.palette.setColor(QtGui.QPalette.HighlightedText, fg)
+            # 5.12.104: خليةٌ بلونَي خطٍّ وخلفية (صفّ الإجمالي الأسود) تبقى
+            # بهما وهي محدَّدة: قاعدة `item:selected` في الأنماط كانت تفرض
+            # حبرها الغامق فوق الأسود فلا يُقرأ الإجمالي حتى يُنقر غيره.
+            # والتظليل وشريطه الذهبي يرسمهما المفوَّض من صفوفه لا من الحالة
+            if brush is not None and \
+                    index.data(QtCore.Qt.BackgroundRole) is not None:
+                option.state &= ~QtWidgets.QStyle.State_Selected
             _FluentDelegate.paint(self, painter, option, index)
 
     # حشو الخلية كحشو الجدول الكلاسيكي (8 × 5) **عمداً**: الأزرار والخانات

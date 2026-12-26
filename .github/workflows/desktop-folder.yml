@@ -458,10 +458,20 @@ jobs:
           sha256sum -c "$ZIP.sha256"
           (cd setup_out && sha256sum -c "$SETUP_NAME.sha256" && sha256sum -c Gold_ERP_Online.exe.sha256)
           printf '%s  %s\n' "$(sed -n 2p setup_out/Gold_ERP_latest.txt | tr -d '\r')" "setup_out/$SETUP_NAME" | sha256sum -c
-          gh release delete desktop-folder --yes --cleanup-tag || true
-          gh release create desktop-folder "$ZIP" "$ZIP.sha256" \
-            "setup_out/$SETUP_NAME" "setup_out/$SETUP_NAME.sha256" \
-            setup_out/Gold_ERP_Online.exe setup_out/Gold_ERP_Online.exe.sha256 setup_out/Gold_ERP_latest.txt \
-            --prerelease "${TARGET[@]}" \
-            --title "نظام محاسبة الذهب $VER — ويندوز" \
-            --notes "ملف التثبيت الواحد لأي جهاز ويندوز (64-بت · 32-بت · ARM): $SETUP_NAME (لعميلٍ جديد يُجهَّز من برنامج المدير: سهم «📤 نشر» ← «🔗 رابط البرنامج لعميل جديد» فيحمل إعدادات الاتصال). ونسخة المجلد: فكّ الضغط ثم INSTALL.bat. قياس زمن ظهور البوابة على خادم البناء: $T"
+          TITLE="نظام محاسبة الذهب $VER — ويندوز"
+          NOTES="ملف التثبيت الواحد لأي جهاز ويندوز (64-بت · 32-بت · ARM): $SETUP_NAME (لعميلٍ جديد يُجهَّز من برنامج المدير: سهم «📤 نشر» ← «🔗 رابط البرنامج لعميل جديد» فيحمل إعدادات الاتصال). ونسخة المجلد: فكّ الضغط ثم INSTALL.bat. قياس زمن ظهور البوابة على خادم البناء: $T"
+          # 5.12.104: لا يُحذف الإصدار ثم يُنشأ (كان الرابط ينقطع أثناء الرفع):
+          # الجديد يُرفع أولاً، ثم يُحوَّل إليه البيان، ثم تُحذف الملفات القديمة
+          gh release view desktop-folder >/dev/null 2>&1 || \
+            gh release create desktop-folder --prerelease "${TARGET[@]}" --title "$TITLE" --notes "$NOTES"
+          gh release upload desktop-folder --clobber "$ZIP" "$ZIP.sha256" \
+            "setup_out/$SETUP_NAME" "setup_out/$SETUP_NAME.sha256"
+          gh release upload desktop-folder --clobber setup_out/Gold_ERP_latest.txt \
+            setup_out/Gold_ERP_Online.exe setup_out/Gold_ERP_Online.exe.sha256
+          gh release edit desktop-folder --prerelease --title "$TITLE" --notes "$NOTES"
+          NAMES=$(gh release view desktop-folder --json assets --jq '.assets[].name')
+          OLDS=$(echo "$NAMES" | grep -E '^(Gold_ERP_Setup|Jadeite_Folder)_[0-9]' | grep -vE "_${VER//./\\.}\.(exe|zip)" || true)
+          for OLD in $OLDS; do gh release delete-asset desktop-folder "$OLD" --yes; done
+          # الوسم يلحق بالإصدار الجديد (في المستودع نفسه وحده)
+          [ "$GH_REPO" = "$HERE" ] && gh api -X PATCH "repos/$GH_REPO/git/refs/tags/desktop-folder" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          gh release view desktop-folder --json assets --jq '.assets[].name'
