@@ -4054,7 +4054,7 @@ class SalesScreen(QtWidgets.QWidget):
                     parts.append("نُقل تاريخها")
                 if not parts and res.get("moved_source"):
                     parts.append("نُقل حسابها")
-                info(self,
+                posted(self,
                      f"عُدّلت الفاتورة {res['invoice_no']} في مكانها.\n"
                      + ("   ·   ".join(parts) or "لا تغيير")
                      + f"\n\nالوزن: "
@@ -4069,7 +4069,8 @@ class SalesScreen(QtWidgets.QWidget):
                         else "\n\nرقم الفاتورة وتاريخها لم يتغيّرا.")
                      + (f"\nوحساب الذهب نُقل من {res['moved_source'][0]} "
                         f"إلى {res['moved_source'][1]}."
-                        if res.get("moved_source") else ""))
+                        if res.get("moved_source") else ""),
+                     "invoices", res["id"], editing=True)
             elif res["internal"]:
                 posted(self, f"تم ترحيل التحويل الداخلي {res['invoice_no']} — "
                            f"الوزن: {_nf.f2(kv.g(res['total_weight']), sep=False)} "

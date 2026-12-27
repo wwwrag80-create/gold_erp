@@ -57,7 +57,7 @@ class StocktakeScreen(QtWidgets.QWidget):
 
         box = QtWidgets.QGroupBox(
             "الفرق = الفعلي − الدفتري. عجز (فعلي أقل) → مدين حساب الفاقد المخصص "
-            "/ دائن الحساب. زيادة → العكس")
+            "/ دائن الحساب. زيادة → مدين الحساب / دائن أرباح فروقات الجرد")
         bl = QtWidgets.QVBoxLayout(box)
         bl.addLayout(form)
         bl.addWidget(btn)
@@ -101,7 +101,7 @@ class StocktakeScreen(QtWidgets.QWidget):
                 f"عجز: {_nf.f2(abs(diff))} {u} (سيُقيَّد كخسارة)")
         else:
             self.b_diff.setText(
-                f"زيادة: {_nf.f2(diff)} {u} (سيُقيَّد كتخفيض فاقد سابق)")
+                f"زيادة: {_nf.f2(diff)} {u} (سيُقيَّد في أرباح فروقات الجرد)")
 
     def save_bulk(self):
         try:

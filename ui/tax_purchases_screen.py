@@ -994,7 +994,8 @@ class PurchaseInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
             if not res.get("vat_number_set") and not plain:
                 msg += ("\n⚠ رقمك الضريبي غير مسجّل في بيانات المنشأة — "
                         "سجّله لتُخصم ضريبة المدخلات في الإقرار")
-            posted(self, msg, "set_purchase", res["id"])
+            posted(self, msg, "set_purchase", res["id"],
+                   editing=bool(ed))
         except Exception as e:
             err(self, e)
 

@@ -18,7 +18,8 @@ from ui import kit
 
 from database.database import db
 from models import mfg_costs
-from ui.widgets.common import (ask, big_label, dstr, err, info, make_table, title_label)
+from ui.widgets.common import (ask, big_label, dstr, err, info, make_table,
+                               posted, title_label)
 from services import numfmt as _nf
 
 MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو",
@@ -1310,11 +1311,15 @@ class MfgCostsScreen(QtWidgets.QWidget):
                 res = mfg_costs.edit_posted_salary(
                     conn, per, employee_id, dlg.values(),
                     self.user["username"], entry_date=dlg.date())
-            info(self, f"عُدّل راتب {r['name']}: الصافي {_nf.f2(res['net'])}"
+                now = conn.execute(
+                    "SELECT entry_id FROM mfg_salaries WHERE period=? AND"
+                    " employee_id=?", (per, employee_id)).fetchone()
+            posted(self, f"عُدّل راتب {r['name']}: الصافي {_nf.f2(res['net'])}"
                        " ريال\n" + ("وأُعيد قيده بالصافي والتاريخ الجديدين."
                                     if res.get("entry_id") else
                                     "لم يتغيّر الصافي ولا التاريخ — القيد"
-                                    " كما هو."))
+                                    " كما هو."),
+                   "manual", now["entry_id"] if now else None, editing=True)
             self.reload()
         except Exception as e:
             err(self, e)

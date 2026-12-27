@@ -281,7 +281,7 @@ from services import print_manager as pm  # noqa: E402
 ERRS, POSTED, CONF = [], [], []
 for mod in (tss, tps):
     mod.confirm_post = lambda _p, t, *a, **k: CONF.append(t) or True
-    mod.posted = lambda _p, msg, doc, did: POSTED.append((doc, did, msg))
+    mod.posted = lambda _p, msg, doc, did, **k: POSTED.append((doc, did, msg))
     mod.err = lambda _p, e: ERRS.append(str(e))
 tpd.ask = lambda *a, **k: True
 tpd.info = lambda *a, **k: None

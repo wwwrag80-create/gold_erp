@@ -130,13 +130,15 @@ def render(conn, source_table, source_id, entry_id):
         from services import print_manager as pm
     except Exception:
         return ""
-    with pm.drawing(rtl=True):          # نسخة المتصفح: RTL صحيح
+    # نسخة المتصفح: RTL صحيح — ونصوص المستخدم بلا أوسمة (5.12.115)
+    with pm.drawing(rtl=True), pm.safe_text(conn):
         try:
-            return pm.en(pm.BUILDERS[kind](conn, did))
+            return pm.shown(pm.en(pm.BUILDERS[kind](conn, did)))
         except Exception:
             if kind != "journal" and entry_id:
                 try:
-                    return pm.en(pm.BUILDERS["journal"](conn, entry_id))
+                    return pm.shown(
+                        pm.en(pm.BUILDERS["journal"](conn, entry_id)))
                 except Exception:
                     return ""
             return ""

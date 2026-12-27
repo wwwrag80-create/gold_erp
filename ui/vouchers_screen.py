@@ -13,7 +13,7 @@ from services import drafts, gold_math, karat_view as kv
 from ui.widgets.draft_keeper import keep as keep_draft
 from services.accounting_engine import account_balance
 from ui.widgets.common import (busy, confirm_post, big_label, posted, date_edit, dstr, enter_chain, err,
-                               fill, info, make_table, mspin, reload_combo,
+                               fill, make_table, mspin, reload_combo,
                                search_combo, title_label, wspin)
 
 
@@ -835,7 +835,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
                             self.user["username"], **kw)
             if res.get("in_place"):
                 _rn = res.get("renumbered")
-                info(self, f"عُدّل السند {res['voucher_no']} في مكانه.\n\n"
+                posted(self, f"عُدّل السند {res['voucher_no']} في مكانه.\n\n"
                            + (f"تغيّر نوعه فأخذ رقمه من دفتر نوعه الجديد:"
                               f" {_rn[0]} ← {_rn[1]} — وقيدُه نفسه.\n"
                               if _rn else "")
@@ -844,7 +844,8 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
                               f"{res['moved_date'][1]} — وقيدُه معه."
                               if res.get("moved_date")
                               else "" if _rn
-                              else "رقم السند وتاريخه وقيده لم تتغيّر."))
+                              else "رقم السند وتاريخه وقيده لم تتغيّر."),
+                       "vouchers", res["id"], editing=True)
                 # 5.12.114: كان التعديل يُبقي البيان في خانته فيُكتب على
                 # السند التالي — والآن تُفرَّغ الشاشة كما بعد كل ترحيل
                 self.end_edit()

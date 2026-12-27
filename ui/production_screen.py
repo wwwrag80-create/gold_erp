@@ -1348,8 +1348,11 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
                    + f"إجمالي {_word}: "
                        f"{_nf.f2(kv.g(res.get('total_registered') or 0), sep=False)} "
                        f"{kv.unit()}\n{lines}", "work_orders",
-                   (res.get("items") or [{}])[0].get("id"),
-                   editing=was_editing)
+                   # التعديل يعيد أرقام الأطقم لا معرّفاتها — فتُعرف
+                   # الفاتورة بقيدها في الحالين
+                   self._sheet_wo(res.get("entry_id")),
+                   # الدفعة بقيدها: الرقم التجميعي بطاقةٌ واحدة لكل دفعاته
+                   editing=was_editing, entry_id=res.get("entry_id"))
             self.end_edit()
             self.batch = []
             self.reference.clear()
@@ -1361,6 +1364,23 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
             self.load_urgent()
         except Exception as e:
             err(self, e)
+
+    @staticmethod
+    def _sheet_wo(entry_id):
+        """معرّف طقمٍ من الدفعة — به تُفتح فاتورة الوارد للمعاينة."""
+        if not entry_id:
+            return None
+        with db(readonly=True) as conn:
+            r = conn.execute(
+                "SELECT w.id FROM wo_batch_lines b JOIN work_orders w"
+                " ON w.id=b.work_order_id OR (b.work_order_id IS NULL"
+                " AND w.work_order_no=b.wo_no AND w.is_deleted=0)"
+                " WHERE b.entry_id=? ORDER BY b.seq, b.id LIMIT 1",
+                (entry_id,)).fetchone() or conn.execute(
+                "SELECT id FROM work_orders WHERE entry_id=? AND"
+                " is_deleted=0 ORDER BY id LIMIT 1",
+                (entry_id,)).fetchone()
+        return r["id"] if r else None
 
     def load_entry(self, entry_id):
         """يفتح دفعة توريد بقيدها (من «المستعجل») للاستكمال أو التعديل."""

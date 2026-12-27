@@ -11,7 +11,17 @@ from services.audit import log_action
 from services import numfmt as _nf
 
 BULK_ACCOUNTS = {"1100": "5110", "1310": "5120"}
+# 5.12.115: عجز خزينة التصنيع كان يُرحَّل على «فواقد قسم التصنيع» وهو حسابٌ
+# رئيسي لا يقبل القيود فيُرفض الجرد كله — فيذهب إلى «خسائر فروقات الجرد»
+LOSS_ACC = "5130"
 GAIN_ACC = "4300"   # أرباح فروقات الجرد والتسويات (إيراد)
+
+
+def loss_account(conn, code):
+    """حساب عجز الصندوق إن قبل القيود، وإلا «خسائر فروقات الجرد»."""
+    r = conn.execute("SELECT id FROM accounts WHERE code=? AND is_postable=1",
+                     (BULK_ACCOUNTS[code],)).fetchone()
+    return r["id"] if r else acc_id(conn, LOSS_ACC)
 
 
 def create_bulk_stocktake(conn, account_code, actual_weight, stocktake_date,
@@ -22,8 +32,7 @@ def create_bulk_stocktake(conn, account_code, actual_weight, stocktake_date,
     if actual_weight < 0:
         raise ValueError("الوزن الفعلي لا يقبل السالب")
     account_id = acc_id(conn, account_code)
-    loss_code = BULK_ACCOUNTS[account_code]
-    loss_id = acc_id(conn, loss_code)
+    loss_id = loss_account(conn, account_code)
     ledger = account_balance(conn, account_id)[0]
     diff = round(actual_weight - ledger, 3)  # + زيادة (النظام يقل عن الواقع) / − عجز
 

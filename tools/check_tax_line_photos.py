@@ -46,7 +46,7 @@ def check(name, cond, info=""):
 ERRS, POSTED = [], []
 for mod in (tss, tps):
     mod.confirm_post = lambda *a, **k: True
-    mod.posted = lambda _p, msg, doc, did: POSTED.append((doc, did, msg))
+    mod.posted = lambda _p, msg, doc, did, **k: POSTED.append((doc, did, msg))
     mod.err = lambda _p, e: ERRS.append(str(e))
 uc.info = lambda _p, text, *a, **k: ERRS.append(str(text))
 

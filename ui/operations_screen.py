@@ -13,7 +13,8 @@ from database.database import db
 from services import karat_view as kv
 from models import entities, invoices, operations
 from ui.widgets.common import (ask, big_label, date_edit, dstr, err, fill,
-                               info, make_table, reload_combo, search_combo,
+                               make_table, posted, reload_combo,
+                               search_combo,
                                title_label)
 from services import numfmt as _nf
 from services import work_year as _wy
@@ -262,10 +263,11 @@ class OperationsScreen(QtWidgets.QWidget):
                     r = operations.transfer_voucher(
                         conn, d["id"], new_id, self.user["username"],
                         self.reason.text().strip())
-            info(self, f"تم التحويل بنجاح.\n"
+            posted(self, f"تم التحويل بنجاح.\n"
                        f"القديمة: {r['old_no']} ({r['from']}) — باقية برقمها\n"
                        + (f"مستند العكس: {r['rev_no']}\n" if r.get('rev_no') else "")
-                       + f"الجديدة: {r['new_no']} ({r['to']})")
+                       + f"الجديدة: {r['new_no']} ({r['to']})",
+                   d["src"], r["new_id"], editing=True)
             self.reason.clear()
             self.load_docs()
         except Exception as e:
@@ -350,10 +352,11 @@ class OperationsScreen(QtWidgets.QWidget):
                 r = operations.flip_invoice_kind(
                     conn, d["id"], self.user["username"],
                     self.reason.text().strip())
-            info(self, f"تم عكس النوع.\n{r['old_no']} ({r['from']}) → "
+            posted(self, f"تم عكس النوع.\n{r['old_no']} ({r['from']}) → "
                        f"{r['new_no']} ({r['to']})\n"
                        + (f"مستند العكس: {r['rev_no']}\n" if r.get('rev_no') else "")
-                       + f"{r['items']} بند")
+                       + f"{r['items']} بند",
+                   "invoices", r["new_id"], editing=True)
             self.reason.clear()
             self.load_docs()
         except Exception as e:
@@ -482,10 +485,12 @@ class InvoiceItemsDialog(QtWidgets.QDialog):
                       "wage_override": c["wage_override"]}
                      for c in self.cart],
                     self.user["username"])
-            info(self, f"تم التعديل.\n{r['old_no']} → {r['new_no']}\n"
+            self.accept()      # تُغلق النافذة ثم تُعرض المعاينة على الشاشة
+            posted(self.parentWidget() or self,
+                   f"تم التعديل.\n{r['old_no']} → {r['new_no']}\n"
                        + (f"مستند العكس: {r['rev_no']} (القديمة باقية برقمها)\n"
                           if r.get('rev_no') else "")
-                       + f"أُزيل {r['removed']} بند · أُضيف {r['added']} بند")
-            self.accept()
+                       + f"أُزيل {r['removed']} بند · أُضيف {r['added']} بند",
+                   "invoices", r["new_id"], editing=True)
         except Exception as e:
             err(self, e)

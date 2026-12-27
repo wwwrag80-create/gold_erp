@@ -1781,6 +1781,9 @@ def posted(parent, message, doc_type=None, doc_id=None,
     تُستدعى بعد كل عملية ترحيل (بيع · مرتجع · قبض · صرف · توريد ·
     صب · تسكير · قيد يومي · مشتريات) فتوحّد التجربة: رسالة تأكيد
     واضحة، ثم سؤال عن الطباعة بدل البحث عن المستند لاحقاً.
+
+    5.12.115 (بطلب صاحب النظام): و**بعد التعديل** كذلك (`editing`) —
+    «👁 معاينة وطباعة» للسند بعد تعديله، كما بعد ترحيله أول مرة.
     """
     # تنبيه حدّ الائتمان يظهر مع رسالة الترحيل نفسها — لا في شاشة
     # أخرى ولا بعد أسابيع. الموضع واحد لكل الشاشات لأنها كلها تمرّ
@@ -1800,15 +1803,9 @@ def posted(parent, message, doc_type=None, doc_id=None,
 
     kind = "warning" if warn_txt else "success"
     if not (doc_type and doc_id):
-        kit.message(parent, message, "تم الترحيل", kind)
+        kit.message(parent, message,
+                    "تم حفظ التعديل" if editing else "تم الترحيل", kind)
         return None
-    # ══ التعديل لا يعرض خيار الطباعة ══
-    # التعديل تصحيح لعملية مطبوعة سابقاً، وعرض مربع الطباعة بعده
-    # يستورد وحدة الطباعة ويفتح المتصفح — فيبطئ ما يجب أن يكون
-    # فورياً. رسالة نجاح مباشرة أوضح وأسرع.
-    if editing:
-        kit.message(parent, message, "تم", "success")
-        return "ok"
 
     # نضمن جاهزية وحدة الطباعة **قبل** عرض المربع، بمهلة قصيرة
     # فلا يتجمّد النظام إن لم تكتمل بعد.
@@ -1818,11 +1815,12 @@ def posted(parent, message, doc_type=None, doc_id=None,
     except Exception:
         pass
     clicked = kit.message(
-        parent, message, "تم الترحيل", kind,
+        parent, message, "تم حفظ التعديل" if editing else "تم الترحيل", kind,
         buttons=(("preview", "👁 معاينة وطباعة", "primary"),
                  ("print", "🖨 طباعة مباشرة", "secondary"),
                  ("later", "لاحقاً", "secondary")),
-        detail="هل تريد طباعة المستند أو معاينته؟", default="later")
+        detail=("هل تريد معاينة المستند بعد تعديله أو طباعته؟" if editing
+                else "هل تريد طباعة المستند أو معاينته؟"), default="later")
     try:
         from services import print_manager
         if clicked == "preview":

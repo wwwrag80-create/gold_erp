@@ -267,6 +267,17 @@ jobs:
           python tools/check_doc_delete.py
           python tools/check_ops_reversal.py
 
+      - name: 4.9366) فحص كل شيء — الشاشات والعمليات والحذف والرابط والطباعة (5.12.115)
+        # كل زرٍّ في كل شاشة · مئات العمليات العشوائية · حذف كل نوعٍ واستعادته ·
+        # كل صفحةٍ في رابط المدير · كل قالب · وكل استيرادٍ في الشيفرة
+        run: |
+          python tools/check_imports.py
+          python tools/check_every_doc.py
+          python tools/check_random_ops.py
+          python tools/check_crawl_ui.py
+          python tools/check_crawl_link.py
+          python tools/check_print_safe.py
+
       - name: 5) زمن الاستجابة على دفترٍ كبير — ui_stress
         # `verify_all` يثبت أن الشاشات تعمل ولا يقول شيئاً عن بطئها.
         # هذه الخطوة تبني دفتراً بحجم مصنعٍ يعمل منذ سنة، ثم تفتح كل

@@ -240,7 +240,7 @@ class MeltingScreen(EditModeMixin, QtWidgets.QWidget):
                        f"{kv.active()} = {_nf.f2(kv.g(res['equiv18']), sep=False)} جم\n"
                        f"رصيد حساب الصب والتصفية الآن: "
                        f"{_nf.f2(kv.g(res['refining_balance']), sep=False)} جم",
-                   "melting_ops", res["id"])
+                   "melting_ops", res["id"], editing=bool(self.is_editing))
             self.end_edit()
             self.lines = []
             self.notes.clear()

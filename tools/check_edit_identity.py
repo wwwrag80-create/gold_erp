@@ -10,6 +10,8 @@
   · خانة التاريخ في الشاشة تفتح بتاريخ المستند، وتعود إلى اليوم بعد حفظه.
   · الأرصدة على قيمته الجديدة وحدها، ولا مستند مكرّر ولا رقم مكرّر ولا
     فجوة، ولا تظهر نسخته السابقة في «المستندات المحذوفة».
+  · وبعد حفظه تُعرض «👁 معاينة وطباعة» للمستند **بعد تعديله** (5.12.115) —
+    في كل شاشةٍ وفي نوافذ الدمج وتعديل البنود والراتب وتسوية الوزن.
 
 المبيعات والمرتجع · المشتريات ومرتجعها · القبض والصرف · القيد اليومي ·
 التسكير · الوارد · الفواتير العادية (مبيعات ومشتريات) · المشتريات النقدية ·
@@ -78,11 +80,48 @@ for m in (fixing_screen, journal_screen, melting_screen, production_screen,
             setattr(m, n, lambda *a, **k: True)
     if hasattr(m, "err"):
         m.err = lambda w, e, *a, **k: ERR.append(str(e))
-    for n in ("info", "posted"):
-        if hasattr(m, n):
-            setattr(m, n, lambda *a, **k: None)
+    if hasattr(m, "info"):
+        m.info = lambda *a, **k: None
 sales_screen.QRDialog = lambda *a, **k: type("Q", (), {
     "exec_": lambda s: 0})()
+
+# ══ المعاينة بعد الحفظ: `posted` الحقيقية، ومن يضغط «معاينة وطباعة» ══
+from services import print_manager as pm  # noqa: E402
+from ui import kit  # noqa: E402
+ASKED, SEEN = [], []
+
+
+def _message(parent, text, title="", kind="", buttons=(), **k):
+    ASKED.append((title, [b[0] for b in buttons]))
+    return "preview" if "preview" in ASKED[-1][1] else "ok"
+
+
+kit.message = _message
+pm.preview_document = lambda parent, t, i, **k: SEEN.append((t, i, k))
+
+
+def fresh():
+    app.processEvents()
+    ASKED.clear()
+    SEEN.clear()
+
+
+def previewed(label, rid, no="", title="تم حفظ التعديل"):
+    """عُرضت «معاينة وطباعة» مرةً واحدة، وفتحت المستند المعدَّل نفسه."""
+    app.processEvents()
+    body, ex = "", ""
+    if SEEN:
+        t, i, k = SEEN[-1]
+        try:
+            body = pm.build_body(t, i, **k)
+        except Exception as e:                       # noqa: BLE001
+            ex = repr(e)
+    check(f"{label}: وتُعرض معاينة المستند بعد تعديله",
+          len(SEEN) == 1 and (rid is None or SEEN[0][1] == rid)
+          and [a[0] for a in ASKED] == [title] and body and str(no) in body,
+          (ASKED, SEEN, rid, no, len(body), ex))
+    fresh()
+
 
 IDS = {}
 with db() as c:
@@ -193,9 +232,11 @@ def edits(label, table, make, load, change, save, date_w=None, move=None):
         check(f"{label}: تُفتح للتعديل بتاريخها", day_of(date_w()) == OLD,
               day_of(date_w()))
     change()
+    fresh()
     save()
     rid = last(table)
     b = snap(table, rid)
+    previewed(label, rid, b["no"])
     check(f"{label}: بعد التعديل برقمها ويومها ووقتها وموضعها",
           not ERR and b["live"] and all(a[k] == b[k] for k in KEEP)
           and all(a.get(k) == b.get(k) for k in
@@ -485,8 +526,10 @@ a, n0 = snap("entry", e), counts()
 W_.load_entry(e)
 d_open = day_of(W_.date)
 W_.batch[0]["gold"] = 9.5
+fresh()
 W_.post_batch()
 b = snap("entry", e)
+previewed("الوارد", None, "4401")
 check("الوارد: بعد التعديل برقمه ويومه ووقته، وتاريخه في الشاشة عند فتحه",
       not ERR and d_open == OLD and all(a[k] == b[k] for k in KEEP)
       and a["val"] != b["val"] and counts() == n0
@@ -549,7 +592,7 @@ with db() as c:
     models_web.set_enabled(c, True)
     TOK = models_web._get(c, models_web.K_TOKEN)
     SEC = models_web._get(c, models_web.K_SECRET)
-N = [0]
+N, LINKS = [0], []
 
 
 def call(path, data):
@@ -558,6 +601,7 @@ def call(path, data):
         dict(data, nonce=f"id-{N[0]:05d}",
              csrf=models_web._csrf(TOK, SEC))).encode())
     j = json.loads(r["body"])
+    LINKS[:] = j.get("links") or []
     return "" if j.get("ok") else (j.get("error") or "?")
 
 
@@ -579,6 +623,12 @@ def link_edit(label, table, kind, make, mutate):
           and a["val"] != b["val"] and counts() == n0,
           (e, {k: (a[k], b[k]) for k in KEEP if a[k] != b[k]}, a["val"],
            b["val"]))
+    pages = [models_web.handle("GET", [TOK] + x[1].strip("/").split("/"),
+                               {}, {}, b"") for x in LINKS]
+    check(f"{label} من الرابط: وبعد الحفظ زرّ يفتح المستند المعدَّل",
+          pages and all(p["code"] == 200 for p in pages)
+          and b["no"] in str(pages[0]["body"]),
+          (LINKS, [p["code"] for p in pages]))
 
 
 def m_inv(p):
@@ -637,6 +687,122 @@ check("و«من عدّل ماذا» يحفظ كل تعديلٍ بقيمتيه", 
       tuple(ed))
 check("وبصمة القيود سليمة", vr is None or bool(
     vr.get("ok", not vr.get("bad"))), vr)
+
+# ══════════════ 6) النوافذ: المعاينة بعد كل تعديل ══════════════
+print("── 6) نوافذ التعديل: المعاينة بعد الحفظ")
+from ui import (merge_invoices_dialog, mfg_costs_screen,  # noqa: E402
+                operations_screen, wo_adjust_dialog)
+for m in (merge_invoices_dialog, mfg_costs_screen, operations_screen,
+          wo_adjust_dialog):
+    m.ask = lambda *a, **k: True
+    m.err = lambda w, e, *a, **k: ERR.append(str(e))
+HOST = QtWidgets.QWidget()
+
+
+def inv_no(i):
+    with db(readonly=True) as c:
+        return c.execute("SELECT invoice_no FROM invoices WHERE id=?",
+                         (i,)).fetchone()[0]
+
+
+ERR.clear()
+inv_make(S_, "sale", "A", "707", 10)()
+g1 = last("invoices")
+inv_make(S_, "sale", "A", "708", 11)()
+g2 = last("invoices")
+with db(readonly=True) as c:
+    rows = merge_invoices_dialog.candidates(c, [g1, g2])
+dlg = merge_invoices_dialog.MergeInvoicesDialog(HOST, USER, rows, [g1, g2])
+fresh()
+dlg._merge()
+check("دمج فاتورتين يتمّ وتُغلق نافذته",
+      not ERR and dlg.result() == QtWidgets.QDialog.Accepted, ERR)
+kept = (dlg.result_info or {}).get("id")
+previewed("دمج الفواتير", kept, inv_no(kept) if kept else "?")
+
+dlg = operations_screen.InvoiceItemsDialog(HOST, kept, USER)
+dlg.cart.pop()
+fresh()
+dlg.save()
+check("تعديل بنود فاتورةٍ محفوظة يتمّ وتُغلق نافذته",
+      not ERR and dlg.result() == QtWidgets.QDialog.Accepted, ERR)
+cur = last("invoices")
+previewed("تعديل بنود فاتورة", cur, inv_no(cur))
+
+ERR.clear()
+O_ = operations_screen.OperationsScreen(USER)
+O_.refresh()
+
+
+def op_pick(no):
+    O_.search_no.setText(no)
+    O_.search_doc()
+
+
+op_pick(inv_no(cur))
+pick(O_.target, IDS["B"])
+fresh()
+O_.do_transfer()
+check("تحويل فاتورةٍ إلى جهةٍ أخرى يتمّ", not ERR, ERR)
+cur = last("invoices")
+previewed("تحويل فاتورة", cur, inv_no(cur))
+# الرقم التجميعي: كميةٌ لا طقمٌ بعينه — فعكس نوعه لا يُدخله الخزنة مرتين
+inv_make(S_, "sale", "A", "0010", 9)()
+op_pick(inv_no(last("invoices")))
+fresh()
+O_.do_flip()
+check("عكس نوع الفاتورة يتمّ", not ERR, ERR)
+cur = last("invoices")
+previewed("عكس نوع الفاتورة", cur, inv_no(cur))
+v_make("receipt", "A")()
+with db(readonly=True) as c:
+    vno = c.execute("SELECT voucher_no FROM vouchers WHERE id=?",
+                    (last("vouchers"),)).fetchone()[0]
+op_pick(vno)
+pick(O_.target, IDS["B"])
+fresh()
+O_.do_transfer()
+check("تحويل سندٍ إلى جهةٍ أخرى يتمّ", not ERR, ERR)
+cur = last("vouchers")
+with db(readonly=True) as c:
+    vno = c.execute("SELECT voucher_no FROM vouchers WHERE id=?",
+                    (cur,)).fetchone()[0]
+previewed("تحويل سند", cur, vno)
+
+with db(readonly=True) as c:
+    wid = c.execute("SELECT id FROM work_orders WHERE work_order_no='702'"
+                    ).fetchone()[0]
+dlg = wo_adjust_dialog.WorkOrderAdjustDialog(HOST, wid, USER)
+dlg.gold.setValue(dlg.gold.value() + 1.5)
+fresh()
+dlg.save()
+check("تسوية وزن الطقم تتمّ وتُغلق نافذتها",
+      not ERR and dlg.result() == QtWidgets.QDialog.Accepted, ERR)
+previewed("تسوية وزن الطقم", None, "702")
+
+MF = mfg_costs_screen.MfgCostsScreen(USER)
+MF.period = lambda: per
+MF.reload()
+_exec = mfg_costs_screen.SalaryEditDialog.exec_
+
+
+def sal_edit(bonus):
+    def go(self):
+        self.spins["bonus"].setValue(bonus)
+        return QtWidgets.QDialog.Accepted
+    return go
+
+
+for bonus, what in ((275, "تعديل راتبٍ مرحّل"),
+                    (275, "تعديل راتبٍ مرحّل بلا فرق")):
+    mfg_costs_screen.SalaryEditDialog.exec_ = sal_edit(bonus)
+    fresh()
+    MF._edit_row(emp)
+    check(f"{what} يتمّ", not ERR, ERR)
+    with db(readonly=True) as c:
+        se = c.execute(SAL, (per, emp)).fetchone()["entry_id"]
+    previewed(what, se, snap("entry", se)["no"])
+mfg_costs_screen.SalaryEditDialog.exec_ = _exec
 
 # منتصف الليل: فاتورةٌ بتاريخ اليوم مفتوحةٌ للتعديل لا ينتقل تاريخها
 from ui.widgets import common as cm  # noqa: E402

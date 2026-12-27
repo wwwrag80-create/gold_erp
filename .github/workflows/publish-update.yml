@@ -124,6 +124,12 @@ jobs:
           python tools/check_link_push.py
           python tools/check_tax_vat_cols.py
           python tools/check_set_card.py
+          python tools/check_imports.py
+          python tools/check_every_doc.py
+          python tools/check_random_ops.py
+          python tools/check_crawl_ui.py
+          python tools/check_crawl_link.py
+          python tools/check_print_safe.py
 
       - name: النشر — الحزمة ثم البيان، وتبقى آخر حزمتين، ثم التحقق
         env:

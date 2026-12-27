@@ -15,7 +15,7 @@ from ui import kit
 from database.database import db
 from models import operations
 from services import karat_view as kv
-from ui.widgets.common import ask, err, info, make_table
+from ui.widgets.common import ask, err, make_table, posted
 from services import numfmt as _nf
 
 KINDS = (("sale", "المبيعات"), ("sale_return", "المرتجع"),
@@ -200,10 +200,12 @@ class MergeInvoicesDialog(QtWidgets.QDialog):
             err(self, e)
             return
         r = self.result_info
-        info(self, f"دُمجت {'، '.join(r['merged'])} في الفاتورة "
+        self.accept()          # تُغلق النافذة ثم تُعرض المعاينة على الشاشة
+        posted(self.parentWidget() or self,
+               f"دُمجت {'، '.join(r['merged'])} في الفاتورة "
                    f"{r['invoice_no']} ({r['invoice_date']}) — "
                    f"{r['items']} بنداً."
                    + (f"\nالأرقام المحرَّرة للفواتير التالية: "
                       f"{'، '.join(r['freed'])}"
-                      if r.get('freed') else ""), "تم الدمج")
-        self.accept()
+                      if r.get('freed') else ""),
+               "invoices", r["id"], editing=True)

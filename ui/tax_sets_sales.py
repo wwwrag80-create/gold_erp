@@ -1645,7 +1645,7 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
             if res.get("split"):
                 msg += (f"\nوالإيطالي بفاتورةٍ مستقلة {res['split']['invoice_no']}"
                         f" — {tk.m(res['split']['grand_total'])} ريال")
-            posted(self, msg, "invoice", res["id"])
+            posted(self, msg, "invoice", res["id"], editing=bool(ed))
         except Exception as e:
             err(self, e)
 

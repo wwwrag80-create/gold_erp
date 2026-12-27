@@ -3350,7 +3350,9 @@ def _doc_href(base, src, sid, eid):
     from services import print_manager as pm
     if src == "opening_entry" and eid:
         return _link(base, f"/doc/opening_entry/{eid}")
-    if src and sid and src in pm.BUILDERS and src != "manual":
+    # 5.12.115: ما ليس له ورقةٌ في الرابط يُعرض بقيده — كان يفتح «غير موجودة»
+    if src and sid and src in pm.BUILDERS and src in DOC_TYPES \
+            and src != "manual":
         if src == "work_orders" and eid:
             return _link(base, f"/doc/{src}/{sid}", e=eid)
         return _link(base, f"/doc/{src}/{sid}")
@@ -4378,7 +4380,7 @@ DOC_TYPES = ("invoices", "vouchers", "manual", "work_orders", "set_purchases",
              "purchases", "fixing_ops", "melting_ops", "invoice_models",
              "set_purchase_models", "supply_models", "customer_analytics",
              "panel_photos", "opening_entry", "stock_aging", "model_profit",
-             "balances")
+             "balances", "workshop_losses", "wo_adjust")
 # ورقتا لوحة «أعمار وربحية الموديل»
 AGES_DOCS = ("stock_aging", "model_profit")
 _DOC_CSP = ("default-src 'none'; img-src 'self' data:; style-src "
@@ -5945,13 +5947,7 @@ def merge_op(data):
 
 
 def _audit(conn, kind, res, action="web_post"):
-    try:
-        from services.audit import log_action
-    except Exception:
-        try:
-            from models.audit import log_action
-        except Exception:
-            return
+    from services.audit import log_action
     try:
         log_action(conn, WEB_USER, action, kind, res.get("id"),
                    f"من رابط المدير: {res.get('msg', '')}")

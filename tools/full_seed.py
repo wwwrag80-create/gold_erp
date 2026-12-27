@@ -6,11 +6,13 @@
 import datetime
 
 
-def seed(conn, n_wo=30):
-    """يملأ القاعدة ويعيد أرقام ما أنشأه. ما يتعذّر يُعاد سببه في `skipped`."""
+def seed(conn, n_wo=30, around=None):
+    """يملأ القاعدة ويعيد أرقام ما أنشأه. ما يتعذّر يُعاد سببه في `skipped`.
+
+    `around(اسم، دالّة)`: يُنادى بدل كل عمليةٍ فيفحص ما قبلها وما بعدها."""
     from models import (assets, fixing, inventory, invoices, journal, melting,
-                        payroll, period_end, purchases, set_purchases,
-                        stocktake, vouchers)
+                        mfg_costs, opening_stock, payroll, period_end,
+                        purchases, set_purchases, stocktake, vouchers)
     from models import tax_free as tf
     from models import tax_invoices as ti
     from models import workshop_losses as wl
@@ -28,7 +30,7 @@ def seed(conn, n_wo=30):
         sp = "seed_sp"
         conn.execute(f"SAVEPOINT {sp}")
         try:
-            r = fn()
+            r = around(name, fn) if around else fn()
             conn.execute(f"RELEASE {sp}")
             ids[name] = r
             return r
@@ -37,6 +39,11 @@ def seed(conn, n_wo=30):
             conn.execute(f"RELEASE {sp}")
             skipped.append((name, f"{type(e).__name__}: {e}"))
             return None
+
+    def code(ent):
+        return conn.execute(
+            "SELECT a.code FROM accounts a JOIN entities e ON"
+            " e.account_id=a.id WHERE e.id=?", (ent,)).fetchone()[0]
 
     a = add_entity(conn, "محل الياسمين", "customer", username=u,
                    phone="0500000001", open_cash=150, open_gold=4)
@@ -103,6 +110,10 @@ def seed(conn, n_wo=30):
         conn, [{"karat": 18, "weight": 6}], day(6), u))
     do("adjust", lambda: inventory.adjust_or_delete_wo(
         conn, w["710"], u, new_gold=31.25, new_small=.05, new_big=.9))
+    out = conn.execute("SELECT id FROM work_orders WHERE status='sold' AND"
+                       " work_order_no<>'0010' LIMIT 1").fetchone()
+    do("adjust_out", lambda: inventory.adjust_or_delete_wo(
+        conn, out[0], u, new_gold=9.5, new_small=.2, new_big=0))
     do("stocktake", lambda: stocktake.create_bulk_stocktake(
         conn, "1310", 100, day(5), u))
     lacc = next((x["id"] for x in wl.accounts(conn)
@@ -150,5 +161,45 @@ def seed(conn, n_wo=30):
     do("tax_vault", lambda: ti.create_invoice(
         conn, b, [{"work_order_id": w["711"], "wage_override": 14}], d0, u,
         "wage"))
+
+    # مرتجعات الضريبية والأرصدة الافتتاحية وما بقي من أنواع القيود
+    def item(t, key, r):
+        i = r.get("invoice_id") or r.get("purchase_id") or r.get("id")
+        return i, conn.execute(f"SELECT id FROM {t} WHERE {key}=? LIMIT 1",
+                               (i,)).fetchone()[0]
+
+    def back(name, kind):
+        i, x = item("tax_free_lines" if kind == "free" else "invoice_items",
+                    "invoice_id", ids[name])
+        return ti.create_credit_note(conn, i, d0, [
+            {"item_id": x, "weight": 1 if kind == "free" else None}],
+            "إرجاع", u)
+    do("tax_sale_ret", lambda: back("tax_sale", "free"))
+    do("tax_vault_ret", lambda: back("tax_vault", "vault"))
+
+    def buy_back():
+        i, x = item("set_purchase_lines", "doc_id", ids["tax_buy"])
+        return set_purchases.create_return(
+            conn, i, d0, [{"line_id": x, "weight": 1}], "إرجاع", u)
+    do("tax_buy_ret", buy_back)
+    do("opening", lambda: opening_stock.post(
+        conn, [{"code": code(b), "gold": 12.5, "cash": 90, "desc": "رصيد"}],
+        [{"wo_no": "O-1", "model_no": "M1", "gold": 7, "small_stones": .2,
+          "big_stones": 0, "wage_per_gram": 9, "code": "1200"}], day(3), u))
+    for i, wt in enumerate((400, 390)):     # زيادةٌ ثم عجز في خزينة التصنيع
+        do(f"count_{i}", lambda wt=wt: stocktake.create_bulk_stocktake(
+            conn, "1100", wt, day(2), u))
+    do("count_sets", lambda: stocktake.create_itemized_reconcile(
+        conn, [x[0] for x in conn.execute(
+            "SELECT work_order_no FROM work_orders WHERE status='in_stock'"
+            " AND is_deleted=0 ORDER BY id").fetchall()[2:]], day(1), u))
+    do("salary_pay", lambda: payroll.pay_salaries(conn, per, "1400", d0, u))
+    do("mfg_salary", lambda: mfg_costs.post_salaries(
+        conn, per, u, d0, rows=[{"employee_id": conn.execute(
+            "SELECT employee_id FROM entities WHERE id=?",
+            (ids["worker"],)).fetchone()[0], "net_salary": 2100}]))
+    do("adjust_cash", lambda: invoices.create_direct_adjustment(
+        conn, a, 35, day(1), u, notes="تسوية"))
+    do("melt_close", lambda: melting.close_cycle(conn, d0, u))
     ids["skipped"] = skipped
     return ids

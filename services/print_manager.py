@@ -3113,13 +3113,67 @@ DOC_TITLES = {
     "mfg_salary": "رواتب التصنيع", "mfg_summary": "تكاليف التصنيع"}
 
 
+# ══ نصوص المستخدم في القوالب (5.12.115) ══
+# القوالب تكتب الأسماء والبيانات في صفحة HTML كما هي: اسمٌ أو بيانٌ فيه «<»
+# كان يضيع نصفه من الورقة أو يُفسد جدولها (وفي رابط المدير يُنفَّذ ما فيه).
+# فكل نصٍّ يُقرأ من القاعدة لقالبٍ تُستبدل علامتاه بحرفين خاصّين لا يُكتبان،
+# ثم يعودان في الورقة الجاهزة `&lt;` و`&gt;` (`shown`) — موضعٌ واحدٌ لكل
+# القوالب، والنص يظهر كما كُتب، ومن رمّز نصّه بنفسه لا يتغيّر عليه شيء.
+_ANGLE = str.maketrans("<>", "\ue000\ue001")
+
+
+def shown(html):
+    """الورقة الجاهزة: علامتا نصوص المستخدم كما كتبها — مرمّزتين."""
+    if isinstance(html, str) and ("\ue000" in html or "\ue001" in html):
+        return html.replace("\ue000", "&lt;").replace("\ue001", "&gt;")
+    return html
+
+
+def _plain(v):
+    """النص — والقائمة والسطر من نصوص — بلا علامتي الأوسمة."""
+    if isinstance(v, str):
+        return v.translate(_ANGLE) if "<" in v or ">" in v else v
+    if isinstance(v, dict):
+        return {k: _plain(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return type(v)([_plain(x) for x in v]) if type(v) in (
+            list, tuple) else v
+    return v
+
+
+def _db_text(b):
+    s = b.decode("utf-8", "replace")
+    return s.translate(_ANGLE) if b"<" in b or b">" in b else s
+
+
+@contextlib.contextmanager
+def safe_text(conn):
+    """قراءة النصوص لقالبٍ داخل هذه الكتلة — ثم يعود الاتصال كما كان."""
+    prev = conn.text_factory
+    conn.text_factory = _db_text
+    try:
+        yield conn
+    finally:
+        conn.text_factory = prev
+
+
+def _render(fn, conn, doc_type, doc_id, kw):
+    if doc_type == "screen_view":            # يرمّز ما فيه بنفسه
+        return fn(conn, doc_type, doc_id, **kw)
+    for k in ("rows", "ratios", "title", "note", "op_label"):
+        if kw.get(k):
+            kw[k] = _plain(kw[k])
+    with safe_text(conn):
+        return shown(fn(conn, doc_type, doc_id, **kw))
+
+
 def build_body(doc_type, doc_id, **kw):
     """يبني **جسم** المستند فقط (بلا ترويسة HTML ولا أنماط).
 
     يستخدمه محرك الطباعة عبر المتصفح (`services.browser_print`) الذي
     يوفّر أنماطه الكاملة بنفسه.
     """
-    return read_first(lambda conn: _body(conn, doc_type, doc_id, **kw))
+    return read_first(lambda conn: _render(_body, conn, doc_type, doc_id, kw))
 
 
 def _body(conn, doc_type, doc_id, **kw):
@@ -7917,7 +7971,8 @@ DOC_LABELS = {
 def build_html(doc_type, doc_id, **kw):
     """يبني مستند HTML كاملاً من قاعدة البيانات (لمحرك Qt)."""
     with drawing(layouts="one"):
-        return read_first(lambda conn: _html(conn, doc_type, doc_id, **kw))
+        return read_first(
+            lambda conn: _render(_html, conn, doc_type, doc_id, kw))
 
 
 def _html(conn, doc_type, doc_id, **kw):

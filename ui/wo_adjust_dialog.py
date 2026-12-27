@@ -11,7 +11,7 @@ from database.database import db
 from services import karat_view as kv
 from models import inventory
 from services import gold_math
-from ui.widgets.common import ask, err, info, wspin
+from ui.widgets.common import ask, err, info, posted, wspin
 from services import numfmt as _nf
 
 
@@ -40,10 +40,6 @@ class WorkOrderAdjustDialog(QtWidgets.QDialog):
         self.big.setValue(kv.g(wo["big_stones"]))
         for w in (self.gold, self.small, self.big):
             w.valueChanged.connect(self.recalc)
-        self.contra = kit.ComboBox()
-        for code, name in inventory.ADJUST_CONTRA_ACCOUNTS:
-            self.contra.addItem(f"{code} — {name}", code)
-        self.contra.currentIndexChanged.connect(self.recalc)
         self.notes = kit.LineEdit()
         self.notes.setPlaceholderText("بيان التسوية (اختياري)")
 
@@ -58,8 +54,6 @@ class WorkOrderAdjustDialog(QtWidgets.QDialog):
         form.addRow(f"الذهب ({kv.unit()}):", self.gold)
         form.addRow(f"الفصوص ({kv.unit()}):", self.small)
         form.addRow(f"الأحجار ({kv.unit()}):", self.big)
-        self.contra_label = QtWidgets.QLabel("الحساب المقابل (للنقص):")
-        form.addRow(self.contra_label, self.contra)
         form.addRow("البيان:", self.notes)
         form.addRow(self.preview)
 
@@ -90,15 +84,11 @@ class WorkOrderAdjustDialog(QtWidgets.QDialog):
             self.wo["work_order_no"], self.gold.value(),
             self.small.value(), self.big.value())
         sign = "زيادة" if diff > 0 else ("نقص" if diff < 0 else "بدون فرق")
-        # الزيادة: الطرف الدائن آلي (4310) فيُخفى الاختيار.
-        # النقص: المستخدم يحدد وجهة النقص.
-        is_decrease = diff < 0
-        self.contra.setVisible(is_decrease)
-        self.contra_label.setVisible(is_decrease)
-        contra = self.contra.currentData() or "—"
+        # الطرف المقابل دائماً «تسويات أوزان الطقوم» — كما يرحّله الحفظ
+        contra = inventory.WO_INCREASE_ACCOUNT
         if diff > 0:
             entry = (f"القيد: مدين الذهب المشغول (1200) {_nf.f2(diff, sep=False)} "
-                     f"{kv.unit()} / دائن تسوية الزيادة في الطقوم "
+                     f"{kv.unit()} / دائن تسويات أوزان الطقوم "
                      f"({inventory.WO_INCREASE_ACCOUNT}) {_nf.f2(diff, sep=False)} "
                      f"{kv.unit()}")
         elif diff < 0:
@@ -158,11 +148,12 @@ class WorkOrderAdjustDialog(QtWidgets.QDialog):
                     new_small=kv.store(self.small.value()),
                     new_big=kv.store(self.big.value()),
                     notes=self.notes.text().strip())
-            info(self, f"{r['label']}\n"
+            self.accept()      # تُغلق النافذة ثم تُعرض المعاينة على الشاشة
+            posted(self.parentWidget() or self, f"{r['label']}\n"
                        f"الوزن المقيد: {_nf.f2(kv.g(r['old_reg']))} → "
                        f"{_nf.f2(kv.g(r['new_reg']))} {kv.unit()} "
                        f"(فرق {_nf.f2(kv.g(r['diff']), sign=True)})\n\n"
-                       f"رُحّل الفرق مقابل حساب «تسويات أوزان الطقوم».")
-            self.accept()
+                       f"رُحّل الفرق مقابل حساب «تسويات أوزان الطقوم».",
+                   "manual", r["entry_id"], editing=True)
         except Exception as e:
             err(self, e)

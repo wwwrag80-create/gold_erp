@@ -1501,8 +1501,8 @@ class DashboardScreen(QtWidgets.QWidget):
     # التوافق مع بقية النظام
     def load_document(self, wo_id):
         try:
-            from ui.wo_adjust_dialog import WOAdjustDialog
-            dlg = WOAdjustDialog(self, wo_id, self.user)
+            from ui.wo_adjust_dialog import WorkOrderAdjustDialog
+            dlg = WorkOrderAdjustDialog(self, wo_id, self.user)
             if dlg.exec_():
                 self.refresh()
         except Exception as e:
