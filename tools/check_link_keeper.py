@@ -116,6 +116,49 @@ check("ولا يُفحص الطريق أثناء إعادة تشغيل الرا�
 lk._STATE["restarting"] = False
 
 from services import photo_server as ps  # noqa: E402
+import socket  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+
+# المنفذ المعتاد مشغول واثنان يبدآن الخادم معاً: منفذٌ واحد لا يتغيّر بعدها
+with socket.socket() as _s:
+    _s.bind(("127.0.0.1", 0))
+    BASE = min(_s.getsockname()[1], 65000)
+
+
+def _two(free_after=None):
+    """(ما أُعطي للأول، ما أُعطي للثاني، ما بقي) والمنفذ المعتاد ممسوك."""
+    hold = ps._bind(BASE)
+    got = {}
+    ts = [threading.Thread(target=lambda w=w: got.update(
+        {w: ps.ensure_running(port=BASE, wait=w)})) for w in (0.0, 2.0)]
+    ts[0].start()
+    ts[0].join(10)
+    ps._state["server"], keep = None, ps._state["server"]
+    ts[1].start()                        # لم يرَ الأولَ بعد — كالسباق نفسه
+    time.sleep(0.2)
+    ps._state["server"] = keep
+    if free_after is not None:
+        time.sleep(free_after)
+        hold.server_close()
+    ts[1].join(10)
+    end = ps.current()
+    alive = [t for t in threading.enumerate() if t.name == "photo-server"]
+    ps.stop()
+    hold.server_close()
+    for t in alive:
+        t.join(3)
+    return got, end, len(alive), any(t.is_alive() for t in alive)
+
+
+g, e, n, left = _two()
+check("المنفذ المعتاد مشغول واثنان يبدآن معاً: خادمٌ واحد ومنفذٌ لا يتغيّر",
+      g[0.0] == g[2.0] == e and e[1] != BASE and n == 1 and not left,
+      (g, e, n, left))
+g, e, n, left = _two(free_after=0.3)
+check("وإن فرغ المعتاد أثناء الانتظار: يُؤخذ هو (رابط المدير المحفوظ)،"
+      " ويُغلق الاثنان معاً", g[2.0] == e and e[1] == BASE and not left,
+      (g, e, n, left))
 PORT = 8733
 cur = {"addr": ("192.168.1.5", PORT)}
 ps.current = lambda: cur["addr"]

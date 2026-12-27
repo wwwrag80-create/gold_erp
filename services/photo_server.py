@@ -32,6 +32,7 @@ TTL_SECONDS = 12 * 3600          # الرابط يعيش يوم عمل واحد
 
 _lock = threading.Lock()
 _state = {"server": None, "port": None, "host": None}
+_others = []                     # خادمٌ سبق على منفذٍ غير المعتاد (يُغلق مع الأصل)
 # آخر خطأٍ وقع أثناء عرض صفحة (4.58) — كان يُبتلع فيرى الجوال «تعذّر
 # عرض الصفحة» ولا أثر لسببه في أي مكان؛ الآن يُحفظ ويُكتب في السجل
 # ويعرضه «فحص الرابط».
@@ -416,16 +417,41 @@ def ensure_running(port=DEFAULT_PORT, wait=0.0):
         srv = _bind(port)
     for p in ([port] if srv is not None else range(port + 1, port + 10)):
         if srv is None:
+            with _lock:
+                if _state["server"] is not None:
+                    return _state["host"], _state["port"]
             srv = _bind(p)
             if srv is None:
                 continue             # المنفذ مشغول — جرّب التالي
-        t = threading.Thread(target=srv.serve_forever, daemon=True,
-                             name="photo-server")
-        t.start()
-        with _lock:
-            _state.update({"server": srv, "port": p, "host": lan_ip()})
-            return _state["host"], _state["port"]
+        got = _adopt(srv, p, port)
+        if got[1] != p:
+            return got
+        threading.Thread(target=srv.serve_forever, daemon=True,
+                         name="photo-server").start()
+        return got
     return None
+
+
+def _adopt(srv, p, usual):
+    """يجعل `srv` خادمَ البرنامج — إلا إن سبقه غيره إلى ذلك.
+
+    حارس الرابط والتحميل المسبق والطباعة تبدأ معاً: ومن وجد المنفذ المعتاد
+    مشغولاً كان يفتح خادماً ثانياً على منفذٍ آخر، فيتغيّر منفذ الرابط بعد أن
+    وُجِّه إليه Tailscale. الآن يُؤخذ الموجود — إلا المنفذ المعتاد نفسه، فهو
+    ما حُفظ في جوال المدير (والسابق يبقى يردّ على ما طُبع برابطه)."""
+    host, extra = lan_ip(), None
+    with _lock:
+        old = _state["server"]
+        if old is not None and p != usual:
+            extra, got = srv, (_state["host"], _state["port"])
+        else:
+            if old is not None:
+                _others.append(old)
+            _state.update({"server": srv, "port": p, "host": host})
+            got = host, p
+    if extra is not None:
+        extra.server_close()
+    return got
 
 
 def publish_invoice(invoice_no, items, port=DEFAULT_PORT):
@@ -453,10 +479,13 @@ def publish_page(invoice_no, items, page=None, port=DEFAULT_PORT):
 def stop():
     """يوقف الخادم — عند إغلاق النظام."""
     with _lock:
-        srv = _state.get("server")
+        srvs = [_state.get("server")] + _others
+        _others.clear()
         _state.update({"server": None, "port": None, "host": None})
         _docs.clear()
-    if srv is not None:
+    for srv in srvs:
+        if srv is None:
+            continue
         try:
             srv.shutdown()
             srv.server_close()
