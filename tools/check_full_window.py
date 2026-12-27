@@ -208,16 +208,18 @@ def windows(pids):
 
 def picture(tag):
     """صورة الشاشة مصغّرةً في السجل (GitHub) — لا ملفّ يُنزَّل."""
-    if "--pictures" not in sys.argv:
+    if "--pictures" not in sys.argv or "150" not in tag:
         return
     import base64
     import io
     from PIL import ImageGrab
     im = ImageGrab.grab().convert("L")
-    im.thumbnail((640, 400))
+    im.thumbnail((480, 300))
     b = io.BytesIO()
-    im.save(b, "JPEG", quality=35)
-    print(f"PIC {tag} " + base64.b64encode(b.getvalue()).decode(), flush=True)
+    im.save(b, "JPEG", quality=30)
+    s = base64.b64encode(b.getvalue()).decode()
+    for i in range(0, len(s), 3500):
+        print(f"PIC {i // 3500} " + s[i:i + 3500], flush=True)
 
 
 def modes():
@@ -337,8 +339,8 @@ def try_exe(exe, nm):
     p = subprocess.Popen([exe], env=env)
     try:
         got, seen, first = None, [], None
-        for _i in range(100):
-            time.sleep(.25)
+        for _i in range(480):
+            time.sleep(.02 if _i < 400 else .25)
             ws = windows(family(p.pid))
             for x in ws:
                 row = (x[2], x[3], x[4], awareness(x[0]))
@@ -349,7 +351,7 @@ def try_exe(exe, nm):
                 got = real_rect(ws[0][1])
                 if got[0][0] >= got[2][0] and got[0][1] >= got[2][1]:
                     break
-        time.sleep(1.5)
+        time.sleep(4)
         picture(re.sub(r"\W+", "_", nm))
         print("  · النوافذ:", [(s[0][:30], s[1][:24], s[2], s[3])
                               for s in seen][:7], "· عمليات:",

@@ -1657,6 +1657,9 @@ class GateWindow(QtWidgets.QDialog):
                                 | QtCore.Qt.FramelessWindowHint)
             self.setGeometry(g.adjusted(0, 0, 0, 1))
             self.show()
+            # 5.12.116: ويندوز كان يعطيها مقاس نافذةٍ بإطار (1904×953 على
+            # شاشة 1920×1080) وتبقى كذلك — يُصحَّح قبل أول رسمٍ لها
+            self._cover()
             self.raise_()
             self.activateWindow()
             for ms in (60, 400, 1200):

@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [old, new]
+        what: [new]
     runs-on: windows-latest
     timeout-minutes: 25
     env:
@@ -47,12 +47,12 @@ jobs:
           python tools/check_full_window.py --screens --pictures --exe $exe *> out.txt
           $rc = $LASTEXITCODE
           $all = Get-Content out.txt -Encoding UTF8
-          $all | Where-Object { $_ -like "PIC *" } | ForEach-Object { Write-Host "::notice title=pic::$_" }
+          $all | Where-Object { $_ -like "PIC *" } | ForEach-Object { Write-Host "::notice title=$($_.Substring(0,5))::$_" }
           $l = @($all | Where-Object { $_ -notlike "PIC *" })
           $l | Write-Host
           $n = 0
-          for ($i = 0; $i -lt $l.Count; $i += 12) {
-            $t = ($l[$i..([math]::Min($i + 11, $l.Count - 1))] -join "%0A")
+          for ($i = 0; $i -lt $l.Count; $i += 14) {
+            $t = ($l[$i..([math]::Min($i + 13, $l.Count - 1))] -join "%0A")
             Write-Host "::notice title=${{ matrix.what }}-$n rc=$rc::$t"
-            $n++; if ($n -ge 6) { break }
+            $n++; if ($n -ge 4) { break }
           }
