@@ -170,6 +170,19 @@ check("الملخّص يحمل علاماته (يُعاد حسابه على ال
       'data-sum="n"' in g_html and 'data-sum="in"' in g_html)
 check("ورسالة «لا موديلات كل أطقمها أحجار» جاهزة",
       'id="nost"' in g_html)
+# 5.12.115: «🚫 بدون أحجار» في الرابط — بنتيجة شاشة البرنامج نفسها
+scr.view_mode.setCurrentIndex(scr.view_mode.findData("all"))
+scr.sort_mode.setCurrentIndex(scr.sort_mode.findData("nostones"))
+scr.refresh(force=True)
+root = scr.model.invisibleRootItem()
+P_NS = sorted(root.child(i).data(QtCore.Qt.UserRole)[1].lower()
+              for i in range(root.rowCount()))
+check("البرنامج: «بدون أحجار» = GOLD · SMALL · TINY",
+      P_NS == ["gold", "small", "tiny"], P_NS)
+ns_cards = sorted(m for m, a in cards.items() if 'data-ns="1"' in a)
+check("والرابط: الخيار في الفرز وبطاقاته هي نفسها",
+      '<option value="nostones">🚫 بدون أحجار</option>' in g_html
+      and ns_cards == P_NS, (ns_cards, P_NS))
 day = __import__("datetime").date.today().isoformat()
 with db() as conn:
     # «الوارد» = قيد توريدٍ من شاشة الوارد لكل طقم (كما يُسجَّل فعلاً)
@@ -185,6 +198,10 @@ with db() as conn:
                                 "to": "2100-01-01"}, BASE)
     r_st = mw.page_html(conn, {"tab": "received", "from": "2000-01-01",
                                "to": "2100-01-01", "sort": "stones"}, BASE)
+    r_ns = mw.page_html(conn, {"tab": "received", "from": "2000-01-01",
+                               "to": "2100-01-01", "sort": "nostones"}, BASE)
+rn = sorted(x.lower() for x in re.findall(r'<h2>الموديل ([^<]+)</h2>', r_ns))
+check("الوارد بالتاريخ + «بدون أحجار»: النتيجة نفسها", rn == P_NS, rn)
 rm = re.findall(r'<h2>الموديل ([^<]+)</h2>', r_st)
 check("الوارد بالتاريخ + «أحجار فقط»: ST وحده", rm == ["ST"], rm)
 check("وبلا الخيار: كل الموديلات",
@@ -224,6 +241,8 @@ else:
      r.search=await vis();await p.fill('#q','');await p.dispatchEvent('#q','input');
      await p.fill('#q','w5');await p.dispatchEvent('#q','input');
      r.searchMix=await vis();await p.fill('#q','');await p.dispatchEvent('#q','input');
+     await p.selectOption('select[name=sort]','nostones');
+     r.ns=(await vis()).sort();r.sumN=await sum();
      await p.selectOption('select[name=sort]','az');
      r.back=await vis();r.sum2=await sum();
      console.log(JSON.stringify(r));await b.close();})();
@@ -240,6 +259,8 @@ else:
         check("الجوال: الملخّص من الظاهر (1 موديل · 2 بالخزنة · 1 عند المناديب)",
               R["sum1"][0] == "1" and R["sum1"][1].startswith("2 طقم")
               and R["sum1"][2].startswith("1 طقم"), R["sum1"])
+        check("الجوال: «بدون أحجار» كالبرنامج، والملخّص من الظاهر",
+              R["ns"] == P_NS and R["sumN"][0] == str(len(P_NS)), R)
         check("الجوال: البحث داخل الأحجار لا يُظهر غيرها",
               R["search"] == ["st"] and R["searchMix"] == [], R)
         check("الجوال: العودة إلى أ ← ي تُرجع الكل وملخّصه",

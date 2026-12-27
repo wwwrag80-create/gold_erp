@@ -54,6 +54,7 @@ LABEL = {IN_STOCK: "في الخزنة", SOLD: "عند المندوب"}
 #  أو تعديلها أو تحويلها أو نقلها يعيد حساب الوزنين من جديد.
 # ══════════════════════════════════════════════════════════════════
 EPS = 0.001
+_NEW = 10 ** 15            # معرّف حركةٍ لم تُحفظ بعد — آخر يومها
 
 
 def _slack(x):
@@ -175,11 +176,16 @@ def order(moves, start=None, full=None):
         # 5.12.100: الخزنة بالأرقام — الحركات بترتيب تسجيلها في يومها كما
         # جرت، لا بما «تسمح به الحالة» (فشراءٌ بعد بيعين يبقى بعدهما)
         return sorted(moves, key=lambda m: (m["date"] or "", _c(m),
-                                            m["id"]))
-    moves = _by_date(moves)
+                                            m["id"] > 0, abs(m["id"])))
+    eff = _edit_days(moves)
+
+    def on(m):
+        return eff.get(m["id"]) or m["date"] or ""
+    # `abs`: معرّف التعديل سالب — وتعديلان في يومٍ واحد يبقى أولهما أولاً
+    moves = sorted(moves, key=lambda m: (on(m), m["id"] > 0, abs(m["id"])))
     state = _init(moves, start, full)
     out = []
-    for _d, day in groupby(moves, key=lambda m: m["date"] or ""):
+    for _d, day in groupby(moves, key=on):
         left = list(day)
         while left:
             ok = _ready(left)
@@ -188,6 +194,42 @@ def order(moves, start=None, full=None):
             out.append(pick)
             state = _apply(state, pick)
     return out
+
+
+def _edit_days(moves):
+    """{معرّف التعديل: يومه في السلسلة} — 5.12.115.
+
+    التعديل يقع **بين ما سُجّل قبله وما سُجّل بعده** لا بتاريخه وحده. طقمٌ
+    بِيع ثم صُحّح وزن توريده اليوم، ثم سُجّل مرتجعه بتاريخ الأسبوع الماضي:
+    كان المرتجع يسبق التعديل بالتاريخ فيُحسب الطقم «في الخزنة» يوم التعديل
+    ويُزاد وزنه بفرقٍ ليس في الحساب — فيرفض الحارس المرتجع (وبيعَه بتاريخٍ
+    سابق كذلك) بلا سببٍ يفهمه المستخدم. الآن يُقدَّم التعديل إلى يوم أول
+    حركةٍ سُجّلت بعده، ولا يسبق يومَ آخر حركةٍ سُجّلت قبله."""
+    adj = [m for m in moves if m["kind"] == ADJ]
+    if not adj:
+        return {}
+    real = [m for m in moves if m["kind"] != ADJ]
+    out, last = {}, ""
+    for a in sorted(adj, key=lambda m: -m["id"]):
+        d = str(a["date"] or "")
+        later = [str(m["date"] or "") for m in real if _since(m, a)
+                 and (m.get("c") or m["id"] == _NEW)]
+        if later:
+            floor = max((str(m["date"] or "") for m in real
+                         if not _since(m, a)), default="")
+            d = max(min([d] + later), floor)
+        out[a["id"]] = last = max(d, last)
+    return out
+
+
+def _since(m, a):
+    """هل سُجّلت الحركة `m` بعد تعديل الوزن `a`؟ في الثانية نفسها يفصل
+    بينهما آخرُ فاتورةٍ كانت قائمةً عند التعديل (`after`) — وبلا ذلك
+    (تعديلاتٌ أقدم) يسبق التعديلُ الفاتورة."""
+    cm, ca = _c(m), _c(a)
+    if cm == ca and a.get("after") is not None:
+        return (m.get("seat") or m["id"]) > a["after"]
+    return cm >= ca
 
 
 def _c(m):
@@ -204,13 +246,17 @@ def _ready(left):
     if not adj:
         return left
     real = [m for m in left if m["kind"] != ADJ]
-    ok = [m for m in real if not any(_c(a) <= _c(m) for a in adj)]
-    ok += [a for a in adj if not any(_c(m) < _c(a) for m in real)]
+    ok = [m for m in real if not any(_since(m, a) for a in adj)]
+    ok += [a for a in adj if a["id"] == max(x["id"] for x in adj)
+           and not any(not _since(m, a) for m in real)]
     return ok or left
 
 
 def replay(moves, start=None, full=None):
     """(في الخزنة، عند الجهات، [الحركات الكاسرة]) بعد السلسلة كلها."""
+    if not any(m["kind"] != ADJ for m in moves):
+        # حُذفت فواتيره كلها: وزن بطاقته هو وزنه — تعديلاته صارت من أوله
+        return _init([], start, full) + ([],)
     seq = order(moves, start, full)
     state = _init(moves, start, full)
     bad = []
@@ -264,9 +310,6 @@ def violations(moves, start=None, full=None):
     if numeric():
         return []
     return replay(moves, start, full)[2]
-
-
-_NEW = 10 ** 15            # معرّف حركةٍ لم تُحفظ بعد — آخر يومها
 
 
 # علامة الطقم المُدخَل ليُرتجع (`inventory.create_return_stub`)
@@ -547,8 +590,7 @@ _MOVES_GROUP = " GROUP BY it.work_order_id, i.id"
 def adj_moves(conn, wo_ids=None):
     """{معرّف الطقم: [تعديلات وزن توريده بعد أن تحرّك]} — حلقاتٌ في سلسلته
     بمعرّفٍ سالب فلا تختلط بالفواتير."""
-    sql = ("SELECT work_order_id wid, -id id, 'adj' kind, edit_date date,"
-           " delta w, created_at c FROM wo_weight_edits")
+    sql = "SELECT * FROM wo_weight_edits"
     args = []
     if wo_ids is not None:
         ids = sorted({int(i) for i in wo_ids if i})
@@ -559,7 +601,11 @@ def adj_moves(conn, wo_ids=None):
     out = {}
     try:
         for r in conn.execute(sql, args):
-            out.setdefault(r["wid"], []).append(dict(r))
+            out.setdefault(r["work_order_id"], []).append({
+                "wid": r["work_order_id"], "id": -r["id"], "kind": ADJ,
+                "date": r["edit_date"], "w": r["delta"],
+                "c": r["created_at"],
+                "after": r["after_id"] if "after_id" in r.keys() else None})
     except sqlite3.OperationalError:     # قاعدةٌ قبل الجدول: لا تعديلات
         return {}
     return out
@@ -567,9 +613,90 @@ def adj_moves(conn, wo_ids=None):
 
 def moves_of(conn, wo_id):
     """حركات الطقم: فواتيره، وتعديلات وزن توريده إن وُجدت (`ADJ`)."""
-    return [dict(r) for r in conn.execute(
+    mv = [dict(r) for r in conn.execute(
         _MOVES_SQL + " AND it.work_order_id=?" + _MOVES_GROUP,
-        (int(wo_id),))] + adj_moves(conn, [wo_id]).get(int(wo_id), [])
+        (int(wo_id),))]
+    adj = adj_moves(conn, [wo_id]).get(int(wo_id), [])
+    if adj:
+        _seat(conn, mv)
+    return mv + adj
+
+
+def add_edits(conn, by, wo_ids=None, lone=False):
+    """يضيف إلى `{الطقم: فواتيره}` تعديلات وزن توريده بمواضعها — مسارٌ واحد
+    لكل من يقرأ السلاسل مجتمعة. `lone`: ومَن لا فاتورة له كذلك."""
+    src = None
+    for wid, adj in adj_moves(conn, wo_ids).items():
+        if by.get(wid):
+            if src is None:
+                from models import reversal
+                src = reversal.seats(conn)
+            _seat(conn, by[wid], src)
+            by[wid].extend(adj)
+        elif lone:
+            by[wid] = adj
+    return by
+
+
+def _seat(conn, moves, src=None):
+    """مستند العكس والمستندُ البديل يجلسان في **مقعد** أصلهما (5.12.115).
+
+    تحويلُ فاتورةٍ إلى جهةٍ أخرى أو تعديلُ بنودها يُصدر اليوم مستندين
+    بتاريخها: عكسها وبديلها. وهما تصحيحٌ لحركةٍ جرت **قبل** تعديل وزن
+    التوريد — فلا يُحسبان بعده بوزنٍ غير وزنه يومها."""
+    if src is None:
+        from models import reversal
+        src = reversal.seats(conn)
+    if not src:
+        return
+    for m in moves:
+        i, seen = m["id"], set()
+        while i in src and i not in seen:
+            seen.add(i)
+            i = src[i]
+        if i != m["id"]:
+            r = conn.execute("SELECT created_at FROM invoices WHERE id=?",
+                             (i,)).fetchone()
+            if r:
+                m["seat"], m["c"] = i, r[0]
+
+
+def whole_piece(conn, wo_id, invoice_id):
+    """أكانت هذه الفاتورة نقلت الطقم كله، وهو اليوم كله في جهةٍ واحدة؟
+    — فالفاتورة المعاكسة لها تأخذه بوزنه **الآن** لا بوزنٍ صُحِّح بعدها."""
+    wo = _wo(conn, wo_id)
+    if wo is None or wo["is_bulk"]:
+        return False
+    mv = moves_of(conn, wo_id)
+    if not any(m["kind"] == ADJ for m in mv):
+        return False                     # لم يُعدَّل وزنه: وزن الفاتورة هو
+    seq = trail(mv, birth(wo), _full(wo))
+    at = next((x for x in seq if x[0]["id"] == int(invoice_id)), None)
+    return bool(at) and min(at[1:]) <= EPS and min(seq[-1][1:]) <= EPS
+
+
+def weight_clashes(conn, wo_ids, invoice_ids):
+    """[(الباركود، نوع الحركة، رقم فاتورتها، ما كان منه، المكتوب)] —
+    فواتيرُ وزنُ الطقم فيها غيرُ وزنه الموجود، فيختلف الحساب عن الخزنة."""
+    out = []
+    want = {int(i) for i in invoice_ids}
+    for wid in _singles(conn, wo_ids):
+        wo = _wo(conn, wid)
+        mv = moves_of(conn, wid)
+        state = _init(mv, birth(wo), _full(wo))
+        for m in order(mv, birth(wo), _full(wo)):
+            was, state = state, _apply(state, m)
+            if m["kind"] == ADJ and was[0] > EPS and was[0] + _w(m) < -EPS:
+                # حُذفت حركةٌ فصار نقصُ التوريد أكبر مما كان في الخزنة يومه
+                out.append((wo["work_order_no"], ADJ, "", was[0], -_w(m)))
+            if m["kind"] == ADJ or m["id"] not in want:
+                continue
+            moved = abs(state[0] - was[0])
+            if abs(moved - _w(m)) > 0.0105:
+                out.append((wo["work_order_no"], m["kind"],
+                            _inv_no(conn, m["id"]),
+                            was[0] if m["kind"] == SALE else was[1], _w(m)))
+    return out
 
 
 def invoice_moves(moves):
@@ -621,14 +748,13 @@ def resync(conn, wo_ids=None, username="system"):
     for r in conn.execute(sql + _MOVES_GROUP, args):
         if r["wid"] in wos:
             by.setdefault(r["wid"], []).append(dict(r))
-    for wid, adj in adj_moves(conn, list(wos)
-                              if wo_ids is not None else None).items():
-        if wid in wos:
-            by.setdefault(wid, []).extend(adj)
+    add_edits(conn, by, list(wos) if wo_ids is not None else None, lone=True)
     fixed = []
     for wid, w in wos.items():
         mv = by.get(wid)
         full = _full(w) or 0.0
+        if mv and any(m["kind"] == ADJ for m in mv):
+            _follow_edits(conn, w, mv, username, wo_ids is not None)
         if mv:
             rem, _out, _bad = replay(mv, birth(w), full)
             want = IN_STOCK if rem > EPS else SOLD
@@ -661,6 +787,111 @@ def resync(conn, wo_ids=None, username="system"):
     return fixed
 
 
+OUT_LABEL = "فرق وزن توريد الطقم {} وهو خارج الخزنة"
+
+
+def ensure_edits(conn):
+    """عمودا التعديل: `inside` أكان الطقم في الخزنة عنده (الفرق في حسابها)
+    أم خارجها (الفرق في «تسويات الأوزان» 1250)، و`after_id` آخر فاتورةٍ
+    سُجّلت قبله."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(wo_weight_edits)")}
+    for c in ("inside", "after_id") if cols else ():
+        if c not in cols:
+            conn.execute(f"ALTER TABLE wo_weight_edits ADD COLUMN {c}"
+                         " INTEGER")
+    return bool(cols)
+
+
+def last_invoice_id(conn):
+    """آخر معرّف فاتورة صدر — بما فيه المحذوف: علامةُ ترتيبٍ لا قائمة."""
+    return conn.execute("SELECT COALESCE(MAX(id),0) FROM invoices"
+                        ).fetchone()[0]
+
+
+def post_outside(conn, wo, delta, day, username):
+    """ينقل فرق وزن توريد طقمٍ خرج كله من حساب مخزنه إلى «تسويات الأوزان»
+    ظاهراً باسم الطقم — فيبقى الحساب = ما في الخزنة (5.3.2)."""
+    from models import stock_home
+    from models.accounts import acc_id
+    from models.inventory import ADJUST_ACCOUNT
+    if abs(delta) < 0.0005:
+        return None
+    from services.accounting_engine import post_entry
+    home, adj = stock_home.home_account(conn, wo), acc_id(conn,
+                                                          ADJUST_ACCOUNT)
+    amt = round(abs(delta), 3)
+    label = OUT_LABEL.format(wo["work_order_no"])
+    dr, cr = (adj, home) if delta > 0 else (home, adj)
+    return post_entry(
+        conn, day, label,
+        [{"account_id": dr, "gold_debit": amt, "line_desc": label},
+         {"account_id": cr, "gold_credit": amt, "line_desc": label}],
+        source_table="work_orders", source_id=wo["id"], username=username,
+        note=label)
+
+
+def void_outside(conn, wo, delta, day, username):
+    """يلغي ما نقله `post_outside` لهذا الفرق — إن كان قائماً."""
+    e = conn.execute(
+        "SELECT j.id FROM journal_entries j JOIN journal_lines l"
+        " ON l.entry_id=j.id JOIN accounts a ON a.id=l.account_id"
+        " AND a.code='1250' WHERE j.is_deleted=0 AND"
+        " j.source_table='work_orders' AND j.source_id=? AND"
+        " j.description LIKE 'فرق وزن توريد%وهو خارج الخزنة' AND"
+        " ABS(l.gold_debit-l.gold_credit-?)<0.0006"
+        " ORDER BY j.id LIMIT 1", (wo["id"], round(delta, 3))).fetchone()
+    if not e:
+        return False
+    from models import fiscal, integrity
+    fiscal.assert_open(conn, day)
+    conn.execute("UPDATE journal_entries SET is_deleted=1, deleted_by=?,"
+                 " deleted_at=datetime('now','localtime') WHERE id=?",
+                 (username, e["id"]))
+    integrity.mark(conn, e["id"])
+    log_action(conn, username, "soft_delete", "journal_entries", e["id"],
+               f"فرق وزن الطقم {wo['work_order_no']} عاد مع حركته")
+    return True
+
+
+def flatten_edits(conn, wo_id):
+    """طقمٌ حُذفت فواتيره كلها ثم عُدّل وزنه: تعديلاته السابقة صارت من
+    أوله — تُطوى فلا تُحسب مرةً أخرى في سلسلته القادمة."""
+    conn.execute("DELETE FROM wo_weight_edits WHERE work_order_id=?",
+                 (int(wo_id),))
+
+
+def _follow_edits(conn, wo, moves, username, post=True):
+    """قيدُ فرق الوزن يتبع السلسلة (5.12.115).
+
+    حُذفت فاتورة البيع بعد تعديل الوزن ← الطقم كان في الخزنة يوم التعديل:
+    يُلغى نقل فرقه إلى 1250. وحُذف مرتجعه ← كان خارجها: يُنقل. وبلا ذلك
+    يختلف الحساب عن الخزنة بالفرق فيُرفض الحذف أو التعديل كله.
+    `post=False` (فحص الإقلاع): تُثبَّت العلامة وحدها بلا قيد."""
+    from models import invoices as _iv
+    if numeric() or not ensure_edits(conn) or wo["id"] in _iv._CHAIN_RELAX:
+        return                # داخل عمليةٍ من مستندين: يُضبط في آخرها
+    rows = {-r["id"]: r for r in conn.execute(
+        "SELECT * FROM wo_weight_edits WHERE work_order_id=?", (wo["id"],))}
+    b, full = birth(wo), _full(wo)
+    state = _init(moves, b, full)
+    for m in order(moves, b, full):
+        was, state = state, _apply(state, m)
+        r = rows.get(m["id"]) if m["kind"] == ADJ else None
+        if r is None:
+            continue
+        now = 1 if was[0] > EPS else 0
+        if r["inside"] == now:
+            continue
+        if r["inside"] is not None and post:
+            d = round(float(r["delta"] or 0), 3)
+            if now:                      # عاد في الخزنة: يُلغى نقل الفرق
+                void_outside(conn, wo, d, r["edit_date"], username)
+            else:
+                post_outside(conn, wo, d, r["edit_date"], username)
+        conn.execute("UPDATE wo_weight_edits SET inside=? WHERE id=?",
+                     (now, r["id"]))
+
+
 def irregular(conn, limit=200):
     """[(طقم، [الفواتير الكاسرة])] لكل طقمٍ مفرد سلسلته غير منتظمة —
     بيعٌ ولا شيء منه في الخزنة، أو مرتجعٌ ولا شيء منه خارجها، أو جزءٌ
@@ -675,9 +906,7 @@ def irregular(conn, limit=200):
     for r in conn.execute(_MOVES_SQL + _MOVES_GROUP):
         if r["wid"] in wos:
             by.setdefault(r["wid"], []).append(dict(r))
-    for wid, adj in adj_moves(conn).items():
-        if wid in by:                # بلا فاتورة لا كسر
-            by[wid].extend(adj)
+    add_edits(conn, by)              # بلا فاتورة لا كسر
     out = []
     for wid, mv in by.items():
         w = wos[wid]
@@ -707,6 +936,36 @@ def with_moves(conn, wo_ids):
             " ORDER BY i.invoice_date, i.id", ids):
         out.setdefault(r["no"], []).append(r["inv"])
     return out
+
+
+def adjusted(conn, wo_ids):
+    """{الباركود: فرق تسوياته القائمة} — «تسوية وزن» لها قيدها المستقل."""
+    ids = sorted({int(i) for i in wo_ids if i})
+    if not ids:
+        return {}
+    out = {}
+    for r in conn.execute(
+            "SELECT w.work_order_no no, l.gold_debit-l.gold_credit g FROM"
+            " journal_entries j JOIN journal_lines l ON l.entry_id=j.id"
+            " JOIN accounts a ON a.id=l.account_id AND a.code='1250'"
+            " JOIN work_orders w ON w.id=j.source_id WHERE j.is_deleted=0"
+            " AND j.source_table='work_orders' AND j.source_id IN"
+            f" ({','.join('?' * len(ids))}) AND (j.description LIKE"
+            " 'زيادة في الباركود%' OR j.description LIKE"
+            " 'تعديل وزن الباركود%')", ids):
+        out[r["no"]] = round(out.get(r["no"], 0.0) - float(r["g"] or 0), 3)
+    return {k: v for k, v in out.items() if abs(v) > EPS}
+
+
+def assert_no_adjust(conn, wo_ids):
+    """5.12.115: حذف التوريد يُخرج وزن سطره، والبطاقة بوزن ما بعد التسوية —
+    فيختلف الحساب عن الخزنة. تُحذف التسوية أولاً."""
+    adj = adjusted(conn, wo_ids)
+    if adj:
+        raise ValueError(
+            "على الطقم تسوية وزنٍ مسجّلة بعد توريده — احذف التسوية أولاً (من"
+            " كشف حساب «تسويات الأوزان») ثم احذف توريده:\n" + "؛ ".join(
+                f"{no}: {_nf.f2(v, sign=True)} جم" for no, v in adj.items()))
 
 
 def assert_deletable(conn, wo_ids):

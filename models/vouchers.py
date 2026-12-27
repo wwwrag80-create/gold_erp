@@ -567,6 +567,8 @@ def update_voucher(conn, voucher_id, username, kind=None, entity_id=None,
     entry_id = v["entry_id"]
     if not entry_id:
         raise ValueError("السند بلا قيد محاسبي — تعذّر التعديل")
+    from models import reversal as _rv
+    _rv.assert_editable(conn, entry_id)
     # قيمة السند **قبل** أن يُستبدل محتوى قيده
     from models import doc_edits as _de
     _before = _de.totals(conn, entry_id)

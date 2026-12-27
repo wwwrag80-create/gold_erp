@@ -1328,6 +1328,7 @@ def item_history(conn, wo_no):
                                   f" WHERE is_deleted=0 AND id IN ({q})",
                                   list(_mv)):
                 _mv[r["id"]]["c"] = r["created_at"]
+            wo_moves._seat(conn, list(_mv.values()))
         _all = list(_mv.values()) + _adj
         _tr = wo_moves.trail(_all, wo_moves.birth(wo),
                              wo["registered_weight"])
@@ -1758,6 +1759,15 @@ def adjust_or_delete_wo(conn, wo_id, username, new_gold=None,
         diff = round(new_reg - old_reg, 3)
         if abs(diff) < 0.001:
             raise ValueError("لا تغيير في الوزن المقيد")
+        from models import wo_moves as _wmr
+        _rem = _wmr.state(conn, wo)["rem"]
+        if _rem > _wmr.EPS and _rem + diff < -0.001:
+            # 5.12.115: كان يبلغ الحارس فيُرفض برسالةٍ عن الحسابات
+            raise ValueError(
+                f"الطقم {wo_no}: الباقي منه في الخزنة {_nf.f2(_rem)} جم فقط،"
+                f" والتسوية تنقصه {_nf.f2(-diff)} جم.\n"
+                "صحّح فاتورة بيعه أو مرتجعه أولاً، أو اجعل النقص في حدود"
+                " الباقي.")
         label = (f"زيادة في الباركود {wo_no}" if diff > 0
                  else f"تعديل وزن الباركود {wo_no}")
 
@@ -1794,11 +1804,15 @@ def adjust_or_delete_wo(conn, wo_id, username, new_gold=None,
         if _inv:
             day = max([str(date)[:10]]
                       + [str(m["date"] or "")[:10] for m in _inv])
+            _wm0.ensure_edits(conn)
             conn.execute(
                 "INSERT INTO wo_weight_edits(work_order_id,entry_id,"
-                "edit_date,delta,old_weight,new_weight,created_by)"
-                " VALUES(?,?,?,?,?,?,?)",
-                (wo_id, entry_id, day, diff, old_reg, new_reg, username))
+                "edit_date,delta,old_weight,new_weight,created_by,inside,"
+                "after_id) VALUES(?,?,?,?,?,?,?,1,?)",
+                (wo_id, entry_id, day, diff, old_reg, new_reg, username,
+                 _wm0.last_invoice_id(conn)))
+        else:
+            _wm0.flatten_edits(conn, wo_id)
         after = gold_math.stones_after_discount(bg, rate)
         standing = gold_math.standing_gold(g, sm, bg)
         conn.execute(
@@ -2050,6 +2064,7 @@ def delete_supply_item(conn, wo_id, username, notes=""):
     if wo["status"] != "in_stock":
         raise ValueError("الطقم مباع — أعد فاتورته أولاً")
     wo_moves.assert_deletable(conn, [wo_id])
+    wo_moves.assert_no_adjust(conn, [wo_id])
     others = kept = 0
     if wo["entry_id"]:
         others = conn.execute(
@@ -2176,6 +2191,7 @@ def _reweigh(conn, wo, d, entry_id, username):
     from models import wo_moves as _wm
     inv = _wm.invoice_moves(_wm.moves_of(conn, wo["id"]))
     if not inv:
+        _wm.flatten_edits(conn, wo["id"])
         return
     st = _wm.state(conn, wo)
     if st["rem"] > _wm.EPS and st["rem"] + d < -0.001:
@@ -2186,33 +2202,21 @@ def _reweigh(conn, wo, d, entry_id, username):
             "صحّح فاتورة بيعه أولاً، أو اجعل النقص في حدود الباقي.")
     day = max([_dt.date.today().isoformat()]
               + [str(m["date"] or "")[:10] for m in inv])
+    _wm.ensure_edits(conn)
     conn.execute(
         "INSERT INTO wo_weight_edits(work_order_id,entry_id,edit_date,delta,"
-        "old_weight,new_weight,created_by) VALUES(?,?,?,?,?,?,?)",
+        "old_weight,new_weight,created_by,inside,after_id)"
+        " VALUES(?,?,?,?,?,?,?,?,?)",
         (wo["id"], entry_id, day, d,
          float(wo["registered_weight"] or 0),
-         round(float(wo["registered_weight"] or 0) + d, 3), username))
+         round(float(wo["registered_weight"] or 0) + d, 3), username,
+         1 if st["rem"] > _wm.EPS else 0, _wm.last_invoice_id(conn)))
     if st["rem"] <= _wm.EPS:
         # خرج كله (5.3.2): الفرق ليس في الخزنة — قيد الدفعة زاد الذهب
         # المشغول (أو أنقصه) بوزنٍ لا طقم له فيها. يُنقل إلى «تسويات
         # الأوزان» (1250) ظاهراً باسم الطقم، فيبقى الحساب = ما في الخزنة
         # ويُرى الفرق ويُعالَج (يُحمَّل على الجهة أو يُسوّى)
-        from models import stock_home
-        home = stock_home.home_account(conn, wo)
-        adj = acc_id(conn, ADJUST_ACCOUNT)
-        amt = round(abs(d), 3)
-        label = (f"فرق وزن توريد الطقم {wo['work_order_no']} وهو خارج"
-                 " الخزنة")
-        if d > 0:
-            lines = [{"account_id": adj, "gold_debit": amt, "line_desc": label},
-                     {"account_id": home, "gold_credit": amt,
-                      "line_desc": label}]
-        else:
-            lines = [{"account_id": home, "gold_debit": amt, "line_desc": label},
-                     {"account_id": adj, "gold_credit": amt,
-                      "line_desc": label}]
-        post_entry(conn, day, label, lines, source_table="work_orders",
-                   source_id=wo["id"], username=username, note=label)
+        _wm.post_outside(conn, wo, d, day, username)
 
 
 def _follow_models(conn, renamed):
@@ -2449,6 +2453,15 @@ def update_supply_batch(conn, entry_id, rows, entry_date, username,
             if abs(d) >= 0.001:
                 adjust_bulk_wo(conn, d, username, wo_id=wo["id"])
         else:
+            if abs(d) >= 0.001 and float(wo["registered_weight"] or 0) \
+                    + d < 0.0005:
+                # 5.12.115: طقمٌ أنقصته تسوية وزنٍ ثم عُدّل توريده بأقلّ من
+                # ذلك — كانت بطاقته تصير بوزنٍ سالب
+                raise ValueError(
+                    f"الطقم {no}: وزنه الآن"
+                    f" {_nf.f2(wo['registered_weight'] or 0)} جم بعد تسوية"
+                    f" وزنٍ سابقة عليه، وهذا التعديل ينقصه {_nf.f2(-d)} جم."
+                    "\nاحذف التسوية أولاً ثم عدّل وزن التوريد.")
             if abs(d) >= 0.001:
                 _reweigh(conn, wo, d, entry_id, username)
             # البطاقة بالفرق لا بوزن السطر: تسويةُ وزنٍ سابقة عليها (قيدها
@@ -2538,6 +2551,8 @@ def update_supply_batch(conn, entry_id, rows, entry_date, username,
             kept_sold.append(no)
             continue
         old_reg = float(ln["registered_weight"] or 0)
+        if not wo["is_bulk"]:
+            _wm.assert_no_adjust(conn, [wo["id"]])
         if wo["is_bulk"]:
             adjust_bulk_wo(conn, -old_reg, username, wo_id=wo["id"])
         else:

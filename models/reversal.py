@@ -33,7 +33,12 @@ def ensure_schema(conn):
         " src_table TEXT, src_id INTEGER, src_no TEXT,"
         " rev_table TEXT, rev_id INTEGER, rev_no TEXT,"
         " created_by TEXT,"
-        " created_at TEXT DEFAULT (datetime('now','localtime')))")
+        " created_at TEXT DEFAULT (datetime('now','localtime')),"
+        " new_id INTEGER)")
+    # 5.12.115: الفاتورة البديلة (تحويلٌ · تعديل بنود) — انظر `seats`
+    if "new_id" not in {r[1] for r in conn.execute(
+            "PRAGMA table_info(doc_reversals)")}:
+        conn.execute("ALTER TABLE doc_reversals ADD COLUMN new_id INTEGER")
     # 5.12.51: يُسأل عنه في كل تحليلٍ للمبيعات والمرتجع (`live`) — بفهرسين
     conn.execute("CREATE INDEX IF NOT EXISTS ix_docrev_src"
                  " ON doc_reversals(src_table, src_id)")
@@ -129,6 +134,107 @@ def reverses(conn, entry_id):
     ensure_schema(conn)
     return conn.execute("SELECT * FROM doc_reversals WHERE rev_entry_id=?",
                         (entry_id,)).fetchone()
+
+
+def assert_editable(conn, entry_id):
+    """5.12.115: المستند الملغى بمستندٍ يعكسه — ومستندُ العكس نفسه — لا
+    يُعدَّلان: التقارير ولوحة العملاء تتخطّى الاثنين معاً لأن أحدهما يمحو
+    الآخر، فتعديلُ أحدهما يترك في الأرصدة فرقاً لا يظهر في أي كشفِ نشاط،
+    ويقفل حذفهما معاً."""
+    if not entry_id or not _has_table(conn):
+        return
+    r = reversal_of(conn, entry_id)
+    if r:
+        raise ValueError(
+            f"هذا المستند أُلغي بالمستند {r['rev_no']} — لا يُعدَّل.\n"
+            f"احذف {r['rev_no']} أولاً فيعود هذا سارياً، ثم عدّله.")
+    r = reverses(conn, entry_id)
+    if r:
+        raise ValueError(
+            f"هذا مستند إلغاءٍ للمستند {r['src_no']} — لا يُعدَّل.\n"
+            f"احذفه فيعود {r['src_no']} سارياً، ثم عدّل {r['src_no']}.")
+
+
+_LINK = ("src_entry_id", "rev_entry_id", "src_table", "src_id", "src_no",
+         "rev_table", "rev_id", "rev_no", "created_by", "created_at",
+         "new_id")
+
+
+def remember(conn, row, username, pair=False):
+    """يحفظ ربط العكس عند حذف مستنده — انظر `relink`."""
+    import json
+    keys = row.keys()
+    log_action(conn, username, "unlink_reversal", "doc_reversals",
+               row["rev_entry_id"], json.dumps(
+                   {**{k: row[k] for k in _LINK if k in keys},
+                    "pair": bool(pair)}, ensure_ascii=False))
+
+
+def deleted_pair(conn, entry_id):
+    """(قيد الإلغاء، قيد أصله) إن حُذفا معاً (`doc_delete._stuck_pair`) —
+    فيُستعادان معاً — وإلا None."""
+    import json
+    for r in conn.execute(
+            "SELECT details FROM audit_log WHERE action='unlink_reversal'"
+            " AND details LIKE '%\"pair\": true%' ORDER BY id DESC"):
+        try:
+            d = json.loads(r["details"])
+            ids = (int(d["rev_entry_id"]), int(d["src_entry_id"]))
+        except (TypeError, ValueError, KeyError):
+            continue
+        if int(entry_id) in ids:
+            n = conn.execute("SELECT COUNT(*) FROM journal_entries WHERE"
+                             " is_deleted=1 AND id IN (?,?)", ids).fetchone()
+            return ids if n[0] == 2 else None
+    return None
+
+
+def relink(conn, rev_entry_id):
+    """استُعيد مستندُ إلغاءٍ بعد حذفه: يعود مُلغياً لأصله (5.12.115).
+
+    وبلا ذلك يعود المستندان عمليتين تجاريتين: مبيعاتٌ ومرتجعٌ في لوحة
+    العملاء لم يقعا. ولا يعود الربط إن حُذف الأصل أو أُلغي بغيره."""
+    import json
+    ensure_schema(conn)
+    r = conn.execute(
+        "SELECT details FROM audit_log WHERE action='unlink_reversal' AND"
+        " record_id=? ORDER BY id DESC LIMIT 1", (rev_entry_id,)).fetchone()
+    if not r or reverses(conn, rev_entry_id):
+        return False
+    try:
+        d = json.loads(r["details"])
+        src = int(d["src_entry_id"])
+    except (TypeError, ValueError, KeyError):
+        return False
+    live = conn.execute("SELECT 1 FROM journal_entries WHERE id=? AND"
+                        " is_deleted=0", (src,)).fetchone()
+    if not live or reversal_of(conn, src):
+        return False
+    ks = [k for k in _LINK if k in d]
+    conn.execute(f"INSERT INTO doc_reversals({','.join(ks)}) VALUES("
+                 f"{','.join('?' * len(ks))})", [d[k] for k in ks])
+    return True
+
+
+def set_replacement(conn, src_entry_id, new_id):
+    """يربط الفاتورة الملغاة ببديلتها (تحويلٌ لجهةٍ أخرى · تعديل بنود)."""
+    ensure_schema(conn)
+    conn.execute("UPDATE doc_reversals SET new_id=? WHERE src_entry_id=?",
+                 (int(new_id), int(src_entry_id)))
+
+
+def seats(conn):
+    """{فاتورة العكس أو البديلة: الفاتورة التي تصحّحها}."""
+    if not _has_table(conn):
+        return {}
+    out = {}
+    for r in conn.execute("SELECT * FROM doc_reversals WHERE"
+                          " src_table='invoices' AND src_id IS NOT NULL"):
+        if r["rev_table"] == "invoices" and r["rev_id"]:
+            out[int(r["rev_id"])] = int(r["src_id"])
+        if "new_id" in r.keys() and r["new_id"]:
+            out[int(r["new_id"])] = int(r["src_id"])
+    return out
 
 
 def _mirror_lines(conn, entry_id, tag):

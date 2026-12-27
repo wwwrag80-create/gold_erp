@@ -41,6 +41,19 @@ def _invoice_cart(conn, invoice_id):
              "wage_override": r["wage_per_gram"]} for r in rows]
 
 
+def _cart_now(conn, invoice_id):
+    """بنود الفاتورة لعمليةٍ **جديدة** (إعادة بيع مرتجع · عكس نوع): الطقم
+    الذي صُحِّح وزنه بعدها يُؤخذ بوزنه اليوم (5.12.115) — وإلا خرج من
+    الخزنة بوزنٍ ليس فيها فرُفضت العملية."""
+    from models import wo_moves
+    cart = _invoice_cart(conn, invoice_id)
+    for c in cart:
+        if not c.get("wage_only") and wo_moves.whole_piece(
+                conn, c["work_order_id"], invoice_id):
+            c["weight"] = None
+    return cart
+
+
 def _invoice_source(conn, inv):
     """حساب مصدر الذهب وعياره — ليُعاد ترحيل الفاتورة من حيث خرجت.
 
@@ -100,6 +113,15 @@ def _reverse_doc(conn, inv, username, note):
     return r["rev_no"] if r else ""
 
 
+def _replaced(conn, inv, res):
+    """الجديدة تجلس في السلسلة مكان القديمة — إن بقيت بتاريخها."""
+    d = conn.execute("SELECT invoice_date d FROM invoices WHERE id=?",
+                     (res["id"],)).fetchone()
+    if d and d["d"] == inv["invoice_date"]:
+        from models import reversal
+        reversal.set_replacement(conn, inv["entry_id"], res["id"])
+
+
 def _void(conn, entry_id, username, note):
     """يعكس قيداً سابقاً بقيد مضاد صريح (بلا حذف مادي)."""
     from services.audit import reverse_entry
@@ -156,6 +178,7 @@ def transfer_invoice(conn, invoice_id, new_entity_id, username, notes=""):
                  discount=invoices.discount_of(inv),
                  trade=invoices.trade_of(inv),
                  **_invoice_source(conn, inv))
+        _replaced(conn, inv, res)
 
     log_action(conn, username, "transfer", "invoices", invoice_id,
                f"{inv['invoice_no']} : {old_name} → {new_name}"
@@ -195,7 +218,7 @@ def resell_return(conn, return_id, new_entity_id, username,
                          " ليست مرتجعاً يُعاد بيعه")
     if not new_entity_id:
         raise ValueError("اختر الجهة التي تُصدَر لها الفاتورة الجديدة")
-    cart = _invoice_cart(conn, return_id)
+    cart = _cart_now(conn, return_id)
     if not cart:
         raise ValueError("فاتورة المرتجع بلا بنود")
     old_name = _entity_name(conn, inv["customer_id"])
@@ -278,7 +301,7 @@ def flip_invoice(conn, invoice_id, entity_id, username, invoice_date=None,
                          " أو مرتجعٌ ضريبي) — لا بعكس النوع")
     if not entity_id:
         raise ValueError("اختر الجهة")
-    cart = _invoice_cart(conn, invoice_id)
+    cart = _cart_now(conn, invoice_id)
     if not cart:
         raise ValueError("الفاتورة بلا بنود")
     old_name = pv["party"]
@@ -472,6 +495,7 @@ def edit_invoice_items(conn, invoice_id, new_cart, username,
                  discount=invoices.discount_of(inv),
                  trade=invoices.trade_of(inv),
                  **_invoice_source(conn, inv))
+        _replaced(conn, inv, res)
     # الأطقم المزالة من الفاتورة: حالتها من سلسلة حركتها لا «قبلها» (4.75)
     # — يضبطها `_one_move` في آخره
     log_action(conn, username, "edit_items", "invoices", invoice_id,
@@ -896,6 +920,7 @@ def flip_invoice_kind(conn, invoice_id, username, notes=""):
                  + f" [عُكس نوعها من {lbl[old_kind]}]",
                  discount=invoices.discount_of(inv), trade=_t,
                  **_invoice_source(conn, inv))
+        _replaced(conn, inv, res)
 
     log_action(conn, username, "flip_kind", "invoices", invoice_id,
                f"{inv['invoice_no']} : {lbl[old_kind]} → {lbl[new_kind]}"

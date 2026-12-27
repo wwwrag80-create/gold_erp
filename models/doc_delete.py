@@ -113,6 +113,11 @@ def describe(conn, entry_id):
     try:
         check(conn, entry_id)
         d["can_delete"], d["why"] = True, ""
+        if d["kind"] in INVOICE_KINDS:
+            from models import reversal
+            back = reversal.reverses(conn, d["eid"])
+            if back and _stuck_pair(conn, d, back):
+                d["with"] = back["src_no"]
     except ValueError as ex:
         d["can_delete"], d["why"] = False, str(ex)
     # الفاتورة الضريبية تُعكس بمرتجع بدل الحذف
@@ -206,23 +211,39 @@ def delete(conn, entry_id, username, reason="", for_edit=False):
     back = reversal.reverses(conn, d["eid"])
     wos = _invoice_wos(conn, d["rec_id"]) if d["kind"] in INVOICE_KINDS \
         else []
+    pair = back if back and wos and _stuck_pair(conn, d, back) else None
+
+    def unlink():
+        # كان مستندَ عكسٍ لغيره: بحذفه يعود الأصل سارياً كما كان — والربط
+        # يُحفظ ليعود إن استُعيد المستند (5.12.115). وقبل ضبط السلسلة:
+        # موضع البديل فيها يتبع هذا الربط
+        if back:
+            reversal.remember(conn, back, username, bool(pair))
+            conn.execute("DELETE FROM doc_reversals WHERE rev_entry_id=?",
+                         (d["eid"],))
     if wos:
         from models.operations import _one_move
         with _one_move(conn, wos, username):
             reverse_entry(conn, d["eid"], username)
+            if pair:
+                reverse_entry(conn, pair["src_entry_id"], username)
+            unlink()
     else:
         reverse_entry(conn, d["eid"], username)
+        unlink()
     if wos:
         # 5.12.53: أسطر الذهب بالوزن (بلا باركود) لا يبقى لبطاقاتها
         # المخفية ذهبٌ في الخزنة بعد حذف فاتورتها
         from models import inventory as _inv
         _inv.retire_weight_stubs(conn, wos, username)
     no = retire(conn, d, username)
-    if back:
-        # كان مستندَ عكسٍ لغيره: بحذفه يعود الأصل سارياً كما كان
-        conn.execute("DELETE FROM doc_reversals WHERE rev_entry_id=?",
-                     (d["eid"],))
     label = label_of(d)
+    if pair:
+        s = _doc(conn, pair["src_entry_id"])[1]
+        no2 = retire(conn, s, username)
+        log_action(conn, username, "delete_doc", s["table"] or "manual",
+                   s["rec_id"] or s["eid"],
+                   f"حذف {label_of(s)} {no2 or s['eid']} مع مستند إلغائه {no}")
     if for_edit:
         log_action(conn, username, "edit_void", d["table"] or "manual",
                    d["rec_id"] or d["eid"],
@@ -235,10 +256,38 @@ def delete(conn, entry_id, username, reason="", for_edit=False):
                f" حُرِّر للمستند التالي" + (f" | {reason}" if reason else ""))
     msg = (f"حُذف {label} {no} وعُكس قيده — وأول {label} جديد يأخذ رقمه."
            if no else f"حُذف {label} وعُكس قيده.")
-    if back:
+    if pair:
+        msg += f"\nوحُذف معه {back['src_no']} الذي كان ملغى به."
+    elif back:
         msg += f"\nوكان عكساً للمستند {back['src_no']} — فعاد ساريًا."
     return {"ok": True, "no": no, "kind": d["kind"], "label": label,
             "src": d["src"], "sid": d["rec_id"], "msg": msg}
+
+
+def _stuck_pair(conn, d, back):
+    """5.12.115: أهذا مستندُ إلغاءٍ لا يعود أصلُه سارياً إن حُذف وحده؟
+
+    مرتجعٌ أُلغي بمستندٍ يعكسه ثم حُذفت فاتورة بيعه: حذفُ مستند الإلغاء
+    يُعيد مرتجعاً لطقمٍ لم يُبَع فيُرفض، والمرتجع لا يُحذف لأنه ملغى —
+    فيبقى الاثنان عالقَين للأبد. وأحدهما يمحو الآخر: يُحذفان معاً."""
+    if back["src_table"] != "invoices" or not back["src_id"]:
+        return False
+    from models import wo_moves as wm
+    src = int(back["src_id"])
+    r = conn.execute("SELECT kind FROM invoices WHERE id=? AND is_deleted=0",
+                     (src,)).fetchone()
+    if wm.numeric() or r is None or r["kind"] != wm.RETURN:
+        return False                 # البيع يعود وحده متى حُذف ما بعده
+    for wid in wm._singles(conn, _invoice_wos(conn, src)):
+        wo = wm._wo(conn, wid)
+        # مع كل مبيعات الطقم القائمة وبلا أي مرتجعٍ غيره: ألا يزال كاسراً؟
+        mv = [m for m in wm.moves_of(conn, wid)
+              if m["id"] == src or (m["kind"] != wm.RETURN
+                                    and m["id"] != int(d["rec_id"]))]
+        if src in {m["id"] for m in wm.violations(mv, wm.birth(wo),
+                                                  wm._full(wo))}:
+            return True
+    return False
 
 
 def reverse_vat(conn, entry_id, username):
@@ -292,6 +341,11 @@ def confirm_text(entry_id):
     if d.get("deleted"):
         raise ValueError(d.get("why") or "المستند محذوف مسبقاً")
     if d.get("can_delete"):
+        if d.get("with"):
+            return (f"حذف {d['label']} {d.get('no') or ''} ومعه {d['with']}"
+                    " نهائياً؟\n\nأحدهما يلغي الآخر، ولا يعود"
+                    f" {d['with']} وحده لأن أطقمه لم تعد تسمح به — فيُحذفان"
+                    " معاً، ولا يتغيّر رصيد.")
         return (f"حذف {d['label']} {d.get('no') or ''} نهائياً؟\n\n"
                 "يُعكس قيده كاملاً (الأرصدة والأطقم وصندوق الكسر)، ويختفي من"
                 " الكشوف، وأول مستندٍ جديد من نوعه يأخذ رقمه — فلا فجوة في"

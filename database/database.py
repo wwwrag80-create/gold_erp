@@ -415,7 +415,9 @@ CREATE TABLE IF NOT EXISTS wo_weight_edits(
   delta REAL NOT NULL,
   old_weight REAL, new_weight REAL,
   created_by TEXT,
-  created_at TEXT DEFAULT (datetime('now','localtime'))
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  inside INTEGER,  -- 5.12.115: 1 في الخزنة عند التعديل · 0 خارجها (1250)
+  after_id INTEGER -- آخر فاتورةٍ سُجّلت قبله
 );
 CREATE INDEX IF NOT EXISTS idx_wwe_wo ON wo_weight_edits(work_order_id);
 

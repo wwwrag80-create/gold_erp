@@ -222,9 +222,9 @@ def _returned_now(conn, date_from=None, date_to=None):
         for r in conn.execute(wm._MOVES_SQL + f" AND it.work_order_id IN"
                               f" ({q})" + wm._MOVES_GROUP, chunk):
             mv.setdefault(r["wid"], []).append(dict(r))
-        adj = wm.adj_moves(conn, chunk)
+        wm.add_edits(conn, mv, chunk, lone=True)
         for wid in chunk:
-            moves = mv.get(wid, []) + adj.get(wid, [])
+            moves = mv.get(wid, [])
             wo = wos.get(wid)
             try:
                 seq = wm.order(moves, wm._born(wo, moves), wm._full(wo))

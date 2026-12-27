@@ -101,6 +101,12 @@ def _undo_wo_adjust(conn, e, username):
             raise ValueError(f"وزن الطقم {no} تغيّر بعد هذه التسوية — صحّحه"
                              " من بطاقته في لوحة التحكم")
         stand = gold_math.standing_gold(g, s, b)
+        # 5.12.115: تسويةٌ صارت «خارج الخزنة» بتغيّر الحركات قبلها — نقلُ
+        # فرقها إلى 1250 يُلغى معها
+        wo_moves.ensure_edits(conn)
+        if conn.execute("SELECT 1 FROM wo_weight_edits WHERE work_order_id=?"
+                        " AND entry_id=? AND inside=0", (sid, eid)).fetchone():
+            wo_moves.void_outside(conn, wo, diff, e["entry_date"], username)
         conn.execute("DELETE FROM wo_weight_edits WHERE work_order_id=? AND"
                      " entry_id=?", (sid, eid))
         conn.execute(
@@ -234,6 +240,7 @@ def reverse_entry(conn, entry_id: int, username: str) -> str:
             # ولا ما بِيع ثم رُدّ: فواتيره قائمة عليه (4.75)
             from models import wo_moves
             wo_moves.assert_deletable(conn, [w["id"] for w in wos])
+            wo_moves.assert_no_adjust(conn, [w["id"] for w in wos])
             for w in wos:
                 _mark(conn, "work_orders", w["id"], username)
             from models.inventory import adjust_bulk_wo

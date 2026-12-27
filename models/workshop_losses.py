@@ -183,6 +183,10 @@ def create_loss(conn, account_id, weight, loss_date, username,
         username=username, note=description.strip() or desc)
     conn.execute("UPDATE workshop_losses SET entry_id=? WHERE id=?",
                  (entry_id, loss_id))
+    # 5.12.115: الطرف الآخر صندوق الكسر — وزنه يدخل عياره المكتوب (أو يخرج
+    # منه)، وكان يُنسب كله لعيار 18 في لوحة الصناديق
+    from models.journal import sync_entry_scrap
+    sync_entry_scrap(conn, entry_id, k)
     log_action(conn, username, "create", "workshop_losses", loss_id,
                f"{KINDS[kind]} خزينة التصنيع — {acc['name']}: "
                f"{_nf.f2(actual)} جم عيار {k} (مكافئ 18: {_nf.f2(w)})")

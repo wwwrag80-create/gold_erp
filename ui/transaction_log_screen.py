@@ -43,20 +43,20 @@ DOC_TYPES = [
                r["vat_amount"], r["grand_total"], r["entry_id"])),
 
     ("receipt", "سندات القبض",
-     ["الرقم", "العميل", "التاريخ", "الذهب الفعلي", "مكافئ 18", "النقد",
+     ["الرقم", "الطرف الآخر", "التاريخ", "الذهب الفعلي", "مكافئ 18", "النقد",
       "فرق الصافي", "رقم القيد"],
      lambda conn, q, f, t: vouchers.search_vouchers(conn, "receipt", q, f, t),
-     lambda r: (r["voucher_no"], r["customer_name"], r["voucher_date"],
+     lambda r: (r["voucher_no"], r["target_label"], r["voucher_date"],
                f"{_nf.f2(r['gold_weight'], sep=False)} ع{r['gold_karat']}"
                if r["gold_weight"] else "—",
                kv.g(r["gold_equiv18"]), r["cash_amount"], r["net_diff"],
                r["entry_id"])),
 
     ("payment", "سندات الصرف",
-     ["الرقم", "العميل", "التاريخ", "الذهب الفعلي", "مكافئ 18", "النقد",
+     ["الرقم", "الطرف الآخر", "التاريخ", "الذهب الفعلي", "مكافئ 18", "النقد",
       "فرق الصافي", "رقم القيد"],
      lambda conn, q, f, t: vouchers.search_vouchers(conn, "payment", q, f, t),
-     lambda r: (r["voucher_no"], r["customer_name"], r["voucher_date"],
+     lambda r: (r["voucher_no"], r["target_label"], r["voucher_date"],
                f"{_nf.f2(r['gold_weight'], sep=False)} ع{r['gold_karat']}"
                if r["gold_weight"] else "—",
                kv.g(r["gold_equiv18"]), r["cash_amount"], r["net_diff"],

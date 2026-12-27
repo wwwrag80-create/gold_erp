@@ -318,6 +318,26 @@ def recompute_levels(conn):
     return len(rows)
 
 
+def system_kept(conn, ids):
+    """من هذه الحسابات: ما تعتمد عليه القيود الآلية (وسمٌ نظاميّ أو رمزٌ
+    مطلوب) **وآباؤه** — لا يُحذف في حذف الشجرة ولا يُجمَّد (5.12.115)."""
+    from models.coa_audit import REQUIRED
+    if not ids:
+        return set()
+    parent, keep = {}, set()
+    for r in conn.execute("SELECT id, code, parent_id, system_tag"
+                          " FROM accounts"):
+        parent[r["id"]] = r["parent_id"]
+        if r["system_tag"] or str(r["code"]) in REQUIRED:
+            keep.add(r["id"])
+    ids, out = set(ids), set()
+    for a in keep & ids:
+        while a in ids and a not in out:
+            out.add(a)
+            a = parent.get(a)
+    return out
+
+
 def delete_subtree(conn, account_id, username, force=False):
     """يحذف حساباً **وكل فروعه** تحته.
 
@@ -346,6 +366,14 @@ def delete_subtree(conn, account_id, username, force=False):
     # الجهة المرتبطة **بلا حركة** تُحذف مع حسابها؛ أما ذات الحركة
     # فمحميّة لأن حذف حسابها يُيتّم قيودها.
     protected = set(moved)
+    # 5.12.115: الحسابات التي تُرحَّل عليها القيود الآلية (وآباؤها) تبقى كما
+    # هي — كان حذف شجرةٍ يحذفها فتتعطّل العمليات حتى إعادة تشغيل البرنامج
+    system = system_kept(conn, ids)
+    if set(ids) <= system:
+        raise ValueError(
+            f"«{acc['name']}» من حسابات النظام التي تُرحَّل عليها القيود "
+            "الآلية — لا يُحذف. يمكنك إعادة تسميته أو تجميده.")
+    protected -= system
 
     if protected and not force:
         names = [r["name"] for r in conn.execute(
@@ -359,25 +387,33 @@ def delete_subtree(conn, account_id, username, force=False):
     frozen = deleted = 0
     # نحذف من الأعمق للأعلى فلا تنكسر روابط الأبناء
     for aid in reversed(ids):
+        if aid in system:
+            continue
         if aid in protected:
             conn.execute("UPDATE accounts SET is_active=0 WHERE id=?", (aid,))
             frozen += 1
             continue
         # جهة مرتبطة بلا حركة: تُحذف معه فلا يبقى مرجع معلّق
+        conn.execute("SAVEPOINT del_acc")
         try:
             conn.execute("DELETE FROM entities WHERE account_id=?", (aid,))
             conn.execute("DELETE FROM accounts WHERE id=?", (aid,))
+            conn.execute("RELEASE del_acc")
             deleted += 1
         except Exception:
-            # مرجع لا يُحل: نجمّده بدل كسر تكامل القاعدة
+            # مرجع لا يُحل: نجمّده بدل كسر تكامل القاعدة — **والجهة معه**
+            # (5.12.115: كانت تُحذف جهتُه ويبقى حسابها مجمَّداً بلا اسم)
+            conn.execute("ROLLBACK TO del_acc")
+            conn.execute("RELEASE del_acc")
             conn.execute("UPDATE accounts SET is_active=0 WHERE id=?", (aid,))
             frozen += 1
 
     log_action(conn, username, "delete", "accounts", account_id,
                f"حذف شجرة «{acc['name']}»: {deleted} محذوف · "
-               f"{frozen} مجمَّد (له حركة)")
+               f"{frozen} مجمَّد (له حركة)"
+               + (f" · {len(system)} نظاميّ بقي" if system else ""))
     return {"root": acc["name"], "deleted": deleted, "frozen": frozen,
-            "total": len(ids)}
+            "kept": len(system), "total": len(ids)}
 
 
 def purge_account_tree(conn, account_id, username, confirm_text=""):
@@ -489,7 +525,11 @@ def purge_account_tree(conn, account_id, username, confirm_text=""):
         except Exception:
             pass
         conn.execute(f"DELETE FROM entities WHERE id IN ({eq2})", ent_ids)
+    # 5.12.115: الحساب النظاميّ يُفرَّغ ويبقى — القيود الآلية تُرحَّل عليه
+    system = system_kept(conn, ids)
     for aid in reversed(ids):
+        if aid in system:
+            continue
         try:
             conn.execute("DELETE FROM accounts WHERE id=?", (aid,))
         except Exception:
@@ -497,9 +537,10 @@ def purge_account_tree(conn, account_id, username, confirm_text=""):
                          (aid,))
 
     log_action(conn, username, "purge", "accounts", account_id,
-               f"حذف نهائي لشجرة «{acc['name']}»: {len(ids)} حساب · "
-               f"{len(entries)} قيد · {docs} مستند")
-    return {"root": acc["name"], "accounts": len(ids),
+               f"حذف نهائي لشجرة «{acc['name']}»: {len(ids) - len(system)}"
+               f" حساب · {len(entries)} قيد · {docs} مستند")
+    return {"root": acc["name"], "accounts": len(ids) - len(system),
+            "kept": len(system),
             "entries": len(entries), "docs": docs}
 
 

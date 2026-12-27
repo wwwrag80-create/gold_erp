@@ -206,7 +206,20 @@ def _take_number(conn, table, col, rec_id, eid, old):
 
 
 def restore(conn, entry_id, username):
-    """يستعيد مستنداً محذوفاً كما كان — داخل معاملة conn. يعيد رسالة."""
+    """يستعيد مستنداً محذوفاً كما كان — داخل معاملة conn. يعيد رسالة.
+    ومستندُ الإلغاء وأصلُه إن حُذفا معاً يُستعادان معاً (5.12.115)."""
+    from models import reversal
+    ids = reversal.deleted_pair(conn, entry_id)
+    if not ids:
+        return _restore(conn, entry_id, username)
+    a = _restore(conn, ids[0], username)
+    b = _restore(conn, ids[1], username)
+    reversal.relink(conn, ids[0])
+    a["msg"] += f"\n\nواستُعيد معه {b['label']} {b['no']} — أحدهما يلغي الآخر."
+    return a
+
+
+def _restore(conn, entry_id, username):
     from services import desk_guard
     desk_guard.require(conn, "استعادة المستندات")
     e = conn.execute("SELECT * FROM journal_entries WHERE id=?",
@@ -219,6 +232,8 @@ def restore(conn, entry_id, username):
     fiscal.assert_open(conn, e["entry_date"])
     src, sid, eid = e["source_table"], e["source_id"], e["id"]
     table, rec_id, kind = None, None, "manual"
+    from models import reversal
+    relinked = False
 
     if src == "invoices":
         inv = conn.execute("SELECT * FROM invoices WHERE id=?",
@@ -257,6 +272,8 @@ def restore(conn, entry_id, username):
                                    else reg, username, wo_id=r["wid"])
             conn.execute("UPDATE scrap_moves SET is_deleted=0"
                          " WHERE ref_table='invoices' AND ref_id=?", (sid,))
+            # الربط قبل ضبط السلسلة: موضع مستند الإلغاء فيها بموضع أصله
+            relinked = reversal.relink(conn, eid)
     elif src == "vouchers":
         v = conn.execute("SELECT * FROM vouchers WHERE id=?",
                          (sid,)).fetchone()
@@ -287,6 +304,9 @@ def restore(conn, entry_id, username):
     no = _take_number(conn, table, _TABLES.get(table), rec_id, eid,
                       e["doc_no"])
     label = KINDS.get(kind, "المستند")
+    if reversal.relink(conn, eid) or relinked:
+        conn.execute("UPDATE doc_reversals SET rev_no=? WHERE rev_entry_id=?",
+                     (no, eid))
     log_action(conn, username, "restore_doc", table or src or "manual",
                rec_id or eid, f"استعادة {label} {no} بعد حذفه")
     if table == "invoices":

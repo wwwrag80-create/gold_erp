@@ -1584,6 +1584,8 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
         raise ValueError("الفاتورة غير موجودة أو محذوفة")
     from services.fatoora import ledger as _fatoora
     _fatoora.guard_change(conn, "invoices", invoice_id, "تعديل")
+    from models import reversal as _rv
+    _rv.assert_editable(conn, inv["entry_id"])
     kind = inv["kind"]
     if kind not in ("sale", "sale_return"):
         raise ValueError("هذا النوع من الفواتير لا يُعدَّل في مكانه")

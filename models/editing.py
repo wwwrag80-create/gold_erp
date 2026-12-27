@@ -60,6 +60,8 @@ def void_for_edit(conn, entry_id, username, note=""):
         raise ValueError("القيد الأصلي غير موجود")
     if e["is_deleted"]:
         raise ValueError("القيد الأصلي محذوف — لا يمكن تعديله")
+    from models import reversal
+    reversal.assert_editable(conn, entry_id)
     # قيمةُ المستند تُلتقط **قبل** العكس — بعده لا يبقى منها شيء
     from models import doc_edits
     _manual = (e["source_table"] or "manual") == "manual"

@@ -609,7 +609,9 @@ class CoaScreen(QtWidgets.QWidget):
             info(self, f"حُذفت شجرة «{r['root']}» نهائياً.\n"
                        f"حسابات: {r['accounts']}   ·   "
                        f"قيود: {r['entries']}   ·   "
-                       f"مستندات: {r['docs']}")
+                       f"مستندات: {r['docs']}"
+                       + (f"\n\nحسابات نظامية بقيت فارغة: {r['kept']}"
+                          if r.get("kept") else ""))
             self.refresh(force=True)
         except Exception as e:
             err(self, e)
@@ -650,7 +652,9 @@ class CoaScreen(QtWidgets.QWidget):
                                            self.user["username"], force=True)
             info(self, f"شجرة «{r['root']}»:\n"
                        f"محذوف: {r['deleted']}   ·   "
-                       f"مجمَّد (له حركة): {r['frozen']}")
+                       f"مجمَّد (له حركة): {r['frozen']}"
+                       + (f"\n\nحسابات نظامية بقيت كما هي: {r['kept']}"
+                          if r.get("kept") else ""))
             self.refresh(force=True)
         except Exception as e:
             err(self, e)

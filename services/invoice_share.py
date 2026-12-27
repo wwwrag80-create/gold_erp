@@ -472,15 +472,26 @@ def set_print_qr(conn, on, username=None):
     from models import fiscal
     v = "1" if on else "0"
     fiscal.set_setting(conn, PRINT_KEY, v, username)
-    _spread_setting(PRINT_KEY, v, username)
+    _spread_setting(PRINT_KEY, v, username, skip=conn)
     return bool(on)
 
 
-def _spread_setting(key, value, username=None):
+def _spread_setting(key, value, username=None, skip=None):
     """الاختيار نفسه في القاعدة الرئيسية وكل سنةٍ مستقلة — فلا تعود سنةٌ
-    إلى غيره (كعيار النظام، `karat_view._spread`)."""
+    إلى غيره (كعيار النظام، `karat_view._spread`).
+
+    5.12.115: `skip` اتصالٌ مفتوحٌ كُتب فيه للتوّ — قاعدتُه تُتخطّى. كان
+    الاتصال الثاني ينتظر قفل الأول خمس ثوانٍ كاملة والبرنامج متجمّد."""
+    import os
     import sqlite3
     from pathlib import Path
+    mine = ""
+    if skip is not None:
+        try:
+            mine = next((r[2] for r in skip.execute("PRAGMA database_list")
+                         if r[1] == "main"), "") or ""
+        except Exception:                                # noqa: BLE001
+            mine = ""
     try:
         from services import year_db
         paths = {str(year_db.main_db_path())}
@@ -489,6 +500,8 @@ def _spread_setting(key, value, username=None):
         return
     for p in paths:
         if not Path(p).exists():
+            continue
+        if mine and os.path.realpath(p) == os.path.realpath(mine):
             continue
         try:
             c = sqlite3.connect(p, timeout=5)

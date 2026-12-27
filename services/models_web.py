@@ -2496,24 +2496,27 @@ _JS = """
   cs.sort(function(a,b){if(so==='za')return k(b)-k(a);if(so==='most')return n(b)-n(a)||k(a)-k(b);
    if(so==='least')return n(a)-n(b)||k(a)-k(b);return k(a)-k(b);});
   var f=document.createDocumentFragment();cs.forEach(function(c){f.appendChild(c);});grid.appendChild(f);
-  stonesMode(so==='stones');}
+  stonesMode(so);}
  // 5.12.49: «💎 أحجار فقط» — الموديل الذي كل أطقمه أحجار وحده، والملخّص منه
- function stonesMode(on){var m=0,ni=0,no=0,wi=0,wo=0;
+ // 5.12.115: و«🚫 بدون أحجار» — طقمٌ واحد فيه أحجار يُخرج الموديل كلّه
+ function stonesMode(so){var m=0,ni=0,no=0,wi=0,wo=0,
+   f=so==='stones'?'data-st':so==='nostones'?'data-ns':'',on=!!f;
   grid.querySelectorAll('article.card[data-k]').forEach(function(c){
-   var x=on&&c.getAttribute('data-st')!=='1';c.classList.toggle('xst',x);if(x)return;
+   var x=on&&c.getAttribute(f)!=='1';c.classList.toggle('xst',x);if(x)return;
    m++;ni+=+(c.getAttribute('data-ni')||0);no+=+(c.getAttribute('data-no')||0);
    wi+=parseFloat(c.getAttribute('data-wi')||0);wo+=parseFloat(c.getAttribute('data-wo')||0);});
   var S={n:String(m),'in':ni+' طقم · '+fmt(wi),out:no+' طقم · '+fmt(wo)};
   document.querySelectorAll('[data-sum]').forEach(function(b){
    if(!b.hasAttribute('data-o'))b.setAttribute('data-o',b.textContent);
    b.textContent=on?S[b.getAttribute('data-sum')]:b.getAttribute('data-o');});
-  var e=document.getElementById('nost');if(e)e.style.display=on&&!m?'':'none';
+  var e=document.getElementById('nost');if(e){e.style.display=on&&!m?'':'none';
+   e.textContent=so==='nostones'?'لا موديلات بدون أحجار':'لا موديلات كل أطقمها أحجار';}
   if(q&&q.value)run();}
  var ss=document.querySelector('select[name=sort][data-auto]');
  if(ss&&grid&&grid.querySelector('article.card[data-k]')){
   var want=new URLSearchParams(location.search).get('sort');
   if(want&&want!==ss.value&&ss.querySelector('option[value="'+want+'"]')){ss.value=want;sortCards(want);}
-  else if(ss.value==='stones'){sortCards('stones');}
+  else if(ss.value==='stones'||ss.value==='nostones'){sortCards(ss.value);}
   ss.removeAttribute('data-auto');
   ss.addEventListener('change',function(){sortCards(ss.value);try{var u=new URL(location.href);
    u.searchParams.set('sort',ss.value);history.replaceState(null,'',u.toString());}catch(e){}});}
@@ -2680,8 +2683,9 @@ def page_html(conn, query, base):
     view = query.get("view") if query.get("view") in (
         "all", "in_stock", "sold") else "all"
     # 5.12.49: «💎 أحجار فقط» كالبرنامج — الموديل الذي كل أطقمه أحجار
+    # 5.12.115: و«🚫 بدون أحجار» — لا طقم فيه أحجار ولا أحجار بعد الخصم
     sort = query.get("sort") if query.get("sort") in (
-        "az", "za", "most", "least", "stones") else "az"
+        "az", "za", "most", "least", "stones", "nostones") else "az"
     imgs = _img_versions()               # {اسم الملف: إصدار الصورة}
     warm_async()
     unit = _e(kv.unit())
@@ -2698,7 +2702,8 @@ def page_html(conn, query, base):
         f'<option value="{k}"{" selected" if sort == k else ""}>{t}</option>'
         for k, t in (("az", "أ ← ي"), ("za", "ي ← أ"),
                      ("most", "الأكثر عدداً"), ("least", "الأقل عدداً"),
-                     ("stones", "💎 أحجار فقط")))
+                     ("stones", "💎 أحجار فقط"),
+                     ("nostones", "🚫 بدون أحجار")))
 
     if tab == "customers":
         w = (_who_page(conn, query, base)
@@ -3706,6 +3711,7 @@ def _guide(conn, base, view, sort, imgs, unit, sort_sel):
             f' data-m="{_e(str(name).lower())}" data-k="{rank.get(name, 0)}"'
             f' data-c="{int(_cnt(m) or 0)}"'
             + (' data-st="1"' if st else "")
+            + ("" if m.get("any_stones") else ' data-ns="1"')
             + f' data-ni="{int(m["in_count"] or 0)}"'
             f' data-no="{int(m["out_count"] or 0)}"'
             f' data-wi="{_nf.f2(kv.g(float(m["in_weight"] or 0)), sep=False)}"'
@@ -3769,6 +3775,8 @@ def _received(conn, query, base, view, sort, imgs, unit, sort_sel):
     for m in res["models"]:
         # 5.12.49: «أحجار فقط» — كل أطقم الموديل في الفترة أحجار (كالبرنامج)
         if sort == "stones" and not mc.all_stones(m["items"]):
+            continue
+        if sort == "nostones" and not mc.no_stones(m["items"]):
             continue
         items = [i for i in m["items"]
                  if view == "all" or (view == "in_stock" and i["safe"])

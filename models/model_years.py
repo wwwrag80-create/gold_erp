@@ -256,9 +256,7 @@ def snapshot(conn):
             " AND it.work_order_id IS NOT NULL"
             " GROUP BY it.work_order_id, i.id"):
         moves.setdefault(r["wid"], []).append(dict(r))
-    for wid, adj in wm.adj_moves(conn).items():
-        if wid in moves:
-            moves[wid].extend(adj)
+    wm.add_edits(conn, moves)
     names = {r[0]: r[1] for r in conn.execute("SELECT id, name FROM entities")}
     was = _renumbered(conn)
 
