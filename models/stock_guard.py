@@ -281,19 +281,62 @@ def worked(conn):
         + svc + home, p).fetchone()
     gl = _gl(conn, fin)
     st = round(float(r["w"] or 0.0), 3)
-    # 5.12.110 — «باركود 00010/0010: عام»: الرقمان داخل الذهب المشغول —
-    # فيُوزنان معه، وما بقي على «ايطالي / نواعم» (إن بقي) يُحسب معه كذلك
+    # 5.12.110 — «باركود 00010/0010: عام»: الرقمان يُوزنان مع الذهب المشغول،
+    # وما بقي على «ايطالي / نواعم» (إن بقي) يُحسب معه كذلك. و5.12.112:
+    # الرقمان يتبعان الحساب المختار — فما دخل منهما حساباً آخر (أو خرج
+    # منه) ليس في الذهب المشغول: يُطرح من الخزنة كما هو في الدفتر
     if _bulk_general(conn):
         try:
             from models import italian as _it
-            st = round(st + sum(c["balance"] for c in _it.cards(conn)), 3)
             ita = _acc(conn, "1210")
+            st = round(st + sum(c["balance"] for c in _it.cards(conn))
+                       - bulk_outside(conn, fin, ita), 3)
             if ita:
                 gl = round(gl + _gl(conn, ita), 3)
         except Exception:                            # noqa: BLE001
             pass
     return {"gl": gl, "stock": st, "diff": round(gl - st, 3),
             "count": int(r["n"] or 0)}
+
+
+def bulk_outside(conn, fin=None, ita=None):
+    """وزن الرقمين التجميعيين في حساباتٍ غير الذهب المشغول و«ايطالي /
+    نواعم» — من المستندات نفسها كما رُحِّلت (5.12.112، وضع «عام»):
+
+    * الفواتير بكل أنواعها: حساب السطر (أو حساب الفاتورة) — البيع يُنقص
+      والمرتجع والشراء يزيدان.
+    * دفعات التوريد والرصيد الافتتاحي: دفعةٌ لا سطر في قيدها على الحسابين.
+    * شراء الأطقم ومرتجعه: سطر الرقمين ببيانه «0010 · 00010»."""
+    fin = fin or _acc(conn, "1200")
+    ita = ita or _acc(conn, "1210")
+    inside = [int(x) for x in (fin, ita) if x] or [-1]
+    q = ",".join("?" * len(inside))
+    out = 0.0
+    r = conn.execute(
+        "SELECT COALESCE(SUM(CASE WHEN i.kind='sale' THEN -it.registered_weight"
+        " ELSE it.registered_weight END),0) w"
+        " FROM invoice_items it"
+        " JOIN invoices i ON i.id=it.invoice_id AND i.is_deleted=0"
+        " JOIN work_orders w ON w.id=it.work_order_id AND w.is_bulk=1"
+        f" WHERE COALESCE(it.stock_account_id, i.source_account_id, ?)"
+        f" NOT IN ({q})", [inside[0]] + inside).fetchone()
+    out += float(r["w"] or 0)
+    r = conn.execute(
+        "SELECT COALESCE(SUM(l.registered_weight),0) w FROM wo_batch_lines l"
+        " JOIN journal_entries e ON e.id=l.entry_id AND e.is_deleted=0"
+        " JOIN work_orders w ON w.id=l.work_order_id AND w.is_bulk=1"
+        " WHERE NOT EXISTS (SELECT 1 FROM journal_lines j WHERE"
+        f" j.entry_id=l.entry_id AND j.account_id IN ({q}))",
+        inside).fetchone()
+    out += float(r["w"] or 0)
+    r = conn.execute(
+        "SELECT COALESCE(SUM(COALESCE(j.gold_debit,0)-COALESCE(j.gold_credit,0)),0) w"
+        " FROM journal_lines j JOIN journal_entries e ON e.id=j.entry_id"
+        " AND e.is_deleted=0 AND e.source_table='set_purchases'"
+        " WHERE j.line_desc LIKE '%0010 · 00010%'"
+        f" AND j.account_id NOT IN ({q})", inside).fetchone()
+    out += float(r["w"] or 0)
+    return round(out, 3)
 
 
 def _bulk_general(conn):

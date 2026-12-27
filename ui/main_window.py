@@ -3284,8 +3284,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._bulk_acts = {}
         for key, label in (
                 ("split", "فصل — حسابٌ مخصّص «ايطالي / نواعم» وفاتورةٌ مستقلة"),
-                ("general", "عام — مع الأطقم في الذهب المشغول، بلا حسابٍ"
-                            " مخصّص ولا فاتورةٍ مفصولة (كما كان)")):
+                ("general", "عام — مع الأطقم في الحساب المختار، بلا حسابٍ"
+                            " مخصّص ولا فاتورةٍ مفصولة")):
             a = m_bulk.addAction(label)
             a.setCheckable(True)
             a.triggered.connect(

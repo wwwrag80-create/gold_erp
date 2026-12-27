@@ -15,7 +15,7 @@
   النواعم. ولكل حسابٍ قيدُه، فتُعدَّل دفعته وحدها.
 * والكل في معاملةٍ واحدة: يُرحَّل كله أو لا شيء.
 """
-from models import closing, inventory
+from models import closing, inventory, stock_home
 from services import gold_math
 
 STOCK_CODE = "1200"                 # الذهب المشغول
@@ -243,8 +243,10 @@ def post(conn, party_lines, wo_rows, entry_date, username, notes=""):
     groups = {}
     for r in wo_rows or []:
         code = str(r.get("code") or STOCK_CODE)
-        if inventory.is_bulk_no(r.get("wo_no")):
-            code = STOCK_CODE            # التجميعي حسابه النواعم دائماً
+        if inventory.is_bulk_no(r.get("wo_no")) and \
+                not stock_home.bulk_general(conn):
+            code = STOCK_CODE            # التجميعي حسابه النواعم («فصل»)
+        # 5.12.112 «عام»: التجميعي يدخل الحساب المختار كبقية الأرقام
         groups.setdefault(code, []).append(r)
     seen = set()
     for r in wo_rows or []:

@@ -137,7 +137,9 @@ with db() as conn:
     print("   ", out)
 with db() as conn:
     check("الوضع الآن «عام»", stock_home.bulk_mode(conn) == "general")
-    check("حساب الرقمين الآن الذهب المشغول", stock_home.italian_account(conn) == fin)
+    # 5.12.112: لا حساب ثابتاً لهما في «عام» — يتبعان الحساب المختار
+    check("لا حساب ثابتاً للرقمين في «عام» (يتبعان الحساب المختار)",
+          stock_home.italian_account(conn) is None)
     check("رصيد «ايطالي / نواعم» صفر", bal(conn, "1210") == 0, bal(conn, "1210"))
     check("ومجموع المخزون لم يتغيّر", round(bal(conn, "1200"), 3) == total0, (bal(conn, "1200"), total0))
     check("والبطاقتان لم تتغيّرا", cards(conn) == card0)
@@ -181,8 +183,9 @@ with db() as conn:
             {"wo_no": "C2", "gold": 4, "small_stones": 0, "big_stones": 0, "wage_per_gram": 10},
             {"wo_no": "00010", "gold": 6, "small_stones": 0, "big_stones": 0, "wage_per_gram": 5}],
             "2026-11-06", U, dest_account_id=other)
-        check(f"عام: توريد إلى {X} ⇒ {X} 4 والرقمان على المشغول 6", (X, 4.0, 0.0) in codes(conn, b4["entry_id"])
-              and ("1200", 6.0, 0.0) in codes(conn, b4["entry_id"]), codes(conn, b4["entry_id"]))
+        check(f"عام: توريد إلى {X} ⇒ الطقم والرقمان معاً في {X} (10) — 5.12.112",
+              codes(conn, b4["entry_id"]) == sorted([(X, 10.0, 0.0), ("1100", 0.0, 10.0)]),
+              codes(conn, b4["entry_id"]))
         check(f"عام: وجهة الدفعة ما زالت {X}", inventory.batch_dest_line(conn, b4["entry_id"])["code"] == X)
     check("عام: وجهة الدفعة المختلطة = الذهب المشغول", inventory.batch_dest_line(conn, b3["entry_id"])["code"] == "1200")
     p2 = set_purchases.create_purchase(conn, sid, "2026-11-06", "SP-2", [
@@ -193,6 +196,51 @@ with db() as conn:
     check("عام: شاشة المشتريات ⇒ 00010 إلى المشغول", ("1200", 1.5, 0.0) in codes(conn, pr["entry_id"]),
           codes(conn, pr["entry_id"]))
     clean(conn, "عام بعد العمليات")
+
+print("— «عام»: الرقمان يتبعان الحساب المختار في كل عملية (5.12.112) —")
+from models import opening_stock as _ops  # noqa: E402
+with db() as conn:
+    wo = {r["work_order_no"]: r["id"] for r in conn.execute("SELECT id, work_order_no FROM work_orders")}
+    f0, x0, c0 = bal(conn, "1200"), bal(conn, X), cards(conn)
+    g1 = invoices.create_sale(conn, cid, [{"work_order_id": wo["C2"]}, {"work_order_id": wo["00010"], "weight": 2}],
+                              "2026-11-06", U, apply_vat=False, source_account_id=other)
+    check(f"عام: بيع طقم + 00010 من {X} ⇒ الاثنان من {X} (6) ولا شيء من المشغول",
+          (X, 0.0, 6.0) in codes(conn, g1["entry_id"]) and all(c[0] != "1200" for c in codes(conn, g1["entry_id"])),
+          codes(conn, g1["entry_id"]))
+    g2 = invoices.create_sale_return(conn, cid, [{"work_order_id": wo["0010"], "weight": 1}], "2026-11-06", U,
+                                     apply_vat=False, source_account_id=other)
+    check(f"عام: مرتجع 0010 ⇒ يعود إلى {X}", (X, 1.0, 0.0) in codes(conn, g2["entry_id"]), codes(conn, g2["entry_id"]))
+    g3 = invoices.create_purchase(conn, sid, [{"work_order_id": wo["00010"], "weight": 3}], "2026-11-06", U,
+                                  apply_vat=False, source_account_id=other)
+    check(f"عام: شاشة المشتريات 00010 ⇒ إلى {X}", (X, 3.0, 0.0) in codes(conn, g3["entry_id"]),
+          codes(conn, g3["entry_id"]))
+    g4 = set_purchases.create_purchase(conn, sid, "2026-11-06", "SP-3", [
+        {"wo_no": "0010", "registered": 2, "standing": 2, "karat": 18, "wage": 5}], U, vat=False,
+        dest_account_id=other)
+    check(f"عام: شراء الأطقم 0010 ⇒ إلى {X}", (X, 2.0, 0.0) in codes(conn, g4["entry_id"])
+          and all(c[0] not in ("1200", "1210") for c in codes(conn, g4["entry_id"])), codes(conn, g4["entry_id"]))
+    g5 = _ops.post(conn, [], [{"wo_no": "00010", "code": X, "gold": 1.25, "small_stones": 0, "big_stones": 0}],
+                   "2026-11-06", U)
+    check(f"عام: رصيد افتتاحي 00010 ⇒ في {X}", (X, 1.25, 0.0) in codes(conn, g5["wo_entry_id"]),
+          codes(conn, g5["wo_entry_id"]))
+    g6 = invoices.create_sale(conn, cid, [{"work_order_id": wo["0010"], "weight": 500}], "2026-11-06", U,
+                              apply_vat=False, source_account_id=other)
+    neg = {c["no"]: c["balance"] for c in italian.cards(conn)}
+    check("عام: بيعٌ أكبر من الرصيد مسموح — رصيد 0010 بالسالب", neg.get("0010", 0) < 0, neg)
+    check("عام: المشغول لم يتحرّك بكل ذلك", bal(conn, "1200") == f0, (bal(conn, "1200"), f0))
+    check(f"عام: {X} = قبلها −6 +1 +3 +2 +1.25 −500",
+          bal(conn, X) == round(x0 - 6 + 1 + 3 + 2 + 1.25 - 500, 3), (bal(conn, X), x0))
+    check("عام: البطاقتان تحرّكتا بالقدر نفسه", cards(conn) == round(c0 - 2 + 1 + 3 + 2 + 1.25 - 500, 3),
+          (cards(conn), c0))
+    check("الحارس: ما في الحسابات الأخرى من الرقمين محسوب",
+          stock_guard.bulk_outside(conn) != 0, stock_guard.bulk_outside(conn))
+    clean(conn, f"عام: الرقمان في {X}")
+with db() as conn:
+    doc_delete.delete(conn, g6["entry_id"], U, reason="اختبار")
+with db() as conn:
+    check(f"عام: حذف البيع الكبير ⇒ عاد إلى {X} والبطاقة", bal(conn, X) == round(x0 - 6 + 1 + 3 + 2 + 1.25, 3),
+          bal(conn, X))
+    clean(conn, f"عام بعد حذف بيعٍ من {X}")
 with db() as conn:
     # تعديل وحذف مستندات «فصل» القديمة بعد التبديل
     rows = inventory._batch_rows(conn, b1["entry_id"])
@@ -229,6 +277,14 @@ with db() as conn:
     check("فاتورة 0010 وحده: رأسها الإيطالي", conn.execute("SELECT source_account_id s FROM invoices WHERE id=?",
                                                        (s3["id"],)).fetchone()["s"] == acc_id(conn, "1210"))
     clean(conn, "فصل بعد العودة")
+    xs = round(conn.execute(
+        "SELECT COALESCE(SUM(COALESCE(remaining_weight, registered_weight)),0) w FROM work_orders"
+        " WHERE is_deleted=0 AND status='in_stock' AND is_bulk=0 AND stock_account_id=?",
+        (other,)).fetchone()["w"], 3)
+    check(f"العودة إلى «فصل»: ما كان في {X} من الرقمين انتقل إلى الإيطالي ({X} = أطقمه {xs})",
+          bal(conn, X) == xs, (bal(conn, X), xs))
+    check("ولا يبقى في الحسابات الأخرى شيءٌ من الرقمين", stock_guard.bulk_outside(conn) == 0,
+          stock_guard.bulk_outside(conn))
 with db() as conn:
     doc_delete.delete(conn, s2["entry_id"], U, reason="اختبار")
     rows = inventory._batch_rows(conn, b3["entry_id"])

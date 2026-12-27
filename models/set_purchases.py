@@ -210,7 +210,8 @@ def _prepare_line(conn, i, x, tx, seen, free=False):
 
 
 def _post(conn, kind, sup, doc_no, doc_date, tx, set_by_acc, bulk_w, wages,
-          gv, vat, total, username, note, discount=0.0, plain=False):
+          gv, vat, total, username, note, discount=0.0, plain=False,
+          bulk_acc=None):
     """قيد الشراء أو مرتجعه — بطريقة التسعير. `set_by_acc` = {حساب: وزن}
     للأطقم (5.5.2: تدخل الحساب المختار وتخرج منه)، و`bulk_w` وزن التجميعي
     (حساب الإيطالي)."""
@@ -230,8 +231,13 @@ def _post(conn, kind, sup, doc_no, doc_date, tx, set_by_acc, bulk_w, wages,
                           "line_desc": ("دخول الأطقم المشتراة" if buy
                                         else "خروج الأطقم المرتجعة للمورد")})
     if bulk_w > 0:
-        lines.append({"account_id": italian_account(conn), g_in: bulk_w,
-                      "line_desc": "ايطالي / نواعم (0010 · 00010)"})
+        # «فصل»: حساب الإيطالي · «عام» (5.12.112): الحساب المختار — وسطرُه
+        # مستقلٌّ ببيانه فيُعرف موضع الرقمين (حارس المخزون يقرؤه)
+        ita = italian_account(conn)
+        lines.append({"account_id": ita or bulk_acc or acc_id(conn, "1200"),
+                      g_in: bulk_w,
+                      "line_desc": ("ايطالي / نواعم (0010 · 00010)" if ita
+                                    else "0010 · 00010")})
     if riyal:
         lines.append({"account_id": acc_id(conn, _tx.BRIDGE), g_out: total_w,
                       "line_desc": "ذهبٌ بالريال — تسكيرٌ فوري (الوزن)"})
@@ -415,7 +421,7 @@ def create_purchase(conn, supplier_id, doc_date, supplier_inv_no, lines,
             + (notes or "").strip())
     entry_id = _post(conn, kind, sup, doc_no, doc_date, tx,
                      {dest: set_w}, bulk_w, wages, gv, vat, total, username,
-                     note, discount=disc, plain=plain)
+                     note, discount=disc, plain=plain, bulk_acc=dest)
     conn.execute("UPDATE set_purchases SET doc_no=?, entry_id=? WHERE id=?",
                  (doc_no, entry_id, pid))
     conn.execute("UPDATE journal_entries SET source_id=? WHERE id=?",
@@ -613,7 +619,8 @@ def create_return(conn, purchase_id, doc_date, returns, reason, username):
                      by_acc, bulk_w, wages, gv, vat, total, username,
                      f"مرتجع من {o['doc_no']} (فاتورة المورد"
                      f" {o['supplier_inv_no']}) — {str(reason).strip()}",
-                     discount=disc)
+                     discount=disc,
+                     bulk_acc=o["dest_account_id"] or acc_id(conn, "1200"))
     conn.execute("UPDATE set_purchases SET doc_no=?, entry_id=? WHERE id=?",
                  (doc_no, entry_id, rid))
     conn.execute("UPDATE journal_entries SET source_id=? WHERE id=?",

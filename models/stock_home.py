@@ -162,17 +162,24 @@ def bulk_general(conn):
 
 def italian_account(conn):
     """حساب الرقمين التجميعيين (0010 · 00010): «ايطالي / نواعم» (1210) في
-    وضع «فصل»، و«الذهب المشغول» (1200) في وضع «عام» — أو None."""
-    from models.accounts import FINISHED_GOLD, ITALIAN_GOLD
-    code = FINISHED_GOLD if bulk_general(conn) else ITALIAN_GOLD
+    وضع «فصل» — أو None.
+
+    5.12.112 — وضع «عام»: لا حساب ثابتاً لهما (None) — يتبعان **الحساب
+    المختار** في كل عملية (بيعٌ ومرتجعٌ ومشترياتٌ وتوريدٌ ورصيدٌ افتتاحي)
+    كالأطقم تماماً، ولا بأس أن يصير رصيدهما بالسالب. وكل مسارٍ يعرف هذا:
+    «بلا حساب إيطالي تبقى الحصة في الوجهة»."""
+    if bulk_general(conn):
+        return None
+    from models.accounts import ITALIAN_GOLD
     r = conn.execute("SELECT id FROM accounts WHERE code=? AND is_active=1",
-                     (code,)).fetchone()
+                     (ITALIAN_GOLD,)).fetchone()
     return int(r["id"]) if r else None
 
 
 def line_account(conn, wo):
     """حساب سطر الفاتورة (5.2.0): الرقم التجميعي (0010 · 00010) من حساب
-    الإيطالي دائماً، والطقم من بيته — وإلا None (يتبع حساب الفاتورة)."""
+    الإيطالي («فصل»)، والطقم من بيته — وإلا None (يتبع حساب الفاتورة؛
+    ومنه الرقمان في «عام» — 5.12.112)."""
     try:
         bulk = bool(wo["is_bulk"])
     except (IndexError, KeyError):

@@ -330,6 +330,27 @@ def _have(conn, entry_id, col, account):
     return round(float(r["v"] or 0), 3)
 
 
+def _holder(conn, entry_id, col, need, prefer, to, bulk_desc=False):
+    """الحساب الذي يحمل حصة الرقمين في قيد دفعةٍ أو شراء (5.12.112): سطر
+    الرقمين ببيانه إن وُجد، ثم `prefer` (الذهب المشغول) إن اتّسع لها، وإلا
+    أول سطرٍ في العمود نفسه على غير `to` يتّسع لها — أو None."""
+    if bulk_desc:
+        r = conn.execute(
+            f"SELECT account_id a FROM journal_lines WHERE entry_id=?"
+            f" AND account_id<>? AND COALESCE({col},0)>=?"
+            " AND line_desc LIKE '%0010 · 00010%' ORDER BY id LIMIT 1",
+            (entry_id, to, need - EPS)).fetchone()
+        if r:
+            return int(r["a"])
+    if prefer and _have(conn, entry_id, col, prefer) >= need - EPS:
+        return prefer
+    r = conn.execute(
+        f"SELECT account_id a FROM journal_lines WHERE entry_id=?"
+        f" AND account_id<>? AND COALESCE({col},0)>=? ORDER BY id LIMIT 1",
+        (entry_id, to, need - EPS)).fetchone()
+    return int(r["a"]) if r else None
+
+
 def _rehome(conn, frm, to, fin, general):
     """الخطوة ١ — حصة الرقمين في المستندات من `frm` إلى `to`."""
     out = {"invoices": 0, "batches": 0, "purchases": 0}
@@ -346,21 +367,25 @@ def _rehome(conn, frm, to, fin, general):
     from models.invoices import DEFAULT_SOURCE
     dflt = acc_id(conn, DEFAULT_SOURCE) or fin
     per = {}
+    # 5.12.112: في «عام» يتبع الرقمان الحساب المختار — فالعودة إلى «فصل»
+    # تجمعهما من **أي حساب** كانا فيه (لا من الذهب المشغول وحده)
+    acc_sql = "COALESCE(it.stock_account_id, i.source_account_id, ?)"
     for r in conn.execute(
             "SELECT it.id, it.invoice_id iid, it.registered_weight w,"
-            " i.kind, i.entry_id eid FROM invoice_items it"
+            f" i.kind, i.entry_id eid, {acc_sql} acc FROM invoice_items it"
             " JOIN invoices i ON i.id=it.invoice_id"
             f" WHERE it.work_order_id IN ({q})"
-            " AND COALESCE(it.stock_account_id, i.source_account_id, ?)=?",
-            bulk + [dflt, frm]):
-        d = per.setdefault(r["iid"], {"eid": r["eid"], "kind": r["kind"],
-                                      "w": 0.0, "items": []})
+            f" AND {acc_sql}" + ("=?" if general else "<>?"),
+            [dflt] + bulk + [dflt, frm if general else to]):
+        d = per.setdefault((r["iid"], int(r["acc"])),
+                           {"eid": r["eid"], "kind": r["kind"],
+                            "w": 0.0, "items": []})
         d["w"] = round(d["w"] + float(r["w"] or 0), 3)
         d["items"].append(r["id"])
-    for iid, d in per.items():
+    for (iid, src), d in per.items():
         col = "gold_credit" if d["kind"] == "sale" else "gold_debit"
         if d["eid"] and d["w"] > EPS and not _shift(
-                conn, d["eid"], col, d["w"], frm, to, desc):
+                conn, d["eid"], col, d["w"], src, to, desc):
             continue                     # قيدٌ لا يطابق بنوده — يبقى كما هو
         conn.executemany("UPDATE invoice_items SET stock_account_id=?"
                          " WHERE id=?", [(to, i) for i in d["items"]])
@@ -372,7 +397,7 @@ def _rehome(conn, frm, to, fin, general):
                 " LIMIT 1", (iid,)).fetchone():
             conn.execute("UPDATE invoices SET source_account_id=? WHERE id=?"
                          " AND COALESCE(source_account_id, ?)=?",
-                         (to, iid, dflt, frm))
+                         (to, iid, dflt, src))
         out["invoices"] += 1
     # ── دفعات التوريد والرصيد الافتتاحي المخزني
     for r in conn.execute(
@@ -383,8 +408,10 @@ def _rehome(conn, frm, to, fin, general):
         # «فصل»: سطر الإيطالي = حصتهما · «عام»: لا شيء على الإيطالي
         need = (_have(conn, r["eid"], "gold_debit", frm) if general
                 else round(w - _have(conn, r["eid"], "gold_debit", to), 3))
-        if need > EPS and _shift(conn, r["eid"], "gold_debit", need, frm, to,
-                                 desc):
+        src = frm if general else _holder(conn, r["eid"], "gold_debit",
+                                          need, frm, to)
+        if need > EPS and src and _shift(conn, r["eid"], "gold_debit", need,
+                                         src, to, desc):
             out["batches"] += 1
     # ── شراء الأطقم ومرتجعه (`set_purchases`)
     try:
@@ -400,7 +427,10 @@ def _rehome(conn, frm, to, fin, general):
         w = round(float(r["w"] or 0), 3)
         need = (_have(conn, r["eid"], col, frm) if general
                 else round(w - _have(conn, r["eid"], col, to), 3))
-        if need > EPS and _shift(conn, r["eid"], col, need, frm, to, desc):
+        src = frm if general else _holder(conn, r["eid"], col, need, frm, to,
+                                          bulk_desc=True)
+        if need > EPS and src and _shift(conn, r["eid"], col, need, src, to,
+                                         desc):
             out["purchases"] += 1
     return out
 
