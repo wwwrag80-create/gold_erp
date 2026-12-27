@@ -239,7 +239,8 @@ d2 = PlanDialog(None, "تعديل", current={"plan_type": "shop", "screens": '["
 v2 = d2.values()
 # «الحركة اليومية» تتبع كشف الحساب في الخطط الأقدم — فتُعرض محدّدةً كما تظهر له
 check("الخطة الحالية تُعرض كما هي", v2 == {"type": "shop", "screens": ["كشف حساب", "الحركة اليومية", plan.STRICT],
-                                          "expires_at": "2027-01-31", "max_devices": 3}, v2)
+                                          "expires_at": "2027-01-31", "max_devices": 3,
+                                          "no_delete": False}, v2)  # 5.12.110: زرّ الحذف ظاهر
 check("ملخص الجدول", summary({"plan_type": "customer", "expires_at": "2020-01-01", "max_devices": 2,
                               "devices_used": 1})[1].endswith("(منتهٍ)"))
 from ui.super_admin_screen import SuperAdminScreen  # noqa: E402

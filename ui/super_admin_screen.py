@@ -1243,5 +1243,7 @@ def _plan_text(pv):
     n = plan.count_screens(pv.get("screens"))
     return (f"نوع النظام : {plan.TYPE_LABEL.get(pv['type'], pv['type'])}\n"
             f"الشاشات    : {n} شاشة\n"
+            f"زر الحذف في كشف الحساب: "
+            f"{'مخفي' if pv.get('no_delete') else 'ظاهر'}\n"
             f"الاشتراك حتى: {pv.get('expires_at') or 'بلا نهاية'}\n"
             f"الأجهزة    : {pv.get('max_devices') or 'بلا حد'}")

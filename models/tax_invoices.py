@@ -271,8 +271,12 @@ def doc_vat(net):
 # شيءٌ في القيد ولا الإشعار الدائن ولا الإقرار ولا الفوترة الإلكترونية.
 INCL_PRICING = (("wage_incl", "الأجر شامل الضريبة — الذهب بالوزن", "wage"),
                 ("piece_incl", "سعر الطقم شامل الضريبة — بالريال", "piece"))
-INCL_BASE = {k: b for k, _l, b in INCL_PRICING}
-INCL_LABEL = {k: lbl for k, lbl, _b in INCL_PRICING}
+# 5.12.110 — شاشة المبيعات الضريبية: يُكتب إجمالي السطر شاملاً الضريبة وسعر
+# الجرام، والنظام يفصله: قيمة الذهب = الوزن × سعر الجرام، والأجور = الباقي
+# بعد الضريبة (والأجر للجرام منها). يُرحَّل بطريقة «سعر الجرام + الأجر».
+GRAM_INCL = ("gram_incl", "سعر الجرام + الأجر شامل الضريبة — بالريال", "gram")
+INCL_BASE = {k: b for k, _l, b in INCL_PRICING + (GRAM_INCL,)}
+INCL_LABEL = {k: lbl for k, lbl, _b in INCL_PRICING + (GRAM_INCL,)}
 
 
 def incl_doc_net(total):

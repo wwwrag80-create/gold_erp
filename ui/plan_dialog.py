@@ -132,11 +132,21 @@ class PlanDialog(QtWidgets.QDialog):
             dev_row.addWidget(b_reset)
         dev_row.addStretch(1)
 
+        # ── 5.12.110: زرّ «🗑 حذف» في كشف الحساب — يُفتح أو يُلغى لكل حساب ──
+        self.delete_btn = kit.ComboBox()
+        self.delete_btn.addItem("ظاهر — يحذف العملية من كشف الحساب", True)
+        self.delete_btn.addItem("مخفي — لا زرّ حذف في كشف الحساب", False)
+        self.delete_btn.setToolTip(
+            "زرّ «🗑 حذف» في كشف الحساب لهذا الحساب: «ظاهر» يحذف العملية"
+            " المحددة بأثرها كاملاً، و«مخفي» يُلغي الزرّ — ويُطبَّق عند دخوله"
+            " التالي")
+
         form = QtWidgets.QFormLayout()
         form.addRow("نوع النظام:", self.kind)
         form.addRow("", self.kind_note)
         form.addRow("الاشتراك حتى:", exp_row)
         form.addRow("عدد الأجهزة:", dev_row)
+        form.addRow("زر الحذف في كشف الحساب:", self.delete_btn)
 
         box = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
@@ -165,6 +175,8 @@ class PlanDialog(QtWidgets.QDialog):
             else:
                 self.unlimited.setChecked(True)
             self.devices.setValue(cur["max_devices"])
+            self.delete_btn.setCurrentIndex(
+                1 if cur.get("no_delete") else 0)
         else:
             self._preset()
         self._note()
@@ -251,16 +263,21 @@ class PlanDialog(QtWidgets.QDialog):
         return [k for k, it in self._subs.items()
                 if it.checkState() == QtCore.Qt.Checked]
 
+    def delete_ok(self):
+        return bool(self.delete_btn.currentData())
+
     def values(self):
         # كل الشاشات بأقسامها ⇒ قائمة فارغة: «الكل» — فالشاشة الجديدة بعد
         # أي تحديث تظهر له أيضاً. وإلا المختار بالضبط (5.12.102)
-        scr = plan.pack_screens(self.checked(), self.checked_subs())
+        scr = plan.pack_screens(self.checked(), self.checked_subs(),
+                                no_delete=not self.delete_ok())
         exp = ""
         if not self.unlimited.isChecked():
             from ui.widgets.common import dstr
             exp = dstr(self.expires)
         return {"type": self.kind.currentData(), "screens": scr,
-                "expires_at": exp, "max_devices": int(self.devices.value())}
+                "expires_at": exp, "max_devices": int(self.devices.value()),
+                "no_delete": not self.delete_ok()}
 
 
 def summary(p):

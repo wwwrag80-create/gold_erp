@@ -80,7 +80,10 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
                            ("مشتريات تسكير", "مشتريات تسكير"),
                            ("مبيعات تسكير", "مبيعات تسكير"),
                            ("صب وتصفية", "صب"),
+                           # 5.12.110: مشتريات الذهب ومرتجعها · والنقدية
                            ("مشتريات", "مشتريات"),
+                           ("مرتجع مشتريات", "مرتجع مشتريات"),
+                           ("مشتريات نقدية", "مشتريات نقدية"),
                            ("فواقد الورشة", "فواقد الورشة")):
             self.op_kind.addItem(label, val)
         # العيارات: يعرض الكشف نفسه بالعيار المختار (عرضٌ محض)
@@ -211,6 +214,9 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
             "يحذف العملية المحددة: يُعكس قيدها كاملاً (الأرصدة والأطقم وصندوق"
             " الكسر) وتختفي من الكشوف، ورقمها يأخذه أول مستندٍ جديد من نوعها")
         btn_del.clicked.connect(self.delete_doc)
+        # 5.12.110: يُفتح أو يُلغى لكل حساب من «إدارة حسابات الذهب»
+        from services import plan as _plan
+        self._delete_ok = _plan.delete_ok()
         # 5.11.18: رصيدٌ بقي فيه كسر (0.01 لا يُصفَّر بخصم) — يُصفَّر تماماً
         btn_frac = kit.PushButton("⚖ تصفير الكسور")
         btn_frac.setToolTip(
@@ -230,7 +236,10 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         actions.addWidget(btn_merge)
         actions.addWidget(btn_combo)
         actions.addWidget(btn_resell)
-        actions.addWidget(btn_del)
+        if self._delete_ok:
+            actions.addWidget(btn_del)
+        else:
+            btn_del.deleteLater()
         actions.addWidget(btn_frac)
         actions.addStretch(1)
         actions.addWidget(btn_print)
@@ -257,8 +266,9 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         lay.addLayout(actions)
         note = QtWidgets.QLabel(
             "التعديل يفتح الشاشة الأصلية معبّأة بالبيانات؛ عند الحفظ يُلغى "
-            "أثر القيد القديم ويُرحَّل قيد جديد داخل معاملة واحدة. الحذف "
-            "يعكس الأثر المالي والمخزني بالكامل.")
+            "أثر القيد القديم ويُرحَّل قيد جديد داخل معاملة واحدة."
+            + (" الحذف يعكس الأثر المالي والمخزني بالكامل."
+               if self._delete_ok else ""))
         note.setObjectName("cardSub")
         note.setWordWrap(True)
         lay.addWidget(note)
@@ -1114,6 +1124,8 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         البيع والمرتجع والقبض والصرف والقيد والتسكير تُحذف ويتحرّر رقمها
         للمستند التالي، والفاتورة الضريبية تُعكس بمرتجع (لا تُحذف نظاماً)،
         وما سواها يُحذف بأثره كاملاً — وما لا يُحذف يُقال سببه."""
+        if not getattr(self, "_delete_ok", True):
+            return
         row = self._selected()
         if not row:
             err(self, "اختر سطر العملية من الكشف أولاً")

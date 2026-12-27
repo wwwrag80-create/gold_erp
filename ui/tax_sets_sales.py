@@ -379,7 +379,8 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         wl.setContentsMargins(0, 0, 0, 0)
         wl.addWidget(self.w_name, 2)
         wl.addWidget(self.w_phone, 1)
-        self.pricing = tk.PricingBox(with_price=False)
+        # 5.12.110: ومنها «سعر الجرام + الأجر شامل الضريبة»
+        self.pricing = tk.PricingBox(with_price=False, gram_incl=True)
         # 5.8.1: الدفع «آجل» أو صندوقٌ/بنكٌ يُبحث عنه من شجرة الحسابات
         self.pay = tk.PayCombo("آجل — على حساب المشتري",
                                username=(self.user or {}).get("username", ""))
@@ -470,6 +471,7 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         self._incl_total = None          # إجمالي السطر الشامل إن كُتب بيده
         self._wage_from_incl = False     # الأجر حُسب من «شامل الضريبة»
         self._was_incl = False
+        self._was_scaled = False         # الأجر المقترح شاملٌ الضريبة
         self.l_net = tk.sub("شامل الضريبة")
         self.l_rate = tk.sub("الأجر/جم")
         self.btn_add = kit.PushButton("+ إضافة سطر")
@@ -647,14 +649,28 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
     def _incl(self):
         return self.pricing.inclusive()
 
+    def _gram_incl(self):
+        """«سعر الجرام + الأجر شامل الضريبة» (5.12.110): الإجمالي الشامل هو
+        ما يُكتب، والأجر للجرام صافٍ يُشتقّ منه بعد قيمة الذهب."""
+        return self.pricing.gram_incl()
+
+    def _scaled(self):
+        """الأجر المقترح (`_wage18`) شاملٌ الضريبة؟ — في «الأجر/سعر الطقم
+        شامل الضريبة» نعم، وفي «سعر الجرام + الأجر شامل الضريبة» صافٍ."""
+        return self._incl() and not self._gram_incl()
+
     def _pricing_changed(self):
         piece, riyal = self.pricing.is_piece(), self.pricing.is_riyal()
         incl = self._incl()
-        if incl != self._was_incl:
-            # الأجر المقترح والأسطر المضافة تُنقل بين الصافي والشامل
+        scaled = self._scaled()
+        if scaled != self._was_scaled:
             f = 1 + tx.vat_rate()
-            self._wage18 = round(self._wage18 * f if incl
+            self._wage18 = round(self._wage18 * f if scaled
                                  else self._wage18 / f, 6)
+            self._was_scaled = scaled
+        if incl != self._was_incl:
+            # الأسطر المضافة تُنقل بين الصافي والشامل
+            f = 1 + tx.vat_rate()
             for it in self.items:
                 if incl:
                     net = tk.line_calc(it["w18"], it["wage18"],
@@ -771,7 +787,7 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         self._wo["bulk"] = bulk
         self._avail18 = float(avail)
         self._wage18 = float(wo["wage_per_gram"] or 0) * (
-            1 + tx.vat_rate() if self._incl() else 1)
+            1 + tx.vat_rate() if self._scaled() else 1)
         self._incl_total = None
         self.e_model.setText(wo["model_no"] or ("ايطالي" if bulk else "—"))
         self.e_pieces.setValue(_wo_pieces(wo))
@@ -806,8 +822,32 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
             return round(self.e_rate.value(), 2)
         if self._incl_total is not None:
             return self._incl_total
+        if self._gram_incl():
+            # من الأجر للجرام (صافٍ) وقيمة الذهب: الصافي + ضريبته
+            net = tk.line_calc(self._w18(), self._wage18, 0,
+                               self._line_pricing())[2]
+            return round(net + tx.doc_vat(net), 2)
         from services import gold_math
         return gold_math.total_wages(self._wage18, self._w18())
+
+    def _gram_back(self):
+        """5.12.110: الإجمالي الشامل المكتوب ← الأجر للجرام (بعد قيمة الذهب)
+        وتوضيحه. يعيد نصّ الخطأ أو ""."""
+        x = self._incl_total or 0.0
+        t = self._line_pricing()
+        wage18, _p, net, vat, why = tk.incl_back(x, self._w18(), t, False)
+        if why:
+            self.e_net.setToolTip(why)
+            return why
+        self._wage18 = wage18
+        self.e_rate.blockSignals(True)
+        self.e_rate.setValue(kv.rate(wage18, self._k()))
+        self.e_rate.blockSignals(False)
+        gv = tx.gold_value(self._w18(), t)
+        self.e_net.setToolTip(
+            f"قيمة الذهب {tk.m(gv)} + الأجور {tk.m(net - gv)} = قبل الضريبة"
+            f" {tk.m(net)} + الضريبة {tk.m(vat)}")
+        return ""
 
     def _net_edited(self, txt):
         """كُتب مبلغ السطر شاملاً الضريبة — يُشتقّ منه الأجر (أو سعر الطقم).
@@ -820,6 +860,12 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         piece = self.pricing.is_piece()
         if self._incl():
             # «الأجر/سعر الطقم شامل الضريبة» (5.8.5): المبلغ يُحفظ كما كُتب
+            if self._gram_incl():
+                # 5.12.110: والأجر يُشتقّ منه بعد قيمة الذهب بسعر الجرام
+                self._incl_total = round(x, 2)
+                self._gram_back()
+                self.e_vat.setText(tk.m(x - tx.incl_doc_net(x)) if x else "")
+                return
             if piece:
                 self.e_rate.blockSignals(True)
                 self.e_rate.setValue(x)
@@ -868,6 +914,9 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
             self.e_vat.setText(tk.m(x - net))
             self.e_net.setToolTip(f"قبل الضريبة {tk.m(net)} + الضريبة "
                                   f"{tk.m(x - net)}")
+            if self._gram_incl() and self._incl_total is not None:
+                # الإجمالي ثابتٌ كما كُتب — والوزن أو سعر الجرام تغيّر
+                self._gram_back()
             return
         t = self._line_pricing()
         piece = self.e_rate.value() if self.pricing.is_piece() else 0
@@ -953,6 +1002,12 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
                           " السطر")
                 self.e_rate.setFocus()
                 return False
+            if self._gram_incl() and self._incl_total is not None:
+                why = self._gram_back()
+                if why:
+                    err(self, why)
+                    self.e_net.setFocus()
+                    return False
         elif free and not self.pricing.is_piece() and \
                 not self._wage_from_incl:
             self._wage18 = kv.rate_store(self.e_rate.value(), self._k())
@@ -1029,6 +1084,9 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
             x = float(it["incl"])
             if self.pricing.is_piece():
                 self.e_rate.setValue(x)
+            elif self._gram_incl():
+                self._incl_total = round(x, 2)
+                self.e_rate.setValue(kv.rate(self._wage18, it["karat"]))
             else:
                 self._wage18 = round(x / it["w18"], 6) if it["w18"] else 0.0
                 self._incl_total = round(x, 2)
@@ -1097,7 +1155,8 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
                                 self.disc.value())
         msgs = bad
         self.hint.setText("⚠ " + " · ".join(msgs) if msgs else (
-            tk.incl_hint(self.items, piece) if self._incl() and self.items
+            tk.incl_hint(self.items, piece, self._gram_incl())
+            if self._incl() and self.items
             else
             "مرتجع مبيعات عادي بلا ضريبة: يعود وزنه إلى حساب المخزون ويُنقص"
             " ما على العميل — أضف السطر بالذهب أو الأجور أو كليهما، والرقم"

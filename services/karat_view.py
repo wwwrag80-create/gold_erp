@@ -83,7 +83,41 @@ def set_active(karat, username=None):
         fiscal.set_setting(conn, SETTING_KEY, k, username)
     with _lock:
         _cache["k"] = k
+    _spread(k, username)
     return k
+
+
+def _spread(k, username=None):
+    """5.12.110: العيار المختار من الأعلى عيارُ النظام كله — **ولكل سنواته**.
+    كان محفوظاً في قاعدة السنة المفتوحة وحدها: من بدّله في 2027 ثم فتح
+    2026 وجدها على العيار القديم. الآن يُكتب في كل قواعد هذا الحساب (بلا
+    مساسٍ برقمٍ واحد — العيار وحدة عرضٍ وإدخال لا غير)."""
+    import sqlite3
+    from pathlib import Path
+    try:
+        from services import year_db
+        paths = {str(year_db.main_db_path())}
+        paths |= {str(year_db.year_db_path(y)) for y in year_db.fresh_years()}
+    except Exception:                                    # noqa: BLE001
+        return
+    for p in paths:
+        if not Path(p).exists():
+            continue
+        try:
+            c = sqlite3.connect(p, timeout=5)
+            try:
+                with c:
+                    c.execute(
+                        "INSERT INTO app_settings(key,value,updated_by)"
+                        " VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET"
+                        " value=excluded.value,"
+                        " updated_by=excluded.updated_by,"
+                        " updated_at=datetime('now','localtime')",
+                        (SETTING_KEY, str(k), username or ""))
+            finally:
+                c.close()
+        except Exception:                                # noqa: BLE001
+            pass                 # قاعدةٌ مقفلة أو قديمة: تبقى على عيارها
 
 
 def reset_cache():

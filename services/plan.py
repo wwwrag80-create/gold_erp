@@ -87,6 +87,9 @@ SUB_ALONE = {"ملخص قسم التصنيع": "الوارد من التصنيع
 # علامةٌ في قائمة الشاشات: حُفظت الخطة والأقسام معروضةٌ للاختيار — فلا
 # يظهر إلا المختار بالضبط. وبلاها (خطةٌ أقدم) تبقى الأقسام كما كانت.
 STRICT = "::strict"
+# 5.12.110: علامةٌ في قائمة الشاشات: زرّ «🗑 حذف» في كشف الحساب مخفيٌّ لهذا
+# الحساب. تُحفظ مع الشاشات — فلا يتغيّر شيءٌ في الخادم — ونسخةٌ أقدم تتجاهلها
+NO_DELETE = "::no_delete"
 
 
 def sub_key(parent, label):
@@ -197,6 +200,13 @@ def sections(parent, p=None):
     return got or inner[:1]
 
 
+def delete_ok(p=None):
+    """هل يظهر زرّ «🗑 حذف» في كشف الحساب؟ (الخطة النافذة إن لم تُعطَ)
+    بلا خطة (المدير العام · حسابٌ محلي) ⇒ ظاهر."""
+    p = _current if p is None else p
+    return not (p or {}).get("no_delete")
+
+
 def nav_subs(parent):
     """ما يظهر تحت سهم الشاشة في القائمة للخطة النافذة."""
     return chosen_subs(_current, parent)
@@ -216,16 +226,20 @@ def preset_subs(kind_):
     return ALL_SUBS if kind_ == FACTORY else ()
 
 
-def pack_screens(names, subs):
+def pack_screens(names, subs, no_delete=False):
     """قائمة الشاشات كما تُحفظ: فارغةٌ = كل شيء (فتظهر الشاشة الجديدة بعد أي
-    تحديث)، وإلا المختار بالضبط وعلامته."""
+    تحديث)، وإلا المختار بالضبط وعلامته. و`no_delete` (5.12.110) يُخفي زرّ
+    الحذف في كشف الحساب — والقائمة معه صريحةٌ دائماً، فلا تقرأ نسخةٌ أقدم
+    العلامةَ وحدها على أنها «شاشةٌ واحدة» فتُخفي الباقي."""
     names = [s for s in ALL_SCREENS if s in set(names)]
     subs = [k for k in ALL_SUBS if k in set(subs)
             and k.split(" ‹ ", 1)[0] in names]
-    if len(names) == len(ALL_SCREENS) and len(subs) == len(ALL_SUBS):
+    if len(names) == len(ALL_SCREENS) and len(subs) == len(ALL_SUBS) \
+            and not no_delete:
         return []
     return names + subs + [STRICT] + [o for o, n in RENAMED.items()
-                                      if n in names]
+                                      if n in names] \
+        + ([NO_DELETE] if no_delete else [])
 
 
 def count_screens(screens):
@@ -263,8 +277,12 @@ def normalize(row):
     if t not in TYPE_LABEL:
         t = FACTORY
     exp = row.get("expires_at") or row.get("expires") or ""
+    scr = parse_screens(row.get("screens"))
+    # المحفوظ على الجهاز مقروءٌ من قبل: العلامة صارت مفتاحاً
+    no_del = bool(row.get("no_delete")) or NO_DELETE in scr
     return {"type": t,
-            "screens": parse_screens(row.get("screens")),
+            "screens": [s for s in scr if s != NO_DELETE],
+            "no_delete": no_del,
             "expires_at": str(exp)[:10] if exp else "",
             "max_devices": int(row.get("max_devices") or 0),
             "devices_used": int(row.get("devices_used") or 0),

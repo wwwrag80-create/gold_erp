@@ -112,8 +112,12 @@ class PricingBox(QtWidgets.QWidget):
     `changed` تُطلق عند أي تغيير فيُعاد حساب الأسطر."""
     changed = QtCore.pyqtSignal()
 
-    def __init__(self, parent=None, with_price=True):
+    def __init__(self, parent=None, with_price=True, gram_incl=False):
         super().__init__(parent)
+        # 5.12.110: «سعر الجرام + الأجر شامل الضريبة» — للمبيعات الضريبية
+        self._incl_items = list(tx.INCL_PRICING)
+        if gram_incl:
+            self._incl_items.insert(1, tx.GRAM_INCL)
         # 5.5.2: سعر الجرام صار في سطر الإدخال (لكل طقمٍ بعياره) — فالرأس
         # يحمل طريقة التسعير وحدها (`with_price=False`)
         self.with_price = bool(with_price)
@@ -121,7 +125,7 @@ class PricingBox(QtWidgets.QWidget):
         for key, label in tx.TAX_PRICING:
             self.mode.addItem(label, key)
         # 5.8.5: السعر شامل الضريبة — يُكتب ما اتُّفق عليه مع الضريبة ويُفصل
-        for key, label, _b in tx.INCL_PRICING:
+        for key, label, _b in self._incl_items:
             self.mode.addItem(label, key)
         self.mode.setToolTip(
             "الأجر فقط: الذهب يُقيَّد وزناً والضريبة على الأجور\n"
@@ -129,7 +133,10 @@ class PricingBox(QtWidgets.QWidget):
             " الإجمالي\nبالقطعة: سعر الطقم بالريال — الضريبة على الإجمالي\n"
             "شامل الضريبة: تكتب الأجر (أو سعر الطقم) كما اتفقت عليه مع "
             "الضريبة،\nوالنظام يفصله تلقائياً: الصافي = المبلغ ÷ 1.15 والباقي"
-            " ضريبة")
+            " ضريبة"
+            + ("\nسعر الجرام + الأجر شامل الضريبة: تكتب إجمالي السطر شاملاً"
+               " الضريبة وسعر الجرام،\nوالنظام يُظهر قيمة الذهب (الوزن × سعر"
+               " الجرام) والأجور والأجر للجرام" if gram_incl else ""))
         self.price = mspin()
         self.price.setToolTip("سعر جرام الذهب بالعيار المختار بجانبه — به "
                               "تُحسب قيمة الذهب بالريال")
@@ -172,6 +179,11 @@ class PricingBox(QtWidgets.QWidget):
     def is_piece(self):
         return self.pricing() == "piece"
 
+    def gram_incl(self):
+        """«سعر الجرام + الأجر شامل الضريبة» (5.12.110): الإجمالي الشامل
+        يُكتب، والأجور تُشتقّ منه بعد قيمة الذهب."""
+        return self.choice() == tx.GRAM_INCL[0]
+
     def is_riyal(self):
         return self.pricing() in tx.RIYAL
 
@@ -200,7 +212,7 @@ class PricingBox(QtWidgets.QWidget):
         """(5.12.83) الفاتورة العادية بلا ضريبة — فلا «شامل الضريبة» في
         القائمة؛ والضريبية تعيدها. يُبقي الطريقة الأصل المختارة."""
         plain = bool(plain)
-        keys = {k for k, _l, _b in tx.INCL_PRICING}
+        keys = {k for k, _l, _b in self._incl_items}
         have = any(self.mode.itemData(i) in keys
                    for i in range(self.mode.count()))
         if plain == (not have):
@@ -212,7 +224,7 @@ class PricingBox(QtWidgets.QWidget):
                 if self.mode.itemData(i) in keys:
                     self.mode.removeItem(i)
         else:
-            for key, label, _b in tx.INCL_PRICING:
+            for key, label, _b in self._incl_items:
                 self.mode.addItem(label, key)
         i = self.mode.findData(cur)
         self.mode.setCurrentIndex(i if i >= 0 else 0)
@@ -221,7 +233,7 @@ class PricingBox(QtWidgets.QWidget):
 
     def set_values(self, pricing, gold_price=0.0, karat=0, inclusive=False):
         if inclusive:
-            pricing = next((k for k, _l, b in tx.INCL_PRICING
+            pricing = next((k for k, _l, b in self._incl_items
                             if b == (pricing or "wage")), pricing)
         i = self.mode.findData(pricing or "wage")
         self.mode.setCurrentIndex(i if i >= 0 else 0)
@@ -246,16 +258,30 @@ def apply_incl(items, base, wkey):
     بالهللة (`tx.incl_nets`)."""
     nets = tx.incl_nets([it.get("incl") or 0 for it in items])
     for it, n in zip(items, nets):
+        it.pop("incl_short", None)
         if base == "piece":
             it["piece_price"] = n
+        elif base == "gram":
+            # 5.12.110: الأجور = صافي السطر − قيمة ذهبه (الوزن × سعر الجرام)
+            w = float(it.get(wkey) or 0)
+            gv = tx.gold_value(w, line_pricing(
+                "gram", it.get("gold_price") or 0, it.get("karat") or 0))
+            if n < gv - 0.005:
+                it["incl_short"] = gv
+            it["wage18"] = (round(max(0.0, n - gv) / w, 6) if w > 0
+                            else 0.0)
         else:
             it["wage18"] = tx.incl_wage18(n, it.get(wkey) or 0)
     return nets
 
 
-def incl_hint(items, piece):
+def incl_hint(items, piece, gram=False):
     """سطر التوضيح في وضع «شامل الضريبة»."""
     tot = round(sum(float(it.get("incl") or 0) for it in items), 2)
+    if gram:
+        return (f"المبالغ مكتوبةٌ شاملةً الضريبة ({m(tot)} ريال) — والنظام "
+                f"فصلها: قبل الضريبة = المبلغ ÷ {1 + config.VAT_RATE:g}، وقيمة"
+                " الذهب = الوزن × سعر الجرام، والباقي أجور (والأجر للجرام منها)")
     what = "سعر الطقم" if piece else "الأجور"
     return (f"{what} مكتوبةٌ شاملةً الضريبة ({m(tot)} ريال) — والنظام فصلها: "
             f"الصافي = المبلغ ÷ {1 + config.VAT_RATE:g} والباقي ضريبة"
@@ -347,6 +373,11 @@ def item_calc(it, wkey, t, plain=False):
             return a, 0.0, a, ""
         return 0.0, 0.0, 0.0, ("سطر «مبلغ فقط» للفاتورة العادية وحدها —"
                                " احذفه أو اختر «عادية»")
+    if it.get("incl_short") and it.get("incl") is not None:
+        # 5.12.110: الإجمالي الشامل لا يبلغ قيمة الذهب بسعر الجرام
+        return 0.0, float(it["incl_short"]), 0.0, (
+            f"المبلغ شاملاً الضريبة ({m(it['incl'])}) لا يغطي قيمة الذهب "
+            f"({m(it['incl_short'])}) وضريبتها — راجع المبلغ أو سعر الجرام")
     return line_calc(it[wkey], it["wage18"], it["piece_price"], t)
 
 

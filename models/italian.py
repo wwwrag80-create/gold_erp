@@ -336,7 +336,8 @@ def _rehome(conn, frm, to, fin, general):
     desc = ("0010 · 00010 — الذهب المشغول" if general
             else "ايطالي / نواعم (0010 · 00010)")
     bulk = [r["id"] for r in conn.execute(
-        "SELECT id FROM work_orders WHERE is_bulk=1")]
+        "SELECT id FROM work_orders WHERE is_bulk=1"
+        " AND COALESCE(is_deleted,0)=0")]
     if not bulk:
         return out
     q = ",".join("?" * len(bulk))

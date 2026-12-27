@@ -177,7 +177,7 @@ OP_LABELS = {
     "wo_adjust": "تسوية",
     "melting_ops": "صب وتصفية", "fixing_ops": "تسكير",
     "shrinkage_ops": "تسوية فاقد", "stocktakes": "جرد",
-    "purchases": "مشتريات", "entities": "رصيد افتتاحي",
+    "purchases": "مشتريات نقدية", "entities": "رصيد افتتاحي",
     "payroll_ledger": "راتب", "tax_debit_notes": "إشعار ضريبي",
     "tax_sales": "مبيعات ضريبية",
     "set_purchases": "مشتريات ضريبية",
@@ -255,10 +255,12 @@ def _doc_info(conn, src, sid, cache):
                              else "مبيعات عادية")
     elif src == "purchases":
         # 5.12.108: مرتجع المشتريات النقدية كان يظهر باسم «مشتريات»
+        # 5.12.110: وباسمها «مشتريات نقدية» — فلا تختلط بمشتريات الذهب
         r = conn.execute("SELECT * FROM purchases WHERE id=?",
                          (sid,)).fetchone()
+        label = "مشتريات نقدية"
         if r and "is_return" in r.keys() and r["is_return"]:
-            label = "مرتجع مشتريات"
+            label = "مرتجع مشتريات نقدية"
     elif src == "set_purchases":
         r = conn.execute("SELECT * FROM set_purchases WHERE id=?",
                          (sid,)).fetchone()
@@ -294,13 +296,27 @@ def op_matches(kind, label):
 
     بالاحتواء كما كان («مبيعات» يلتقط «مبيعات ضريبية»)، إلا التسكير:
     «مشتريات تسكير» و«مبيعات تسكير» (5.12.66) لا يلتقطهما مرشّح «مشتريات»
-    أو «مبيعات» — يلتقطهما «تسكير» أو اسمهما الكامل."""
+    أو «مبيعات» — يلتقطهما «تسكير» أو اسمهما الكامل.
+
+    5.12.110: المشتريات ثلاثة لا يختلط بعضها ببعض: «مشتريات» = شراء الذهب
+    (شاشة المشتريات ومرتجعها والضريبية) بلا مرتجعه، و«مرتجع مشتريات» =
+    مرتجعه، و«مشتريات نقدية» = المصروفات والأصول ومرتجعها. و«مرتجع» وحده
+    مرتجع المبيعات."""
     if not kind:
         return True
     label = label or ""
     if kind not in label:
         return False
-    return not ("تسكير" in label and "تسكير" not in kind)
+    if "تسكير" in label:
+        return "تسكير" in kind
+    if "مشتريات" in label and "مشتريات" not in kind:
+        return False
+    if CASH_WORD in label and CASH_WORD not in kind:
+        return False
+    return not (kind == "مشتريات" and label.startswith("مرتجع"))
+
+
+CASH_WORD = "نقدية"
 
 
 SHORT_NAMES = {
