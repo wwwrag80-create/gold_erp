@@ -140,11 +140,57 @@ jobs:
           $res | Format-Table | Out-String | Write-Host
           foreach ($k in "onefile", "folder") {
             $ok = $res | Where-Object { $_.kind -eq $k -and $_.seconds -ge 0 }
-            if ($ok) { "{0}: average {1:N1} s (runs: {2})" -f $k, (($ok | Measure-Object seconds -Average).Average), (($ok.seconds) -join ", ") | Tee-Object -Append out\timing.txt }
+            if ($ok) {
+              $line = "{0}: average {1:N1} s (runs: {2})" -f $k, (($ok | Measure-Object seconds -Average).Average), (($ok.seconds) -join ", ")
+              $line | Tee-Object -Append out\timing.txt
+              Write-Host "::notice title=gate-time::$line"
+            }
             else { "${k}: gate never shown" | Tee-Object -Append out\timing.txt }
           }
           $bad = $res | Where-Object { $_.kind -eq "folder" -and $_.seconds -lt 0 }
           if ($bad) { Write-Host "✘ folder build: gate not shown"; exit 1 }
+
+      - name: زمن الفتح بعد تحديثٍ من داخل البرنامج — الفتحة الثانية بلا ترجمة (5.12.116)
+        shell: pwsh
+        run: |
+          $data = "$PWD\ci-data-overlay"
+          New-Item -ItemType Directory -Force "$data\app_code" | Out-Null
+          foreach ($d in "core","ui","services","models","database","reports","migrations","cloud","assets") {
+            if (Test-Path $d) { Copy-Item $d "$data\app_code\$d" -Recurse }
+          }
+          Copy-Item *.py "$data\app_code\"
+          Get-ChildItem "$data\app_code" -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
+          $cfg = "$data\app_code\core\config.py"
+          $t = Get-Content $cfg -Raw -Encoding UTF8
+          $t = $t -replace '(?m)^APP_VERSION\s*=\s*"[^"]+"', 'APP_VERSION = "99.0.0"'
+          [IO.File]::WriteAllText($cfg, $t, (New-Object Text.UTF8Encoding $false))
+          $env:JADEITE_DATA_DIR = $data
+          $times = @()
+          foreach ($i in 1..3) {
+            Get-ChildItem $data -Recurse -Filter startup.log -ErrorAction SilentlyContinue | Remove-Item -Force
+            $t0 = Get-Date
+            $p = Start-Process dist\gold_erp\gold_erp.exe -PassThru
+            $shown = $null
+            foreach ($s in 1..90) {
+              Start-Sleep -Milliseconds 500
+              $log = Get-ChildItem $data -Recurse -Filter startup.log -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($log) {
+                $l = Get-Content $log.FullName -Encoding UTF8 | Where-Object { $_ -match "ظهرت البوابة" } | Select-Object -First 1
+                if ($l -match '^\[(.+?)\]') { $shown = [datetime]::ParseExact($Matches[1], "yyyy-MM-dd HH:mm:ss.fff", $null); break }
+              }
+            }
+            Start-Sleep -Seconds 2
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            Get-Process gold_erp, QtWebEngineProcess -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 3
+            $times += $(if ($shown) { [math]::Round(($shown - $t0).TotalSeconds, 1) } else { -1 })
+          }
+          $env:JADEITE_DATA_DIR = ""
+          $pyc = (Get-ChildItem "$data\app_code" -Recurse -Filter *.pyc).Count
+          $line = "after in-program update: $($times -join ', ') s · compiled files kept: $pyc"
+          $line | Tee-Object -Append out\timing.txt
+          Write-Host "::notice title=gate-time-update::$line"
+          if (($times -contains -1) -or $pyc -lt 50) { Write-Host "✘ $line"; exit 1 }
 
       - name: فحص نسخة المجلد (البيانات · طريقة التشغيل · إعدادات السحابة)
         shell: pwsh

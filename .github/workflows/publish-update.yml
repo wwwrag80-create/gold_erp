@@ -131,6 +131,10 @@ jobs:
           python tools/check_crawl_ui.py
           python tools/check_crawl_link.py
           python tools/check_print_safe.py
+          python tools/check_row_edit.py
+          python tools/check_quick_search.py
+          python tools/check_no_sideways.py
+          python tools/check_fast_start.py
 
       - name: النشر — الحزمة ثم البيان، وتبقى آخر حزمتين، ثم التحقق
         env:

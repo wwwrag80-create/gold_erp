@@ -320,8 +320,8 @@ def create_sale(conn, customer_id, lines, doc_date, username, pricing,
             raise ValueError("«العميل النقدي» يدفع في الحال — اختر «نقداً» أو"
                              " «شبكة»، أو اختر عميلاً من الدليل للبيع الآجل")
         if pricing not in _tx.RIYAL and not (plain and no_gold(lines)):
-            raise ValueError("البيع لعميلٍ نقدي بالريال كاملاً — اختر «سعر"
-                             " الجرام + الأجر» أو «سعر الطقم»")
+            raise ValueError("البيع لعميلٍ نقدي بالريال كاملاً — اختر طريقة"
+                             " التسعير «تلقائية» واكتب إجمالي الفاتورة")
     tx = _tx.norm({"pricing": pricing, "gold_price": gold_price,
                    "price_karat": price_karat, "subtype": subtype,
                    "pay_mode": pay_mode, "plain": plain,

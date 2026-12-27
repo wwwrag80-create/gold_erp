@@ -527,9 +527,9 @@ def create_invoice(conn, customer_id, cart, doc_date, username, pricing,
             raise ValueError("«العميل النقدي» يدفع في الحال — اختر «نقداً» أو"
                              " «شبكة»، أو اختر عميلاً من الدليل للبيع الآجل")
         if pricing not in RIYAL:
-            raise ValueError("البيع لعميلٍ نقدي بالريال كاملاً — اختر «سعر"
-                             " الجرام + الأجر» أو «سعر الطقم» (الأجر وحده يُبقي"
-                             " ذهباً على حسابٍ لا صاحب له)")
+            raise ValueError("البيع لعميلٍ نقدي بالريال كاملاً — اختر طريقة"
+                             " التسعير «تلقائية» واكتب إجمالي الفاتورة (الأجر"
+                             " وحده يُبقي ذهباً على حسابٍ لا صاحب له)")
     tax = {"pricing": pricing, "gold_price": gold_price,
            "price_karat": price_karat, "subtype": subtype,
            "pay_mode": pay_mode, "discount": discount, "plain": plain,

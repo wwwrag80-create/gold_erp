@@ -81,6 +81,7 @@ with db() as c:
     ob.set_enabled(c, True, "t")
     check("⑤ الإصدار مفعّل", ledger.enabled(c))
 
+pf_vat = str(p["vat"])
 print("— فواتير حقيقية من البرنامج")
 with db() as c:
     sup = add_entity(c, "مورد تجريبي", "supplier",
@@ -245,6 +246,114 @@ with db(readonly=True) as c:
 check("قبلت الهيئة المستند البديل بالرقم نفسه", dn["status"] in (
     "cleared", "warning") and dn["doc_no"] == dr["doc_no"]
       and dn["icv"] == dr["icv"] + 1, (dn["status"], dn["last_error"]))
+
+print("— من شاشة المبيعات الضريبية نفسها: «حرة» و«تلقائية» (5.12.116)")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import html as _h  # noqa: E402
+import re  # noqa: E402
+
+from PyQt5 import QtTest, QtWidgets  # noqa: E402
+
+app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+import ui.tax_sets_sales as ss  # noqa: E402
+from services import print_manager as pm  # noqa: E402
+
+ERRS = []
+ss.err = lambda *a, **k: ERRS.append(str(a[1:]))
+for nm in ("info", "posted", "ask", "confirm_post"):
+    if hasattr(ss, nm):
+        setattr(ss, nm, lambda *a, **k: True)
+
+
+def from_screen(mode, subtype, lines, total=""):
+    """يُدخل الفاتورة في الشاشة كما يدخلها المستخدم ويرحّلها."""
+    t = ss.SetsInvoiceTab({"username": "t", "role": "admin"})
+    t.reload()
+    t.show()
+    app.processEvents()
+    t.src_mode.set_mode("free")
+    (t.b_std if subtype == "standard" else t.b_simple).setChecked(True)
+    t.pricing.mode.setCurrentIndex(t.pricing.mode.findData(mode))
+    app.processEvents()
+    if total:
+        t.e_total.setFocus()
+        QtTest.QTest.keyClicks(t.e_total, total)
+        app.processEvents()
+    for no, w, rate, gp in lines:
+        t.e_wo.setText(no)
+        t.e_reg.setValue(w)
+        if mode == "auto":
+            t.e_gp.setValue(gp)
+        else:
+            t.e_rate.setValue(rate)
+        app.processEvents()
+        t.add_item()
+        app.processEvents()
+    if subtype == "standard":
+        t.customer.setCurrentIndex(t.customer.findData(com))
+    elif mode == "wage":             # الأجر وحده: لفردٍ له حساب (عليه الذهب)
+        t.customer.setCurrentIndex(t.customer.findData(one))
+    else:
+        i = next((i for i in range(t.customer.count())
+                  if "نقدي" in t.customer.itemText(i)), -1)
+        t.customer.setCurrentIndex(i)
+        t.w_name.setText("عميل تجريبي")
+    app.processEvents()
+    n = len(ERRS)
+    t.post()
+    app.processEvents()
+    with db(readonly=True) as c:
+        d = dict(c.execute("SELECT * FROM invoices ORDER BY id DESC LIMIT 1"
+                           ).fetchone())
+    return d, ERRS[n:]
+
+
+with db() as c:
+    one = add_entity(c, "فردٌ له حساب", "customer", username="t")
+CASES = [("wage", "standard", [("SC1", 40, 17, 0), ("SC2", 8.5, 21, 0)], ""),
+         ("wage", "simplified", [("SC3", 5.25, 30, 0)], ""),
+         ("auto", "standard", [("SC4", 10, 0, 400), ("SC5", 6.4, 0, 400)],
+          "9000"),
+         ("auto", "simplified", [("SC6", 3.2, 0, 410)], "1750")]
+for mode, sub_, lines, total in CASES:
+    who = ("حرة" if mode == "wage" else "تلقائية") + " · " + (
+        "ضريبية" if sub_ == "standard" else "مبسطة")
+    d, e = from_screen(mode, sub_, lines, total)
+    check(f"{who}: رُحّلت من الشاشة", not e and not d["is_deleted"], (e, d))
+    if total:
+        check(f"{who}: إجماليها هو المكتوب {total}",
+              abs(float(d["grand_total"]) - float(total)) < 0.02,
+              d["grand_total"])
+    ledger._process_queue(25)
+    with db(readonly=True) as c:
+        x = [q for q in docs(c) if q["source_id"] == d["id"]
+             and q["source_table"] == "invoices"][-1]
+        inv = dict(c.execute("SELECT * FROM invoices WHERE id=?",
+                             (d["id"],)).fetchone())
+    _e, w = api.messages(json.loads(x["response"] or "{}"))
+    check(f"{who}: قبلتها الهيئة بلا أخطاء ولا تنبيهات ← "
+          f"{ledger.STATUS_LABELS.get(x['status'], x['status'])}",
+          x["status"] in ("reported", "cleared") and not w
+          and x["subtype"] == sub_,
+          (x["status"], x["subtype"], x["last_error"], w))
+    page = pm.build_html("invoice", d["id"])
+    txt = re.sub(r"\s+", " ", _h.unescape(re.sub(
+        r"<style.*?</style>|<[^>]+>", " ", page, flags=re.S)))
+    flat = txt.replace(",", "")
+    need = {"العنوان": ("فاتورة ضريبية مبسطة" if sub_ == "simplified"
+                        else "فاتورة ضريبية") in txt,
+            "رقمها": inv["invoice_no"] in txt,
+            "رقم البائع الضريبي": pf_vat in flat,
+            "المشتري": sub_ == "simplified" or "311111111111113" in flat,
+            "الضريبة": f"{float(inv['vat_amount']):.2f}" in flat,
+            "الإجمالي": f"{float(inv['grand_total']):.2f}" in flat,
+            "رمز QR": "data:image" in page and bool(inv["qr_base64"])}
+    check(f"{who}: والورقة المطبوعة فيها كل ما تطلبه الهيئة",
+          all(need.values()), {k: v for k, v in need.items() if not v})
+with db(readonly=True) as c:
+    D = docs(c)
+check("والسلسلة ما زالت متصلة", all(
+    D[i]["pih"] == D[i - 1]["invoice_hash"] for i in range(1, len(D))))
 
 print("— تاريخٌ سابق")
 y = (dt.date.today() - dt.timedelta(days=1)).isoformat()

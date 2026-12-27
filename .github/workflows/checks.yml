@@ -278,6 +278,13 @@ jobs:
           python tools/check_crawl_link.py
           python tools/check_print_safe.py
 
+      - name: 4.9367) تعديل السطر · البحث الفوري · لا سحب أفقي · الفتح بلا تأخير (5.12.116)
+        run: |
+          python tools/check_row_edit.py
+          python tools/check_quick_search.py
+          python tools/check_no_sideways.py
+          python tools/check_fast_start.py
+
       - name: 5) زمن الاستجابة على دفترٍ كبير — ui_stress
         # `verify_all` يثبت أن الشاشات تعمل ولا يقول شيئاً عن بطئها.
         # هذه الخطوة تبني دفتراً بحجم مصنعٍ يعمل منذ سنة، ثم تفتح كل
