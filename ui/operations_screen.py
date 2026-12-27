@@ -18,6 +18,7 @@ from ui.widgets.common import (ask, big_label, date_edit, dstr, err, fill,
                                title_label)
 from services import numfmt as _nf
 from services import work_year as _wy
+from ui.widgets.wrap_row import WrapRow
 
 DOC_COLS = ["الرقم", "النوع", "التاريخ", "الجهة", "الوزن", "القيمة"]
 # عمود الوزن بمكافئ عيار المصنع — يُسمّى عند التعبئة (`_doc_cols`)
@@ -78,7 +79,7 @@ class OperationsScreen(QtWidgets.QWidget):
         btn_search = kit.PushButton("🔍 بحث بالرقم")
         btn_search.clicked.connect(self.search_doc)
 
-        top = QtWidgets.QHBoxLayout()
+        top = WrapRow()
         top.addWidget(QtWidgets.QLabel("النوع:"))
         top.addWidget(self.kind)
         top.addWidget(QtWidgets.QLabel("من:"))
@@ -105,7 +106,7 @@ class OperationsScreen(QtWidgets.QWidget):
         btn_flip.setToolTip("تحويل مبيعات ⇄ مرتجع لنفس الجهة")
         btn_flip.clicked.connect(self.do_flip)
 
-        act = QtWidgets.QHBoxLayout()
+        act = WrapRow()
         act.addWidget(QtWidgets.QLabel("الجهة الجديدة:"))
         act.addWidget(self.target, 2)
         act.addWidget(QtWidgets.QLabel("السبب:"))
@@ -127,7 +128,7 @@ class OperationsScreen(QtWidgets.QWidget):
             " (الجهة الأصلية) — فاتورة المرتجع رقم (…)")
         btn_resell.clicked.connect(self.do_resell)
         self.btn_resell = btn_resell
-        act2 = QtWidgets.QHBoxLayout()
+        act2 = WrapRow()
         act2.addWidget(QtWidgets.QLabel("تاريخ الفاتورة الجديدة:"))
         act2.addWidget(self.resell_date)
         act2.addWidget(btn_resell)
@@ -156,7 +157,7 @@ class OperationsScreen(QtWidgets.QWidget):
         btn = kit.PushButton("عرض السجل")
         btn.clicked.connect(self.load_audit)
 
-        top = QtWidgets.QHBoxLayout()
+        top = WrapRow()
         top.addWidget(QtWidgets.QLabel("من:"))
         top.addWidget(self.a_from)
         top.addWidget(QtWidgets.QLabel("إلى:"))

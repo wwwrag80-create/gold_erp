@@ -21,6 +21,7 @@ from ui.widgets.common import (big_label, date_edit, dstr, err, fill,
 from ui.widgets.table_tools import enhance as _enhance
 from services import numfmt as _nf
 from services import work_year as _wy
+from ui.widgets.wrap_row import WrapRow
 
 PANELS = [("sales", "إجمالي المبيعات"), ("returns", "إجمالي المرتجعات"),
           ("net_sold", "إجمالي المباع الفعلي"), ("collection", "إجمالي التحصيل")]
@@ -210,7 +211,7 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
         btn_print = kit.PushButton("🖨 طباعة تقرير العميل")
         btn_print.clicked.connect(self.print_report)
 
-        filt = QtWidgets.QHBoxLayout()
+        filt = WrapRow()
         filt.addWidget(QtWidgets.QLabel("العميل:"))
         filt.addWidget(self.customer, 2)
         filt.addWidget(QtWidgets.QLabel("من:"))

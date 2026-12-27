@@ -21,6 +21,7 @@ from models import mfg_costs
 from ui.widgets.common import (ask, big_label, dstr, err, info, make_table,
                                posted, title_label)
 from services import numfmt as _nf
+from ui.widgets.wrap_row import WrapRow
 
 MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو",
           "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
@@ -314,7 +315,7 @@ class MfgCostsScreen(QtWidgets.QWidget):
                             QtWidgets.QSizePolicy.Fixed)
             b.setMinimumWidth(0)
         self.month.setMinimumWidth(90)
-        head = QtWidgets.QHBoxLayout()
+        head = WrapRow()
         head.setSpacing(6)
         head.addWidget(QtWidgets.QLabel("الشهر:"))
         head.addWidget(self.month)
@@ -327,7 +328,7 @@ class MfgCostsScreen(QtWidgets.QWidget):
         head.addWidget(self.save_state)
         head.addWidget(btn_post)
         head.addWidget(btn_print)
-        head2 = QtWidgets.QHBoxLayout()
+        head2 = WrapRow()
         head2.setSpacing(6)
         head2.addWidget(btn_add)
         head2.addWidget(btn_drop)
@@ -390,7 +391,7 @@ class MfgCostsScreen(QtWidgets.QWidget):
         btn_days.setToolTip("يضع هذا العدد في عمود «أيام» لكل العمال — "
                             "ثم يُعدَّل يوم أي عاملٍ في خانته")
         btn_days.clicked.connect(self.set_days_all)
-        drow = QtWidgets.QHBoxLayout()
+        drow = WrapRow()
         drow.setSpacing(6)
         drow.addWidget(QtWidgets.QLabel("أيام الشهر:"))
         drow.addWidget(self.days_all)
@@ -438,7 +439,7 @@ class MfgCostsScreen(QtWidgets.QWidget):
         btn_del.clicked.connect(self.del_summary_row)
         btn_reset = kit.PushButton("↺ استعادة الصفوف الأساسية")
         btn_reset.clicked.connect(self.reset_summary)
-        row = QtWidgets.QHBoxLayout()
+        row = WrapRow()
         row.addWidget(btn_add)
         row.addWidget(btn_del)
         row.addWidget(btn_reset)
@@ -1249,7 +1250,7 @@ class MfgCostsScreen(QtWidgets.QWidget):
         box.accepted.connect(dlg.accept)
         box.rejected.connect(dlg.reject)
         t.itemChanged.connect(upd)
-        row = QtWidgets.QHBoxLayout()
+        row = WrapRow()
         row.addWidget(QtWidgets.QLabel("تاريخ القيد:"))
         row.addWidget(d)
         row.addStretch(1)

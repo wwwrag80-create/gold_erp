@@ -19,6 +19,7 @@ from ui.widgets.common import (busy, confirm_post, big_label, posted, date_edit,
 
 from ui.widgets.edit_mode import EditModeMixin
 from services import numfmt as _nf
+from ui.widgets.wrap_row import WrapRow
 
 DRAFT_KEY = "vouchers"
 
@@ -351,7 +352,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         info_row = QtWidgets.QHBoxLayout()
         info_row.addWidget(self.balances, 1)
         lay.addLayout(info_row)
-        panels = QtWidgets.QHBoxLayout()
+        panels = WrapRow()
         panels.addWidget(gold_box, 1)
         panels.addWidget(cash_box, 1)
         lay.addLayout(panels)

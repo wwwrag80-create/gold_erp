@@ -17,6 +17,7 @@ from ui.widgets.common import (Card, big_label, date_edit, dstr, err,
 from ui.widgets.table_fit import fit_columns
 from ui.widgets.table_tools import enhance as _enhance
 from services import numfmt as _nf
+from ui.widgets.wrap_row import WrapRow
 
 
 
@@ -66,7 +67,7 @@ class AgingScreen(QtWidgets.QWidget):
         btn_print = kit.PushButton("👁 معاينة وطباعة")
         btn_print.clicked.connect(self.print_report)
 
-        head = QtWidgets.QHBoxLayout()
+        head = WrapRow()
         head.setSpacing(6)
         head.addWidget(QtWidgets.QLabel("الفئة:"))
         head.addWidget(self.kind, 0)

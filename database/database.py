@@ -1617,6 +1617,16 @@ def migrate_schema() -> None:
                 conn.execute(f"ALTER TABLE {_tbl} ADD COLUMN {_col}"
                              " REAL NOT NULL DEFAULT 0")
 
+        # 28) مكوّنات سطر الفاتورة (5.12.116): الذهب والفصوص والأحجار كما
+        #     كُتبت في السطر نفسه، بمكافئ 18. فارغة = كما في بطاقة الطقم
+        #     (حال كل سطرٍ سابق) — فلا يتغيّر شيءٌ مما سبق.
+        _cols = [r["name"] for r in conn.execute(
+            "PRAGMA table_info(invoice_items)")]
+        for _col in ("part_gold", "part_small", "part_big", "part_after"):
+            if _cols and _col not in _cols:
+                conn.execute(f"ALTER TABLE invoice_items ADD COLUMN {_col}"
+                             " REAL")
+
         # 18) سلسلة بصمات القيود — سجل تدقيق محصَّن (`models.integrity`).
         #     العمودان يبقيان فارغين للقيود السابقة حتى تُختم دفعةً
         #     واحدة من شاشة «سلامة السجل»، والفهرس يجعل قراءة رأس

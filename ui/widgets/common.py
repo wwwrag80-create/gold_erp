@@ -150,8 +150,10 @@ class ElidedLabel(QtWidgets.QLabel):
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         fm = QtGui.QFontMetrics(self.font())
-        txt = fm.elidedText(self._full, QtCore.Qt.ElideRight,
-                            max(10, self.width() - 2))
+        # 5.12.116: بعرضه الكامل لا يُقصّ (كان يُطرح منه بكسلان فيُقصّ دائماً)
+        txt = self._full if self.width() >= super().sizeHint().width() \
+            else fm.elidedText(self._full, QtCore.Qt.ElideRight,
+                               max(10, self.width() - 2))
         painter.drawText(self.rect(), int(self.alignment()), txt)
 
 

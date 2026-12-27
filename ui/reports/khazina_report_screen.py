@@ -23,6 +23,7 @@ from services import karat_view as kv
 from ui.widgets.common import big_label, date_edit, dstr, err, title_label
 from services import numfmt as _nf
 from services import work_year as _wy
+from ui.widgets.wrap_row import WrapRow
 
 PERIODS = (("month", "هذا الشهر"), ("prev_month", "الشهر الماضي"),
            ("week", "هذا الأسبوع"), ("today", "اليوم"),
@@ -52,7 +53,7 @@ class KhazinaReportScreen(QtWidgets.QWidget):
         self.period.currentIndexChanged.connect(self._period_changed)
         self.year.currentIndexChanged.connect(self._year_changed)
 
-        head = QtWidgets.QHBoxLayout()
+        head = WrapRow()
         head.addWidget(QtWidgets.QLabel("الفترة:"))
         head.addWidget(self.period)
         head.addWidget(QtWidgets.QLabel("أو سنة:"))

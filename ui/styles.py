@@ -224,6 +224,10 @@ QLabel#headerUser { color: @goldRing; font-size: 15px; font-weight: bold; }
 QFrame#header QPushButton, QFrame#header QToolButton { background: @barBtn;
   color: @barFg; border: 1px solid @barEdge; border-radius: @rCtl;
   padding: 7px 13px; }
+/* 5.12.116: سهم «نسخة» و«نشر» في حشو الزر لا فوق كلامه، بلا مربّعٍ وخطّ */
+QFrame#header QToolButton[popupMode="1"] { padding: 7px 13px 7px 27px; }
+QFrame#header QToolButton::menu-button { width: 22px; border: none;
+  background: transparent; }
 QFrame#header QPushButton:hover, QFrame#header QToolButton:hover {
   background: @barBtnHi; border-color: @gold; }
 QFrame#header QPushButton#ghost { background: @barBtn; color: @barFg; }

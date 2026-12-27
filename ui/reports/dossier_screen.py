@@ -30,6 +30,7 @@ from ui.widgets.table_fit import fit_columns
 from ui.widgets.table_tools import enhance as _enhance
 from services import numfmt as _nf
 from services import work_year as _wy
+from ui.widgets.wrap_row import WrapRow
 
 
 def rnum(v, d=2):
@@ -58,7 +59,7 @@ class DossierScreen(QtWidgets.QWidget):
         btn_copy.setObjectName("ghost")
         btn_copy.clicked.connect(self.copy_summary)
 
-        head = QtWidgets.QHBoxLayout()
+        head = WrapRow()
         head.setSpacing(6)
         head.addWidget(QtWidgets.QLabel("الجهة:"))
         head.addWidget(self.party, 0)

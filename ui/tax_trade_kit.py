@@ -23,6 +23,7 @@ from services import numfmt as _nf
 from ui.widgets.common import StatChip as Card
 from ui.widgets.common import mspin, row_height
 from ui.widgets.table_fit import fit_columns
+from ui.widgets.wrap_row import WrapRow
 
 KARATS = (18, 21, 22, 24)
 
@@ -811,10 +812,11 @@ def field(caption, widget):
     return w
 
 
-def hbox(*items, stretch=None):
+def hbox(*items, stretch=None, wrap=False):
     """صفٌّ أفقي بلا هوامش: عناصرُ وأوزانُ تمدّدها (افتراضاً الأول يتمدّد).
-    5.8.4: خاناته وأزراره بارتفاعٍ واحد، وكلٌّ في وسط الصفّ."""
-    lay = QtWidgets.QHBoxLayout()
+    5.8.4: خاناته وأزراره بارتفاعٍ واحد، وكلٌّ في وسط الصفّ.
+    `wrap` (5.12.116): ما لا يتّسع ينزل سطراً ثانياً — لا يدفع الشاشة."""
+    lay = WrapRow() if wrap else QtWidgets.QHBoxLayout()
     lay.setContentsMargins(0, 0, 0, 0)
     lay.setSpacing(6)
     for i, it in enumerate(items):

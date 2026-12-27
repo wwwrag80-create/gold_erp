@@ -1638,6 +1638,7 @@ class SalesScreen(QtWidgets.QWidget):
                         "wage": i["wage"], "karat": i.get("karat") or 0,
                         "diamond": i.get("diamond") or 0,
                         "pieces": i.get("pieces") or 0,
+                        "parts": self._parts_of(i),
                         "photo": i.get("photo") or ""})
                       for i in self.items],
         }
@@ -1681,6 +1682,9 @@ class SalesScreen(QtWidgets.QWidget):
                         wo, float(it.get("weight") or 0),
                         float(it.get("wage") or 0),
                         int(it.get("karat") or 0) or kv.active(),
+                        # مسوّدةٌ قبل 5.12.116 بلا مكوّنات: من البطاقة
+                        parts=(dict(it["parts"]) if it.get("parts")
+                               and not wo["is_bulk"] else None),
                         diamond=it.get("diamond"), pieces=it.get("pieces")))
                     ph = it.get("photo") or ""
                     if ph and pathlib.Path(ph).is_file():
@@ -2478,6 +2482,15 @@ class SalesScreen(QtWidgets.QWidget):
                 "after": kv.g(wo["stones_after_discount"], k),
                 "standing": kv.g(wo["standing_gold"], k)}
 
+    def _store_parts(self, it):
+        """مكوّنات السطر بمكافئ 18 — تُحفظ معه فيُطبع ما في الجدول."""
+        if it.get("wage_only") or it["wo"]["is_bulk"]:
+            return None
+        k = int(it.get("karat") or kv.active())
+        p = self._parts_of(it)
+        return {key: kv.store(float(p[key] or 0), k)
+                for key in invoices.PART_KEYS}
+
     def _store_w(self, it, key="weight"):
         """وزن السطر بمكافئ 18 — الحدّ الفاصل بين العرض والدفتر."""
         return kv.store(float(it.get(key) or 0),
@@ -2517,6 +2530,9 @@ class SalesScreen(QtWidgets.QWidget):
                         # يُحدِّث. الرقم التجميعي يتكرّر في الفاتورة
                         # بأسطرٍ مستقلة، ولا يميّزها إلا هذا الرقم.
                         item_id=it["item_id"],
+                        parts=(None if wo["is_bulk"] else {
+                            key: kv.g(v, k) for key, v in
+                            invoices.line_parts(it, wo).items()}),
                         diamond=float(it["diamond"] or 0),
                         pieces=it["pieces"]))
                     cart[-1]["acc"] = it["stock_account_id"]
@@ -3144,6 +3160,22 @@ class SalesScreen(QtWidgets.QWidget):
         w_big.setValue(p["big"])
         w_after.setValue(p["after"])
         w_wage.setValue(float(it.get("wage") or 0))
+        # ══ 5.12.116: الخانات متّصلة كسطر الإدخال ══
+        # كانت كل خانةٍ وحدها: يُغيَّر «الذهب» فيبقى «الوزن المقيد» — وهو
+        # الذي يُحسب به الأجر ويُرحَّل — كما كان، فكأن التعديل لم يقع.
+        rate = (max(0.0, min(1.0, 1.0 - p["after"] / p["big"]))
+                if p["big"] > 0 else float(
+                    (wo["discount_rate"] if "discount_rate" in wo.keys()
+                     else None) or self._rate))
+        self._link_parts(w_reg, w_stand, w_gold, w_small, w_big, w_after,
+                         rate)
+        shown = {w: w.value() for w in (w_reg, w_stand, w_gold, w_small,
+                                        w_big, w_after)}
+
+        def kept(w, exact):
+            """الخانة منزلتان: ما لم يُغيَّر يبقى بدقّته لا مقرَّباً."""
+            return (float(exact) if abs(w.value() - shown[w]) < 0.0005
+                    else round(w.value(), 3))
         agreed = QtWidgets.QLabel(
             f"💠 المتفق عليه مع هذا {self.PARTY}: "
             f"{_nf.f2(self._agreed_wage)}"
@@ -3203,9 +3235,9 @@ class SalesScreen(QtWidgets.QWidget):
             # المقيد من مكوّناته، أو الذهب من الوزن إن لم يُغيَّر غيره
             return self._edit_weight_item(
                 it, k, k0, reg, _w0, round(w_wage.value(), 2),
-                {"gold": round(w_gold.value(), 3),
-                 "small": round(w_small.value(), 3),
-                 "big": round(w_big.value(), 3)},
+                {"gold": kept(w_gold, p["gold"]),
+                 "small": kept(w_small, p["small"]),
+                 "big": kept(w_big, p["big"])},
                 round(w_dia.value(), 3), w_model.text().strip())
         # 4.82: وزنٌ أقل من المتاح = جزءٌ يبقى باقيه (في الخزنة للبيع، وعند
         # الجهة للمرتجع) — يُقال صراحةً؛ والأكثر منه يُسأل عنه
@@ -3252,11 +3284,11 @@ class SalesScreen(QtWidgets.QWidget):
         it.update({"karat": k, "weight": reg,
                    "wage": wage,
                    "diamond": round(w_dia.value(), 3),
-                   "gold": round(w_gold.value(), 3),
-                   "small": round(w_small.value(), 3),
-                   "big": round(w_big.value(), 3),
-                   "after": round(w_after.value(), 3),
-                   "standing": round(w_stand.value() or reg, 3)})
+                   "gold": kept(w_gold, p["gold"]),
+                   "small": kept(w_small, p["small"]),
+                   "big": kept(w_big, p["big"]),
+                   "after": kept(w_after, p["after"]),
+                   "standing": kept(w_stand, p["standing"]) or reg})
         typed = w_model.text().strip()
         cur_model = ((wo["model_no"] if "model_no" in wo.keys() else "")
                      or "").strip()
@@ -3274,6 +3306,56 @@ class SalesScreen(QtWidgets.QWidget):
                 pass      # الموديل وصفي: فشله لا يُبطل تصحيح الأوزان
         self._wage_hint(kv.rate(kv.rate_store(it["wage"], k)))
         self.render_items()
+
+    @staticmethod
+    def _link_parts(reg, stand, gold, small, big, after, rate):
+        """يصل خانات الوزن الست في نافذة التعديل (5.12.116).
+
+        المقيد = الذهب + الفصوص + الأحجار بعد الخصم، والقائم = الذهب +
+        الفصوص + الأحجار. فتغيير أي مكوّنٍ يغيّر الوزنين، وكتابة «الوزن
+        المقيد» نفسه يتبعها الذهب (الفصوص والأحجار كما هي)."""
+        st = {"on": False, "rate": float(rate)}
+
+        def run(fn):
+            def go(*_):
+                if st["on"]:
+                    return
+                st["on"] = True
+                try:
+                    fn()
+                finally:
+                    st["on"] = False
+            return go
+
+        def totals():
+            stand.setValue(gold_math.standing_gold(
+                gold.value(), small.value(), big.value()))
+            reg.setValue(round(gold.value() + small.value()
+                               + after.value(), 3))
+
+        def by_big():
+            after.setValue(gold_math.stones_after_discount(
+                big.value(), st["rate"]))
+            totals()
+
+        def by_after():
+            if big.value() > 0:
+                st["rate"] = max(0.0, min(
+                    1.0, 1.0 - after.value() / big.value()))
+            totals()
+
+        def by_reg():
+            g = round(reg.value() - small.value() - after.value(), 3)
+            if g > 0:
+                gold.setValue(g)
+                stand.setValue(gold_math.standing_gold(
+                    g, small.value(), big.value()))
+
+        gold.valueChanged.connect(run(totals))
+        small.valueChanged.connect(run(totals))
+        big.valueChanged.connect(run(by_big))
+        after.valueChanged.connect(run(by_after))
+        reg.valueChanged.connect(run(by_reg))
 
     def _edit_weight_item(self, it, k, k0, reg, w0, wage, parts, dia,
                           model):
@@ -3922,6 +4004,8 @@ class SalesScreen(QtWidgets.QWidget):
                       "karat": int(i.get("karat") or kv.active()),
                       # 5.0: الماس للعرض — لا يدخل الوزن ولا الأجرة
                       "diamond": float(i.get("diamond") or 0),
+                      # 5.12.116: ومكوّناته كما في الجدول — للطباعة
+                      "parts": self._store_parts(i),
                       "wage_override": (None if internal
                                         else self._wage_store(i))})
                     for i in self.items]

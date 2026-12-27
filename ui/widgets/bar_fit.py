@@ -6,8 +6,9 @@
 (اسمها وأدواتها وأقسامها و«رجوع») كان يعصر أزراره حتى تصير «كش…حساب».
 
 الآن: **ما دام العرض كافياً فلا شيء يتغيّر.** وحين يضيق:
-* الشريط العلوي يُخفي ما ليس زرّاً (اسم المستخدم ثم العنوان ثم «العيار:»)
-  ويضيّق البحث، ثم تبقى أيقونات الأزرار بلا كلام.
+* الشريط العلوي يختصر ما ليس زرّاً ثم يُخفيه (اسم المستخدم، ثم «العيار:»،
+  ثم اسم النظام) ويضيّق البحث، ثم تبقى أيقونات الأزرار بلا كلام.
+  5.12.116: وكل ما يظهر فيه يظهر **كاملاً** — لا كلامَ مقصوصاً بنقاط.
 * شريط الشاشة يختصر «رجوع: …» إلى «رجوع»، فإن لم يكفِ نزلت أدوات الشاشة
   وأقسامها إلى سطرٍ ثانٍ تحته — كاملةً لا مقصوصة.
 """
@@ -29,32 +30,65 @@ class HeaderFit(QtCore.QObject):
     """الشريط العلوي: يضيق مع النافذة ولا يفرض عليها عرضاً."""
 
     def __init__(self, bar, quick, optional, buttons):
+        """`optional` بترتيب الاختصار: عنصرٌ يُخفى، أو (ملصق، دالة النص
+        الكامل، دالة النص المختصر) يُختصر."""
         super().__init__(bar)
         self.bar, self.quick = bar, quick
-        self.optional = list(optional)       # بترتيب إخفائها
+        self.optional = list(optional)
         self.buttons = list(buttons)
         self._full = {b: b.text() for b in self.buttons}
         self._quick_w = quick.width() if quick.width() > 60 else 200
         self._level = 0
         self._busy = False
+        self._seen = None
+        self._timer = QtCore.QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._maybe)
         bar.setSizePolicy(_IGN, _FIX)
         bar.installEventFilter(self)
 
     def eventFilter(self, obj, ev):
         if ev.type() == _EV.Resize:
             self.fit()
+        elif ev.type() == _EV.LayoutRequest and not self._busy:
+            self._timer.start(0)         # تغيّر نصٌّ فيه (تحديثٌ متاح، الاسم)
         return False
+
+    def _state(self):
+        """ما يُبنى عليه الاختصار: العرض ونصوص الشريط الكاملة."""
+        return (self.bar.width(), self._level, tuple(
+            o[1]() for o in self.optional if isinstance(o, tuple)), tuple(
+            b.text() for b in self.buttons))
+
+    def _maybe(self):
+        try:
+            if self._state() != self._seen:
+                self.fit()
+        except RuntimeError:
+            pass
 
     def _set(self, level):
         n = len(self.optional)
         for i, w in enumerate(self.optional):
-            w.setVisible(i >= level)
+            if isinstance(w, tuple):
+                w[0].setText(w[1 if i >= level else 2]())
+            else:
+                w.setVisible(i >= level)
         self.quick.setFixedWidth(self._quick_w if level < n else 130)
         icons = level > n
         for b in self.buttons:
             full = self._full[b]
             b.setText(full.split(" ")[0] if icons else full)
         self._level = level
+
+    def _level_heights(self):
+        """أزرار الشريط كلها بارتفاعٍ واحد (كان بعضها أعلى من بعض)."""
+        bs = [b for b in self.bar.findChildren(QtWidgets.QAbstractButton)
+              if b.parent() is self.bar]
+        h = max((b.sizeHint().height() for b in bs), default=0)
+        for b in bs:
+            if h and (b.minimumHeight(), b.maximumHeight()) != (h, h):
+                b.setFixedHeight(h)
 
     def _need(self):
         lay = self.bar.layout()
@@ -72,12 +106,13 @@ class HeaderFit(QtCore.QObject):
             for b in self.buttons:
                 if not icons or b.text() != self._full[b].split(" ")[0]:
                     self._full[b] = b.text()
+            self._level_heights()
             top = len(self.optional) + 1
             for level in range(0, top + 1):
-                if level != self._level:
-                    self._set(level)
+                self._set(level)
                 if self._need() <= self.bar.width() or level == top:
                     break
+            self._seen = self._state()
         except RuntimeError:
             pass
         finally:

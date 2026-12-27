@@ -29,6 +29,7 @@ from models import mfg_dept_summary as ms
 from services import karat_view as kv
 from services import numfmt as _nf
 from ui.widgets.common import date_edit, dstr, err, make_table
+from ui.widgets.wrap_row import WrapRow
 
 REAL = "الرصيد الواقعي"
 
@@ -282,7 +283,7 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
         btn_print.clicked.connect(self.print)
         self.span = QtWidgets.QLabel("")
         self.span.setObjectName("cardSub")
-        bar = QtWidgets.QHBoxLayout()
+        bar = WrapRow()
         bar.setSpacing(6)
         bar.addWidget(QtWidgets.QLabel("الفترة:"))
         bar.addWidget(self.mode)
@@ -671,7 +672,7 @@ class MfgDeptSummaryScreen(QtWidgets.QWidget):
         self.month.currentIndexChanged.connect(self._period_changed)
         self.year.valueChanged.connect(self._period_changed)
 
-        head = QtWidgets.QHBoxLayout()
+        head = WrapRow()
         head.setSpacing(6)
         head.addWidget(title_label(self.title))
         head.addStretch(1)

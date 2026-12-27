@@ -16,6 +16,7 @@ from ui.widgets.table_tools import enhance
 from services import numfmt as _nf
 from ui.widgets.common import guard_click
 from ui.widgets.common import live_search
+from ui.widgets.wrap_row import WrapRow
 
 TYPE_ITEMS = [("عميل", "customer"), ("مورد", "supplier"),
               ("شريك", "partner"), ("موظف", "employee"),
@@ -192,7 +193,7 @@ class EntitiesScreen(QtWidgets.QWidget):
         btn_del = kit.PushButton("حذف الجهة المحددة (بلا حركات فقط)")
         btn_del.setObjectName("danger")
         btn_del.clicked.connect(self.delete_selected)
-        frow = QtWidgets.QHBoxLayout()
+        frow = WrapRow()
         frow.addWidget(QtWidgets.QLabel("النوع:"))
         frow.addWidget(self.f_type)
         frow.addWidget(self.f_search, 1)

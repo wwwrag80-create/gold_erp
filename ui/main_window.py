@@ -395,15 +395,16 @@ class MainWindow(QtWidgets.QMainWindow):
         h.setContentsMargins(14, 8, 14, 8)
         h.setSpacing(10)
 
-        # العنوان واسم المستخدم يُقصّان عند الضيق ولا يفرضان عرضاً
-        t = ElidedLabel(self._app_title(), minimum=90)
+        # 5.12.116: الاسم كاملاً بلا قصّ — والعيار في قائمته بجانبه، فلا
+        # يُكرَّر هنا. وما لا يتّسع يُختصر أو يُخفى كاملاً (`HeaderFit`)
+        t = ElidedLabel(self._bar_title(), minimum=9999)
         t.setObjectName("headerTitle")
         self._title_lbl = t
 
         # ── البحث السريع ──
         # السؤال الأكثر تكراراً في أي نظام محاسبي: «كم على فلان؟».
         # اسمٌ من أي مكان ← كشف حسابه مباشرةً.
-        self.quick = search_combo("🔍 بحث باسم الجهة أو الحساب…")
+        self.quick = search_combo("🔍 جهة أو حساب…")
         self.quick.setFixedWidth(200)
         self.quick.setMinimumWidth(200)
         self.quick.setSizePolicy(QtWidgets.QSizePolicy.Fixed,
@@ -420,6 +421,7 @@ class MainWindow(QtWidgets.QMainWindow):
             # والفهرس يتجدّد عند العودة إلى الخانة — فيظهر فيه الحساب
             # الذي أُضيف بعد فتح البرنامج
             self.quick.lineEdit().installEventFilter(self)
+            self.quick.lineEdit().textEdited.connect(self._quick_typed)
         except Exception:
             pass
         # القائمة تُملأ بعد اكتمال الإقلاع فلا تتأخّر النافذة — وبعد اتّضاح
@@ -469,7 +471,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.karat_box.setCurrentIndex(_idx)
         self.karat_box.currentIndexChanged.connect(self._change_karat)
 
-        u = ElidedLabel(self._user_label(), minimum=110)
+        u = ElidedLabel(self._user_label(), minimum=9999)
         u.setObjectName("headerUser")
         self._hdr_user = u
 
@@ -559,7 +561,8 @@ class MainWindow(QtWidgets.QMainWindow):
         # 5.12.97: يضيق مع النافذة (لوحيٌّ يُمسك طولياً) ولا يفرض عرضه عليها
         from ui.widgets.bar_fit import HeaderFit
         self._header_fit = HeaderFit(
-            header, self.quick, (u, t, lbl_karat),
+            header, self.quick,
+            ((u, self._user_label, self._user_short), lbl_karat, u, t),
             (btn_view, btn_update, btn_pub, btn_backup))
 
         # ── شريط الأوامر الموحّد ──
@@ -1602,16 +1605,43 @@ class MainWindow(QtWidgets.QMainWindow):
         return super().eventFilter(obj, ev)
 
     def _quick_focus(self, obj):
-        """5.8.5: فهرس البحث السريع يتجدّد عند التركيز عليه (إن مضى عليه
-        أكثر من ربع دقيقة والخانة فارغة) — فيظهر فيه الحساب الجديد."""
+        """فهرس البحث السريع يتجدّد عند التركيز عليه إن تغيّرت الحسابات أو
+        الجهات — فيظهر الحساب الجديد **فور إضافته** (5.12.116: كان لا
+        يُقرأ إلا بعد ربع دقيقة من آخر قراءة)."""
         try:
             q = self.__dict__.get("quick")
             if q is None or obj is not q.lineEdit() \
                     or q.lineEdit().text().strip():
                 return
-            import time
-            if time.monotonic() - self.__dict__.get("_quick_at", 0) > 15:
+            if self._quick_stale():
                 self._load_quick_index()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _quick_sign():
+        """بصمة الحسابات والجهات: تتغيّر بإضافةٍ أو حذفٍ أو تعديل اسمٍ أو
+        تجميد — استعلامٌ خفيف (أقل من جزءٍ من الثانية)."""
+        with db(readonly=True) as conn:
+            a = conn.execute(
+                "SELECT code, name, is_postable, is_active FROM accounts"
+                " ORDER BY id").fetchall()
+            e = conn.execute("SELECT account_id, name FROM entities WHERE"
+                             " is_deleted=0 ORDER BY id").fetchall()
+        return hash((tuple(map(tuple, a)), tuple(map(tuple, e))))
+
+    def _quick_stale(self):
+        return self._quick_sign() != self.__dict__.get("_quick_sig")
+
+    def _quick_typed(self, text):
+        """يكتب والخانة مفتوحةٌ من قبل: أول حرفٍ يقرأ الجديد كذلك — وما
+        كُتب يبقى كما هو."""
+        try:
+            if len(str(text).strip()) != 1 or not self._quick_stale():
+                return
+            self._load_quick_index()
+            self.quick.lineEdit().setText(text)
+            self.quick._typed(text)
         except Exception:
             pass
 
@@ -2596,6 +2626,14 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception:
             return config.APP_NAME
 
+    @classmethod
+    def _bar_title(cls):
+        """اسم النظام في الشريط العلوي: «نظام إدارة حسابات الذهب»."""
+        return cls._app_title().split(" — ")[0]
+
+    def _user_short(self):
+        return str(self.user.get("full_name") or self.user["username"])
+
     def _factory_name(self):
         """اسم المصنع المعروض: المعتمد في «هوية المصنع» إن ضُبطت."""
         try:
@@ -2607,10 +2645,10 @@ class MainWindow(QtWidgets.QMainWindow):
         return tenant.factory_name()
 
     def _user_label(self):
+        fac = self._factory_name()
         role = ("المدير العام" if self.is_super
-                else f"المنشأة: {self._factory_name()}")
-        return (f"{self.user.get('full_name') or self.user['username']}"
-                f" — {role}")
+                else f"المنشأة: {fac}" if fac else "")
+        return self._user_short() + (f" — {role}" if role else "")
 
     def refresh_identity(self):
         """الاسم والشعار في الواجهة بعد تغيير الهوية (القوالب تقرؤها
@@ -2998,7 +3036,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.setWindowTitle(self._app_title())
             tl = getattr(self, "_title_lbl", None)
             if tl is not None:
-                tl.setText(self._app_title())
+                tl.setText(self._bar_title())
             # الوحدة الجديدة للنظام كله: عيار صندوق الكسر في المبيعات
             # والتوريد يتبعها من الآن (يُنسى آخر اختيارٍ بالعيار القديم)
             for _pref in ("sales_scrap_karat", "supply_scrap_karat"):
@@ -4114,6 +4152,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """
         try:
             from models.accounts import list_postable
+            sig = self._quick_sign()
             with db(readonly=True) as conn:
                 ents = conn.execute(
                     "SELECT e.name, a.code FROM entities e"
@@ -4136,8 +4175,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if self.quick.lineEdit():
                 self.quick.lineEdit().clear()
             self.quick.blockSignals(False)
-            import time
-            self._quick_at = time.monotonic()
+            self._quick_sig = sig
         except Exception:
             pass          # البحث السريع رفاهية لا تُعطّل الإقلاع
 

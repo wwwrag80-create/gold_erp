@@ -159,11 +159,16 @@ class StocktakeScreen(QtWidgets.QWidget):
         top.addLayout(form)
         top.addWidget(btn_reconcile)
 
-        box = QtWidgets.QGroupBox(
+        # 5.12.116: الشرح سطرٌ يلتفّ — كان عنوانَ الصندوق فيفرض عرضه كلّه
+        box = QtWidgets.QGroupBox("الجرد والمطابقة")
+        bl = QtWidgets.QVBoxLayout(box)
+        note = QtWidgets.QLabel(
             "مطابق: مسجَّل ومُجرَّد. عجز/مفقود: مسجَّل بالنظام ولم يُجرَد "
             "(يُقيَّد ويُخرَج من الرصيد المتاح). زيادة: مُجرَد ولا يطابق أي "
             "طقم متاح بالنظام (يُبلَّغ فقط دون قيد آلي — يحتاج مراجعة يدوية)")
-        bl = QtWidgets.QVBoxLayout(box)
+        note.setObjectName("cardSub")
+        note.setWordWrap(True)
+        bl.addWidget(note)
         bl.addLayout(top)
 
         self.result_table = make_table()

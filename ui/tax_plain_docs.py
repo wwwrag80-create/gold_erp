@@ -62,7 +62,8 @@ class PlainDocsTab(QtWidgets.QWidget):
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(4, 0, 4, 4)
         lay.setSpacing(6)
-        lay.addLayout(tk.hbox(self.period, self.q, stretch=[0, 1]))
+        lay.addLayout(tk.hbox(self.period, self.q, stretch=[0, 1],
+                              wrap=True))
         lay.addWidget(note)
         lay.addLayout(tk.cards(self.c_n, self.c_total))
         lay.addWidget(self.empty)

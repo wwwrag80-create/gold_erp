@@ -18,6 +18,7 @@ from ui.widgets.common import (ask, big_label, date_edit, dstr, err, fill,
                                info, make_table, search_combo, title_label)
 from services import numfmt as _nf
 from services import work_year as _wy
+from ui.widgets.wrap_row import WrapRow
 
 
 class WorkshopAccountsScreen(QtWidgets.QWidget):
@@ -67,7 +68,7 @@ class WorkshopAccountsScreen(QtWidgets.QWidget):
         btn_print = kit.PushButton("🖨 طباعة المقارنة")
         btn_print.clicked.connect(self.print_cmp)
 
-        head = QtWidgets.QHBoxLayout()
+        head = WrapRow()
         head.setSpacing(6)
         head.addWidget(QtWidgets.QLabel("الحساب:"))
         head.addWidget(self.account, 0)
@@ -80,7 +81,7 @@ class WorkshopAccountsScreen(QtWidgets.QWidget):
         head.addWidget(btn_add, 0)
         head.addStretch(1)
 
-        row2 = QtWidgets.QHBoxLayout()
+        row2 = WrapRow()
         row2.addWidget(btn_reload)
         row2.addWidget(btn_del)
         row2.addWidget(btn_clear)

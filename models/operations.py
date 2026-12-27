@@ -27,6 +27,7 @@ def _invoice_cart(conn, invoice_id):
         " COALESCE(it.karat,0) karat, it.wages,"
         " COALESCE(it.line_note,'') line_note,"
         " COALESCE(it.diamond,0) diamond,"
+        " it.part_gold, it.part_small, it.part_big, it.part_after,"
         " COALESCE(w.is_service,0) is_service"
         " FROM invoice_items it JOIN work_orders w ON w.id=it.work_order_id"
         " WHERE it.invoice_id=? ORDER BY it.id",
@@ -38,6 +39,9 @@ def _invoice_cart(conn, invoice_id):
              "weight": r["registered_weight"],
              "karat": r["karat"],
              "diamond": r["diamond"],
+             # 5.12.116: مكوّنات السطر كما كُتبت فيه — تنتقل معه
+             "parts": (None if r["part_gold"] is None else
+                       {k: r["part_" + k] for k in invoices.PART_KEYS}),
              "wage_override": r["wage_per_gram"]} for r in rows]
 
 
@@ -50,7 +54,7 @@ def _cart_now(conn, invoice_id):
     for c in cart:
         if not c.get("wage_only") and wo_moves.whole_piece(
                 conn, c["work_order_id"], invoice_id):
-            c["weight"] = None
+            c["weight"] = c["parts"] = None
     return cart
 
 

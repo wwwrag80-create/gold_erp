@@ -28,6 +28,7 @@ from ui.widgets.common import (Card, big_label, date_edit, dstr, err, fill,
 from ui.widgets.table_tools import enhance as _enhance
 from services import numfmt as _nf
 from services import work_year as _wy
+from ui.widgets.wrap_row import WrapRow
 
 
 class MovementScreen(QtWidgets.QWidget):
@@ -53,7 +54,7 @@ class MovementScreen(QtWidgets.QWidget):
         btn_copy.setObjectName("ghost")
         btn_copy.clicked.connect(self.copy_summary)
 
-        head = QtWidgets.QHBoxLayout()
+        head = WrapRow()
         head.setSpacing(6)
         head.addWidget(QtWidgets.QLabel("الحساب:"))
         head.addWidget(self.account, 0)

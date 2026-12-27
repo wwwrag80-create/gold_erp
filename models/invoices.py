@@ -393,6 +393,8 @@ def _fetch_cart_lines(conn, cart, kind, skip_ids=None, invoice_date=None):
                     # لا يدخل الوزن ولا الأجر ولا القيد
                     "pieces": int(c.get("pieces") or 0),
                     "pieces_given": c.get("pieces") not in (None, ""),
+                    # 5.12.116: مكوّنات السطر كما كُتبت — للعرض والطباعة
+                    "parts": c.get("parts"),
                     "src_item_id": c.get("src_item_id"),
                     "gold_price": c.get("gold_price")})
     return out
@@ -754,36 +756,43 @@ def _verify_posted(conn, invoice_id, entry_id):
 
 
 def _sync_wo_weight(conn, wo, new_reg, username,
-                    why="اعتماد وزن عائد بالمرتجع"):
+                    why="اعتماد وزن عائد بالمرتجع", parts=None):
     """يعتمد وزناً جديداً لبطاقة الطقم — بالنسبة نفسها لمكوّناته.
 
     الوزن المقيد مشتقّ من الذهب والفصوص والأحجار ونسبة الخصم؛ فتغييره
     وحده يجعل البطاقة غير متسقة. نضبط المكوّنات بنفس النسبة فيبقى
-    التفصيل موافقاً للإجمالي.
+    التفصيل موافقاً للإجمالي. و`parts` (5.12.116): مكوّناتٌ كُتبت في السطر
+    ومجموعها هو الوزن الجديد — تُكتب كما هي لا بالنسبة.
     """
     old = float(wo["registered_weight"] or 0)
     if abs(old) < 1e-9:
         return False
     k = float(new_reg) / old
+    p = {x: float((parts or {}).get(x) or 0) for x in PART_KEYS}
+    if p["gold"] > 0 and abs(p["gold"] + p["small"] + p["after"]
+                             - float(new_reg)) < 0.011:
+        g, sm, bg, af = (p[x] for x in PART_KEYS)
+        rate = 1.0 - af / bg if bg > 0 else float(wo["discount_rate"] or 0)
+        new = (g, sm, bg, af, g + sm + bg, g + sm + bg, sm + bg)
+    else:
+        rate = float(wo["discount_rate"] or 0)
+        new = tuple(float(wo[c] or 0) * k for c in (
+            "gold_weight", "small_stones", "big_stones",
+            "stones_after_discount", "standing_gold", "gross_weight",
+            "stones_weight"))
     conn.execute(
         "UPDATE work_orders SET registered_weight=?, gold_weight=?,"
         " small_stones=?, big_stones=?, stones_after_discount=?,"
-        " standing_gold=?, gross_weight=?, stones_weight=? WHERE id=?",
-        (round(new_reg, 3),
-         round(float(wo["gold_weight"] or 0) * k, 3),
-         round(float(wo["small_stones"] or 0) * k, 3),
-         round(float(wo["big_stones"] or 0) * k, 3),
-         round(float(wo["stones_after_discount"] or 0) * k, 3),
-         round(float(wo["standing_gold"] or 0) * k, 3),
-         round(float(wo["gross_weight"] or 0) * k, 3),
-         round(float(wo["stones_weight"] or 0) * k, 3),
-         wo["id"]))
+        " standing_gold=?, gross_weight=?, stones_weight=?,"
+        " discount_rate=? WHERE id=?",
+        (round(new_reg, 3), *(round(x, 3) for x in new), rate, wo["id"]))
     log_action(conn, username, "update", "work_orders", wo["id"],
                f"{why}: {_nf.f2(old, sep=False)} ← {_nf.f2(new_reg, sep=False)} جم")
     return True
 
 
-def _numeric_keep_weight(conn, wo, weight, username, trade=SALE):
+def _numeric_keep_weight(conn, wo, weight, username, trade=SALE,
+                         parts=None):
     """5.12.100 — الخزنة بالأرقام («محلات» و«عميل»): الطقم الداخل الخزنة
     (شراءً أو مرتجعاً) يحفظ وزنه على بطاقته فيُقترح عند بيعه — بلا قيد:
     الحساب تأثّر بوزن الفاتورة نفسها."""
@@ -795,7 +804,7 @@ def _numeric_keep_weight(conn, wo, weight, username, trade=SALE):
         return False
     return _sync_wo_weight(conn, wo, w, username,
                            "وزن الشراء" if trade == PURCHASE
-                           else "وزن المرتجع")
+                           else "وزن المرتجع", parts=parts)
 
 
 def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
@@ -986,6 +995,7 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
                  _icur.lastrowid))
         else:
             _set_pieces(conn, _icur.lastrowid, li, wo)
+        _set_parts(conn, _icur.lastrowid, li, wo)
         if li.get("wage_only"):
             continue                 # أجرٌ فقط: لا مخزون يتحرّك
         if kind == "sale_return" and not wo["is_bulk"] and not li.get("acc"):
@@ -1001,7 +1011,8 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
             conn.execute("UPDATE work_orders SET status=? WHERE id=?",
                         (new_status, wo["id"]))
             if kind == "sale_return":
-                _numeric_keep_weight(conn, wo, li["weight"], username, trade)
+                _numeric_keep_weight(conn, wo, li["weight"], username, trade,
+                                     li.get("parts"))
 
     # صورة QR **خارج** المعاملة: بناؤها استيراد مكتبة وكتابة ملف،
     # وفعلهما داخل المعاملة يحبس قفل الكتابة ويجمّد الواجهة. النص
@@ -1196,6 +1207,39 @@ def _set_pieces(conn, item_id, li, wo):
                      (n, item_id))
 
 
+PART_KEYS = ("gold", "small", "big", "after")
+_CARD_PART = {"gold": "gold_weight", "small": "small_stones",
+              "big": "big_stones", "after": "stones_after_discount"}
+
+
+def line_parts(it, wo):
+    """مكوّنات سطر الفاتورة بمكافئ 18 (5.12.116): المكتوبة في السطر نفسه،
+    وإلا فمكوّنات بطاقة الطقم — وللشاشة وقالب الطباعة مرجعٌ واحد."""
+    if it is not None and "part_gold" in it.keys() \
+            and it["part_gold"] is not None:
+        p = {k: float(it["part_" + k] or 0) for k in PART_KEYS}
+        p["standing"] = round(p["gold"] + p["small"] + p["big"], 3)
+        return p
+    p = {k: float((wo[c] if wo else 0) or 0) for k, c in _CARD_PART.items()}
+    p["standing"] = float((wo["standing_gold"] if wo else 0) or 0)
+    return p
+
+
+def _set_parts(conn, item_id, li, wo):
+    """يحفظ مكوّنات السطر إن خالفت بطاقة الطقم — للعرض والطباعة، بلا أثرٍ
+    في وزنٍ أو قيد. وما وافقها يبقى فارغاً فيتبع البطاقة كما كان."""
+    p = li.get("parts")
+    if not p or li.get("wage_only") or wo["is_bulk"]:
+        return
+    vals = [round(max(0.0, float(p.get(k) or 0)), 3) for k in PART_KEYS]
+    same = all(abs(v - float(wo[_CARD_PART[k]] or 0)) < 0.011
+               for k, v in zip(PART_KEYS, vals))
+    if same or not any(vals):
+        vals = [None] * 4
+    conn.execute("UPDATE invoice_items SET part_gold=?, part_small=?,"
+                 " part_big=?, part_after=? WHERE id=?", (*vals, item_id))
+
+
 def last_pieces(conn, wo):
     """العدد المقترح للطقم: آخر ما كُتب له في فاتورة، وإلا عدد بطاقته، وإلا
     واحد (5.12.106)."""
@@ -1225,7 +1269,8 @@ def get_invoice_full(conn, invoice_id):
         " COALESCE(it.line_note,'') line_note, it.stock_account_id,"
         " COALESCE(it.diamond,0) diamond, COALESCE(it.pieces,0) pieces,"
         " w.work_order_no, w.is_bulk, COALESCE(w.is_service,0) is_service,"
-        " w.gold_weight, w.small_stones, w.big_stones, w.stones_after_discount"
+        " w.gold_weight, w.small_stones, w.big_stones, w.stones_after_discount,"
+        " it.part_gold, it.part_small, it.part_big, it.part_after"
         " FROM invoice_items it JOIN work_orders w ON w.id=it.work_order_id"
         " WHERE it.invoice_id=? ORDER BY it.id", (invoice_id,)).fetchall()
     return inv, items
@@ -1815,6 +1860,15 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
             if li.get("karat"):
                 conn.execute("UPDATE invoice_items SET karat=? WHERE id=?",
                              (int(li["karat"]), prev["id"]))
+            # 5.12.116: ومكوّناته كما كُتبت. ومن عدّل الوزن وحده (رابط
+            # المدير) لا تبقى على سطره مكوّناتُ وزنٍ سابق
+            if li.get("parts"):
+                _set_parts(conn, prev["id"], li, wo)
+            elif prev.get("part_gold") is not None and abs(
+                    w - float(prev["registered_weight"] or 0)) >= 0.001:
+                conn.execute("UPDATE invoice_items SET part_gold=NULL,"
+                             " part_small=NULL, part_big=NULL,"
+                             " part_after=NULL WHERE id=?", (prev["id"],))
 
         if prev is None:
             _nc = conn.execute(
@@ -1826,6 +1880,7 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
                  int(li.get("karat") or 0), li.get("acc"),
                  li.get("note") or "", li.get("diamond") or 0.0))
             _set_pieces(conn, _nc.lastrowid, li, wo)
+            _set_parts(conn, _nc.lastrowid, li, wo)
             if _svc:
                 dg += wages
                 added.append(f"{wo['work_order_no']} {_nf.f2(wages)}")
@@ -2029,7 +2084,7 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
             if not li.get("wage_only") and is_last_movement(
                     conn, li["wo"]["id"], invoice_id):
                 _numeric_keep_weight(conn, li["wo"], li["weight"], username,
-                                     trade_of(inv))
+                                     trade_of(inv), li.get("parts"))
     _resync_wos(conn, _wos_before + _invoice_wos(conn, invoice_id),
                 username)
     return {"id": invoice_id, "invoice_no": inv["invoice_no"],

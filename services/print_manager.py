@@ -736,11 +736,9 @@ def _tpl_invoice(conn, invoice_id):
         if not (wo is not None and "is_service" in wo.keys()
                 and wo["is_service"]):
             n_sets += 1
-        gold = (wo["gold_weight"] if wo else 0) or 0
-        small = (wo["small_stones"] if wo else 0) or 0
-        big = (wo["big_stones"] if wo else 0) or 0
-        after = (wo["stones_after_discount"] if wo else 0) or 0
-        standing = (wo["standing_gold"] if wo else 0) or 0
+        _p = invoices.line_parts(it, wo)     # المكتوبة في السطر أو بطاقته
+        gold, small, big, after, standing = (
+            _p[k] for k in ("gold", "small", "big", "after", "standing"))
         reg = it["registered_weight"]
         if wo is not None and "is_service" in wo.keys() \
                 and wo["is_service"]:
@@ -7778,11 +7776,9 @@ def _tpl_invoices_combined(conn, _id=0, invoice_ids=None):
                 st = g = reg
                 sm = bg = af = 0.0
             else:
-                st = float(it["standing_gold"] or 0)
-                g = float(it["gold_weight"] or 0)
-                sm = float(it["small_stones"] or 0)
-                bg = float(it["big_stones"] or 0)
-                af = float(it["stones_after_discount"] or 0)
+                _p = _iv.line_parts(it, it)
+                st, g, sm, bg, af = (_p[k] for k in (
+                    "standing", "gold", "small", "big", "after"))
             for k2, v in (("reg", reg), ("st", st), ("g", g), ("sm", sm),
                           ("bg", bg), ("af", af)):
                 t[k2] += v

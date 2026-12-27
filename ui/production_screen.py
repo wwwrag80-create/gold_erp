@@ -224,6 +224,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
 
     def _build_header(self):
         box = QtWidgets.QGroupBox("① وجهة الدفعة وتاريخها")
+        box.setProperty("dense", True)     # كشاشة المبيعات
         self.date = date_edit()
         # ══ إلى أي حساب تدخل البضاعة ══
         # كانت تدخل الذهب المشغول وحده مهما كانت حقيقتها، فمن ورّد
@@ -319,6 +320,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         # العنوان قصير — وشرح المفاتيح تلميحٌ عند الوقوف عليه لا سطرٌ
         # يزاحم الجدول
         box = QtWidgets.QGroupBox("② إدخال الطقم")
+        box.setProperty("dense", True)     # كشاشة المبيعات
         box.setToolTip("Enter ينتقل للخانة التالية · الأسهم ← → تتنقّل · "
                        "Enter على آخر خانة يضيف السطر")
         # رقم الموديل: تصنيف وصفي يجمع الأطقم المتشابهة تصميماً.
@@ -437,13 +439,13 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
             ("العيار", self.karat, 2),
         ]
         g = QtWidgets.QGridLayout(box)
-        g.setHorizontalSpacing(5)
+        g.setHorizontalSpacing(4)
         # 5.0.5: الشاشة كاملةً بلا سحبٍ أفقي — أدنى عرضٍ يكفي رقمه (كان
         # 86 لكل خانة فزاد السطر عن الشاشة بعد خانة الماس)، والفائض من
         # عرض الشاشة يتوزّع على الخانات بنسبها
         self.model_no.setMinimumWidth(76)
         self.after.setMinimumWidth(58)
-        _min = {self.wo_no: 96, self.karat: 84, self.notes: 64}
+        _min = {self.wo_no: 88, self.karat: 80, self.notes: 52}
         self._entry_grid = g
         self._entry_cols = []          # (عنوان، خانة، تمدّد، عنوانها)
         for c, (label, widget, stretch) in enumerate(fields):
@@ -573,6 +575,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
 
     def _build_batch(self):
         box = QtWidgets.QGroupBox("③ الدفعة الحالية — قبل الترحيل")
+        box.setProperty("dense", True)     # كشاشة المبيعات
         self.grid = make_table()
         self.grid.setProperty(
             "emptyText", "الدفعة فارغة — أدخل الطقم في «إدخال الطقم» ثم "

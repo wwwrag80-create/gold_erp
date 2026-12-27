@@ -15,6 +15,7 @@ from database.database import db
 from models import worker_production as wp
 from services import numfmt as _nf
 from ui.widgets.common import ask, err
+from ui.widgets.wrap_row import WrapRow
 
 # (المفتاح، العنوان، محسوب؟)
 COLS = [
@@ -130,7 +131,7 @@ class WorkerProductionTab(QtWidgets.QWidget):
         self.state = QtWidgets.QLabel("")
         self.state.setObjectName("cardSub")
 
-        bar = QtWidgets.QHBoxLayout()
+        bar = WrapRow()
         bar.setSpacing(6)
         bar.addLayout(seg_row)
         bar.addSpacing(14)

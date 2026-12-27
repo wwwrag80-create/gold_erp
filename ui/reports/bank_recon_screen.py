@@ -25,6 +25,7 @@ from ui.widgets.common import (Card, big_label, bulk_rows, busy, date_edit,
                                reload_combo, title_label, warn)
 from services import numfmt as _nf
 from services import work_year as _wy
+from ui.widgets.wrap_row import WrapRow
 
 COLS = ["✓", "التاريخ", "المستند", "البيان", "وارد (مدين)",
         "صادر (دائن)", "مرجع الكشف", "طُوبق بواسطة"]
@@ -65,21 +66,16 @@ class BankReconScreen(QtWidgets.QWidget):
         btn_print.setObjectName("ghost")
         btn_print.clicked.connect(self.print_statement)
 
-        top = QtWidgets.QGridLayout()
-        top.addWidget(QtWidgets.QLabel("الحساب البنكي/النقدي:"), 0, 0)
-        top.addWidget(self.acc, 0, 1)
-        top.addWidget(QtWidgets.QLabel("من:"), 0, 2)
-        top.addWidget(self.d_from, 0, 3)
-        top.addWidget(QtWidgets.QLabel("إلى:"), 0, 4)
-        top.addWidget(self.d_to, 0, 5)
-        top.addWidget(btn, 0, 6)
-        top.addWidget(QtWidgets.QLabel("رصيد كشف المصرف:"), 1, 0)
-        top.addWidget(self.stmt, 1, 1)
-        top.addWidget(btn_all, 1, 2)
-        top.addWidget(btn_none, 1, 3)
-        top.addWidget(btn_save, 1, 4)
-        top.addWidget(btn_print, 1, 5)
-        top.setColumnStretch(7, 1)
+        top, top2 = WrapRow(), WrapRow()
+        for wd in (QtWidgets.QLabel("الحساب البنكي/النقدي:"), self.acc,
+                   QtWidgets.QLabel("من:"), self.d_from,
+                   QtWidgets.QLabel("إلى:"), self.d_to, btn):
+            top.addWidget(wd)
+        top.addStretch(1)
+        for wd in (QtWidgets.QLabel("رصيد كشف المصرف:"), self.stmt, btn_all,
+                   btn_none, btn_save, btn_print):
+            top2.addWidget(wd)
+        top2.addStretch(1)
 
         self.c_book = Card("رصيد الدفتر", "آخر الفترة")
         self.c_unmatched = Card("غير مطابَق", "حركاتٌ لم تظهر في الكشف")
@@ -106,6 +102,7 @@ class BankReconScreen(QtWidgets.QWidget):
         intro.setWordWrap(True)
         lay.addWidget(intro)
         lay.addLayout(top)
+        lay.addLayout(top2)
         lay.addLayout(tiles)
         lay.addWidget(self.state)
         lay.addWidget(self.table, 1)

@@ -1324,7 +1324,7 @@ class PurchaseRegisterTab(QtWidgets.QWidget):
         lay.setContentsMargins(4, 0, 4, 4)
         lay.setSpacing(6)
         lay.addLayout(tk.hbox(self.period, self.q, self.kind, self.b_search,
-                              stretch=[0, 3, 1, 0]))
+                              stretch=[0, 3, 1, 0], wrap=True))
         lay.addLayout(tk.cards(self.c_n, self.c_base, self.c_vat,
                                self.c_total))
         lay.addWidget(self.empty)
