@@ -3375,6 +3375,15 @@ class MainWindow(QtWidgets.QMainWindow):
         # والمحلي لا يفتحه إلا من على شبكة المصنع. فمن يريد أن يرى
         # عميله الصفحة يحتاج السحابة، ومن يريد ألا يخرج شيء من المصنع
         # يقصره على الشبكة.
+        # 5.12.111: رمز QR لصور الموديلات في قالب «المبيعات والمرتجع» —
+        # مخفيٌّ افتراضاً، وهذا البند يُظهره أو يخفيه
+        self._a_pqr = menu.addAction("🖼 رمز QR للصور في قالب المبيعات"
+                                     " والمرتجع")
+        self._a_pqr.setCheckable(True)
+        self._a_pqr.setToolTip("✓ ظاهر في الفاتورة المطبوعة — بلا علامة: مخفي")
+        self._a_pqr.triggered.connect(self._set_print_qr)
+        menu.aboutToShow.connect(self._sync_print_qr)
+        self._sync_print_qr()
         m_qr = menu.addMenu("🔗 رمز QR على الفاتورة")
         gq = QtWidgets.QActionGroup(menu)
         gq.setExclusive(True)
@@ -3454,6 +3463,30 @@ class MainWindow(QtWidgets.QMainWindow):
             self._refresh_current()
         except Exception:                            # noqa: BLE001
             pass
+
+    # ══ 5.12.111: رمز QR للصور في القالب — يظهر أو يُخفى ══
+    def _sync_print_qr(self):
+        try:
+            from services import invoice_share
+            with db(readonly=True) as conn:
+                on = invoice_share.print_qr(conn)
+        except Exception:                            # noqa: BLE001
+            on = False
+        a = getattr(self, "_a_pqr", None)
+        if a is not None:
+            a.blockSignals(True)
+            a.setChecked(on)
+            a.blockSignals(False)
+
+    def _set_print_qr(self, on):
+        try:
+            from services import invoice_share
+            with db() as conn:
+                invoice_share.set_print_qr(conn, bool(on),
+                                           self.user.get("username", ""))
+        except Exception as e:                       # noqa: BLE001
+            err(self, e)
+        self._sync_print_qr()
 
     def _qr_mode(self):
         try:

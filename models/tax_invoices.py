@@ -322,6 +322,111 @@ def incl_wage18(net, w18):
     return round(float(net or 0) / w, 6) if w > 0 else 0.0
 
 
+# ══════════ 5.12.111: شاشة المبيعات الضريبية بطريقتين فقط ══════════
+# «حرة» هي الطريقة الأولى «الأجر فقط» كما هي بلا تغيير. و«تلقائية»: يُكتب
+# إجمالي الفاتورة شاملاً الضريبة وسعر جرام الذهب بالعيار المختار، والنظام
+# يستخرج الضريبة من الإجمالي، وقيمة الذهب = الوزن × سعر الجرام، والأجور هي
+# الفرق: قبل الضريبة − قيمة الذهب (لا أجر ثابت ولا نسبة) — موزّعةً على الأسطر
+# بأوزانها. تُرحَّل بطريقة «سعر الجرام + الأجر» فلا يتغيّر القيد ولا الإشعار
+# الدائن ولا الإقرار ولا الفوترة الإلكترونية. وفواتير الطرق السابقة تبقى كما هي.
+FREE_LABEL = "حرة — الأجر فقط، الذهب بالوزن"
+AUTO = ("auto", "تلقائية — من الإجمالي وسعر الجرام", "gram")
+SALES_PRICING = (("wage", FREE_LABEL), AUTO[:2])
+
+
+def _spread(cents, weights):
+    """هللاتٌ صحيحة على الأسطر بأوزانها — مجموعها `cents` تماماً (الباقي
+    لأكبر الكسور، ثم للأثقل)."""
+    ws = [max(0.0, float(w or 0)) for w in weights]
+    tw = sum(ws)
+    if not ws:
+        return []
+    if tw <= 0:
+        ws, tw = [1.0] * len(ws), float(len(ws))
+    raw = [cents * w / tw for w in ws]
+    base = [int(r // 1) for r in raw]
+    rest = cents - sum(base)
+    order = sorted(range(len(ws)), key=lambda i: (-(raw[i] - base[i]),
+                                                  -ws[i], i))
+    for i in order[:max(0, rest)]:
+        base[i] += 1
+    return base
+
+
+def auto_split(total, lines, fixed=0.0, groups=None):
+    """«تلقائية» (5.12.111): إجمالي الفاتورة شاملاً الضريبة ← تفصيله.
+
+    `lines`: [(الوزن بمكافئ 18، قيمة ذهب السطر بالريال)] · `fixed`: مبالغ
+    أسطرٍ بلا ذهب · `groups`: مفتاح الفاتورة لكل سطر إن انقسمت (الأطقم
+    والإيطالي) — فضريبة كلٍّ تُقرَّب وحدها كما ستصدر.
+
+        قبل الضريبة = الإجمالي ÷ 1.15 بالهللة · الضريبة = الباقي
+        الأجور = قبل الضريبة − قيمة الذهب — وتكون موجبةً دائماً
+
+    يعيد {net, vat, total, gold, wages, shares: [أجور كل سطر], why}. والإجمالي
+    المحسوب هو المكتوب نفسه، إلا ما لا يبلغه صافٍ بهللاتٍ كاملة (الضريبة
+    تُقرَّب مرةً على الفاتورة: 1000 مثلاً) فالأقرب إليه، وعند التساوي الأقل."""
+    t = round(max(0.0, float(total or 0)), 2)
+    gvs = [round(float(g or 0), 2) for _w, g in lines]
+    gold = round(sum(gvs), 2)
+    fixed = round(float(fixed or 0), 2)
+    out = {"net": 0.0, "vat": 0.0, "total": 0.0, "gold": gold,
+           "wages": 0.0, "shares": [0.0] * len(gvs), "why": ""}
+    if not gvs:
+        return out
+    if t <= 0:
+        out["why"] = "اكتب إجمالي الفاتورة"
+        return out
+    keys = list(groups) if groups and len(groups) == len(gvs) else \
+        [0] * len(gvs)
+    n0 = incl_doc_net(t)
+    best = None
+    for d in (0, -1, 1, -2, 2, -3, 3):
+        net = round(n0 + d / 100.0, 2)
+        wages = round(net - gold - fixed, 2)
+        if wages <= 0:
+            continue
+        shares = [c / 100.0 for c in _spread(int(round(wages * 100)),
+                                             [w for w, _g in lines])]
+        per = {}
+        for k, g, s in zip(keys, gvs, shares):
+            per[k] = round(per.get(k, 0.0) + g + s, 2)
+        if fixed:
+            per[keys[0]] = round(per.get(keys[0], 0.0) + fixed, 2)
+        vat = round(sum(doc_vat(n) for n in per.values()), 2)
+        tot = round(net + vat, 2)
+        key = (abs(round(tot - t, 2)), tot > t)
+        if best is None or key < best[0]:
+            best = (key, net, vat, tot, wages, shares)
+    if best is None:
+        net = n0
+        out.update(net=net, vat=round(t - net, 2), total=t,
+                   wages=round(net - gold - fixed, 2))
+        out["why"] = (f"الإجمالي {_nf.f2(t)} لا يغطي قيمة الذهب "
+                      f"{_nf.f2(gold)} وضريبتها — لا تبقى أجور. ارفع "
+                      "الإجمالي أو راجع سعر الجرام")
+        return out
+    _k, net, vat, tot, wages, shares = best
+    out.update(net=net, vat=vat, total=tot, wages=wages, shares=shares)
+    return out
+
+
+def auto_wage18(wages, w18):
+    """أجر الجرام (مكافئ 18) الذي يعطي أجور السطر بالهللة تماماً — كما
+    يحسبها الترحيل (الأجر × الوزن مقرّباً لهللة)."""
+    from services import gold_math
+    w = float(w18 or 0)
+    if w <= 0:
+        return 0.0
+    want = round(float(wages or 0), 2)
+    r = round(want / w, 6)
+    for d in (0, 1, -1, 2, -2, 3, -3, 4, -4):
+        c = round(r + d / 1e6, 6)
+        if gold_math.total_wages(c, w) == want:
+            return c
+    return r
+
+
 # ══════════════════════════ الإصدار ══════════════════════════
 def walkin_customer(conn, create=True):
     """حساب «عميل نقدي» للمبيعات المبسطة لأفرادٍ لا يُفتح لهم حساب — يُنشأ

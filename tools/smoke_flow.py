@@ -1492,6 +1492,12 @@ def main():
     # ══ الرمز يظهر فعلاً في ورقة الطباعة حين يُفعَّل ══
     # الفحص من طرفٍ إلى طرف: من خانة التفعيل إلى وسم <img> في القالب.
     from services import print_manager as _pm
+    # 5.12.111: رمز الصور مخفيٌّ افتراضاً — «⚙ عرض» يُظهره
+    _html_hidden = _pm.build_html("invoice", inv_on["id"])
+    check("رمز الصور مخفيٌّ افتراضاً في القالب (5.12.111)",
+          "data:image/png;base64," not in _html_hidden)
+    with db() as conn:
+        _ish.set_print_qr(conn, True, "admin")
     _html_on = _pm.build_html("invoice", inv_on["id"])
     _html_off = _pm.build_html("invoice", inv_off["id"])
     check("وسم QR يظهر في قالب الفاتورة المفعَّلة",

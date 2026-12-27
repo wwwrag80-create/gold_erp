@@ -232,34 +232,31 @@ app.processEvents()
 ok("بيعٌ ضريبي لجهةٍ من النوع الجديد", MSGS
    and not MSGS[-1].startswith("ERR"), MSGS[-1:])
 
-print("— 5.8.5: السعر شامل الضريبة")
+print("— 5.12.111: المبيعات بطريقتين — «حرة» و«تلقائية»")
 modes = [si.pricing.mode.itemData(i) for i in range(si.pricing.mode.count())]
-ok("طريقتا «شامل الضريبة» في قائمة التسعير (بيعاً وشراءً)",
-   "wage_incl" in modes and "piece_incl" in modes
+ok("قائمة تسعير المبيعات: حرة · تلقائية — والمشتريات بطرقها (ومنها شامل"
+   " الضريبة)", modes == ["wage", "auto"]
    and inv.pricing.mode.findData("wage_incl") >= 0, modes)
-si.pricing.mode.setCurrentIndex(si.pricing.mode.findData("wage_incl"))
+si.pricing.mode.setCurrentIndex(si.pricing.mode.findData("auto"))
 app.processEvents()
-ok("العنوانان (5.12.26): «الأجر/جم» وحده و«شامل الضريبة» في آخر السطر",
-   si.l_rate.text() == "الأجر/جم" and si.l_net.text() == "شامل الضريبة"
-   and not si.e_net.isReadOnly() and not si.disc.isEnabled(),
-   (si.l_rate.text(), si.l_net.text()))
+ok("«تلقائية»: خانة «الإجمالي شامل الضريبة» مكان الخصم، ولا أجر في السطر",
+   si.total_field.isVisibleTo(si) and not si.disc_field.isVisibleTo(si)
+   and not si.e_rate.isVisibleTo(si) and si.e_gp.isVisibleTo(si))
 si.customer.setCurrentIndex(si.customer.findData(M1))
 si.e_wo.setText("BC-2")
 si.e_reg.setValue(10)
-si.e_net.setText("1150")
-si._net_edited("1150")          # كتب إجمالي السطر شاملاً الضريبة
-ok("الأجر للجرام يُشتقّ من الإجمالي (115 شاملاً)",
-   abs(si.e_rate.value() - 115) < 0.01, si.e_rate.value())
+si.e_gp.setValue(100)
 si.add_item()
 si.e_wo.setText("BC-3")
 si.e_reg.setValue(4)
-si.e_rate.setValue(57.5)        # وكتب الأجر للجرام شاملاً
 si.add_item()
+si._total_edited("2300")         # إجمالي الفاتورة شاملاً الضريبة
 app.processEvents()
-ok("الإجمالي = ما كُتب شاملاً (1,380.00) والضريبة مفصولة (180.00)",
-   si.totals.text(si.totals.c_total) == "1,380.00"
-   and si.totals.text(si.totals.c_vat) == "180.00"
-   and si.totals.text(si.totals.c_net) == "1,200.00",
+ok("الإجمالي = ما كُتب (2,300.00): قبل الضريبة 2,000 + 300، والذهب 1,400",
+   si.totals.text(si.totals.c_total) == "2,300.00"
+   and si.totals.text(si.totals.c_vat) == "300.00"
+   and si.totals.text(si.totals.c_net) == "2,000.00"
+   and si.totals.text(si.totals.c_gv) == "1,400.00",
    (si.totals.text(si.totals.c_net), si.totals.text(si.totals.c_vat),
     si.totals.text(si.totals.c_total)))
 snap(sw, "w_sale_incl")
@@ -268,10 +265,10 @@ app.processEvents()
 with db(readonly=True) as c:
     lv = c.execute("SELECT * FROM invoices ORDER BY id DESC LIMIT 1"
                    ).fetchone()
-ok("رُحّلت بطريقة «الأجر فقط» بالصافي: 1,200 + 180 = 1,380",
-   lv["pricing"] == "wage" and round(lv["total_wages"], 2) == 1200
-   and round(lv["vat_amount"], 2) == 180
-   and round(lv["grand_total"], 2) == 1380, dict(lv))
+ok("رُحّلت بطريقة «سعر الجرام + الأجر»: الأجور 600 = 2,000 − 1,400",
+   lv["pricing"] == "gram" and round(lv["total_wages"], 2) == 600
+   and round(lv["vat_amount"], 2) == 300
+   and round(lv["grand_total"], 2) == 2300, dict(lv))
 si.pricing.mode.setCurrentIndex(si.pricing.mode.findData("wage"))
 
 print("— «+ جديد»: حسابٌ بنوعه")

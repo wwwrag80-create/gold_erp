@@ -254,6 +254,14 @@ for name, tab in (("المبيعات", SetsInvoiceTab(USER)),
     check(f"{name} — «الأجر فقط»: كتابة 1150 شاملاً ← الأجر 100/جم والضريبة 150",
           r == 100.0 and v == "150.00" and a
           and cells == ["1,000.00", "150.00", "1,150.00"], (v, r, a, cells))
+    if isinstance(tab, SetsInvoiceTab):
+        # 5.12.111: المبيعات بطريقتين — «حرة» (أعلاه) و«تلقائية» من إجمالي
+        # الفاتورة (`tools/check_tax_auto.py`) — لا «سعر الجرام + الأجر» بالسطر
+        modes = [tab.pricing.mode.itemData(i)
+                 for i in range(tab.pricing.mode.count())]
+        check(f"{name} — طريقتا التسعير: حرة · تلقائية", modes == ["wage", "auto"],
+              modes)
+        continue
     v, r, a, cells = type_incl(tab, "gram", 21, 250, "3450")
     check(f"{name} — «سعر الجرام + الأجر»: 3450 شاملاً ← تُطرح قيمة الذهب "
           "ويُحسب الأجر، والسطر 3450 بالضبط",
@@ -274,14 +282,17 @@ for name, tab in (("المبيعات", SetsInvoiceTab(USER)),
                   ("المشتريات", PurchaseInvoiceTab(USER))):
     tab.reload()
     got = {}
-    for mode in ("wage_incl", "piece_incl", "wage", "piece"):
+    sales = isinstance(tab, SetsInvoiceTab)
+    for mode in (("wage",) if sales else
+                 ("wage_incl", "piece_incl", "wage", "piece")):
         tab.pricing.mode.setCurrentIndex(tab.pricing.mode.findData(mode))
         app.processEvents()
         got[mode] = tab.l_rate.text()
     check(f"{name} — اسم الخانة «الأجر/جم» و«سعر الطقم» بلا «شامل الضريبة» "
-          "في الطريقتين", got == {"wage_incl": "الأجر/جم", "wage": "الأجر/جم",
-                                  "piece_incl": "سعر الطقم (ريال)",
-                                  "piece": "سعر الطقم (ريال)"}, got)
+          "في الطريقتين", got == ({"wage": "الأجر/جم"} if sales else
+                                  {"wage_incl": "الأجر/جم", "wage": "الأجر/جم",
+                                   "piece_incl": "سعر الطقم (ريال)",
+                                   "piece": "سعر الطقم (ريال)"}), got)
 check("بلا رسائل خطأ في سطر الإدخال", not ERRS, ERRS)
 from ui.tax_sales_screen import RepTaxPanel  # noqa: E402
 _cn = RepTaxPanel.CN_COLS

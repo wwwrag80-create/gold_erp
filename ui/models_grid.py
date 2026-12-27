@@ -524,7 +524,7 @@ class ModelDetailsDialog(QtWidgets.QDialog):
         # 5.12.52: إضافة الصورة من وضع الصور — كما في الدليل
         self.btn_add_img = QtWidgets.QPushButton(
             "🖼 تغيير الصورة" if getattr(self, "btn_zoom_enabled", True)
-            else "➕ إضافة صورة")
+            else "➕ إضافة صورة", self)        # 5.12.111: بأبٍ قبل إظهاره — بلا أبٍ يومض نافذةً مستقلة (ويندوز)
         self.btn_add_img.clicked.connect(self._add_image)
         self.btn_add_img.setVisible(self.on_add_image is not None)
         close = QtWidgets.QPushButton("إغلاق")

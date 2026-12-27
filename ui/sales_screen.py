@@ -894,7 +894,11 @@ class SalesScreen(QtWidgets.QWidget):
         g.addWidget(self.description, 1, 3, 1, 3)
         opts = QtWidgets.QHBoxLayout()
         opts.addWidget(self.vat_check)
-        opts.addWidget(self.qr_check)
+        # 5.12.111: لا خانة «QR الصفحة» في الشاشة — رمز الصور يُظهَر ويُخفى
+        # من «⚙ عرض ← 🖼 رمز QR للصور في قالب المبيعات والمرتجع» (مخفيٌّ
+        # افتراضاً). تبقى الأداة مخفيّةً بأبيها لمسوّدات الفواتير القديمة
+        self.qr_check.setParent(self)
+        self.qr_check.hide()
         opts.addWidget(btn_tax_note)
         opts.addSpacing(6)
         opts.addWidget(self.wage_note, 1)
@@ -1568,6 +1572,16 @@ class SalesScreen(QtWidgets.QWidget):
             i = self.source.findData(dlg.account_id)
             if i >= 0:
                 self.source.setCurrentIndex(i)
+
+    def _qr_printed(self):
+        """5.12.111: رمز QR لصور الموديلات على الفاتورة؟ — من «⚙ عرض» وحده
+        (مخفيٌّ افتراضاً)؛ ومعه تُجهَّز صفحة الفاتورة عقب الترحيل."""
+        try:
+            from services import invoice_share
+            with db(readonly=True) as conn:
+                return invoice_share.print_qr(conn)
+        except Exception:                            # noqa: BLE001
+            return False
 
     def _qr_pref_changed(self):
         """يحفظ آخر اختيار لرمز QR فيبقى بعد الخروج من الشاشة والنظام."""
@@ -3871,7 +3885,7 @@ class SalesScreen(QtWidgets.QWidget):
         fn = (invoices.create_sale if self.kind.currentData() == "sale"
               else invoices.create_sale_return)
         return fn(conn, cid, cart, dstr(self.date), self.user["username"],
-                  apply_vat, desc, qr_enabled=self.qr_check.isChecked(),
+                  apply_vat, desc, qr_enabled=self._qr_printed(),
                   source_account_id=src_id, scrap_karat=karat,
                   discount=self._disc_payload())
 
@@ -4006,7 +4020,7 @@ class SalesScreen(QtWidgets.QWidget):
             # المزامنة. وعلى خيط الواجهة تبقى النافذة لا تستجيب حتى
             # ينتهي. فهنا في خيطٍ جانبي بسقف انتظارٍ عشر ثوانٍ: بعده
             # يُكمل الرفع في الخلفية ولا يُحبَس أحدٌ خلف شبكةٍ بطيئة.
-            if res.get("id"):
+            if res.get("id") and self._qr_printed():
                 try:
                     from services import invoice_share
                     _iid, _co = res["id"], config.COMPANY_NAME
@@ -4068,7 +4082,7 @@ class SalesScreen(QtWidgets.QWidget):
             # 5.2.0: الإيطاليات (0010 · 00010) فُصلت في فاتورةٍ مستقلة على
             # حساب «ايطالي / نواعم» — تُعرض وتُنشر كالأولى
             sp = res.get("split") if self.editing_id is None else None
-            if sp:
+            if sp and self._qr_printed():
                 try:
                     from services import invoice_share
                     _sid, _co = sp["id"], config.COMPANY_NAME

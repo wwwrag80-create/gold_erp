@@ -223,7 +223,8 @@ def prepare_line(i, x, tx):
     if pieces <= 0:
         raise ValueError(f"الطقم {wo_no}: العدد يكون 1 فأكثر")
     _wg = x.get("wage")
-    wage = round(float(0 if _wg in (None, "") else _wg), 4)
+    # 5.12.111: ست منازل — أجور السطر بالهللة كما حُسبت («تلقائية»)
+    wage = round(float(0 if _wg in (None, "") else _wg), 6)
     if wage < 0:
         raise ValueError(f"الطقم {wo_no}: الأجر لا يكون سالباً")
     li = {"weight": w, "wage": wage, "piece_price": x.get("piece_price"),

@@ -854,8 +854,11 @@ def _tpl_invoice(conn, invoice_id):
                 f'{_desc}</td></tr>' if _desc else "")
     # رمز QR لصور موديلات الفاتورة — يمين الورقة تحت عنوان المستند.
     # تحسين بصري بحت: تعذّره يعيد "" فتُطبع الفاتورة كما هي.
+    # 5.12.111: مخفيٌّ افتراضاً — «⚙ عرض» يُظهره (`invoice_share.print_qr`)
+    from services import invoice_share as _ishare
     from services import photo_qr
-    qr_html = photo_qr.qr_for_invoice(conn, invoice_id, inv["invoice_no"])
+    qr_html = (photo_qr.qr_for_invoice(conn, invoice_id, inv["invoice_no"])
+               if _ishare.print_qr(conn) else "")
     info = f'''
     {TBL_PLAIN}<tr>
       <td width="55%" valign="top" align="right"

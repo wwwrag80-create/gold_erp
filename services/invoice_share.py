@@ -451,6 +451,62 @@ def set_mode(conn, value, username=None):
     return value
 
 
+# ══ 5.12.111: رمز QR لصور الموديلات في قالب «المبيعات والمرتجع» ══
+# مخفيٌّ افتراضاً (طلب صاحب النظام)، ويُظهره «⚙ عرض» أو يخفيه. ومع إخفائه لا
+# تُرفع صفحة الفاتورة عقب الترحيل (لا رمز يدلّ عليها) — فالترحيل أسرع ولا
+# يُشغل السحابة. ورمز الهيئة (ZATCA) في الفاتورة الضريبية لا شأن له بهذا.
+PRINT_KEY = "invoice_photo_qr_print"
+
+
+def print_qr(conn):
+    """هل يُطبع رمز QR لصور الموديلات على الفاتورة؟ — لا، ما لم يُفعَّل."""
+    try:
+        from models import fiscal
+        return (fiscal.get_setting(conn, PRINT_KEY, "0") or "0") == "1"
+    except Exception:
+        return False
+
+
+def set_print_qr(conn, on, username=None):
+    """يُظهر الرمز أو يخفيه — في السنة المفتوحة وكل سنوات الحساب."""
+    from models import fiscal
+    v = "1" if on else "0"
+    fiscal.set_setting(conn, PRINT_KEY, v, username)
+    _spread_setting(PRINT_KEY, v, username)
+    return bool(on)
+
+
+def _spread_setting(key, value, username=None):
+    """الاختيار نفسه في القاعدة الرئيسية وكل سنةٍ مستقلة — فلا تعود سنةٌ
+    إلى غيره (كعيار النظام، `karat_view._spread`)."""
+    import sqlite3
+    from pathlib import Path
+    try:
+        from services import year_db
+        paths = {str(year_db.main_db_path())}
+        paths |= {str(year_db.year_db_path(y)) for y in year_db.fresh_years()}
+    except Exception:                                    # noqa: BLE001
+        return
+    for p in paths:
+        if not Path(p).exists():
+            continue
+        try:
+            c = sqlite3.connect(p, timeout=5)
+            try:
+                with c:
+                    c.execute(
+                        "INSERT INTO app_settings(key,value,updated_by)"
+                        " VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET"
+                        " value=excluded.value,"
+                        " updated_by=excluded.updated_by,"
+                        " updated_at=datetime('now','localtime')",
+                        (key, str(value), username or ""))
+            finally:
+                c.close()
+        except Exception:                                # noqa: BLE001
+            pass
+
+
 # ══════════════════════════════════════════════════════════════════
 #  النشر السحابي
 # ══════════════════════════════════════════════════════════════════
@@ -1110,7 +1166,7 @@ def republish_pending(company="", limit=200):
     from database.database import db
     try:
         with db(readonly=True) as conn:
-            if mode(conn) not in ("auto", "cloud"):
+            if mode(conn) not in ("auto", "cloud") or not print_qr(conn):
                 return 0, 0
             ids = [r["id"] for r in conn.execute(
                 "SELECT id FROM invoices WHERE is_deleted=0"

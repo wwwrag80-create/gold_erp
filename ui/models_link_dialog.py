@@ -152,6 +152,7 @@ class ModelsLinkDialog(QtWidgets.QDialog):
                                   "الرابط")
         self.btn_reset.clicked.connect(self.reset_codes)
         su = self.user or {}
+        self.btn_reset.setParent(self)       # 5.12.111: بأبٍ قبل إظهاره — بلا أبٍ يومض نافذةً مستقلة (ويندوز)
         self.btn_reset.setVisible(bool(su.get("is_super")
                                        or su.get("role") == "super_admin"))
         g.addWidget(self.btn_reset, 2, 0, 1, 2)

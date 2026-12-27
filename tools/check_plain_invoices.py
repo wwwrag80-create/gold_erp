@@ -323,7 +323,7 @@ check("اختيار «عادية»: لا خانة ضريبة ولا عمودها
       sa._plain() and sa.tbl.isColumnHidden(sa.C_VAT)
       and sa.tbl.isColumnHidden(sa.C_INCL) and sa.types_field.isHidden()
       and sa.totals.c_vat.isHidden(), sa.btn_post.text())
-check("ولا «شامل الضريبة» في طرق التسعير",
+check("ولا «شامل الضريبة» في طرق التسعير (حرة · تلقائية)",
       all(sa.pricing.mode.itemData(i) not in tx.INCL_BASE
           for i in range(sa.pricing.mode.count())))
 sa2 = tss.SetsInvoiceTab(USER)
@@ -388,33 +388,36 @@ with db() as c:
 
 sa.vat_kind.b_tax.setChecked(True)
 app.processEvents()
-check("العودة إلى «ضريبية» تعيد الضريبة والفئة و«شامل الضريبة»",
+check("العودة إلى «ضريبية» تعيد الضريبة والفئة وطريقتي التسعير",
       not sa._plain() and not sa.tbl.isColumnHidden(sa.C_VAT)
-      and not sa.types_field.isHidden() and any(
-          sa.pricing.mode.itemData(i) in tx.INCL_BASE
-          for i in range(sa.pricing.mode.count())))
+      and not sa.types_field.isHidden() and [
+          sa.pricing.mode.itemData(i)
+          for i in range(sa.pricing.mode.count())] == ["wage", "auto"])
 
-print("— «شامل الضريبة» ثم «عادية»: يُفصل الصافي أولاً")
+# 5.12.111: المبيعات بطريقتين — «حرة» و«تلقائية» (لا «شامل الضريبة» بالسطر)
+print("— «تلقائية» ثم «عادية»: الإجمالي المكتوب باقٍ، والضريبة صفر")
 sa.items = []
 sa._render()
-i = sa.pricing.mode.findData("wage_incl")
-sa.pricing.mode.setCurrentIndex(i)
+sa.pricing.mode.setCurrentIndex(sa.pricing.mode.findData("auto"))
 app.processEvents()
 sa.e_wo.setText("INC-1")
 sa.e_reg.setValue(10)
-sa._net_edited("115")
+sa.e_gp.setValue(10)
 sa.add_item()
+sa._total_edited("230")
 app.processEvents()
-check("شامل 115 لوزن 10 = صافي 100 + ضريبة 15",
-      sa.totals.text(sa.totals.c_total) == "115.00",
-      sa.totals.text(sa.totals.c_total))
+check("ضريبية: 230 = قبل الضريبة 200 + 30، والذهب 100 والأجور 100",
+      sa.totals.text(sa.totals.c_total) == "230.00"
+      and (sa._auto_res["net"], sa._auto_res["wages"]) == (200.0, 100.0),
+      (sa.totals.text(sa.totals.c_total), sa._auto_res))
 sa.vat_kind.b_plain.setChecked(True)
 app.processEvents()
-check("بعد «عادية»: الطريقة «الأجر فقط» والإجمالي 100 بلا ضريبة",
-      sa.pricing.choice() == "wage"
-      and sa.totals.text(sa.totals.c_total) == "100.00"
-      and abs(sa.items[0]["wage18"] - 10.0) < 1e-6,
-      (sa.pricing.choice(), sa.totals.text(sa.totals.c_total), sa.items))
+check("بعد «عادية»: «تلقائية» باقية والإجمالي 230 بلا ضريبة (الأجور 130)",
+      sa.pricing.choice() == "auto"
+      and sa.totals.text(sa.totals.c_total) == "230.00"
+      and sa._auto_res["wages"] == 130.0 and sa._auto_res["vat"] == 0,
+      (sa.pricing.choice(), sa.totals.text(sa.totals.c_total), sa._auto_res))
+sa.pricing.mode.setCurrentIndex(sa.pricing.mode.findData("wage"))
 sa.clear()
 
 print("— تعديل فاتورةٍ عادية من الخزنة بالشاشة")

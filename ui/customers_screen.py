@@ -143,12 +143,14 @@ class CustomersScreen(QtWidgets.QWidget):
         self.party.setToolTip(
             "أي الجهات تعرض: العملاء، الموردين، الشركاء، الموظفين… وكل جهةٍ"
             " تضيفها وتحتها حسابات تظهر هنا وحدها — يُحفظ اختيارك")
-        self.mode = kit.ComboBox()
+        # 5.12.111: بأبٍ من أول لحظة — `_sync_mode` يُظهرهما قبل وضعهما في
+        # الشاشة، وعنصرٌ بلا أبٍ يُظهَر يومض نافذةً مستقلة ثم يختفي (ويندوز)
+        self.mode = kit.ComboBox(self)
         self.mode.addItem("نبيع لهم (مبيعات)", cb.SALE)
         self.mode.addItem("نشتري منهم (مشتريات)", cb.BUY)
         self.mode.setToolTip("نشاط هذه الجهات — يُحفظ لكل نوعٍ وحده")
         self.mode.setMaximumWidth(260)
-        self.mode_lbl = QtWidgets.QLabel("نشاطهم:")
+        self.mode_lbl = QtWidgets.QLabel("نشاطهم:", self)
         self._fill_parties(load_pref("customers.party", "customer"))
         self.party.currentIndexChanged.connect(self._party_changed)
         self.mode.activated.connect(self._mode_changed)

@@ -112,22 +112,34 @@ class PricingBox(QtWidgets.QWidget):
     `changed` تُطلق عند أي تغيير فيُعاد حساب الأسطر."""
     changed = QtCore.pyqtSignal()
 
-    def __init__(self, parent=None, with_price=True, gram_incl=False):
+    def __init__(self, parent=None, with_price=True, gram_incl=False,
+                 sales=False):
         super().__init__(parent)
+        # 5.12.111 (`sales`): شاشة المبيعات الضريبية بطريقتين فقط — «حرة»
+        # (الأجر فقط كما هو) و«تلقائية» (`tx.AUTO`). والمشتريات كما كانت
+        self.sales = bool(sales)
+        self._temp = None            # طريقةٌ سابقة لفاتورةٍ قديمة تُعدَّل
         # 5.12.110: «سعر الجرام + الأجر شامل الضريبة» — للمبيعات الضريبية
-        self._incl_items = list(tx.INCL_PRICING)
-        if gram_incl:
+        self._incl_items = [] if self.sales else list(tx.INCL_PRICING)
+        if gram_incl and not self.sales:
             self._incl_items.insert(1, tx.GRAM_INCL)
         # 5.5.2: سعر الجرام صار في سطر الإدخال (لكل طقمٍ بعياره) — فالرأس
         # يحمل طريقة التسعير وحدها (`with_price=False`)
         self.with_price = bool(with_price)
         self.mode = kit.ComboBox()
-        for key, label in tx.TAX_PRICING:
+        for key, label in (tx.SALES_PRICING if self.sales
+                           else tx.TAX_PRICING):
             self.mode.addItem(label, key)
         # 5.8.5: السعر شامل الضريبة — يُكتب ما اتُّفق عليه مع الضريبة ويُفصل
         for key, label, _b in self._incl_items:
             self.mode.addItem(label, key)
-        self.mode.setToolTip(
+        if self.sales:
+            self.mode.setToolTip(
+                "حرة: الأجر فقط — الذهب يُقيَّد على المشتري وزناً والضريبة"
+                " على الأجور\nتلقائية: تكتب إجمالي الفاتورة شاملاً الضريبة "
+                "وسعر الجرام بالعيار المختار،\nوالنظام يحسب الضريبة وقيمة "
+                "الذهب (الوزن × سعر الجرام) والأجور = الفرق")
+        self.mode.setToolTip(self.mode.toolTip() or (
             "الأجر فقط: الذهب يُقيَّد وزناً والضريبة على الأجور\n"
             "جرام + أجر: الوزن × (سعر الجرام + الأجر) بالريال — الضريبة على"
             " الإجمالي\nبالقطعة: سعر الطقم بالريال — الضريبة على الإجمالي\n"
@@ -136,7 +148,7 @@ class PricingBox(QtWidgets.QWidget):
             " ضريبة"
             + ("\nسعر الجرام + الأجر شامل الضريبة: تكتب إجمالي السطر شاملاً"
                " الضريبة وسعر الجرام،\nوالنظام يُظهر قيمة الذهب (الوزن × سعر"
-               " الجرام) والأجور والأجر للجرام" if gram_incl else ""))
+               " الجرام) والأجور والأجر للجرام" if gram_incl else "")))
         self.price = mspin()
         self.price.setToolTip("سعر جرام الذهب بالعيار المختار بجانبه — به "
                               "تُحسب قيمة الذهب بالريال")
@@ -172,9 +184,17 @@ class PricingBox(QtWidgets.QWidget):
         return self.choice() in tx.INCL_BASE
 
     def pricing(self):
-        """طريقة القيد: «شامل الضريبة» يُرحَّل بطريقته الأصل بالصافي."""
+        """طريقة القيد: «شامل الضريبة» يُرحَّل بطريقته الأصل بالصافي —
+        و«تلقائية» (5.12.111) بطريقة «سعر الجرام + الأجر»."""
         c = self.choice()
+        if c == tx.AUTO[0]:
+            return tx.AUTO[2]
         return tx.INCL_BASE.get(c, c)
+
+    def auto(self):
+        """«تلقائية» (5.12.111): إجمالي الفاتورة شاملاً الضريبة وسعر الجرام
+        يُكتبان، والضريبة وقيمة الذهب والأجور تُحسب منهما."""
+        return self.choice() == tx.AUTO[0]
 
     def is_piece(self):
         return self.pricing() == "piece"
@@ -212,6 +232,8 @@ class PricingBox(QtWidgets.QWidget):
         """(5.12.83) الفاتورة العادية بلا ضريبة — فلا «شامل الضريبة» في
         القائمة؛ والضريبية تعيدها. يُبقي الطريقة الأصل المختارة."""
         plain = bool(plain)
+        if not self._incl_items:
+            return                   # 5.12.111: المبيعات — لا «شامل الضريبة»
         keys = {k for k, _l, _b in self._incl_items}
         have = any(self.mode.itemData(i) in keys
                    for i in range(self.mode.count()))
@@ -236,14 +258,41 @@ class PricingBox(QtWidgets.QWidget):
             pricing = next((k for k, _l, b in self._incl_items
                             if b == (pricing or "wage")), pricing)
         i = self.mode.findData(pricing or "wage")
+        if i < 0 and self.sales and pricing in tx.PRICING_LABEL:
+            # 5.12.111: فاتورةٌ قديمة بطريقةٍ حُذفت من القائمة — تُفتح
+            # وتُعدَّل بطريقتها كما صدرت، ثم تعود القائمة بطريقتيها
+            self.drop_temp()
+            self.mode.blockSignals(True)
+            self.mode.addItem(tx.PRICING_LABEL[pricing], pricing)
+            self.mode.blockSignals(False)
+            self._temp = pricing
+            i = self.mode.findData(pricing)
         self.mode.setCurrentIndex(i if i >= 0 else 0)
         self.price.setValue(float(gold_price or 0))
         j = self.karat.findData(int(karat or kv.active()))
         if j >= 0:
             self.karat.setCurrentIndex(j)
 
+    def drop_temp(self):
+        """يُزيل طريقة الفاتورة القديمة بعد تعديلها — فتبقى «حرة» و«تلقائية»
+        وحدهما. يعيد True إن أُزيلت."""
+        key, self._temp = self._temp, None
+        i = self.mode.findData(key) if key else -1
+        if i < 0:
+            return False
+        cur = self.mode.currentIndex() == i
+        self.mode.blockSignals(True)
+        self.mode.removeItem(i)
+        if cur:
+            self.mode.setCurrentIndex(0)
+        self.mode.blockSignals(False)
+        self._mode_changed()
+        return True
+
     def label(self):
         p = self.values()
+        if self.auto():
+            return tx.AUTO[1]
         if self.inclusive():
             return tx.INCL_LABEL[self.choice()]
         if p["pricing"] in tx.RIYAL and self.with_price:

@@ -148,7 +148,9 @@ jobs:
         run: |
           python tools/check_bulk_mode.py
           python tools/check_view_options.py
-          python tools/check_tax_gram_incl.py
+          python tools/check_tax_auto.py
+          python tools/check_photo_qr_toggle.py
+          python tools/check_opening_scrap_karat.py
           python tools/check_delete_toggle.py
           python tools/check_statement_ops.py
           python tools/check_purchase_vault.py

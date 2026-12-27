@@ -420,6 +420,14 @@ def init(conn, force=False):
         except Exception:
             n = 0
         _set(conn, "scrap_backfill_65", str(n))
+    if _get(conn, "scrap_backfill_111") is None:
+        # 5.12.111: الأرصدة الافتتاحية بالعيارات على صندوق الكسر — بعيارها
+        try:
+            from models import closing as _cl
+            n = _cl.backfill_opening_scrap(conn)
+        except Exception:
+            n = 0
+        _set(conn, "scrap_backfill_111", str(n))
     if force or _get(conn, "doc_bad") is None:
         _set(conn, "doc_bad", json.dumps(sorted(_doc_bad(conn))))
         _set(conn, "doc_bad_65", "1")

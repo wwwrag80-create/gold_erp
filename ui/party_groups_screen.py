@@ -49,7 +49,7 @@ class AddMembersDialog(QtWidgets.QDialog):
                             else f"إضافة إلى «{group_name}»")
         self.setLayoutDirection(QtCore.Qt.RightToLeft)
         self.resize(500, 600)
-        self.name = kit.LineEdit()
+        self.name = kit.LineEdit(self)       # 5.12.111: بأبٍ قبل إظهاره — بلا أبٍ يومض نافذةً مستقلة (ويندوز)
         self.name.setPlaceholderText("اسم المجموعة — مثل «عملاء الرميزان»")
         self.name.setVisible(ask_name)
         hint = QtWidgets.QLabel(

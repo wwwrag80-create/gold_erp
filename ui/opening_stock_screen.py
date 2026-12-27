@@ -446,9 +446,12 @@ class OpeningStockScreen(QtWidgets.QWidget):
             eq = ops.karat_eq18(ws)
             detail = " · ".join(f"عيار {k}: {_nf.f2(w, sep=False)}"
                                 for k, w in sorted(ws.items(), reverse=True))
+            sg = self.k_side.sign()
             self.lines.append({
                 "code": a["code"], "name": a["name"], "method": "عيارات",
-                "detail": detail, "gold": round(self.k_side.sign() * eq, 3),
+                "detail": detail, "gold": round(sg * eq, 3),
+                # 5.12.111: كل عيارٍ بوزنه — صندوق الكسر يظهر بعياره في اللوحة
+                "karats": {k: round(sg * w, 3) for k, w in ws.items()},
                 "cash": 0.0, "desc": f"رصيد افتتاحي بالعيارات — {detail}"})
             for s in self.k_spins.values():
                 s.setValue(0)
@@ -665,7 +668,8 @@ class OpeningStockScreen(QtWidgets.QWidget):
             err(self, "أضف رصيداً واحداً على الأقل")
             return
         party = [{"code": x["code"], "gold": x["gold"], "cash": x["cash"],
-                  "desc": x["desc"]} for x in self.lines]
+                  "desc": x["desc"], "karats": x.get("karats")}
+                 for x in self.lines]
         wos = [{"wo_no": w["wo_no"], "model_no": w["model_no"] or None,
                 "code": w.get("code") or ops.STOCK_CODE,
                 "gold": kv.store(w["gold"]),

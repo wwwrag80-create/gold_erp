@@ -69,10 +69,111 @@ def create_opening_entry(conn, rows, entry_date, username, notes=""):
     entry_id = post_entry(
         conn, entry_date, f"قيد افتتاحي — أرصدة أول المدة ({entry_date})",
         lines, source_table="opening_entry", username=username, note=notes)
+    opening_scrap_moves(conn, entry_id, rows)
     log_action(conn, username, "create", "opening_entry", entry_id,
                f"opening {entry_date} cash={tc} gold={tg}")
     return {"entry_id": entry_id, "date": entry_date,
             "total_cash": tc, "total_gold": tg, "lines": len(lines)}
+
+
+# ══ 5.12.111: رصيد صندوق الكسر الافتتاحي بعياره ══
+# الصندوق حسابٌ واحد للأعيرة كلها، وتفصيل كل عيار في `scrap_moves`. القيد
+# الافتتاحي كان يُرحَّل بمكافئ 18 وحده فيُنسب كله للعيار 18 في لوحة
+# التحكم — 10 جم عيار 21 كانت تظهر 11.667 جم عيار 18. الآن يُكتب الوزن
+# الفعلي بعياره (مرتبطاً بالقيد: يُحذف معه ويُستعاد معه كالقيد اليدوي).
+OPENING_KARATS_PREFIX = "رصيد افتتاحي بالعيارات — "
+
+
+def _row_karats(row):
+    """{عيار: وزنٌ فعلي بإشارته} لسطرٍ افتتاحي — من «العيارات» أو بعيار النظام."""
+    import config as _cfg
+    from services import gold_math, karat_view as kv
+    ks = {}
+    for k, w in (row.get("karats") or {}).items():
+        try:
+            k, w = int(k), round(float(w or 0), 3)
+        except (TypeError, ValueError):
+            continue
+        if k in _cfg.KARATS and abs(w) >= 0.0005:
+            ks[k] = round(ks.get(k, 0.0) + w, 3)
+    if ks:
+        return ks
+    gold = round(float(row.get("gold") or 0), 3)
+    if abs(gold) < 0.0005:
+        return {}
+    # الوزن أُدخل بعيار النظام المختار ثم خُزّن مكافئاً — يعود لعياره
+    k = kv.active()
+    return {k: round(gold_math.from_base_karat(gold, k), 3)}
+
+
+def opening_scrap_moves(conn, entry_id, rows):
+    """أسطر صندوق الكسر في القيد الافتتاحي: وزنها الفعلي بعياره."""
+    from models.accounts import SCRAP_BOX
+    from models.inventory import add_scrap_move
+    n = 0
+    for r in rows or []:
+        if str(r.get("code") or "").strip() != SCRAP_BOX:
+            continue
+        for k, w in sorted(_row_karats(r).items()):
+            add_scrap_move(conn, k, w, "journal_entries", int(entry_id))
+            n += 1
+    return n
+
+
+def parse_opening_karats(desc):
+    """«رصيد افتتاحي بالعيارات — عيار 21: 10.00 · عيار 18: 5.00» ← {21: 10, 18: 5}."""
+    import re
+    s = str(desc or "")
+    if not s.startswith(OPENING_KARATS_PREFIX):
+        return {}
+    out = {}
+    for k, w in re.findall(r"عيار\s*(\d+)\s*:\s*([\d.,]+)", s):
+        try:
+            out[int(k)] = out.get(int(k), 0.0) + float(w.replace(",", ""))
+        except ValueError:
+            return {}
+    return out
+
+
+def backfill_opening_scrap(conn):
+    """قيودٌ افتتاحية قبل 5.12.111 بالعيارات على صندوق الكسر: تُكتب حركتها
+    بعيارها مرةً واحدة — إن طابق مجموعُ التفصيل المكتوب في البيان مكافئَ
+    السطر تماماً. توزيعٌ على الأعيرة لا يمسّ أي رصيد."""
+    import config as _cfg
+    from models.accounts import SCRAP_BOX
+    from models.inventory import add_scrap_move
+    from services import gold_math
+    try:
+        rows = conn.execute(
+            "SELECT l.entry_id, l.line_desc,"
+            " COALESCE(l.gold_debit,0)-COALESCE(l.gold_credit,0) g"
+            " FROM journal_lines l"
+            " JOIN journal_entries e ON e.id=l.entry_id AND e.is_deleted=0"
+            "  AND e.source_table='opening_entry'"
+            " JOIN accounts a ON a.id=l.account_id AND a.code=?"
+            " WHERE NOT EXISTS (SELECT 1 FROM scrap_moves m"
+            "  WHERE m.ref_table='journal_entries' AND m.ref_id=l.entry_id)"
+            " ORDER BY l.entry_id, l.id", (SCRAP_BOX,)).fetchall()
+    except Exception:
+        return 0
+    plan = {}
+    for r in rows:
+        ks = parse_opening_karats(r["line_desc"])
+        g = round(float(r["g"] or 0), 3)
+        if not ks or abs(g) < 0.0005 or any(k not in _cfg.KARATS for k in ks):
+            continue
+        eq = round(sum(gold_math.to_base_karat(w, k) for k, w in ks.items()), 3)
+        if abs(eq - abs(g)) > 0.002:
+            continue                    # البيان لا يفسّر السطر — لا تخمين
+        sign = 1 if g > 0 else -1
+        for k, w in ks.items():
+            plan.setdefault(r["entry_id"], []).append((k, round(sign * w, 3)))
+    n = 0
+    for eid, moves in plan.items():
+        for k, w in moves:
+            add_scrap_move(conn, k, w, "journal_entries", int(eid))
+        n += 1
+    return n
 
 
 # ══ 5.12.85: تسوية «الأرصدة الافتتاحية للتسوية» 3900 ══
