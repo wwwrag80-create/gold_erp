@@ -136,11 +136,13 @@ def _entity_rows(conn, entity_type=None, as_of=None, entity_id=None):
     return conn.execute(q, p).fetchall()
 
 
-def _member_rows(conn, etype, as_of=None):
+def _member_rows(conn, etype, as_of=None, members=None):
     """الشركاء والموظفون والعمال ومجموعات الدليل (5.12.106): بأسطر «المبيعات
-    والسداد» نفسها — حسابا الموظف معاً، والشريك بحسابه الجاري."""
+    والسداد» نفسها — حسابا الموظف معاً، والشريك بحسابه الجاري. و`members`
+    (5.12.113) جهاتٌ مختارة من أنواعٍ شتى."""
     from models import customer_board as cb
-    members = cb._members(conn, etype)
+    if members is None:
+        members = cb._members(conn, etype)
     owner = {a: m for m in members for a in m["account_ids"]}
     if not owner:
         return []
@@ -163,10 +165,85 @@ def _member_rows(conn, etype, as_of=None):
     return out
 
 
+# ══ 5.12.113: «الفئة» — كل الجهات، أو نشاطٌ بعينه، أو نوعٌ بعينه ══
+# «الفئة تظهر جميع الفئات والجهات، وتظهر كل جهة حسب نشاطها: فئة مبيعات وفئة
+# مشتريات وفئة مشتريات نقدية وفئة سندات … النظام يتعرف تلقائي من حركتهم».
+ALL = "all"
+ACT = "act:"                       # «act:sale» · «act:buy» · «act:cash_buy» …
+
+
+def categories(conn):
+    """[(عنوان المجموعة، [(المفتاح، الاسم)])] كما تعرضها الشاشة والرابط."""
+    from models import customer_board as cb
+    return [("", [(ALL, "كل الفئات والجهات")]),
+            ("حسب النشاط", [(ACT + k, t) for k, t in cb.ACTIVITIES]),
+            ("حسب الجهة", list(cb.party_types(conn)))]
+
+
+def category_label(conn, cat):
+    from models import customer_board as cb
+    if cat == ALL:
+        return "كل الفئات والجهات"
+    if str(cat).startswith(ACT):
+        return cb.ACT_LABEL.get(cat[len(ACT):], "أخرى")
+    return cb.plural_of(cat, conn)
+
+
+def owed_to_them(conn, cat):
+    """هل هذه الفئة ممن **نشتري منهم**؟ فالدين الذي يُعمَّر ما علينا لهم."""
+    from models import customer_board as cb
+    if cat == ALL:
+        return False
+    if str(cat).startswith(ACT):
+        return cat[len(ACT):] in (cb.ACT_BUY, cb.ACT_CASH)
+    return cb.mode_of(conn, cat) == cb.BUY
+
+
+def listing(conn, cat=ALL, as_of=None):
+    """صفوف «أعمار الديون» لفئةٍ من `categories` — كل جهةٍ مرةً واحدة،
+    ومعها نشاطها (`activity` · `activity_label`) ونوعها (`party`).
+
+    `entity_id` في كل صفٍّ رقم حساب الجهة. وفي فئات الشراء (`owed_to_them`)
+    تُعمَّر مستحقاتهم علينا، و«الدائن» ما لنا عليهم."""
+    from models import customer_board as cb
+    as_of = str(as_of or _today().isoformat())[:10]
+    kinds = dict(cb.party_types(conn))
+    if cat in kinds:
+        kinds = {cat: kinds[cat]}
+    elif cat != ALL and not str(cat).startswith(ACT):
+        return []
+    pl, members, seen = cb._places(conn), [], set()
+    for k, name in kinds.items():
+        for m in cb.shown_members(conn, k, pl):
+            if m["account_id"] not in seen:
+                seen.add(m["account_id"])
+                members.append(dict(m, etype=k, party=name))
+    acts = cb.activities(conn, members, as_of)
+    if str(cat).startswith(ACT):
+        members = [m for m in members
+                   if acts[m["account_id"]] == cat[len(ACT):]]
+    rows = _member_rows(conn, cat, as_of, members)
+    if owed_to_them(conn, cat):
+        rows = [dict(r, gold_debit=r["gold_credit"],
+                     gold_credit=r["gold_debit"], cash_debit=r["cash_credit"],
+                     cash_credit=r["cash_debit"]) for r in rows]
+    who = {m["account_id"]: m for m in members}
+    out = _build(rows, as_of)
+    for r in out:
+        a = acts[r["entity_id"]]
+        r.update(activity=a, activity_label=cb.ACT_LABEL[a],
+                 party=who[r["entity_id"]]["party"],
+                 etype=who[r["entity_id"]]["etype"])
+    return out
+
+
 def report(conn, entity_type="customer", as_of=None, entity_id=None):
     """صفوف التقرير: لكل جهة رصيدها موزَّعاً على الفئات العمرية."""
     as_of = str(as_of or _today().isoformat())[:10]
-    rows = _entity_rows(conn, entity_type, as_of, entity_id)
+    return _build(_entity_rows(conn, entity_type, as_of, entity_id), as_of)
+
+
+def _build(rows, as_of):
     by_entity = {}
     for r in rows:
         by_entity.setdefault(

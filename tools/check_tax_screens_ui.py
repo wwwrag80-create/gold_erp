@@ -239,9 +239,10 @@ ok("قائمة تسعير المبيعات: حرة · تلقائية — وال�
    and inv.pricing.mode.findData("wage_incl") >= 0, modes)
 si.pricing.mode.setCurrentIndex(si.pricing.mode.findData("auto"))
 app.processEvents()
-ok("«تلقائية»: خانة «الإجمالي شامل الضريبة» مكان الخصم، ولا أجر في السطر",
+ok("«تلقائية»: خانة «الإجمالي شامل الضريبة» مكان الخصم، والأجر ظاهر"
+   " (5.12.113)",
    si.total_field.isVisibleTo(si) and not si.disc_field.isVisibleTo(si)
-   and not si.e_rate.isVisibleTo(si) and si.e_gp.isVisibleTo(si))
+   and si.e_rate.isVisibleTo(si) and si.e_gp.isVisibleTo(si))
 si.customer.setCurrentIndex(si.customer.findData(M1))
 si.e_wo.setText("BC-2")
 si.e_reg.setValue(10)

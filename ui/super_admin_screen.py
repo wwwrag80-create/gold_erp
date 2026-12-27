@@ -168,10 +168,15 @@ class SuperAdminScreen(QtWidgets.QWidget):
         cls._unlocked = True
         return True
 
+    _fetched = QtCore.pyqtSignal(object)
+
     def __init__(self, user):
         super().__init__()
         self.user = user
         self.factories = []
+        self._load_no = 0            # رقم آخر جلبٍ — فلا تكتب نتيجةٌ أقدم
+        self._fetching = False
+        self._fetched.connect(self._on_fetched)
 
         tabs = QtWidgets.QTabWidget()
         tabs.addTab(self._users_tab(), "الحسابات")
@@ -557,11 +562,12 @@ class SuperAdminScreen(QtWidgets.QWidget):
             err(self, e)
 
     # ══ 5.12.108: رابط المدير لكل حساب ══
-    def _fetch_links(self, tid=None):
+    def _fetch_links(self, tid=None, users=None):
         """يجلب الروابط (في خيطٍ جانبي): ما أرسلته أجهزة الحسابات وما على
         هذا الجهاز. ولحسابٍ واحد يعيد (روابطه، هل دوال الخادم قديمة؟)."""
         from services import cloud_auth, link_share
-        ids = [u.get("tenant_id") for u in getattr(self, "users", []) or []]
+        ids = [u.get("tenant_id") for u in (
+            users if users is not None else getattr(self, "users", [])) or []]
         local = link_share.local_links(ids + [tid])
         try:
             cloud = cloud_auth.list_links()
@@ -673,6 +679,8 @@ class SuperAdminScreen(QtWidgets.QWidget):
         """5.12.99: التعثّر العابر يُعاد وحده، والتعذّر سطرٌ واضح في الشاشة مع
         آخر قائمةٍ محفوظة — لا نافذة «فشل» فوق جدولٍ فارغ."""
         from services import cloud_auth
+        self._load_no += 1               # ما يجري في الخلفية صار أقدم
+        self._fetching = False
         try:
             users = self._admin(lambda: _retry(cloud_auth.list_users))
         except Exception as e:                      # noqa: BLE001
@@ -690,17 +698,90 @@ class SuperAdminScreen(QtWidgets.QWidget):
             cloud_call(self._fetch_links, self)
         except Exception:                          # noqa: BLE001
             pass                 # تعذّرت الروابط وحدها: القائمة لا تتوقف لها
+        self._listed()
+
+    def _listed(self):
         self._fill_users()
         save_list_cache(self.users, self.plans)
         self._retry_n = 0
         self._say(True, f"✔ {len(self.users)} حساب — من السحابة الآن")
 
-    def _list_failed(self, e):
-        d = None
-        try:
+    def fetch_users(self):
+        """5.12.113: فتح الشاشة لا ينتظر السحابة — تظهر فوراً بآخر قائمةٍ
+        محفوظة، والجديد يُجلب في الخلفية ويُكتب مكانها حين يصل (كان الفتح
+        يأخذ 3 ثوانٍ، و14 حين تتأخر السحابة)."""
+        if self._fetching:
+            return
+        if not getattr(self, "users", None):
+            c = load_list_cache()
+            self.users = list(c.get("users") or [])
+            self.plans = dict(c.get("plans") or {})
+            self._fill_users()
+        self.list_state.setText("⏳ يُحدَّث من السحابة…")
+        self.list_state.setStyleSheet("")
+        self.btn_retry.setVisible(False)
+        self._load_no += 1
+        self._fetching = True
+        no = self._load_no
+
+        def work():
             from services import cloud_auth
-            from ui.widgets.common import cloud_call
-            d = cloud_call(cloud_auth.diagnose, self, timeout=30)
+            r = {"no": no, "users": None, "plans": None, "err": None,
+                 "diag": None}
+            try:
+                r["users"] = list(_retry(cloud_auth.list_users) or [])
+                try:
+                    r["plans"] = _retry(cloud_auth.list_plans)
+                except Exception:                  # noqa: BLE001
+                    pass             # تعذّرت الخطط وحدها: آخر ما حُفظ لها
+                try:
+                    self._fetch_links(users=r["users"])
+                except Exception:                  # noqa: BLE001
+                    pass
+            except Exception as e:                 # noqa: BLE001
+                r["err"] = e
+                if not cloud_auth.is_token_error(e):
+                    try:
+                        r["diag"] = cloud_auth.diagnose()
+                    except Exception:              # noqa: BLE001
+                        pass
+            try:
+                self._fetched.emit(r)
+            except RuntimeError:
+                pass                 # أُغلقت الشاشة قبل أن يصل الردّ
+        import threading
+        threading.Thread(target=work, daemon=True,
+                         name="admin-users").start()
+
+    def _on_fetched(self, r):
+        if r["no"] != self._load_no:
+            return                   # جُلبت قائمةٌ أحدث بعدها
+        self._fetching = False
+        try:
+            e = r["err"]
+            if e is None:
+                self.users = r["users"]
+                self.plans = dict(r["plans"] if r["plans"] is not None else
+                                  load_list_cache().get("plans") or {})
+                self._listed()
+                return
+            from services import cloud_auth
+            if cloud_auth.is_token_error(e):
+                if self.isVisible():
+                    self.load_users()    # يطلب كلمة المرور ويُكمل كما كان
+                else:
+                    self._say(False, "✘ تعذّر جلب الحسابات: " + explain(e))
+                return
+            self._list_failed(e, r["diag"] or {})
+        except Exception as e:                     # noqa: BLE001
+            self._say(False, "✘ تعذّر جلب الحسابات: " + explain(e))
+
+    def _list_failed(self, e, d=None):
+        try:
+            if d is None:
+                from services import cloud_auth
+                from ui.widgets.common import cloud_call
+                d = cloud_call(cloud_auth.diagnose, self, timeout=30)
         except Exception:
             d = None
         why = explain(e, d)
@@ -722,7 +803,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
 
     def _auto_retry(self):
         if self.isVisible():
-            self.load_users()
+            self.fetch_users()
 
     def _say(self, ok, text):
         self.list_state.setText(text)
@@ -1232,7 +1313,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
     def refresh(self):
         self.load_backups()
         try:
-            self.load_users()
+            self.fetch_users()
         except Exception:
             pass
 

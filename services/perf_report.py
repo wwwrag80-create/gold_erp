@@ -113,6 +113,10 @@ def _proc_mb():
     return "—"
 
 
+# ضغط «دخول» في البوابة — وما قبله انتظارُ كتابة كلمة المرور لا بطء
+LOGIN_CLICK = "ضُغط زرّ الدخول"
+
+
 def boot_lines(n=40):
     """5.11: مراحل آخر إقلاع بزمنها من بدء التشغيل — من سجلّ الإقلاع
     (`crash_guard.trace`) — فيُعرف أين يطول السواد أو «لا يستجيب»."""
@@ -135,9 +139,13 @@ def boot_lines(n=40):
         if t0 is None:
             t0 = prev = t
         gap = (t - prev).total_seconds()
+        # 5.12.113: ليس بطئاً — كان يُقرأ كأن بناء النافذة أخذه
+        wait = (f"  (منها {gap:.1f} ث انتظار كتابة كلمة المرور)"
+                if msg.strip() == LOGIN_CLICK and gap >= 1.5 else "")
         out.append(f"  {(t - t0).total_seconds():6.1f}"
-                   + (f"  (+{gap:.1f})" if gap >= 1.5 else "        ")
-                   + f"  {msg[:90]}")
+                   + (f"  (+{gap:.1f})" if gap >= 1.5 and not wait
+                      else "        ")
+                   + f"  {msg[:90]}{wait}")
         prev = t
     return out[-n:]
 

@@ -88,8 +88,15 @@ check("خانتا «نوع الفاتورة» في المبيعات والمشت
 prod = win.production_screen() if callable(getattr(win, "production_screen", None)) else None
 prods = [w for w in win.findChildren(QtWidgets.QWidget) if hasattr(w, "b_normal") and hasattr(w, "is_normal")]
 opens = [w for w in win.findChildren(QtWidgets.QWidget) if hasattr(w, "b_brief") and hasattr(w, "is_brief")]
-check("شاشة التوريد مفتوحة بخانتها", bool(prods))
-check("شاشة الأرصدة الافتتاحية مفتوحة بخانتها", bool(opens))
+check("شاشة التوريد مفتوحة", bool(prods))
+check("شاشة الأرصدة الافتتاحية مفتوحة", bool(opens))
+# 5.12.113: «زر نوع الفاتورة الذي كان يظهر في الشاشات أخفِه — الاعتماد من عرض»
+check("ولا خانة «نوع الفاتورة/الإدخال» في أيٍّ منها",
+      not [b for b in boxes if b.isVisibleTo(win) or b.b_simple.isVisibleTo(b.window())]
+      and not [w for w in prods if w.b_normal.isVisibleTo(w)] and not [w for w in opens if w.b_brief.isVisibleTo(w)])
+_t = [l.text() for l in win.findChildren(QtWidgets.QLabel) if l.isVisibleTo(win)
+      and l.text().strip(" :") in ("نوع الفاتورة", "نوع الإدخال")]
+check("ولا عنوانها", not _t, _t)
 check("الافتراضي «مفصّلة» والعلامة عليها", doc_layout.current() == "full" and (
     win._sync_doc_layout() or inv_acts["مفصّلة"].isChecked()) and not inv_acts["مختصرة"].isChecked())
 sizes0 = (win.width(), win.height())
@@ -104,15 +111,22 @@ m_inv.aboutToShow.emit()
 check("والعلامة على «مختصرة»", inv_acts["مختصرة"].isChecked() and not inv_acts["مفصّلة"].isChecked())
 check("بلا أي نافذة منبثقة", not popups, popups)
 check("ولا تمدّد للنافذة", (win.width(), win.height()) == sizes0, ((win.width(), win.height()), sizes0))
-# تغيير شاشةٍ واحدة من خانتها
+# اختيارٌ قديم لشاشةٍ وحدها (من نسخةٍ كانت خانتها فيها)
 sale_box = next(b for b in boxes if b.key == "invoice_layout_sale")
 sale_box.b_full.setChecked(True)
 pump(3)
-check("خانة شاشة المبيعات تغيّرها وحدها", load_pref("invoice_layout_sale", "") == "full"
+check("اختيارٌ قديم للمبيعات وحدها", load_pref("invoice_layout_sale", "") == "full"
       and load_pref("invoice_layout_purchase", "") == "simple" and all(w.is_normal() for w in prods))
 m_inv.aboutToShow.emit()
 check("ولا علامة على أيٍّ من الزرّين حين تختلف الشاشات", not inv_acts["مختصرة"].isChecked()
       and not inv_acts["مفصّلة"].isChecked())
+doc_layout.unify("admin")
+pump(3)
+m_inv.aboutToShow.emit()
+check("وعند فتح البرنامج تُوحَّد الشاشات على نوع المبيعات", doc_layout.current() == "full"
+      and inv_acts["مفصّلة"].isChecked() and all(not b.is_simple() for b in boxes))
+inv_acts["مختصرة"].trigger()
+pump(6)
 inv_acts["مفصّلة"].trigger()
 pump(6)
 check("مفصّلة ⇒ كل الشاشات «تفصيلية» في الحال", all(not b.is_simple() for b in boxes)

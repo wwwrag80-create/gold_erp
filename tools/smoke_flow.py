@@ -948,8 +948,8 @@ def main():
               str(_hd[:4]))
         _cells = _ags._row_cells(r0, "both")
         check("وخليته تحمل أيام أحدث دين",
-              _cells[2] == "10" and _cells[3] == str(r0["days"]),
-              str(_cells[:4]))
+              _cells[3] == "10" and _cells[4] == str(r0["days"]),
+              str(_cells[:5]))
         _ags.close()
     except ImportError:
         pass
@@ -9355,7 +9355,7 @@ def main():
           and _rem113 == sorted(_rem113, reverse=True), str(_rem113[:6]))
     _old113 = [int(x.replace(",", "")) for x in _re113.findall(
         r'<tr class="crow"[^>]*><td class="n">[^<]*</td><td>[^<]*</td>'
-        r'<td>[^<]*</td><td>(\d[\d,]*)</td>', _ag113[0])]
+        r'<td>[^<]*</td><td>[^<]*</td><td>(\d[\d,]*)</td>', _ag113[0])]
     check("أعمار الديون: الجدول وحده بالأقدم ديناً أولاً",
           _ag113[1] == "" and _old113 == sorted(_old113, reverse=True)
           and "<table>" in _ag113[0], str(_old113[:6]))

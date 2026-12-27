@@ -282,7 +282,23 @@ scr = sas.SuperAdminScreen(me)
 scr.resize(1300, 800)
 scr.show()
 app.processEvents()
+t0 = time.time()
 scr.refresh()
+opened = time.time() - t0
+check("5.12.113: الفتح لا ينتظر السحابة — «يُحدَّث» ثم تصل القائمة وحدها",
+      scr._fetching and "يُحدَّث" in scr.list_state.text() and opened < 1,
+      (opened, scr.list_state.text()))
+
+
+def arrive(s, sec=20):
+    end = time.time() + sec
+    while s._fetching and time.time() < end:
+        app.processEvents()
+        time.sleep(0.01)
+    app.processEvents()
+
+
+arrive(scr)
 check("تعرض الحسابات من السحابة وسطر حالها أخضر",
       [u["username"] for u in scr.users] == ["owner"]
       and "✔ 1 حساب" in scr.list_state.text()

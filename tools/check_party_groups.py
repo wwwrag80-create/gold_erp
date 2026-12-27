@@ -356,14 +356,15 @@ with db(readonly=True) as c:
           and ks.index(f"acc:{RM}") == ks.index("customer") + 1, pt)
 
     def names(k):
-        return {r["name"]: r for r in cb.board(c, None, D, k)["rows"]}
+        return {r["name"]: r
+                for r in cb.board(c, None, D, k, once=True)["rows"]}
     md, oth = names(f"acc:{MD}"), names("other")
     check("وفيها حساباتها وحدها بأرصدتها (4 جم · 250 ريال)",
           list(md) == ["فهد السالم"]
           and abs(md["فهد السالم"]["gold"]["remaining"] - 4) < 1e-6
           and abs(md["فهد السالم"]["cash"]["remaining"] - 250) < 1e-6, md)
-    check("وتبقى في «الجهات الأخرى» — هي إجماليها",
-          "فهد السالم" in oth and "جهة حكومية" in oth
+    check("ولا تتكرر في «الجهات الأخرى» (5.12.113)",
+          "فهد السالم" not in oth and "جهة حكومية" in oth
           and "جهة حكومية" not in md, list(oth))
     rm = names(f"acc:{RM}")
     check("و«عملاء الرميزان» حساباته وحده (90 ريال)", list(rm) == [

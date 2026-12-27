@@ -10,16 +10,14 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from ui import kit
 
 from database.database import db
-from models import aging, entities
+from models import aging
 from services import karat_view as kv
 from ui.widgets.common import (Card, big_label, date_edit, dstr, err,
-                               make_table, title_label)
+                               load_pref, make_table, save_pref, title_label)
 from ui.widgets.table_fit import fit_columns
 from ui.widgets.table_tools import enhance as _enhance
 from services import numfmt as _nf
 
-TYPES = [("العملاء", "customer"), ("الموردون", "supplier"),
-         ("جهات أخرى", "other")]
 
 
 class AgingScreen(QtWidgets.QWidget):
@@ -27,12 +25,18 @@ class AgingScreen(QtWidgets.QWidget):
         super().__init__()
         self.user = user
         self.rows = []
+        self.owed = False            # الفئة ممن نشتري منهم: ما علينا لهم
 
+        # 5.12.113: كل الجهات، أو نشاطٌ بعينه (مبيعات · مشتريات · مشتريات
+        # نقدية · سندات — يُعرف من حركة الجهة)، أو نوعٌ بعينه
         self.kind = kit.ComboBox()
-        self.kind.setMaximumWidth(140)
-        for label, val in TYPES:
-            self.kind.addItem(label, val)
-        self.kind.currentIndexChanged.connect(self.refresh)
+        self.kind.setMinimumWidth(170)
+        self.kind.setMaximumWidth(230)
+        self.kind.setToolTip(
+            "كل الجهات معاً، أو جهاتُ نشاطٍ واحد — يعرفه النظام من حركتها: "
+            "مبيعات · مشتريات · مشتريات نقدية · سندات — أو نوعٌ من الجهات")
+        self._fill_kinds(load_pref("aging.category", aging.ALL))
+        self.kind.currentIndexChanged.connect(self._kind_changed)
         self.as_of = date_edit()
         self.dim = kit.ComboBox()
         self.dim.setMaximumWidth(150)
@@ -116,18 +120,46 @@ class AgingScreen(QtWidgets.QWidget):
 
     # ══════════════════════════════════════════════════════════════
 
+    # ── الفئة ──
+
+    def _fill_kinds(self, keep=None):
+        """الفئات كما هي الآن — فالجهة التي أُنشئت للتوّ تظهر وحدها."""
+        keep = keep or self.kind.currentData() or aging.ALL
+        try:
+            with db(readonly=True) as conn:
+                groups = aging.categories(conn)
+        except Exception:                            # noqa: BLE001
+            groups = [("", [(aging.ALL, "كل الفئات والجهات")])]
+        if groups == getattr(self, "_groups", None):
+            return
+        self._groups = groups
+        self.kind.blockSignals(True)
+        self.kind.clear()
+        for title, items in groups:
+            if title:
+                self.kind.addItem(f"— {title} —")
+                self.kind.model().item(self.kind.count() - 1).setEnabled(False)
+            for key, label in items:
+                self.kind.addItem(label, key)
+        self.kind.setMaxVisibleItems(18)
+        self.kind.setCurrentIndex(max(self.kind.findData(keep), 0))
+        self.kind.blockSignals(False)
+
+    def _kind_changed(self, *_):
+        save_pref("aging.category", self.kind.currentData() or aging.ALL,
+                  self.user.get("username"))
+        self.selected = []           # أسماء الفئة السابقة ليست فيها
+        self.refresh()
+
     # ── اختيار الجهات ──
 
     def pick_names(self):
         """نافذة اختيار الجهات: بحث بالاسم وتأشير متعدّد."""
         try:
-            kind = self.kind.currentData()
-            with db(readonly=True) as conn:
-                rows = [e for e in entities.list_entities(conn)
-                        if e["entity_type"] == kind and not e["is_internal"]]
-            # الجهات ذات الرصيد أولاً — وهي المقصودة في تقرير الأعمار
-            with_bal = {r["entity_id"] for r in self.rows}
-            rows.sort(key=lambda e: (e["id"] not in with_bal, e["name"]))
+            # الجهات ذات الرصيد في الفئة المعروضة — وهي وحدها في التقرير
+            rows = sorted(({"id": r["entity_id"], "name": r["name"]}
+                           for r in self.rows), key=lambda e: e["name"])
+            with_bal = {e["id"] for e in rows}
 
             dlg = QtWidgets.QDialog(self)
             dlg.setWindowTitle("اختيار الجهات")
@@ -210,9 +242,11 @@ class AgingScreen(QtWidgets.QWidget):
 
     def refresh(self):
         try:
+            self._fill_kinds()
+            cat = self.kind.currentData() or aging.ALL
             with db(readonly=True) as conn:
-                self.rows = aging.report(conn, self.kind.currentData(),
-                                         dstr(self.as_of))
+                self.rows = aging.listing(conn, cat, dstr(self.as_of))
+                self.owed = aging.owed_to_them(conn, cat)
             self._update_names_label()
             self.render()
         except Exception as e:
@@ -234,7 +268,7 @@ class AgingScreen(QtWidgets.QWidget):
     def _headers(self, dim):
         # الذهب أولاً ثم الأجور: المصنع يزن قبل أن يحاسب، وكشف
         # العميل يُقرأ بالوزن أولاً — فالترتيب يتبع القراءة.
-        cols = ["الجهة", "الجوال", "أحدث\nدين", "أقدم\nدين"]
+        cols = ["الجهة", "النشاط", "الجوال", "أحدث\nدين", "أقدم\nدين"]
         both = dim == "both"
         if dim in ("both", "gold"):
             cols += [(f"ذهب\n{b}" if both else b) for b in self.SHORT]
@@ -242,14 +276,14 @@ class AgingScreen(QtWidgets.QWidget):
         if dim in ("both", "cash"):
             cols += [(f"أجور\n{b}" if both else b) for b in self.SHORT]
             cols += ["إجمالي\nالأجور"]
-        cols += ["له علينا"]
+        cols += ["لنا عليهم" if self.owed else "له علينا"]
         return cols
 
     def _row_cells(self, r, dim):
         # أحدث دين وأقدمه **للبُعد المعروض**: «النقد فقط» يُجاب بدين
         # النقد، لا بتاريخ دينٍ ذهبي
         nd, od = aging.ages(r, dim)
-        out = [r["name"], r["phone"] or "—",
+        out = [r["name"], r.get("activity_label") or "—", r["phone"] or "—",
                "—" if nd is None else str(nd),
                "—" if not od else str(od)]
         if dim in ("both", "gold"):
@@ -300,7 +334,7 @@ class AgingScreen(QtWidgets.QWidget):
                 # الترتيب نفسه الذي في `_headers` و`_row_cells`:
                 # الذهب أولاً ثم الأجور — وإلا وقع الإجمالي تحت عمودٍ
                 # ليس له، وهو خطأٌ لا يُرى لأن الأرقام تبدو معقولة.
-                tot = ["الإجمالي", "—", "—", "—"]
+                tot = ["الإجمالي", "—", "—", "—", "—"]
                 if dim in ("both", "gold"):
                     tot += [_nf.f2(kv.g(x)) for x in t["gold_buckets"]]
                     tot += [f"{_nf.f2(kv.g(t['gold']))}"]
@@ -324,7 +358,7 @@ class AgingScreen(QtWidgets.QWidget):
         finally:
             self.table.setUpdatesEnabled(True)
         # الاسم يأخذ الحصة الأكبر، والأرقام تتساوى
-        w = [20, 9, 7, 7] + [8] * (len(headers) - 5) + [10]
+        w = [20, 9, 9, 7, 7] + [8] * (len(headers) - 6) + [10]
         fit_columns(self.table, w)
 
         self.c_count.set_value(f"{t['count']:,}")
@@ -336,9 +370,14 @@ class AgingScreen(QtWidgets.QWidget):
             f"{(t['cash_pct'][1] + t['cash_pct'][2]):.1f}% من الإجمالي")
         self.c_bad.set_value(f"{_nf.f2(t['cash_buckets'][3])}",
                              f"{t['cash_pct'][3]:.1f}% من الإجمالي")
+        # في فئات الشراء الأعمار لما علينا لهم — وتقولها الشاشة
+        self.c_count.title_lbl.setText(
+            "عدد الجهات الدائنة" if self.owed else "عدد الجهات"
+            if self.kind.currentData() == aging.ALL else "عدد الجهات المدينة")
         worst = rows[0] if rows else None
         self.note.setText(
-            (f"أقدم دين: {worst['name']} منذ {worst['days']} يوماً "
+            ("الأعمار لما علينا لهم — " if self.owed and worst else "")
+            + (f"أقدم دين: {worst['name']} منذ {worst['days']} يوماً "
              f"({worst['oldest']})" if worst else
              "لا توجد أرصدة قائمة في هذه الفئة."))
 
@@ -346,7 +385,8 @@ class AgingScreen(QtWidgets.QWidget):
         from services import print_manager
         try:
             print_manager.preview_document(
-                self, "aging", 0, entity_type=self.kind.currentData(),
+                self, "aging", 0,
+                entity_type=self.kind.currentData() or aging.ALL,
                 as_of=dstr(self.as_of), dim=self.dim.currentData(),
                 only=list(self.selected))
         except Exception as e:

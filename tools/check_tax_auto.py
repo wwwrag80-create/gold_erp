@@ -153,14 +153,16 @@ print("── 3) «تلقائية»: الإجمالي وسعر الجرام فق
 pick(tab, "auto")
 check("خانة «الإجمالي شامل الضريبة» ظاهرة مكان الخصم", tab.total_field.isVisibleTo(tab)
       and not tab.disc_field.isVisibleTo(tab))
-check("سعر الجرام ظاهر — ولا أجر/جم ولا مبلغ في السطر (محسوبان)", tab.e_gp.isVisibleTo(tab)
-      and not tab.e_rate.isVisibleTo(tab) and not tab.e_net.isVisibleTo(tab) and not tab.e_vat.isVisibleTo(tab))
+check("سعر الجرام والأجر/جم ظاهران (5.12.113) — ولا مبلغ في السطر (محسوب)", tab.e_gp.isVisibleTo(tab)
+      and tab.e_rate.isVisibleTo(tab) and tab.l_rate.isVisibleTo(tab) and not tab.e_net.isVisibleTo(tab) and not tab.e_vat.isVisibleTo(tab))
 check("الشاشة لا تتّسع بالطريقة الجديدة", tab.minimumSizeHint().width() <= w_wage,
       (tab.minimumSizeHint().width(), w_wage))
 set_k(tab, 18)
 put_wo(tab, "G100")
 check("الوزن من الباركود تلقائياً: 10", abs(tab.e_reg.value() - 10) < 0.001, tab.e_reg.value())
 type_gp(tab, 250)
+check("بلا إجماليٍّ: الأجر فارغ والتوضيح يطلب الإجمالي", tab.e_rate.value() == 0
+      and "الإجمالي" in tab.hint.text(), (tab.e_rate.value(), tab.hint.text()))
 n0 = len(ERRS)
 check("أُضيف G100", tab.add_item() and len(tab.items) == 1 and len(ERRS) == n0, ERRS[n0:])
 put_wo(tab, "G101")
@@ -319,6 +321,159 @@ to.cancel_edit()
 app.processEvents()
 m3 = [to.pricing.mode.itemData(i) for i in range(to.pricing.mode.count())]
 check("بعد التعديل تعود القائمة: حرة · تلقائية", m3 == ["wage", "auto"], m3)
+
+print("── 12) 5.12.113: الأجر يُكتب فيظهر الوزن — والوزن يُكتب فيظهر الأجر")
+
+
+def type_rate(t, s):
+    t.e_rate.setFocus()
+    t.e_rate.selectAll()
+    QtTest.QTest.keyClicks(t.e_rate, s)
+    app.processEvents()
+
+
+def type_w(t, s):
+    t.e_reg.setFocus()
+    t.e_reg.selectAll()
+    QtTest.QTest.keyClicks(t.e_reg, s)
+    app.processEvents()
+
+
+a = new_tab("free")
+pick(a, "auto")
+set_k(a, 18)
+a.e_wo.setText("A-1")
+type_total(a, "11500")
+type_gp(a, 238)
+type_rate(a, "12")
+# 11500 ÷ 1.15 = 10000 · 10000 ÷ (238 + 12) = 40.00 جم
+check("الأجر 12 ⇒ الوزن 40.00 تلقائياً", a.e_reg.value() == 40.0 and a.e_rate.value() == 12.0,
+      (a.e_reg.value(), a.e_rate.value()))
+check("والتوضيح يبيّن الحساب قبل الإضافة", all(x in a.hint.text() for x in ("10,000.00", "9,520.00", "480.00", "40.00")),
+      a.hint.text())
+type_rate(a, "17")
+check("تغيير الأجر 17 ⇒ الوزن 39.22", a.e_reg.value() == 39.22, a.e_reg.value())
+type_gp(a, 233)
+check("تغيير سعر الجرام 233 ⇒ الوزن 40.00 والأجر باقٍ", a.e_reg.value() == 40.0 and a.e_rate.value() == 17.0,
+      (a.e_reg.value(), a.e_rate.value()))
+type_total(a, "5750")
+check("تغيير الإجمالي 5,750 ⇒ الوزن 20.00", a.e_reg.value() == 20.0 and a.e_rate.value() == 17.0, a.e_reg.value())
+type_w(a, "18")
+check("كتابة الوزن 18 ⇒ الأجر 44.78 تلقائياً", a.e_rate.value() == 44.78 and a.e_reg.value() == 18.0,
+      (a.e_rate.value(), a.e_reg.value()))
+type_rate(a, "17")
+set_k(a, 21)
+check("العيار 21: الوزن نفسه بعياره 17.14 والأجر 19.83 وسعر الجرام 271.83",
+      (a.e_reg.value(), a.e_rate.value(), a.e_gp.value()) == (17.14, 19.83, 271.83),
+      (a.e_reg.value(), a.e_rate.value(), a.e_gp.value()))
+set_k(a, 18)
+check("والعودة إلى 18 كما كان", (a.e_reg.value(), a.e_rate.value(), a.e_gp.value()) == (20.0, 17.0, 233.0),
+      (a.e_reg.value(), a.e_rate.value(), a.e_gp.value()))
+type_total(a, "7777.77")
+check("أُضيف السطر", a.add_item() and len(a.items) == 1, ERRS[-1:])
+r = a._auto_res
+row = [a.tbl.item(0, c).text() for c in (a.C_RATE, a.C_INCL)]
+check("الجدول: الأجر 17.00 كما كُتب والإجمالي 7,777.77 بالهللة", row[0] == "17.00" and r["total"] == 7777.77
+      and a.totals.text(a.totals.c_total) == "7,777.77", (row, r))
+type_total(a, "11500")
+check("تغيير الإجمالي بعد الإضافة ⇒ وزن السطر يتبعه والأجر ثابت", abs(a.items[0]["w18"] - 40) < 1e-6
+      and abs(a.items[0]["wage18"] - 17) < 1e-6, a.items)
+a.e_wo.setText("A-2")
+type_w(a, "15")
+check("سطرٌ ثانٍ بوزنه 15: أجره أجر الفاتورة 17", a.e_rate.value() == 17.0, a.e_rate.value())
+a.add_item()
+check("والأول صار 25 (المجموع 40) والإجمالي باقٍ", [round(x["w18"], 2) for x in a.items] == [25.0, 15.0]
+      and a._auto_res["total"] == 11500.0 and all(abs(x["wage18"] - 17) < 1e-6 for x in a.items), a.items)
+a.e_wo.setText("A-3")
+type_rate(a, "17")
+n0 = len(ERRS)
+check("ولا يُضاف سطرٌ بلا وزنٍ باقٍ — برسالةٍ واضحة", not a.add_item() and "تستوعب الإجمالي" in ERRS[-1], ERRS[n0:])
+a._clear_entry()
+a._edit(0)
+check("تصحيح السطر المحسوب: يعود أجره ووزنه", (a.e_reg.value(), a.e_rate.value()) == (25.0, 17.0),
+      (a.e_reg.value(), a.e_rate.value()))
+type_rate(a, "12")                        # 10000 ÷ 245 = 40.8163 − 15
+check("وتغيير أجره ⇒ وزنه 25.82", a.e_reg.value() == 25.82, a.e_reg.value())
+a.add_item()
+e = post(a)
+d = last_docs()[0]
+with db(readonly=True) as c:
+    its = [dict(x) for x in c.execute("SELECT * FROM tax_free_lines WHERE invoice_id=?", (d["id"],))]
+check("رُحّلت بالإجمالي المكتوب 11,500.00", e == [] and abs(float(d["grand_total"]) - 11500) < 0.005, (e, d))
+check("وقيمة الذهب + الأجور = قبل الضريبة 10,000.00", abs(sum(float(x["gold_value"] or 0) + float(x["wages"] or 0)
+      for x in its) - 10000) < 0.005, its)
+check("والدفتر متوازن", balanced())
+check("والشاشة فرغت", a.e_reg.value() == 0 and a.e_rate.value() == 0 and a._auto_by == "" and not a.items)
+
+type_rate(a, "20")
+check("الأجر قبل الإجمالي: ينتظره", a.e_reg.value() == 0 and a.e_rate.value() == 20.0, a.e_reg.value())
+type_gp(a, 230)
+type_total(a, "2875")
+check("ثم يظهر الوزن 10.00 فور كتابته", a.e_reg.value() == 10.0, a.e_reg.value())
+a.clear()
+
+v = new_tab("vault")
+pick(v, "auto")
+set_k(v, 18)
+with db() as c:
+    inventory.create_work_orders_batch(c, [
+        {"wo_no": "G200", "gold": 10, "small_stones": 0, "big_stones": 0, "wage_per_gram": 12}], D, "t")
+type_gp(v, 250)
+type_total(v, "3105")                     # 2700 قبل الضريبة
+put_wo(v, "G200")
+check("من الخزنة: وزن الباركود 10 ⇒ الأجر 20.00", (v.e_reg.value(), v.e_rate.value()) == (10.0, 20.0),
+      (v.e_reg.value(), v.e_rate.value()))
+type_rate(v, "12")
+n0 = len(ERRS)
+check("أجرٌ أقل ⇒ وزنٌ يزيد على الطقم: لا يُضاف وبرسالةٍ واضحة", v.e_reg.value() == 10.31
+      and not v.add_item() and "المحسوب من الأجر" in ERRS[-1], (v.e_reg.value(), ERRS[n0:]))
+type_rate(v, "50")
+check("وأجرٌ أعلى ⇒ جزءٌ من الطقم 9.00", v.e_reg.value() == 9.0 and v.add_item(), v.e_reg.value())
+e = post(v)
+d = last_docs()[0]
+check("رُحّلت 3,105.00 وبقي في الطقم 1 جم", e == [] and abs(float(d["grand_total"]) - 3105) < 0.005 and balanced(),
+      (e, d))
+put_wo(v, "00010")
+type_gp(v, 250)
+type_total(v, "2990")                     # 2600 ÷ 260
+type_rate(v, "10")
+check("00010 بلا وزن: الأجر 10 ⇒ الوزن 10.00", v.e_reg.value() == 10.0 and v.add_item(), (v.e_reg.value(), ERRS[-1:]))
+e = post(v)
+check("رُحّلت", e == [] and abs(float(last_docs()[0]["grand_total"]) - 2990) < 0.005, e)
+pick(v, "wage")
+check("و«حرة» كما هي: الوزن والأجر لا يتبع أحدهما الآخر", v.e_net.isVisibleTo(v) and v.disc_field.isVisibleTo(v))
+put_wo(v, "G200")
+type_rate(v, "33")
+check("كتابة الأجر في «حرة» لا تغيّر الوزن", v.e_reg.value() == 1.0, v.e_reg.value())
+v.clear()
+
+import random  # noqa: E402
+
+rnd = random.Random(113)
+bad = []
+z = new_tab("free")
+pick(z, "auto")
+for n in range(120):
+    z.clear()
+    k = rnd.choice((18, 21, 22, 24))
+    set_k(z, k)
+    T = round(rnd.uniform(300, 90000), 2)
+    type_gp(z, round(rnd.uniform(200, 520), 2))
+    z.e_total.setText(str(T))
+    z._total_edited(str(T))
+    z.e_wo.setText("R")
+    rate = round(rnd.uniform(3, 60), 2)
+    z.e_rate.setValue(rate)
+    if not z.add_item():
+        bad.append((T, k, rate, ERRS[-1]))
+        continue
+    r = z._auto_res
+    want = tx.incl_doc_net(T)
+    want = round(want + tx.doc_vat(want), 2)
+    got = float(z.tbl.item(0, z.C_RATE).text().replace(",", ""))
+    if r["why"] or r["total"] != want or abs(got - rate) > 0.0101:
+        bad.append((T, k, rate, got, r))
+check("120 فاتورة عشوائية: الإجمالي بالهللة والأجر كما كُتب", not bad, bad[:3])
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

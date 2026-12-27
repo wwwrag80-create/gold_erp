@@ -518,7 +518,7 @@ class CustomersScreen(QtWidgets.QWidget):
             d_from = None if self.since_start.isChecked() else dstr(self.d_from)
             with db(readonly=True) as conn:
                 self.res = cb.board(conn, d_from, dstr(self.d_to),
-                                    self.etype())
+                                    self.etype(), once=True)
             self._update_late()
             self._open_tab()
             self._render()
@@ -569,7 +569,7 @@ class CustomersScreen(QtWidgets.QWidget):
             with db(readonly=True) as c:
                 self._late_days = cb.late_days(c)
                 self._late = cb.late_payers(c, self._late_days,
-                                            etype=self.etype())
+                                            etype=self.etype(), once=True)
         except Exception:
             self._late = []
         n = len(self._late)
@@ -1067,7 +1067,7 @@ class LatePayersDialog(QtWidgets.QDialog):
     def load(self):
         with db(readonly=True) as c:
             self._rows = cb.late_payers(c, self.days.value(),
-                                        etype=self.etype)
+                                        etype=self.etype, once=True)
         data = [(r["name"], r["phone"] or "—",
                  r["last_paid"] or "لم يسدّد أبداً",
                  f"{r['days']:,}" + (" (منذ آخر بيع)" if r["never"] else ""),

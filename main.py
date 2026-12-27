@@ -23,7 +23,25 @@ def _close_splash():
         pass
 
 
+# 5.12.113: مهلة تناوب الخيوط على قفل بايثون (بالثواني)
+GIL_SWITCH = 0.0001
+
+
+def smooth_ui():
+    """الواجهة لا تنتظر عمل الخلفية (رابط المدير · النسخ · السحابة).
+
+    كل حدثٍ في الواجهة يمرّ ببايثون لحظةً، وكان ينتظر دوره خلف أي خيطٍ
+    يحسب: 5 م.ث في كل مرة (ونحو 15 على ويندوز) — ونافذةٌ واحدة آلاف
+    الأحداث، فتتجمّد ثوانيَ ما دام جوال المدير يحدّث صفحاته. قيس: نافذة
+    الفوترة 0.15 ث وحدها، و46 ث مع عملٍ في الخلفية — وبهذه المهلة 0.7."""
+    try:
+        sys.setswitchinterval(GIL_SWITCH)
+    except Exception:
+        pass
+
+
 def main():
+    smooth_ui()
     from services import crash_guard
     crash_guard.trace("بدء التشغيل")
     # 5.12.86: كل اتصالٍ مشفّر يتحقق بجذور ويندوز وقائمة موزيلا معاً
@@ -281,6 +299,8 @@ def wire_gate(app, gate, main_window_factory=None):
         QtCore.QTimer.singleShot(60, lambda: _reveal(win))
 
     def _on_signed_in(session):
+        from services import crash_guard
+        crash_guard.trace("نجح الدخول")
         # 5.4: التحيّة والسكون يبدآن فوراً من لحظة النجاح، والنظام يُبنى حين
         # يسكن المشهد — والبوابة ظاهرةٌ طوال ذلك
         gate.hand_off(lambda: QtCore.QTimer.singleShot(

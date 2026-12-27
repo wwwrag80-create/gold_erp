@@ -449,7 +449,10 @@ class InvoiceLayoutBox(QtWidgets.QFrame):
 
     عادية: الباركود والعدد والوزن والعيار والأجر (5.12.106) — في سطر
     الإدخال والجدول والطباعة. وتفصيلية: كل الخانات والأعمدة (الموديل والذهب والفصوص
-    والأحجار…). القيد واحدٌ في الحالين."""
+    والأحجار…). القيد واحدٌ في الحالين.
+
+    5.12.113: لا تظهر في الشاشة — الاختيار من «⚙ عرض ← نوع الفواتير
+    المعتمد» وحده لكل الشاشات (`ui.doc_layout`)، وهذه تحمله وتتبعه."""
     changed = QtCore.pyqtSignal()
 
     def __init__(self, trade, username="", parent=None):
@@ -1273,11 +1276,12 @@ class SalesScreen(QtWidgets.QWidget):
         v.setSpacing(2)
         # 5.12.96: «نوع الفاتورة» — القالب الذي تُعاين وتُطبع به فواتير هذه
         # الشاشة، وآخر اختيارٍ محفوظٌ لها (المبيعات غير المشتريات)
+        # 5.12.113: يُختار من «⚙ عرض» لكل الشاشات — فلا يظهر هنا
         self.inv_layout = InvoiceLayoutBox(self.TRADE,
-                                           self.user.get("username"))
+                                           self.user.get("username"), self)
+        self.inv_layout.hide()
         row = QtWidgets.QHBoxLayout()
         row.addWidget(self.btn_save, 1)
-        row.addWidget(self.inv_layout)
         row.addWidget(self.btn_hold)
         row.addWidget(self.btn_cancel_edit)
         v.addLayout(row)

@@ -150,6 +150,27 @@ class ModelPic(QtWidgets.QLabel):
         super().mousePressEvent(e)
 
 
+def _warm_files(paths):
+    """يقرأ ملفات الصور في خيطٍ جانبي — فتجدها الواجهة في ذاكرة النظام ولا
+    تنتظر القرص (5.12.113)."""
+    import threading
+
+    def work():
+        for p in paths:
+            try:
+                with open(p, "rb") as f:
+                    while f.read(1 << 20):
+                        pass
+            except OSError:
+                pass
+    if paths:
+        threading.Thread(target=work, daemon=True, name="pics-warm").start()
+
+
+# أطول ما تأخذه دفعة الصور من الواجهة في المرة (ثانية)
+PICS_BUDGET = 0.03
+
+
 # ══ 5.12.9: صور الموديلات في عمودٍ من جدول ══
 def fill_table_pics(table, col, models, size=54, batch=40):
     """يضع صورة كل موديلٍ مصغّرةً في عمود `col` من الجدول — بجانب رقمه.
@@ -171,13 +192,24 @@ def fill_table_pics(table, col, models, size=54, batch=40):
     gen = object()
     table._pic_gen = gen
     todo = list(enumerate(models))
+    try:
+        _warm_files([str(p) for p in (
+            mc.image_path(str(m)) for m in dict.fromkeys(models)
+            if str(m or "").strip()) if p is not None])
+    except Exception:
+        pass
 
     def step():
+        import time
         if getattr(table, "_pic_gen", None) is not gen:
             return                       # جدولٌ أُعيد ملؤه — دفعةٌ قديمة
-        for _ in range(batch):
+        # 5.12.113: بالوقت لا بالعدد — 40 صورةً من قرصٍ بطيء جمّدت 6 ثوانٍ
+        t0 = time.perf_counter()
+        for n in range(batch):
             if not todo:
                 return
+            if n and time.perf_counter() - t0 > PICS_BUDGET:
+                break
             r, m = todo.pop(0)
             m = str(m or "").strip()
             if not m or m.startswith("—") or r >= table.rowCount():
@@ -196,7 +228,7 @@ def fill_table_pics(table, col, models, size=54, batch=40):
                 it.setToolTip(f"لا صورة للموديل {m}")
             it.setData(QtCore.Qt.UserRole + 7, m)
         if todo:
-            QtCore.QTimer.singleShot(0, step)
+            QtCore.QTimer.singleShot(5, step)
     step()
 
     if not getattr(table, "_pic_click", False):

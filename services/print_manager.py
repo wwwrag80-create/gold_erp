@@ -6565,14 +6565,18 @@ def _tpl_aging(conn, _id=0, entity_type="customer", as_of=None, dim="both",
     """
     from models import aging
     from services import karat_view
-    rows = aging.report(conn, entity_type, as_of)
+    # 5.12.113: «الفئة» كما في الشاشة — كل الجهات أو نشاطٌ أو نوع، وكل جهةٍ
+    # بنشاطها الذي عُرف من حركتها
+    entity_type = entity_type or aging.ALL
+    rows = aging.listing(conn, entity_type, as_of)
+    owed = aging.owed_to_them(conn, entity_type)
+    acts = not str(entity_type).startswith(aging.ACT)
     if only:
         chosen = set(only)
         rows = [r for r in rows if r["entity_id"] in chosen]
     t = aging.totals(rows)
     today = _qd(QtCore.QDate.currentDate())
-    label = {"customer": "العملاء", "supplier": "الموردين",
-             "other": "جهات أخرى"}.get(entity_type, entity_type)
+    label = aging.category_label(conn, entity_type)
     u = karat_view.unit()
 
     show_cash = dim in ("both", "cash")
@@ -6589,6 +6593,8 @@ def _tpl_aging(conn, _id=0, entity_type="customer", as_of=None, dim="both",
     # سطر الشرح فوق الجدول. بالعنوان الطويل كان الجدول بالذهب والنقد
     # معاً أعرض من الورقة فيُقصّ عمود الإجمالي الأخير.
     top = ['<th class="r" rowspan="2" style="width:12%">الجهة</th>',
+           *(['<th class="age" rowspan="2" style="width:8%">النشاط</th>']
+             if acts else []),
            '<th class="age" rowspan="2" style="width:4.5%;'
            'white-space:nowrap">أحدث</th>',
            '<th class="age" rowspan="2" style="width:5%">أقدم دين</th>']
@@ -6599,7 +6605,7 @@ def _tpl_aging(conn, _id=0, entity_type="customer", as_of=None, dim="both",
     if show_cash:
         top.append(thspan("الأجور (ريال)", colspan=nb))
         sub += [thw(b) for b in aging.BUCKET_LABELS] + [thw("الإجمالي")]
-    ncols = 3 + (nb if show_gold else 0) + (nb if show_cash else 0)
+    ncols = 3 + acts + (nb if show_gold else 0) + (nb if show_cash else 0)
     head_html = ("<tr>" + cells(*top) + "</tr>"
                  + ("<tr>" + cells(*sub) + "</tr>" if sub else ""))
 
@@ -6607,6 +6613,7 @@ def _tpl_aging(conn, _id=0, entity_type="customer", as_of=None, dim="both",
     for r in rows:
         nd, od = aging.ages(r, dim)
         tds = [tdw(r["name"], align="right"),
+               *([tdw(r["activity_label"], align="right")] if acts else []),
                tdw("—" if nd is None else en(str(nd))),
                tdw(en(str(od or "—")))]
         if show_gold:
@@ -6619,7 +6626,8 @@ def _tpl_aging(conn, _id=0, entity_type="customer", as_of=None, dim="both",
     if not body:
         body = f'<tr><td {TD} colspan="{ncols}">لا توجد أرصدة قائمة</td></tr>'
 
-    tot = [thw("الإجمالي"), thw("—"), thw("—")]
+    tot = [thw("الإجمالي"), *([thw("—")] if acts else []),
+           thw("—"), thw("—")]
     if show_gold:
         tot += [thw(_gw(x)) for x in t["gold_buckets"]]
         tot += [thw(_gw(t["gold"]))]
@@ -6637,7 +6645,7 @@ def _tpl_aging(conn, _id=0, entity_type="customer", as_of=None, dim="both",
     {TBL}
       <tr><td {TH} width="25%">الفئة</td><td>{label}</td>
           <th>حتى تاريخ</th><td>{en(as_of or today)}</td></tr>
-      <tr><th>عدد الجهات المدينة</th><td>{en(f"{t['count']:,}")}</td>
+      <tr><th>عدد الجهات</th><td>{en(f"{t['count']:,}")}</td>
           <th>النطاق</th>
           <td>{("جهات مختارة: " + en(str(len(only)))) if only
                else "كل الجهات"}</td></tr>
@@ -6672,9 +6680,11 @@ def _tpl_aging(conn, _id=0, entity_type="customer", as_of=None, dim="both",
       <td width="50%"></td>
     </tr></table>
 
-    <div class="note">طريقة الاحتساب: الأقدم فالأقدم — كل مدين يفتح
-      دفعة بتاريخها وكل دائن يُسدّد أقدم الدفعات المفتوحة. الرصيد
-      الدائن (له علينا) لا عمر له فلا يظهر في الفئات.</div>
+    <div class="note">{"الأعمار لما علينا لهم: كل مشترياتٍ تفتح دفعة بتاريخها"
+      " وكل سدادٍ منّا يُطفئ أقدم الدفعات. وما لنا عليهم لا يظهر في الفئات."
+      if owed else "طريقة الاحتساب: الأقدم فالأقدم — كل مدين يفتح دفعة"
+      " بتاريخها وكل دائن يُسدّد أقدم الدفعات المفتوحة. الرصيد الدائن (له"
+      " علينا) لا عمر له فلا يظهر في الفئات."}</div>
     '''
     return (_header(f"أعمار الديون — {label}", "—", today, show_meta=False)
             + html + _footer(""))
@@ -7169,7 +7179,8 @@ def _tpl_customer_board(conn, _id=0, date_from=None, date_to=None,
     """
     from models import customer_board as cb
     from services import karat_view
-    res = cb.board(conn, date_from or None, date_to or None, etype)
+    res = cb.board(conn, date_from or None, date_to or None, etype,
+                   once=account_ids is None)
     trm = cb.terms(etype, res["mode"])
     buy = trm["buy"]
     by_id = {r["account_id"]: r for r in res["rows"]}

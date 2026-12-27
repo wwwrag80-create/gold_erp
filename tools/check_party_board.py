@@ -541,7 +541,7 @@ check("وفي الموردين: صفر الذهب مخفيٌّ عن الجدول
 check("والعملاء فيه كما كانوا", "صافي المبيعات" in cu[0]
       and "عميل البيع" in cu[0] and "party=" not in cu[3])
 check("وأعمار الديون تتبع الجهة المختارة", "عميل البيع" not in ag[0]
-      and "المورد" in ag[0], ag[0][:200])
+      and "مورد الأطقم" in ag[0] and "<th>النشاط</th>" in ag[0], ag[0][:200])
 
 print(f"\nالنتيجة: {len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)

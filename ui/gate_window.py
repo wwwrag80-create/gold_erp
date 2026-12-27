@@ -1558,6 +1558,11 @@ class GateWindow(QtWidgets.QDialog):
             self._reject_shake("أدخل كلمة المرور")
             return
         self._busy = True
+        try:
+            from services import crash_guard, perf_report
+            crash_guard.trace(perf_report.LOGIN_CLICK)
+        except Exception:
+            pass
         self.btn.setEnabled(False)
         self.busy_line.run(True)
         self._btn_text = self.btn.text()

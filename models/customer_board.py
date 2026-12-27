@@ -128,8 +128,9 @@ def _sub_groups(conn, etype):
     """5.12.110: مجموعةٌ فرعية أنشأها المستخدم تحت حساب نوعٍ في الدليل
     (العملاء · الموردون · الجهات الأخرى · نوعٌ أنشأه) لوحةٌ باسمها
     وحساباتها — «مدينون آخرون» أو «عملاء الرميزان» لا تذوب في «الجهات
-    الأخرى». والأعلى وحدها (ما تحتها ضمنها)، وتبقى حساباتها في لوحة النوع
-    أيضاً: هو إجماليها."""
+    الأخرى». والأعلى وحدها (ما تحتها ضمنها). ومنذ 5.12.113 حساباتها في
+    لوحتها **وحدها** (`_elsewhere`): كانت تبقى في لوحة النوع أيضاً، فتتكرر
+    الجهة هنا وهناك."""
     from models import entities
     from models.accounts import subtree_ids
     if str(etype).startswith(entities.GROUP_PREFIX):
@@ -175,6 +176,56 @@ def _root_label(conn, etype):
     return name or None
 
 
+# ══ 5.12.113: كل جهةٍ في لوحةٍ واحدة ══
+# «ف رابط المدير ف لوحة العملاء يظهر فيه جهات تتكرر هنا وهناك». فالحساب يظهر
+# في أخصّ لوحاته وحدها: ما أضافه المستخدم بيده إلى لوحةٍ ففيها، وما تحت
+# مجموعةٍ باسمها ففيها، والباقي في لوحة نوعه.
+
+def _places(conn):
+    """ما يلزم ليُعرف أين يظهر كل حساب — يُحسب مرةً للوحات كلها."""
+    from models import entities, entity_types
+    from models.accounts import subtree_ids
+    types = ["customer", "supplier", "partner", "employee", "worker",
+             "other"] + list(entity_types.codes())
+    subs = {t: _sub_groups(conn, t) for t in types}
+    groups = _groups(conn)
+    under = {}
+    for k, _n in [g for t in types for g in subs[t]] + groups:
+        root = entities.ledger_root(conn, k)
+        under[k] = set(subtree_ids(conn, root)) - {root}
+    # للموظف والعامل والشريك حسابان: يبقيان في سطره لا يتفرّقان
+    dual = {a for t in entities.DUAL_TYPES for m in _dual_members(conn, t)
+            for a in m["account_ids"]} if under else set()
+    keys = types + list(under)
+    return {"types": types, "subs": subs, "groups": groups, "under": under,
+            "dual": dual, "keys": keys,
+            "extra": {k: extra_accounts(conn, k) for k in keys}}
+
+
+def _elsewhere(conn, etype, pl=None):
+    """حساباتٌ لوحتها غير هذه — فلا تُعرض هنا."""
+    pl = pl or _places(conn)
+    mine, out, passed = set(pl["extra"].get(etype) or ()), set(), False
+    for k in pl["keys"]:
+        if k == etype:
+            passed = True
+            continue
+        # المضاف بيد المستخدم إلى لوحتين يبقى في أولاهما
+        out |= {a for a in pl["extra"][k] if a not in mine or not passed}
+    if etype in pl["under"]:
+        return out | (pl["dual"] - mine)
+    for k, ids in pl["under"].items():
+        out |= ids - pl["dual"] - mine
+    return out
+
+
+def shown_members(conn, etype="customer", pl=None):
+    """جهات اللوحة كما تُعرض: بلا ما يظهر في لوحةٍ أخرى باسمها."""
+    away = _elsewhere(conn, etype, pl)
+    return [m for m in _members(conn, etype)
+            if not set(m["account_ids"]) <= away]
+
+
 def _has_accounts(conn, etype):
     if conn.execute("SELECT 1 FROM entities WHERE entity_type=? AND"
                     " is_deleted=0 AND COALESCE(is_internal,0)=0 LIMIT 1",
@@ -192,19 +243,122 @@ def party_types(conn=None):
         from database.database import db
         with db(readonly=True) as c:
             return party_types(c)
-    out = []
+    out, pl = [], _places(conn)
 
-    def add(t, label):
-        out.append((t, label))
-        out.extend(_sub_groups(conn, t))     # 5.12.110: بعد نوعها مباشرة
+    def add(t, label, always=False):
+        subs = pl["subs"][t]
+        # 5.12.113: من توزّعت جهاته كلها على لوحاتٍ بأسمائها لا لوحة فارغةً له
+        if (always and not subs) or shown_members(conn, t, pl) or (
+                _has_accounts(conn, t) and not _members(conn, t)):
+            out.append((t, label))
+        out.extend(subs)                     # 5.12.110: بعد نوعها مباشرة
     for t in ("customer", "supplier"):
-        add(t, plural_of(t, conn))
+        add(t, plural_of(t, conn), True)
     for t in ("partner", "employee", "worker", "other"):
-        if _has_accounts(conn, t):
-            add(t, plural_of(t, conn))
+        add(t, plural_of(t, conn))
     for t in entity_types.codes():
-        add(t, entities.PLURALS[t])
-    return out + _groups(conn)
+        add(t, entities.PLURALS[t], True)
+    out += pl["groups"]
+    return out or [("customer", plural_of("customer", conn))]
+
+
+# ══ 5.12.113: نشاط الجهة من حركتها ══
+# «فئة مبيعات وفئة مشتريات وفئة مشتريات نقدية وفئة سندات … النظام يتعرف
+# تلقائي على نشاطهم من حركتهم». ولكل جهةٍ نشاطٌ واحد (الأكثر مستنداتٍ، وعند
+# التساوي الأحدث) — فلا تتكرر في فئتين. والسندات نشاطُ من لا فاتورة له.
+ACT_SALE, ACT_BUY, ACT_CASH, ACT_VOUCHER, ACT_OTHER = (
+    "sale", "buy", "cash_buy", "voucher", "other")
+ACTIVITIES = ((ACT_SALE, "مبيعات"), (ACT_BUY, "مشتريات"),
+              (ACT_CASH, "مشتريات نقدية"), (ACT_VOUCHER, "سندات"),
+              (ACT_OTHER, "أخرى"))
+ACT_LABEL = dict(ACTIVITIES)
+
+
+def _moves(conn, account_ids, date_to=None):
+    """{الحساب: {النشاط: [عدد المستندات، آخر تاريخ]}} من قيوده."""
+    from models import reversal as _rv
+    ids = sorted({int(a) for a in account_ids})
+    out = {}
+    if not ids:
+        return out
+    date_to = date_to or "9999-12-31"
+    open_cond, open_params = _opening.sql(conn, "e")
+    buy = ("COALESCE(i.trade,'sale')='purchase'" if _rv._has_trade(conn)
+           else "0")
+    for k in range(0, len(ids), 400):
+        part = ids[k:k + 400]
+        q = ",".join("?" * len(part))
+        for r in conn.execute(
+                f"""SELECT aid, act, COUNT(DISTINCT eid) n, MAX(d) d FROM (
+                  SELECT l.account_id aid, e.id eid, e.entry_date d, CASE
+                    WHEN {open_cond} THEN 'open'
+                    WHEN e.source_table='invoices'
+                         AND {_rv.cancelled_sql(conn, "i")} THEN 'void'
+                    WHEN e.source_table='invoices' AND {buy} THEN 'buy'
+                    WHEN e.source_table IN ('invoices','tax_sales')
+                         THEN 'sale'
+                    WHEN e.source_table IN ('set_purchases','work_orders')
+                         THEN 'buy'
+                    WHEN e.source_table='purchases' THEN 'cash_buy'
+                    WHEN e.source_table='fixing_ops' THEN CASE WHEN
+                         l.gold_credit>l.gold_debit OR
+                         l.cash_debit>l.cash_credit THEN 'sale' ELSE 'buy' END
+                    WHEN e.source_table='vouchers' THEN 'voucher'
+                    ELSE 'other' END act
+                  FROM journal_lines l
+                  JOIN journal_entries e ON e.id=l.entry_id
+                  LEFT JOIN invoices i ON e.source_table='invoices'
+                                      AND i.id=e.source_id
+                  WHERE e.is_deleted=0 AND l.account_id IN ({q})
+                    AND e.entry_date<=?)
+                GROUP BY aid, act""",
+                (*open_params, *part, date_to)).fetchall():
+            out.setdefault(r["aid"], {})[r["act"]] = [r["n"], r["d"] or ""]
+    # المدفوعة رأساً من الصندوق لا تمرّ بحساب المورد — تُقرأ من فاتورتها
+    for p in direct_buys(conn, ids, date_to):
+        x = out.setdefault(p["aid"], {}).setdefault(ACT_CASH, [0, ""])
+        x[0] += 1
+        x[1] = max(x[1], p["date"])
+    return out
+
+
+def _act_of(parts, etype=""):
+    """نشاطٌ واحد من حركة حسابات السطر — ومن لا حركة له بعدُ إلا رصيدٌ
+    افتتاحي (سنةٌ جديدة) فنشاطه نشاط نوعه."""
+    tot = {}
+    for moves in parts:
+        for act, (n, d) in moves.items():
+            x = tot.setdefault(act, [0, ""])
+            x[0] += n
+            x[1] = max(x[1], d)
+    docs = [(tot[a][0], tot[a][1], a) for a in (ACT_CASH, ACT_BUY, ACT_SALE)
+            if a in tot]
+    if docs:
+        return max(docs, key=lambda x: x[:2])[2]
+    if "open" in tot and etype in ("customer", "supplier"):
+        return ACT_SALE if etype == "customer" else ACT_BUY
+    return ACT_VOUCHER if ACT_VOUCHER in tot else ACT_OTHER
+
+
+def activities(conn, members, date_to=None, etype=""):
+    """{رقم حساب السطر: نشاطه} — `etype` نوعها أو يُقرأ من `m["etype"]`."""
+    mv = _moves(conn, [a for m in members for a in m["account_ids"]],
+                date_to)
+    return {m["account_id"]: _act_of(
+        [mv[a] for a in m["account_ids"] if a in mv],
+        m.get("etype") or etype) for m in members}
+
+
+def _mode_from_moves(conn, etype):
+    """البيع أم الشراء هو الغالب في حركة هذه الجهات — أو None."""
+    n = {SALE: 0, BUY: 0}
+    for moves in _moves(conn, [a for m in _members(conn, etype)
+                               for a in m["account_ids"]]).values():
+        n[SALE] += moves.get(ACT_SALE, [0])[0]
+        n[BUY] += moves.get(ACT_BUY, [0])[0] + moves.get(ACT_CASH, [0])[0]
+    if n[SALE] == n[BUY]:
+        return None
+    return SALE if n[SALE] > n[BUY] else BUY
 
 
 def plural_of(etype, conn=None):
@@ -241,6 +395,13 @@ def mode_of(conn, etype):
     except Exception:                                # noqa: BLE001
         m = ""
     if m in (SALE, BUY):
+        return m
+    # 5.12.113: بلا اختيارٍ محفوظ يُعرف نشاطهم من حركتهم، ثم من طبيعة حسابهم
+    try:
+        m = _mode_from_moves(conn, etype)
+    except Exception:                                # noqa: BLE001
+        m = None
+    if m:
         return m
     from models import entities, entity_types
     if str(etype).startswith(entities.GROUP_PREFIX):
@@ -676,8 +837,12 @@ def direct_buys(conn, account_ids, date_to=None):
     return out
 
 
-def board(conn, date_from=None, date_to=None, etype="customer", mode=None):
+def board(conn, date_from=None, date_to=None, etype="customer", mode=None,
+          once=False):
     """لوحة العملاء خلال الفترة. `date_from` فارغاً = منذ البداية.
+
+    `once` (5.12.113): كما تُعرض — بلا جهةٍ لوحتُها أخرى باسمها. وبدونه
+    جهات النوع كلها (تنبيه المتأخرين مثلاً).
 
     `etype` نوع الجهات (عملاء · موردون · نوعٌ أنشأه المستخدم)، و`mode`
     نشاطه — وفارغاً: `mode_of`. وفي «الشراء» كل رقمٍ معكوس الاتجاه: الدائن
@@ -691,7 +856,7 @@ def board(conn, date_from=None, date_to=None, etype="customer", mode=None):
     date_from = date_from or ""
     mode = mode or mode_of(conn, etype)
     buying = mode == BUY
-    members = _members(conn, etype)
+    members = (shown_members if once else _members)(conn, etype)
     if not members:
         return {"rows": [], "totals": {"gold": _side({}, "gold"),
                                        "cash": _side({}, "cash")},
@@ -1198,7 +1363,7 @@ def set_late_days(conn, days, username=None):
     return d
 
 
-def late_payers(conn, days=None, today=None, etype="customer"):
+def late_payers(conn, days=None, today=None, etype="customer", once=False):
     """[{name, account_id, code, gold, cash, last_paid, last_sale, days, never}]
     — الأطول تأخراً أولاً. `gold`/`cash` ما على العميل الآن (موجب)."""
     days = int(days or late_days(conn))
@@ -1211,7 +1376,7 @@ def late_payers(conn, days=None, today=None, etype="customer"):
     # ما علينا لهم ليس تأخّراً منهم — ومسحوبات الشريك ليست ديناً متأخراً
     if mode_of(conn, etype) == BUY or etype == "partner":
         return []
-    for r in board(conn, None, to, etype)["rows"]:
+    for r in board(conn, None, to, etype, once=once)["rows"]:
         g, c = r["gold"]["remaining"], r["cash"]["remaining"]
         if g <= 0.005 and c <= 0.005:
             continue

@@ -244,7 +244,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
                           QtWidgets.QSizePolicy.Preferred)
         row.addWidget(gap, 1)
         self._o_brief.append(gap)
-        v.addLayout(self._kind_row())
+        self._make_kind(w)
         v.addLayout(row)
         self.o_state = _sub("اكتب الباركود ثم Enter — تظهر بياناته المحفوظة "
                             "تلقائياً.")
@@ -269,15 +269,19 @@ class OpeningStockScreen(QtWidgets.QWidget):
         return w
 
     # ══ نوع الإدخال: مختصر · تفصيلي (5.12.102) ══
-    def _kind_row(self):
+    def _make_kind(self, page):
+        """5.12.113: يُختار من «⚙ عرض ← نوع الفواتير المعتمد» لكل الشاشات —
+        فلا يظهر هنا، والشاشة تتبعه."""
         from ui.widgets.common import load_pref
+        box = QtWidgets.QWidget(page)
+        box.hide()
         self.b_brief = kit.RadioButton("مختصر")
         self.b_brief.setToolTip("الباركود والوزن فقط")
         self.b_full = kit.RadioButton("تفصيلي")
         self.b_full.setToolTip("الموديل والذهب والفصوص والأحجار والأجر")
         g = QtWidgets.QButtonGroup(self)
         self._kind_g = g
-        row = QtWidgets.QHBoxLayout()
+        row = QtWidgets.QHBoxLayout(box)
         row.setSpacing(8)
         row.addWidget(_plain("نوع الإدخال:"))
         for b in (self.b_brief, self.b_full):
@@ -291,7 +295,6 @@ class OpeningStockScreen(QtWidgets.QWidget):
         # 5.12.110: «نوع الفواتير المعتمد» من قائمة «عرض» يحوّله في الحال
         from ui import doc_layout
         doc_layout.bus().changed.connect(self._follow_kind)
-        return row
 
     def _follow_kind(self):
         from ui.widgets.common import load_pref

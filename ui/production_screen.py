@@ -274,7 +274,10 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         self._kind_g.addButton(self.b_detail)
         normal = str(load_pref(ENTRY_KIND_PREF, "detail")) == "normal"
         (self.b_normal if normal else self.b_detail).setChecked(True)
-        kind_box = QtWidgets.QWidget()
+        # 5.12.113: يُختار من «⚙ عرض ← نوع الفواتير المعتمد» لكل الشاشات —
+        # فلا يظهر هنا، والشاشة تتبعه
+        kind_box = QtWidgets.QWidget(box)
+        kind_box.hide()
         kb = QtWidgets.QHBoxLayout(kind_box)
         kb.setContentsMargins(0, 0, 0, 0)
         kb.setSpacing(8)
@@ -298,7 +301,6 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         g.addWidget(btn_new_dest, 0, 6)
         g.addWidget(QtWidgets.QLabel("المرجع:"), 1, 0)
         g.addWidget(self.reference, 1, 1, 1, 3)
-        g.addWidget(kind_box, 1, 4, 1, 3)
         g.addWidget(self.tazeena_label, 2, 0, 1, 7)
         g.setColumnStretch(3, 3)
         # ══ Enter يمضي إلى الأمام في الشاشة كلها ══

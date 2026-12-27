@@ -309,7 +309,7 @@ class PurchaseInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
                                       self.user.get("username", ""))
         dest_f = tk.field("حساب المخزون", tk.hbox(self.dest, b_acc))
         dest_f.layout().addWidget(self.dest_bal)
-        self.kind_field = tk.field("نوع الفاتورة", self.vat_kind)
+        self.kind_field = tk.field("الضريبة", self.vat_kind)
         self.mode_field = tk.field("الأصناف", self.src_mode)
         # 5.12.100: «طريقة الدفع» لا تظهر (طلب صاحب النظام) — الفاتورة على
         # حساب المورد، والسداد كما كان بسندٍ من «سندات قبض/صرف»

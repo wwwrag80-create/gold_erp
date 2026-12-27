@@ -1427,6 +1427,7 @@ _WAITERS = threading.BoundedSemaphore(24)
 # وحزمة صفحاتٍ في طلبٍ واحد — يُنزَّل الرابط كله على الجوال بطلباتٍ قليلة
 PACK_MAX = 30
 PACK_SECONDS = 12
+PACK_REST = 0.03          # ثانيةٌ تُترك للبرنامج بين صفحتين في الحزمة
 
 
 def _follow_year():
@@ -1469,6 +1470,10 @@ def _pack(want, base, token, headers):
     for u in list(want or [])[:PACK_MAX]:
         if out and time.monotonic() - t0 > PACK_SECONDS:
             break                    # الباقي في الحزمة التالية
+        if out:
+            # 5.12.113: الجوال يحفظ مئات الصفحات في الخلفية — يُترك بين
+            # كل صفحتين نفَسٌ للبرنامج فلا يثقل على من يعمل عليه
+            time.sleep(PACK_REST)
         u = str(u)
         sp = urlsplit(u)
         ps = [unquote(x) for x in sp.path.split("/") if x]
@@ -3124,8 +3129,17 @@ def _board_ctx(conn, query, base):
     # 5.12.102: الجهة كما في الشاشة — العملاء أو الموردون أو أي نوعٍ أنشأه
     # المستخدم، ومن نشتري منهم بأسماء الشراء
     parties = cb.party_types(conn)
-    party = query.get("party") if query.get("party") in dict(
-        parties) else "customer"
+    known = dict(parties)
+    party = query.get("party") if query.get("party") in known else (
+        "customer" if "customer" in known else parties[0][0])
+    # 5.12.113: «أعمار الديون» بفئتها — كل الجهات، أو نشاطٌ يُعرف من حركتهم
+    # (`cat`)، أو جهةٌ بعينها (`party`)
+    from models import aging as _ag
+    cat = query.get("cat") or ""
+    if side != "aging":
+        cat = ""
+    elif cat not in {_ag.ACT + k for k in cb.ACT_LABEL}:
+        cat = party if query.get("party") in known else _ag.ALL
     # 5.12.106: ونشاطهم كالشاشة — محفوظُ البرنامج ما لم يُختر هنا غيره
     saved = cb.mode_of(conn, party)
     mode = query.get("act") if (party not in cb.FIXED_MODE and query.get(
@@ -3135,8 +3149,9 @@ def _board_ctx(conn, query, base):
         "remaining", "paid", "sales", "name") else "remaining"
     return {"side": side, "d_from": d_from, "from": frm, "to": to,
             "all": all_, "parties": parties, "party": party, "mode": mode,
-            "sort": srt, "keep": {
-                "party": None if party == "customer" else party,
+            "cat": cat, "sort": srt, "keep": {
+                "party": None if party == "customer" and cat != party
+                else party,
                 "act": None if mode == saved else mode,
                 "from": None if all_ else frm,
                 "to": None if to == year_db.ref_today().isoformat() else to,
@@ -3153,6 +3168,8 @@ def _party_bar(conn, query, base):
     البرنامج (5.12.106)."""
     from models import customer_board as cb
     x = _board_ctx(conn, query, base)
+    if x["side"] == "aging":
+        return _cat_bar(x, base)
     pick = "".join(
         f'<a class="{"on" if x["party"] == k else ""}" href="'
         f'{_e(_cust_link(base, x["side"], **dict(x["keep"], party=None if k == "customer" else k, act=None)))}">'
@@ -3167,6 +3184,25 @@ def _party_bar(conn, query, base):
                                     (cb.BUY, "نشتري منهم"))) + "</nav>")
     return (f'<div class="top pbar"><span class="plbl">الجهة</span>'
             f'<nav class="seg">{pick}</nav>{act}</div>')
+
+
+def _cat_bar(x, base):
+    """«الفئة» في أعمار الديون (5.12.113): الكل · الأنشطة · الجهات."""
+    from models import aging
+    from models import customer_board as cb
+    rest = {k: x["keep"][k] for k in ("from", "to", "sort")}
+
+    def pill(key, label, **q):
+        return (f'<a class="{"on" if x["cat"] == key else ""}" href="'
+                f'{_e(_cust_link(base, "aging", **q, **rest))}">'
+                f'{_e(label)}</a>')
+    acts = pill(aging.ALL, "الكل") + "".join(
+        pill(aging.ACT + k, t, cat=aging.ACT + k) for k, t in cb.ACTIVITIES)
+    who = "".join(pill(k, t, party=k) for k, t in x["parties"])
+    return (f'<div class="top pbar"><span class="plbl">النشاط</span>'
+            f'<nav class="seg">{acts}</nav></div>'
+            '<div class="top pbar"><span class="plbl">الجهة</span>'
+            f'<nav class="seg">{who}</nav></div>')
 
 
 def _who_page(conn, query, base):
@@ -3262,7 +3298,7 @@ def _late_page(conn, query, base):
     raw = str(query.get("days") or "")
     d0 = cb.late_days(conn)
     days = min(3650, max(1, int(raw))) if raw.isdigit() else d0
-    rows = cb.late_payers(conn, days, etype=x["party"])
+    rows = cb.late_payers(conn, days, etype=x["party"], once=True)
     u, keep = _e(kv.unit()), x["keep"]
     summary = (
         f'<div class="out">⚠ متأخرون في السداد<b>{len(rows):,}</b>'
@@ -3308,17 +3344,22 @@ def _late_page(conn, query, base):
 
 def board_offline_urls(conn, base):
     """[(الرابط، كل كم ثانية)] صفحات الجهات بأقسامها — كما تطلبها أزرارها."""
+    from models import aging
     from models import customer_board as cb
     out = []
     for k, _t in cb.party_types(conn):
         p = None if k == "customer" else k
-        for side in ("gold", "cash", "aging"):
+        for side in ("gold", "cash"):
             if (k, side) != ("customer", "gold"):     # تلك أُدرجت أصلاً
                 out.append((_cust_link(base, side, party=p), 300))
+        out.append((_cust_link(base, "aging", party=k), 300))
         if cb.mode_of(conn, k) == cb.SALE and k != "partner":
             out += [(_cust_link(base, side, party=p, late="1"), 300)
                     for side in ("gold", "cash")]
-    return out
+    # 5.12.113: أعمار الديون — الكل ثم كل نشاط
+    return out + [(_cust_link(base, "aging"), 300)] + [
+        (_cust_link(base, "aging", cat=aging.ACT + a), 300)
+        for a in cb.ACT_LABEL]
 
 
 def who_offline_urls(conn, base):
@@ -3327,7 +3368,7 @@ def who_offline_urls(conn, base):
     out = []
     for k, _t in cb.party_types(conn):
         p = None if k == "customer" else k
-        for m in cb._members(conn, k):
+        for m in cb.shown_members(conn, k):
             out += [(_cust_link(base, side, party=p, who=m["account_id"]),
                      m["account_ids"]) for side in ("gold", "cash")]
     return out
@@ -3336,6 +3377,9 @@ def who_offline_urls(conn, base):
 def _board_title(conn, query, base):
     from models import customer_board as cb
     x = _board_ctx(conn, query, base)
+    if x["cat"]:
+        from models import aging
+        return f"أعمار الديون — {aging.category_label(conn, x['cat'])}"
     return cb.terms(x["party"], x["mode"])["title"]
 
 
@@ -3346,7 +3390,8 @@ def _board(conn, query, base):
     x = _board_ctx(conn, query, base)
     side, frm, to, all_ = x["side"], x["from"], x["to"], x["all"]
     party, srt, keep = x["party"], x["sort"], x["keep"]
-    res = cb.board(conn, x["d_from"], to, party, x["mode"])
+    res = ({"rows": [], "mode": x["mode"]} if side == "aging" else
+           cb.board(conn, x["d_from"], to, party, x["mode"], once=True))
     trm = cb.terms(party, res["mode"])
     buy = trm["buy"]
     rows = res["rows"]
@@ -3371,7 +3416,7 @@ def _board(conn, query, base):
         '<span class="off" title="لا حركة ذهب لهم">الذهب</span>'
         if k == "gold" and no_gold else
         f'<a class="{"on" if side == k else ""}" href="'
-        f'{_e(_cust_link(base, k, **keep))}">{t}</a>'
+        f'{_e(_cust_link(base, k, **(dict(keep, cat=_act_cat(x)) if k == "aging" else keep)))}">{t}</a>'
         for k, t in (("gold", "الذهب"), ("cash", "النقد"),
                      ("aging", "أعمار الديون")))
     tools = (
@@ -3380,7 +3425,9 @@ def _board(conn, query, base):
         f'<input type="hidden" name="side" value="{_e(side)}">'
         '<input type="hidden" name="f" value="1">'
         + (f'<input type="hidden" name="party" value="{_e(party)}">'
-           if keep["party"] else "")
+           if keep["party"] and not _act_cat(x) else "")
+        + (f'<input type="hidden" name="cat" value="{_e(x["cat"])}">'
+           if _act_cat(x) else "")
         + (f'<input type="hidden" name="act" value="{_e(keep["act"])}">'
            if keep["act"] else "") +
         f'<label>من <input type="date" name="from" value="{_e(frm)}"></label>'
@@ -3396,7 +3443,8 @@ def _board(conn, query, base):
         + '</select></label>'
         '<button type="submit">عرض</button></form>')
     if side == "aging":
-        return _aging(conn, query, base, to, keep, tools, seg, party)
+        return _aging(conn, query, base, to, dict(keep, cat=_act_cat(x)),
+                      tools, seg, x["cat"])
 
     # اللوحات: كالشاشة — الذهب إلا في قسم النقد
     ps = "cash" if side == "cash" else "gold"
@@ -3421,7 +3469,7 @@ def _board(conn, query, base):
            + _e(cb.COUNT_WORD.get(party, "جهة")) + "</div>"))
     # 5.11.19: المتأخرون في السداد — كتنبيه البرنامج
     try:
-        late = [] if buy else cb.late_payers(conn, etype=party)
+        late = [] if buy else cb.late_payers(conn, etype=party, once=True)
         if late:
             # 5.12.106: النقر على اللوحة يعرض من هم — كشاشة البرنامج
             href = _cust_link(base, side, **keep, late="1")
@@ -3501,14 +3549,22 @@ def _board(conn, query, base):
     return body, summary, tools, seg
 
 
-def _aging(conn, query, base, to, keep, tools, seg, party="customer"):
-    """أعمار الديون كما في البرنامج (`models.aging`): رصيد كل عميلٍ
-    موزَّعاً على فئاته العمرية حتى تاريخ «إلى» — الذهب أولاً ثم الأجور."""
+def _act_cat(x):
+    """فئة النشاط المختارة في «أعمار الديون» — أو None (الكل أو جهة)."""
+    from models import aging
+    return x["cat"] if str(x["cat"]).startswith(aging.ACT) else None
+
+
+def _aging(conn, query, base, to, keep, tools, seg, cat):
+    """أعمار الديون كما في البرنامج (`models.aging`): رصيد كل جهةٍ
+    موزَّعاً على فئاته العمرية حتى تاريخ «إلى» — الذهب أولاً ثم الأجور.
+    و`cat` الفئة (5.12.113): الكل أو نشاطٌ أو جهة — ومع كلٍّ نشاطه."""
     from models import aging
     from services import karat_view as kv
     dim = query.get("dim") if query.get("dim") in (
         "both", "gold", "cash") else "both"
-    rows = aging.report(conn, party, to)
+    rows = aging.listing(conn, cat, to)
+    owed = aging.owed_to_them(conn, cat)
     t = aging.totals(rows)
     dims = "".join(
         f'<a class="{"on" if dim == k else ""}" href="'
@@ -3530,15 +3586,14 @@ def _aging(conn, query, base, to, keep, tools, seg, party="customer"):
         return (od is None, -(od or 0), -abs(r["cash"]), -abs(r["gold"]))
     rows = sorted(rows, key=_oldest)
     both = dim == "both"
-    from models import customer_board as cb
-    head = [cb.terms(party)["one"], "الجوال", "أحدث دين", "أقدم دين"]
+    head = ["الجهة", "النشاط", "الجوال", "أحدث دين", "أقدم دين"]
     if dim in ("both", "gold"):
         head += [(f"ذهب {b}" if both else b) for b in labels] + [
             "إجمالي الذهب"]
     if dim in ("both", "cash"):
         head += [(f"أجور {b}" if both else b) for b in labels] + [
             "إجمالي الأجور"]
-    head.append("له علينا")
+    head.append("لنا عليهم" if owed else "له علينا")
 
     def g(x):
         return _nf.f2(kv.g(x)) if x else ""
@@ -3550,6 +3605,7 @@ def _aging(conn, query, base, to, keep, tools, seg, party="customer"):
     for r in rows:
         nd, od = aging.ages(r, dim)
         cells = [f'<td class="n">{_e(r["name"])}</td>',
+                 f'<td>{_e(r["activity_label"])}</td>',
                  f'<td>{_e(r["phone"] or "—")}</td>',
                  f'<td>{"—" if nd is None else nd}</td>',
                  f'<td>{"—" if not od else od}</td>']
@@ -3574,8 +3630,7 @@ def _aging(conn, query, base, to, keep, tools, seg, party="customer"):
     if not rows:
         return ('<div class="empty">لا أرصدة قائمة</div>',
                 summary, tools, seg)
-    tot = ['<td class="n">الإجمالي</td>', "<td>—</td>", "<td>—</td>",
-           "<td>—</td>"]
+    tot = ['<td class="n">الإجمالي</td>'] + ["<td>—</td>"] * 4
     if dim in ("both", "gold"):
         tot += [f"<td>{_nf.f2(kv.g(x))}</td>" for x in t["gold_buckets"]]
         tot.append(f"<td>{_nf.f2(kv.g(t['gold']))}</td>")

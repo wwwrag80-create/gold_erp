@@ -3278,6 +3278,12 @@ class MainWindow(QtWidgets.QMainWindow):
                 lambda _c=False, k=key: self._set_doc_layout(k))
             self._inv_acts[key] = a
         m_inv.aboutToShow.connect(self._sync_doc_layout)
+        # 5.12.113: الاختيار من هنا وحده — لا خانة له في الشاشات
+        try:
+            from ui import doc_layout
+            doc_layout.unify(self.user.get("username", ""))
+        except Exception:                            # noqa: BLE001
+            pass
         self._sync_doc_layout()
         # ══ 5.12.110: باركود 00010/0010 — فصل (حسابٌ وفاتورةٌ مستقلة) أو عام ══
         m_bulk = menu.addMenu("🏷 باركود 00010/0010")
@@ -3428,8 +3434,7 @@ class MainWindow(QtWidgets.QMainWindow):
             a.setChecked(k == cur)
 
     def _set_doc_layout(self, kind):
-        """كل الشاشات على النوع المختار — والمفتوح منها يتحوّل في الحال؛
-        ولكلّ شاشةٍ بعدها أن تُغيَّر من خانتها «نوع الفاتورة»."""
+        """كل الشاشات على النوع المختار — والمفتوح منها يتحوّل في الحال."""
         from ui import doc_layout
         try:
             doc_layout.set_all(kind, self.user.get("username", ""))

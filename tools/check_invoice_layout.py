@@ -86,13 +86,14 @@ def heads(html):
     return re.sub(r"<[^>]+>", " ", t.group(0)) if t else ""
 
 
-print("── 1) الشاشتان: الاختيار ظاهر والافتراضي مفصّلة")
+print("── 1) الشاشتان: بلا خانة اختيار (5.12.113) والافتراضي مفصّلة")
 sale, pur = ss.SalesScreen(U), PurchaseInvoicesScreen(U)
 for nm, scr in (("المبيعات", sale), ("المشتريات", pur)):
     b = scr.inv_layout
     # 5.12.100: الاسمان «عادية · تفصيلية» (عادية أولاً)
-    check(f"{nm}: «عادية · تفصيلية» ظاهرتان والمختارة تفصيلية",
-          b.isVisibleTo(scr) and b.b_full.isVisibleTo(scr)
+    # 5.12.113: والاختيار من «⚙ عرض» وحده — لا يظهران في الشاشة
+    check(f"{nm}: خانة النوع لا تظهر في الشاشة، والمختارة تفصيلية",
+          not b.isVisibleTo(scr) and not b.b_full.isVisibleTo(scr)
           and b.b_full.isChecked() and not b.b_simple.isChecked()
           and [b.b_simple.text(), b.b_full.text()] == ["عادية", "تفصيلية"])
 check("والمعاينة تُفتح مفصّلة كما كانت",
