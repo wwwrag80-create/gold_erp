@@ -92,6 +92,12 @@ def _make_aware():
             pass
 
 
+def aware():
+    """أول ما يُنادى عند التشغيل (5.12.116) — بلا أثرٍ على غير ويندوز."""
+    if sys.platform == "win32":
+        _make_aware()
+
+
 def screen():
     """(عرض المساحة المتاحة، طولها، الكثافة) بالبكسل الحقيقي — أو None."""
     if sys.platform != "win32":

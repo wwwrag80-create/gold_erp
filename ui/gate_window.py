@@ -1659,8 +1659,22 @@ class GateWindow(QtWidgets.QDialog):
             self.show()
             self.raise_()
             self.activateWindow()
+            for ms in (60, 400, 1200):
+                QtCore.QTimer.singleShot(ms, self._cover)
         except Exception:
             super().showFullScreen()
+
+    def _cover(self):
+        """بعد الفتح (5.12.116): البوابة تغطّي الشاشة كلها — وإن طلعت أصغر
+        (تغيّرت الدقة أو تأخّر ويندوز) تُعاد إلى مقاس الشاشة الآن."""
+        try:
+            from ui.widgets import fill_screen
+            if self.isVisible() and not self.isMinimized() \
+                    and not fill_screen.fills(self, whole=True):
+                self.setGeometry(fill_screen.area(self, whole=True)
+                                 .adjusted(0, 0, 0, 1))
+        except Exception:
+            pass
 
     def _unlock_card(self):
         try:

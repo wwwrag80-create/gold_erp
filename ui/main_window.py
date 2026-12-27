@@ -4435,6 +4435,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _show_from_tray(self):
         self.showMaximized()
+        from ui.widgets import fill_screen
+        fill_screen.keep(self)
         self.raise_()
         self.activateWindow()
 

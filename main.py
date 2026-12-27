@@ -41,6 +41,13 @@ def smooth_ui():
 
 
 def main():
+    # 5.12.116: أول سطرٍ في البرنامج — المقاس الحقيقي مهما كان التكبير في
+    # ويندوز، قبل أن تُنشأ أي نافذة (وملف البرنامج نفسه يحمل الإعلان ذاته)
+    try:
+        from services import device
+        device.aware()
+    except Exception:
+        pass
     smooth_ui()
     from services import crash_guard
     crash_guard.trace("بدء التشغيل")
@@ -279,6 +286,9 @@ def wire_gate(app, gate, main_window_factory=None):
         # من خلالها، ثم تتّضح هي وحدها (`_reveal`)
         win.setWindowOpacity(0.0 if fade_ok() else 1.0)
         win.showMaximized()
+        # 5.12.116: وبعد الفتح يُتأكَّد أنها ملأت الشاشة — والأصغر تُكبَّر
+        from ui.widgets import fill_screen
+        fill_screen.keep(win)
         # ══ حارس التجمّد ══
         # يرصد توقّف خيط الواجهة عن معالجة أحداثه — وهو ما يراه
         # المستخدم «شاشة سوداء ولا يستجيب» — ويكتب في السجل موضعه
