@@ -46,7 +46,7 @@ import tempfile
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -90,6 +90,7 @@ STATES = {}                             # حال كل فلاشة على حدة {
 _LOCKS = {}                             # قفل كل فلاشة داخل البرنامج
 _LOCKS_GUARD = threading.Lock()
 _CFG_LOCK = threading.RLock()
+_CFG_IO = threading.Lock()              # لحظة القراءة أو التبديل نفسها فقط
 _TL = threading.local()                 # الفلاشة التي يعمل عليها هذا الخيط
 REMEMBER_EVERY = 600.0                  # «آخر نسخة» تُحفظ في الإعداد كل 10 د
 PREV_KEEP = 60                          # هويات سابقة تُحفظ على الفلاشة
@@ -220,7 +221,7 @@ BUSY_READS = [0]                        # كم مرةً كان ملفٌّ مشغ
 _CFG_SEEN = {}                          # آخر إعدادٍ قُرئ (المسار: محتواه)
 
 
-def _read_json(path, sure=False):
+def _read_json(path, sure=False, io=None):
     """محتوى ملفّ JSON — أو {} إن لم يوجد أو تلف.
 
     5.12.87: ملفٌّ يُبدَّل أو يفحصه برنامج الحماية لحظةَ قراءته يرفضه ويندوز؛
@@ -228,7 +229,9 @@ def _read_json(path, sure=False):
     رُفع الخطأ. `sure`: الملف موجودٌ يقيناً — فغيابه لحظةً يُعاد أيضاً."""
     for i in range(9):
         try:
-            d = json.loads(Path(path).read_text(encoding="utf-8"))
+            with io or nullcontext():
+                txt = Path(path).read_text(encoding="utf-8")
+            d = json.loads(txt)
             return d if isinstance(d, dict) else {}
         except FileNotFoundError:
             if not sure or i >= 3:
@@ -247,7 +250,7 @@ def load_config():
     p = _cfg_path()
     seen = _CFG_SEEN.get(str(p))
     try:
-        c = _normal(_read_json(p, sure=bool(seen)))
+        c = _normal(_read_json(p, sure=bool(seen), io=_CFG_IO))
     except Exception:
         return json.loads(seen) if seen else {}
     if c:
@@ -264,7 +267,9 @@ def save_config(cfg):
         tmp = p.with_name(p.name + ".tmp")
         tmp.write_text(json.dumps(_normal(cfg), ensure_ascii=False, indent=1),
                        encoding="utf-8")
-        _replace(tmp, p)
+        # 5.12.116: الواجهة تقرأ هذا الملف والخيط يكتبه — وويندوز يرفض تبديل
+        # ملفٍّ مفتوحٍ للقراءة ولو منّا. فلا يلتقيان في اللحظة نفسها
+        _replace(tmp, p, io=_CFG_IO)
 
 
 def targets():
@@ -604,11 +609,14 @@ def _free_ok(target, need):
     return True
 
 
-def _replace(tmp, dst):
-    """تبديلٌ يصبر على برنامج حمايةٍ أو معاينةٍ يمسك الملف لحظة."""
+def _replace(tmp, dst, io=None):
+    """تبديلٌ يصبر على برنامج حمايةٍ أو معاينةٍ يمسك الملف لحظة.
+
+    `io`: قفلٌ يُمسك لحظة التبديل وحدها (لا أثناء الانتظار)."""
     for i in range(BUSY_TRIES):
         try:
-            os.replace(tmp, dst)
+            with io or nullcontext():
+                os.replace(tmp, dst)
             return
         except PermissionError:
             if i == BUSY_TRIES - 1:

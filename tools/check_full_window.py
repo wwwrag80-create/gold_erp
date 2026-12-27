@@ -48,7 +48,11 @@ def child():
     fit_screen.install()
     apply_screen_scale(app)
     styles.apply(app)
+    from services import photo_server
     from ui.main_window import MainWindow
+    # عدّة نسخٍ معاً في الفحص: كلٌّ منها كانت تأخذ منفذاً من عشرة خادم الصور،
+    # فلا يبقى لفحصٍ آخر يعمل في الوقت نفسه منفذ
+    photo_server.ensure_running = lambda *a, **k: None
     out = {"factor": f, "aware": awareness(os.getpid()) if WIN else 2}
 
     def pump(sec):

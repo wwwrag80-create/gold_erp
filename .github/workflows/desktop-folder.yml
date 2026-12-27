@@ -150,6 +150,18 @@ jobs:
           $bad = $res | Where-Object { $_.kind -eq "folder" -and $_.seconds -lt 0 }
           if ($bad) { Write-Host "✘ folder build: gate not shown"; exit 1 }
 
+      - name: يفتح مالئاً الشاشة — بدقّاتٍ وتكبيراتٍ مختلفة فعلاً (5.12.116)
+        # يبدّل دقة شاشة المشغّل وتكبيرها (100% · 150% · 200%) ويقيس نافذة
+        # البرنامج المبني من خارجه بنقاط الشاشة الحقيقية
+        shell: pwsh
+        run: |
+          python tools/check_full_window.py --screens --exe "$PWD\dist\gold_erp\gold_erp.exe" *> out\full_window.txt
+          $rc = $LASTEXITCODE
+          $l = Get-Content out\full_window.txt -Encoding UTF8
+          $l | Write-Host
+          $l | Where-Object { $_ -match "✘|النتيجة|بتكبير|Error" } | Select-Object -Last 24 | Join-String -Separator "%0A" | ForEach-Object { Write-Host "::notice title=full-window::$_" }
+          exit $rc
+
       - name: زمن الفتح بعد تحديثٍ من داخل البرنامج — الفتحة الثانية بلا ترجمة (5.12.116)
         shell: pwsh
         run: |

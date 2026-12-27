@@ -1489,6 +1489,30 @@ def main():
                   "SELECT COUNT(*) n FROM invoices WHERE qr_enabled=1"
               ).fetchone()["n"] == 1)
 
+    def _qr_why(inv):
+        """السبب بعينه في السجل: أي منفذٍ مشغول، أو أي خطأ."""
+        import errno
+        import socket
+        import traceback
+        from services import photo_server as ps
+        ports = []
+        for p in range(ps.DEFAULT_PORT, ps.DEFAULT_PORT + 10):
+            with socket.socket() as s:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                try:
+                    s.bind(("0.0.0.0", p))
+                    ports.append((p, "free"))
+                except OSError as e:
+                    ports.append((p, errno.errorcode.get(e.errno, e.errno)))
+        try:
+            with db(readonly=True) as c:
+                again = _ish.mode(c), _ish.publish(c, inv["id"])
+            page = ps.publish_page("X", [], lambda s: "x")
+        except Exception:                        # noqa: BLE001
+            again, page = traceback.format_exc()[-600:], None
+        return {"ports": ports, "again": again, "page": page,
+                "server": ps.current(), "err": ps.last_error()}
+
     # ══ الرمز يظهر فعلاً في ورقة الطباعة حين يُفعَّل ══
     # الفحص من طرفٍ إلى طرف: من خانة التفعيل إلى وسم <img> في القالب.
     from services import print_manager as _pm
@@ -1501,7 +1525,8 @@ def main():
     _html_on = _pm.build_html("invoice", inv_on["id"])
     _html_off = _pm.build_html("invoice", inv_off["id"])
     check("وسم QR يظهر في قالب الفاتورة المفعَّلة",
-          "data:image/png;base64," in _html_on)
+          "data:image/png;base64," in _html_on,
+          "" if "data:image/png;base64," in _html_on else _qr_why(inv_on))
     check("ولا يظهر في غير المفعَّلة",
           "data:image/png;base64," not in _html_off)
 

@@ -678,6 +678,65 @@ check(f"25 إغلاقاً: لا يضيع حفظ (ملفٌّ كان مشغولا�
       not LOST, LOST[:3])
 check("وقائمة الفلاشات كما هي", len(um.targets()) == 1
       and um.load_config().get("known"), um.load_config())
+
+# 5.12.116: ويندوز يرفض تبديل ملفٍّ مفتوحٍ للقراءة ولو قرأه البرنامج نفسه —
+# نحاكيه: كل قراءةٍ تُبقي الملف مفتوحاً لحظة، والتبديل أثناءها يُرفض
+from services.fatoora import profile as _pf  # noqa: E402
+OPEN, DENIED, _rt0, _rp0 = {}, [], pathlib.Path.read_text, os.replace
+_olock = threading.Lock()
+
+
+def _win_read(self, *a, **k):
+    n = self.name
+    with _olock:
+        OPEN[n] = OPEN.get(n, 0) + 1
+    try:
+        time.sleep(0.004)
+        return _rt0(self, *a, **k)
+    finally:
+        with _olock:
+            OPEN[n] -= 1
+
+
+def _win_replace(a, b, *r, **k):
+    n = pathlib.Path(b).name
+    if OPEN.get(n):
+        DENIED.append(n)
+        raise PermissionError(13, "Access is denied", str(b))
+    return _rp0(a, b, *r, **k)
+
+
+def _hammer(read):
+    while not STOP_UI.is_set():
+        read()
+
+
+STOP_UI.clear()
+_pf.save_keys("sandbox", {"n": -1})
+readers = [threading.Thread(target=_hammer, args=(f,), daemon=True)
+           for f in (um.targets, um.targets, um.targets,
+                     lambda: _pf.load_keys("sandbox"),
+                     lambda: _pf.load_keys("sandbox"))]
+pathlib.Path.read_text, os.replace = _win_read, _win_replace
+for t in readers:
+    t.start()
+ok116, tid116 = 0, um.load_config()["id"]
+try:
+    for i in range(30):
+        um.update_target(tid116, note=i)
+        _pf.save_keys("sandbox", {"n": i})
+        ok116 += (um.targets()[0].get("note") == i
+                  and _pf.load_keys("sandbox") == {"n": i})
+except PermissionError as e:
+    ok116 = repr(e)
+STOP_UI.set()
+for t in readers:
+    t.join(5)
+pathlib.Path.read_text, os.replace = _rt0, _rp0
+um.update_target(tid116, note=None)
+check("الواجهة تقرأ الإعداد بلا توقف والحفظ يكتبه: لا يُرفض حفظٌ على ويندوز"
+      " (إعداد الفلاشة · مفاتيح الهيئة)",
+      ok116 == 30 and not DENIED, (ok116, len(DENIED), DENIED[:3]))
 _rt, HIT = pathlib.Path.read_text, [0]
 
 

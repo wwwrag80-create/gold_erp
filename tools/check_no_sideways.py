@@ -86,7 +86,11 @@ def one(W, H, part):
     apply_screen_scale(app)
     styles.apply(app)
     fit_screen.install()
+    from services import photo_server
     from ui.main_window import MainWindow
+    # عدّة نسخٍ معاً في الفحص: كلٌّ منها كانت تأخذ منفذاً من عشرة خادم الصور،
+    # فلا يبقى لفحصٍ آخر يعمل في الوقت نفسه منفذ
+    photo_server.ensure_running = lambda *a, **k: None
     win = MainWindow({"id": 1, "username": "admin", "role": "admin",
                       "full_name": "المدير"})
     geo = app.primaryScreen().availableGeometry()

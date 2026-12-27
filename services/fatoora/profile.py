@@ -15,6 +15,7 @@
 import json
 import os
 import re
+import threading
 import uuid
 from pathlib import Path
 
@@ -238,6 +239,9 @@ def buyer_problems(b):
 
 
 # ══════════════════════════ مفاتيح الجهاز (EGS) ══════════════════════════
+_KEYS_IO = threading.Lock()             # لحظة القراءة أو التبديل نفسها فقط
+
+
 def keys_dir():
     try:
         from services.tenant_db import shared_dir
@@ -257,7 +261,10 @@ def load_keys(env):
     if not p.exists():
         return {}
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        # 5.12.116: ويندوز يرفض القراءة لحظة تبديل الملف أو فحصه — وكان ذلك
+        # يُقرأ «غير مربوط بالهيئة». يُعاد (نحو ثانية)
+        from services.usb_mirror import _read_json
+        return _read_json(p, sure=True, io=_KEYS_IO)
     except Exception:
         return {}
 
@@ -267,7 +274,8 @@ def save_keys(env, data):
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1),
                    encoding="utf-8")
-    os.replace(tmp, p)                          # كتابةٌ ذرّية
+    from services.usb_mirror import _replace
+    _replace(tmp, p, io=_KEYS_IO)               # كتابةٌ ذرّية تصبر على المشغول
     try:
         os.chmod(p, 0o600)                      # للمالك وحده حيث يُدعم
     except Exception:
