@@ -1292,6 +1292,13 @@ flex-wrap:wrap}
 align-items:center;gap:9px}
 .ptitle .hint{color:var(--muted);font-size:13px}
 .ptitle .sp{flex:1 1 auto}
+#gkts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;
+ margin-top:4px}
+#gkts span{border:1px solid var(--line,#ddd);border-radius:8px;padding:4px 2px;
+ text-align:center;font-size:11px;font-weight:400;color:var(--muted)}
+#lines .lnote{width:100%;min-width:96px;padding:4px 6px;font-size:13px}
+#gkts b{display:block;font-size:13px;font-weight:400}
+#gkts .on{border-color:#C9A227}#gkts .on b{font-weight:700;color:var(--ink,#222)}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));
 gap:12px;margin:0 0 18px}
 .kpi{background:var(--card);border:1px solid var(--line);border-radius:16px;
@@ -4520,18 +4527,33 @@ def _voucher_gold(conn, keep=None):
             rows.append((int(r["id"]), r["name"], r["code"]))
     out = []
     for aid, name, code in rows:
-        bal = ""
+        bal, ks = "", []
         try:
             g, _c = account_balance(conn, aid)
-            # أوزان العيارات فعليةٌ بعيارها — لا تُحوَّل
-            ks = [f"عيار {k}: {_nf.f2(w)}" for k, w in sorted(
-                vouchers.karat_balances(conn, aid).items())
-                if abs(w) >= 0.005]
-            bal = (f"رصيده: {_nf.f2(kv.g(g))} {_unit()}"
-                   + (" — " + " · ".join(ks) if ks else ""))
+            # أوزان العيارات فعليةٌ بعيارها — لا تُحوَّل. والأربعة كلها
+            # ظاهرة ولو كان بعضها صفراً (5.12.114)
+            ks = [[int(k), _nf.f2(w)] for k, w in sorted(
+                vouchers.karat_balances(conn, aid).items())]
+            bal = f"رصيده: {_nf.f2(kv.g(g))} {_unit()}"
         except Exception:                        # noqa: BLE001
             pass
-        out.append({"id": aid, "label": f"{name} ({code})", "bal": bal})
+        out.append({"id": aid, "label": f"{name} ({code})", "bal": bal,
+                    "ks": ks})
+    return out
+
+
+def _box_balances(conn, codes):
+    """{الكود: رصيده النقدي} — يُعرض تحت الصندوق أو البنك المختار بإشارته
+    كما في شاشة السندات (5.12.114)."""
+    from models.accounts import acc_id
+    from services.accounting_engine import account_balance
+    out = {}
+    for code in codes:
+        try:
+            out[str(code)] = round(account_balance(
+                conn, acc_id(conn, str(code)))[1], 2) + 0.0
+        except Exception:                        # noqa: BLE001
+            continue
     return out
 
 
@@ -4782,14 +4804,16 @@ def _op_form(conn, base, kind, edit=None):
         rec = kind == "receipt"
         vg = _voucher_gold(conn, (edit or {}).get("gacc"))
         data["vgold"] = vg
+        vb = _voucher_boxes(conn, (edit or {}).get("box"))
+        data["vcash"] = _box_balances(conn, [c for c, _n in vb])
         h1 = (f'<section class="panel"><h3>① السند</h3><div class="fg">'
               f'<label>نوع الطرف{_sel("tmode", [("party", "جهة"), ("account", "حساب من الدليل")], "party")}'
               f'</label>{party_f}<label class="ac w2" id="accw" style="display:'
               f'none">الحساب — اكتب أول الحروف<input id="acc" autocomplete='
               f'"off" placeholder="اسم الحساب أو رقمه…"></label>'
               f'<label>{"إلى" if rec else "من"} الصندوق / البنك'
-              f'{_sel("box", _voucher_boxes(conn, (edit or {}).get("box")), "1400")}'
-              f'</label>{date_f}{notes_f}</div></section>')
+              f'{_sel("box", vb, "1400")}'
+              f'<small id="cbal" style="font-weight:700"></small></label>{date_f}{notes_f}</div></section>')
         h2 = (f'<section class="panel"><h3>② السطر</h3><div class="fg">'
               f'<label>النوع{_sel("lk", [("gold", "ذهب"), ("cash", "نقد")], "gold")}'
               f'</label><label class="gw">الوزن الفعلي (جم)<input id="lw" '
@@ -4797,7 +4821,7 @@ def _op_form(conn, base, kind, edit=None):
               f'العيار{_sel("lkar", karats, k)}</label><label class="gw w2">'
               f'{"إلى" if rec else "من"} حساب (الذهب)'
               f'{_sel("gacc", [(a["id"], a["label"]) for a in vg], vg[0]["id"] if vg else "")}'
-              f'<small id="gbal" style="color:var(--muted)"></small></label><label class="cw" '
+              f'<span id="gkts"></span><small id="gbal" style="color:var(--muted)"></small></label><label class="cw" '
               f'style="display:none">المبلغ (ريال)<input id="la" class="num" '
               f'inputmode="decimal"></label><label class="w2">ملاحظة<input '
               f'id="ln" maxlength="120"></label><label style="justify-content:'
@@ -5044,7 +5068,18 @@ _OPS_JS = r"""
   function ga(){return D.vgold.filter(function(a){return String(a.id)===$('gacc').value;})[0]||
    {label:'',bal:''};}
   function gname(){return ga().label.replace(/ \([^)]*\)$/,'');}
-  $('gacc').onchange=function(){$('gbal').textContent=ga().bal;render();};
+  // 5.12.114: كم في الحساب من كل عيار — الأربعة تحته دائماً
+  function gshow(){var a=ga();$('gkts').innerHTML=(a.ks||[]).map(function(x){
+    return '<span'+(/[1-9]/.test(x[1])?' class="on"':'')+'>عيار '+x[0]+
+     '<b dir="ltr">'+MW.esc(x[1])+'</b></span>';}).join('');
+   $('gbal').textContent=a.bal;}
+  $('gacc').onchange=function(){gshow();render();};
+  // ورصيد الصندوق أو البنك تحته: + موجودٌ فيه · − مكشوف
+  function cshow(){var v=(D.vcash||{})[$('box').value],b=$('cbal');
+   if(v===undefined){b.textContent='';return;}
+   b.textContent='رصيده: \u200e'+(v>0?'+':v<0?'-':'')+MW.fmt(Math.abs(v))+' ريال';
+   b.style.color=v<0?'#c0392b':v>0?'#1e7d46':'var(--muted)';}
+  $('box').onchange=cshow;
   function add(){var g=$('lk').value==='gold';
    if(g){var w=MW.num($('lw'));if(w<=0){MW.toast('اكتب الوزن',false);return;}
     lines.push({kind:'gold',weight:w,karat:+$('lkar').value,notes:$('ln').value.trim()});}
@@ -5056,14 +5091,28 @@ _OPS_JS = r"""
   $('ladd').onclick=add;
   ['lw','la','ln'].forEach(function(i){$(i).addEventListener('keydown',
    function(e){if(e.key==='Enter'){e.preventDefault();add();}});});
+  // 5.12.114: بيان السطر يُصحَّح في مكانه — وما كُتب في خانة الملاحظة بلا
+  // وزنٍ أو مبلغ يذهب إلى سطر نوعه بدل أن يبقى معلَّقاً ويُهمَل بصمت
+  function nin(l){return '<input class="lnote" maxlength="120" value="'+
+   MW.esc(l.notes||'')+'">';}
+  function settle(){var t=$('ln').value.trim(),n0=D.edit&&(D.edit.notes||'').trim(),
+    n=$('notes').value.trim();
+   if(n0&&n!==n0){lines.forEach(function(l){
+     if((l.notes||'').trim()===n0)l.notes=n;});D.edit.notes=n;}
+   if(t){var m=lines.filter(function(l){return l.kind===$('lk').value;});
+    if(!m.length)m=lines;
+    var l=m.filter(function(x){return !x.notes;})[0]||m[m.length-1];
+    l.notes=t;$('ln').value='';}render();}
   render=function(){var eq=0,c=0;tbl(lines.map(function(l,i){
     if(l.kind==='gold'){var e=w18(l.weight,l.karat);eq+=e;
      return '<td>'+(i+1)+'</td><td>ذهب</td><td>'+l.karat+'</td><td class="n">'+
       MW.fmt(l.weight)+'</td><td class="n">'+MW.fmt(wk(e,D.k))+'</td><td></td><td>'+
-      MW.esc(l.notes)+'</td><td class="acts">'+X+'</td>';}
+      nin(l)+'</td><td class="acts">'+X+'</td>';}
     c+=l.amount;return '<td>'+(i+1)+'</td><td>نقد</td><td></td><td></td><td></td>'+
-     '<td class="n">'+MW.fmt(l.amount)+'</td><td>'+MW.esc(l.notes)+
+     '<td class="n">'+MW.fmt(l.amount)+'</td><td>'+nin(l)+
      '</td><td class="acts">'+X+'</td>';}));
+   document.querySelectorAll('#lines .lnote').forEach(function(e,i){
+    e.oninput=function(){lines[i].notes=e.value;};});
    kpis([['الذهب (مكافئ '+U+')'+(eq?(K==='receipt'?' ← إلى ':' ← من ')+gname():''),
     MW.fmt(wk(eq,D.k)),1],['النقد (ريال)',MW.fmt(c),1]]);};
   pend=function(){return MW.num($('lw'))>0||MW.num($('la'))>0;};
@@ -5073,6 +5122,7 @@ _OPS_JS = r"""
    if(a?!acc:!party){MW.toast(a?'اختر الحساب من الاقتراحات':
     'اختر الجهة من الاقتراحات',false);return null;}
    if(!lines.length){MW.toast('أضف سطراً واحداً على الأقل',false);return null;}
+   settle();
    return {party:a?null:party.id,account:a?acc.id:null,box:$('box').value,
     gacc:+$('gacc').value||null,date:$('date').value,notes:$('notes').value,
     rows:lines};};
@@ -5082,15 +5132,16 @@ _OPS_JS = r"""
    return 'الطرف: '+(a?acc.label+' ('+acc.sub+')':party.label)+
     (g?'\nالذهب: '+g+' — '+way+'«'+gname()+'»':'')+
     (c?'\nالنقد: '+MW.fmt(c)+' ريال — '+way+'«'+($('box').selectedOptions[0]||{}).text+'»':'')+
-    '\nالتاريخ: '+$('date').value;};
-  reset=function(){lines=[];render();$('notes').value='';};
+    '\nالتاريخ: '+$('date').value+
+    ($('notes').value.trim()?'\nالبيان: '+$('notes').value.trim():'');};
+  reset=function(){lines=[];render();$('notes').value='';$('ln').value='';};
   if(D.edit){var E=D.edit;
    if(E.party){party=E.party;$('party').value=party.label;$('tmode').value='party';}
    else if(E.acc){acc=E.acc;$('acc').value=acc.label;$('tmode').value='account';}
    mode();$('box').value=E.box||'1400';$('date').value=E.date;
    if(E.gacc)$('gacc').value=E.gacc;
    $('notes').value=E.notes||'';lines=E.rows.slice();}
-  $('gbal').textContent=ga().bal;render();}
+  gshow();cshow();render();}
  // ═══ قيد يومي ═══
  else if(K==='journal'){
   var jac=null;MW.ac($('jacc'),'/api/acc',function(r){jac=r;},function(){return {p:1};});
@@ -5194,8 +5245,10 @@ _OPS_JS = r"""
     b.textContent=t;if(!r.ok){if(r.locked&&r.unlock){location.href=r.unlock+
      '?next='+encodeURIComponent(location.pathname+location.search);return;}
      MW.toast(r.error||'تعذّر الترحيل',false);return;}
-    if(EDIT){lines=[];b.style.display='none';$('clear').style.display='none';}
-    NONCE=nn();if(!EDIT)reset();var ok=$('okbox');ok.style.display='block';
+    // بعد حفظ التعديل تُفرَّغ الصفحة أيضاً — كان بيان السند يبقى معروضاً
+    reset();lines=[];if(EDIT){b.style.display='none';
+     $('clear').style.display='none';}
+    NONCE=nn();var ok=$('okbox');ok.style.display='block';
     if(r.queued){ok.innerHTML='⏳ '+MW.esc(r.msg);MW.toast(r.msg,true);
      ok.scrollIntoView({behavior:'smooth',block:'center'});return;}
     ok.innerHTML='✔ '+MW.esc(r.msg)+(r.links||[]).map(function(l){

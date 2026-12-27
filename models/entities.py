@@ -506,6 +506,13 @@ def subledger_summary(conn, entity_type):
             details)
 
 
+def sequence_parents():
+    """حساباتٌ رقابية أبناؤها بتسلسل كودها (1600 ← 1601، 1602…)."""
+    return set(dict.values(PARENT_CODE)) | {
+        EMPLOYEE_ACCRUED_PARENT, WORKER_ACCRUED_PARENT,
+        PARTNER_CAPITAL_PARENT, PARTNER_CURRENT_PARENT}
+
+
 def _next_child_code(conn, parent_code):
     """أول كود متاح تحت الأب — **مع ضمان عدم تكراره عالمياً**.
 
@@ -515,6 +522,9 @@ def _next_child_code(conn, parent_code):
 
     الآن نبحث عن أول رقم حرّ فعلياً في الشجرة كلها، فلا يتعارض أبداً
     مهما كثرت الجهات.
+
+    5.12.114: «آخر ابن» من تسلسل الأب نفسه — حسابٌ نُقل إليه بكوده القديم
+    (أو فرعٌ أُضيف من الدليل بكودٍ أطول) لا يجرّ من بعده إلى تسلسل غيره.
     """
     parent = conn.execute("SELECT id FROM accounts WHERE code=?",
                           (parent_code,)).fetchone()
@@ -522,8 +532,11 @@ def _next_child_code(conn, parent_code):
         raise ValueError(f"حساب رئيسي غير موجود في الشجرة: {parent_code}")
     used = {r["code"] for r in conn.execute("SELECT code FROM accounts")}
     row = conn.execute(
-        "SELECT MAX(CAST(code AS INTEGER)) m FROM accounts WHERE parent_id=?",
-        (parent["id"],)).fetchone()
+        "SELECT MAX(CAST(code AS INTEGER)) m FROM accounts WHERE parent_id=?"
+        " AND LENGTH(code)=? AND (COALESCE(parent_locked,0)=0"
+        " OR SUBSTR(code,1,2)=?) AND code>?",
+        (parent["id"], len(parent_code), parent_code[:2],
+         parent_code)).fetchone()
     n = int(row["m"] or int(parent_code))
     # نتقدّم حتى أول كود غير مستخدم في الشجرة كلها
     for _ in range(100000):

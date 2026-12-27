@@ -666,6 +666,10 @@ class PurchasesScreen(EditModeMixin, QtWidgets.QWidget):
         except Exception as e:
             err(self, e)
 
+    def on_edit_cancelled(self):
+        # 5.12.114: «إلغاء التعديل» كان يُبقي بيان الفاتورة وأسطرها
+        self._clear()
+
     def _clear(self):
         self.desc.clear()
         self.inv_no.clear()

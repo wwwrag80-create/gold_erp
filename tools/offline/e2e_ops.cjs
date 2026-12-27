@@ -56,7 +56,7 @@ async function last() { try { fs.unlinkSync(CFG + '.last'); } catch (_) {} await
   await page.selectOption('#lk', 'cash'); await page.fill('#la', '150');   // ونقدٌ كذلك
   await page.selectOption('#box', { label: boxes.find(b => /الراجحي/.test(b)) });
   check('خانة حساب الذهب تختفي مع سطر النقد', !(await page.locator('#gacc').isVisible()));
-  await page.selectOption('#lk', 'gold'); await shot('ops_receipt');
+  await page.selectOption('#lk', 'gold'); await page.fill('#notes', 'دفعة أولى'); await shot('ops_receipt');
   await page.click('#post');
   const rows = await page.locator('#lines tr').count() - 1;
   check('ما كُتب ولم يُضَف أُضيف أسطراً قبل الترحيل (3 أسطر)', rows === 3, rows);
@@ -66,14 +66,22 @@ async function last() { try { fs.unlinkSync(CFG + '.last'); } catch (_) {} await
   await yes();
   await page.waitForFunction(() => { const b = document.getElementById('okbox'); return b && b.style.display === 'block'; }, null, { timeout: 15000 });
   await shot('ops_done');
+  const blank = () => page.evaluate(() => ({ n: document.getElementById('notes').value, l: document.getElementById('ln').value, r: document.getElementById('lines').rows.length - 1 }));
+  let B = await blank(); check('وبعد الترحيل لا يبقى بيانٌ ولا سطرٌ للسند التالي (5.12.114)', !B.n && !B.l && B.r === 0, B);
   let L = await last(); const by = n => L.lines.find(x => x[0].includes(n)) || [];
   check('في الدفاتر: الأمانات مدينةٌ بالذهب (29.75 + 4.667 مكافئ 18) والراجحي بالنقد', L.v.kind === 'receipt' && Math.abs(L.lines.filter(x => /الأمانات/.test(x[0])).reduce((a, x) => a + x[1], 0) - 34.417) < 0.01 && by('الراجحي')[3] === 150 && !by('كسر').length, L);
   console.log('── 2) تعديله من الرابط');
   await page.goto(base + '/ops/receipt?edit=' + L.v.entry_id);
   const cur = await page.evaluate(() => ({ g: document.getElementById('gacc').selectedOptions[0].textContent, b: document.getElementById('box').selectedOptions[0].textContent }));
   check('يفتح بحساب ذهبه وبنكه كما سُجّل', /الأمانات/.test(cur.g) && /الراجحي/.test(cur.b), cur);
-  await page.selectOption('#gacc', { index: 0 }); await page.click('#post'); await nap(300); await yes(); await nap(2500);
+  await page.selectOption('#gacc', { index: 0 });
+  await page.fill('#notes', 'دفعة معدّلة'); await page.locator('#lines .lnote').first().fill('كسر 21');
+  await page.selectOption('#lk', 'cash'); await page.fill('#ln', 'شيك');          // بيانٌ بلا مبلغ
+  await shot('ops_edit');
+  await page.click('#post'); await nap(300); await yes(); await nap(2500);
   L = await last();
+  check('وبيان السند وبيان سطره المعدَّلان في الكشف بلا القديم — وما كُتب بلا مبلغٍ وصل سطر النقد', L.v.un === 'دفعة معدّلة  —  كسر 21 · شيك', L.v.un);
+  B = await blank(); check('وبعد حفظ التعديل لا يبقى بيانٌ معلَّق', !B.n && !B.l && B.r === 0, B);
   check('وتغيير حساب الذهب إلى صندوق الكسر يصل القيد', !!by('كسر').length && !by('الأمانات').length && by('الراجحي')[3] === 150 && L.n === 1, L);
   console.log('── 3) والجهاز مطفأ');
   await cmd('acc gold ذهب الورشة');

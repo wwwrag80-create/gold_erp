@@ -380,7 +380,8 @@ def _line_party(lines):
     """الطرف في قيدٍ بلا مستند: أول حسابٍ غير الصناديق والمخازن."""
     for ln in lines or []:
         code = (ln["account"] or "").split(" — ")[0]
-        if code[:2] not in ("11", "12", "13", "14", "15"):
+        if code[:2] not in ("11", "12", "13", "14", "15") and \
+                code[:4] not in ("1010", "1020"):    # صناديق ومخازن مجموعاته
             return ln["account"]
     return (lines[0]["account"] if lines else "")
 

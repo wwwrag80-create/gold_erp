@@ -8,7 +8,7 @@ from ui import kit
 
 from database.database import db
 from models import editing, entities, inventory, vouchers
-from models.accounts import list_postable
+from models.accounts import acc_id, list_postable
 from services import drafts, gold_math, karat_view as kv
 from ui.widgets.draft_keeper import keep as keep_draft
 from services.accounting_engine import account_balance
@@ -21,6 +21,24 @@ from ui.widgets.edit_mode import EditModeMixin
 from services import numfmt as _nf
 
 DRAFT_KEY = "vouchers"
+
+
+def _signed(v, plus=False):
+    """الرقم بإشارته في مكانها: LRM قبلها، فلا تُقرأ «300-» في سطرٍ عربي."""
+    v = float(v or 0)
+    if abs(v) < 0.005:
+        return "0.00"
+    return ("\u200e-" if v < 0 else "\u200e+" if plus else "") \
+        + _nf.f2(abs(v))
+
+
+def _mark(lb, v):
+    """لون الخانة: موجبٌ · سالبٌ (أحمر) · صفرٌ باهت."""
+    on = "neg" if v <= -0.005 else "yes" if v >= 0.005 else "no"
+    if lb.property("has") != on:
+        lb.setProperty("has", on)
+        lb.style().unpolish(lb)
+        lb.style().polish(lb)
 
 
 def _sub(t):
@@ -84,6 +102,9 @@ def new_gold_account(parent, username=""):
     return None
 
 
+NOTE_COL = 5                # عمود «البيان» في جدول أسطر السند
+
+
 class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
     def __init__(self, user):
         super().__init__()
@@ -120,6 +141,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
 
         # ── شبكة أسطر السند: تسمح بأعيرة مختلفة ونقد في السند الواحد ──
         self.rows = []
+        self._note0 = ""             # بيان السند كما فُتح للتعديل
 
         self.g_weight = wspin()
         self.g_karat = kit.ComboBox()
@@ -160,9 +182,28 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         self.g_acc_add = _addb("حساب ذهبٍ جديد (الأمانات مثلاً) — تكتب اسمه"
                                " فقط، ويُحفظ ويُختار")
         self.g_acc_add.clicked.connect(self._new_gold_account)
+        # 5.12.114: كم في الحساب من كل عيار — الأربعة ظاهرةٌ دائماً في سطرٍ
+        # واحد تحت الحساب، لأي حساب ذهبٍ لا لصندوق الكسر وحده؛ ثم رصيده كله
         self.g_acc_bal = QtWidgets.QLabel("")
-        self.g_acc_bal.setObjectName("cardSub")
-        self.g_acc_bal.setWordWrap(True)
+        self.g_kt = {}
+        self.g_kt_box = QtWidgets.QWidget()
+        _kl = QtWidgets.QHBoxLayout(self.g_kt_box)
+        _kl.setContentsMargins(0, 0, 0, 0)
+        _kl.setSpacing(4)
+        for k in [*sorted(inventory.BOX_CODE), None]:
+            lb = self.g_acc_bal if k is None else QtWidgets.QLabel("")
+            lb.setObjectName("karatChip")
+            lb.setAlignment(QtCore.Qt.AlignCenter)
+            # لا تُوسّع اللوحة: تأخذ ربع عرضها كيفما كان
+            lb.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
+                             QtWidgets.QSizePolicy.Fixed)
+            if k is None:
+                lb.setProperty("has", "sum")
+                lb.setToolTip("رصيد الحساب المختار كله بمكافئه")
+            else:
+                lb.setToolTip(f"الوزن الفعلي عيار {k} في الحساب المختار")
+                self.g_kt[k] = lb
+            _kl.addWidget(lb, 1)
         _ga = QtWidgets.QWidget()
         _gl = QtWidgets.QHBoxLayout(_ga)
         _gl.setContentsMargins(0, 0, 0, 0)
@@ -171,7 +212,8 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         _gl.addWidget(self.g_acc, 1)
         _gl.addWidget(self.g_acc_add)
         gg.addWidget(_ga, 3, 0, 1, 3)
-        gg.addWidget(self.g_acc_bal, 4, 0, 1, 3)
+        gg.addWidget(self.g_kt_box, 4, 0, 1, 3)
+        gg.setRowStretch(5, 1)
         gg.setColumnStretch(0, 2)
         gg.setColumnStretch(1, 1)
         gg.setColumnStretch(2, 3)
@@ -210,12 +252,29 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         cg.addWidget(self.c_target_box, 1, 1)
         cg.addWidget(self.c_note, 1, 2)
         cg.addWidget(btn_add_cash, 2, 2)
+        # 5.12.114: كم نقدٍ في الحساب المختار — تحته، بإشارته
+        self.c_acc_bal = QtWidgets.QLabel("")
+        self.c_acc_bal.setObjectName("karatChip")
+        self.c_acc_bal.setAlignment(QtCore.Qt.AlignCenter)
+        self.c_acc_bal.setToolTip("النقد في الصندوق أو البنك المختار:"
+                                  " + موجودٌ فيه · − مكشوف")
+        self.c_target.currentIndexChanged.connect(
+            lambda *_: self._show_cash_acc())
+        cg.addWidget(self.c_acc_bal, 2, 1)
+        cg.setRowStretch(3, 1)         # خاناته متلاصقةٌ في أعلى لوحته
         cg.setColumnStretch(0, 2)
         cg.setColumnStretch(1, 2)
         cg.setColumnStretch(2, 3)
 
         # جدول أسطر السند
         self.rows_table = make_table()
+        # 5.12.114: بيان السطر يُصحَّح في مكانه بنقرتين — كان تغييره (وأنت
+        # تعدّل سنداً) يستلزم حذف السطر وإعادة كتابته، فيبقى البيان القديم
+        self.rows_table.setEditTriggers(
+            QtWidgets.QAbstractItemView.DoubleClicked
+            | QtWidgets.QAbstractItemView.EditKeyPressed)
+        self.rows_table.itemChanged.connect(self._row_note_edited)
+        self.rows_table.setToolTip("انقر البيان نقرتين لتغييره")
         btn_del_row = kit.PushButton("حذف السطر المحدد")
         btn_del_row.setObjectName("ghost")
         btn_del_row.clicked.connect(self.del_row)
@@ -375,10 +434,10 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         self._show_gold_acc()
 
     def _show_gold_acc(self, conn=None):
-        """رصيد حساب الذهب المختار بعياراته — تحت الخانة."""
+        """رصيد حساب الذهب المختار بعياراته الأربعة — تحت الخانة."""
         aid = self.g_acc.currentData()
+        self.g_kt_box.setVisible(aid is not None)
         if aid is None:
-            self.g_acc_bal.setText("")
             return
         try:
             if conn is None:
@@ -388,14 +447,31 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
             else:
                 kb = vouchers.karat_balances(conn, aid)
                 g, _c = account_balance(conn, aid)
-        except Exception:
-            self.g_acc_bal.setText("")
+        except Exception:                            # noqa: BLE001
+            self.g_kt_box.setVisible(False)
             return
-        parts = [f"عيار {k}: {_nf.f2(w)} جم" for k, w in sorted(kb.items())
-                 if abs(w) >= 0.005]
-        self.g_acc_bal.setText(
-            f"رصيده: {_nf.f2(kv.g(g))} جم {kv.label()}"
-            + (" — " + " · ".join(parts) if parts else ""))
+        for k, lb in self.g_kt.items():
+            w = float(kb.get(k) or 0)
+            lb.setText(f"عيار {k}\n{_signed(w)}")
+            _mark(lb, w)
+        self.g_acc_bal.setText(f"الرصيد ({kv.active()})\n{_signed(kv.g(g))}")
+
+    def _show_cash_acc(self, conn=None):
+        """رصيد الصندوق أو البنك المختار — تحت خانته، بإشارته."""
+        code = self.c_target.currentData()
+        try:
+            if conn is None:
+                with db(readonly=True) as c:
+                    _g, v = account_balance(c, acc_id(c, code))
+            else:
+                _g, v = account_balance(conn, acc_id(conn, code))
+        except Exception:                            # noqa: BLE001
+            self.c_acc_bal.setText("")
+            self.c_acc_bal.setVisible(False)
+            return
+        self.c_acc_bal.setText(f"رصيده: {_signed(v, plus=True)} ريال")
+        _mark(self.c_acc_bal, v)
+        self.c_acc_bal.setVisible(True)
 
     def _new_gold_account(self):
         aid = new_gold_account(self, self.user.get("username", ""))
@@ -586,12 +662,80 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
                 tc += r["amount"]
                 data.append(("نقد", "—", "—", "—",
                              f"{_nf.f2(r['amount'])}", r["notes"] or "—"))
-        fill(self.rows_table, ["النوع", "الوزن الفعلي", "العيار",
-                               f"المكافئ ع{kv.active()}", "المبلغ",
-                               "البيان"], data)
+        self.rows_table.blockSignals(True)
+        try:
+            fill(self.rows_table, ["النوع", "الوزن الفعلي", "العيار",
+                                   f"المكافئ ع{kv.active()}", "المبلغ",
+                                   "البيان"], data)
+            for r in range(self.rows_table.rowCount()):
+                for c in range(NOTE_COL):      # البيان وحده يُكتب فيه
+                    it = self.rows_table.item(r, c)
+                    if it is not None:
+                        it.setFlags(it.flags() & ~QtCore.Qt.ItemIsEditable)
+        finally:
+            self.rows_table.blockSignals(False)
         self.rows_total.setText(
             f"إجمالي السند — ذهب: {_nf.f2(kv.g(tg))} جم {kv.label()}   |   "
             f"نقد: {_nf.f2(tc)} ريال   ({len(self.rows)} سطر)")
+
+    # ══ البيان (5.12.114) ══
+    def _row_note_edited(self, item):
+        """كُتب بيانُ سطرٍ في الجدول نفسه: يُحفظ في سطره."""
+        r = item.row()
+        if item.column() != NOTE_COL or not 0 <= r < len(self.rows):
+            return
+        self.rows[r]["notes"] = item.text().strip().strip("—").strip()
+        self.render_rows()
+
+    def _settle_notes(self):
+        """كل بيانٍ مكتوب يصل سطره قبل الترحيل — ولا يبقى معلَّقاً.
+
+        · بيانٌ في لوحة الذهب أو النقد بلا وزنٍ أو مبلغ: كان يُهمَل بصمت
+          ويبقى في خانته. يذهب إلى سطر نوعه (المحدَّد في الجدول، وإلا ما
+          لا بيان له، وإلا الأخير) — وإن لم يكن فبيانُ السند إن كان فارغاً.
+        · وسطرٌ يحمل بيان السند القديم نفسه يتبعه إذا غُيّر — وإلا ظهر
+          البيانان معاً في كشف الحساب.
+        """
+        new = self.notes.text().strip()
+        if self.is_editing and self._note0 and new != self._note0:
+            for r in self.rows:
+                if (r.get("notes") or "").strip() == self._note0:
+                    r["notes"] = new
+            self._note0 = new
+        sel = {i.row() for i in self.rows_table.selectedItems()}
+        for kind, box in (("gold", self.g_note), ("cash", self.c_note)):
+            txt = box.text().strip()
+            if not txt:
+                continue
+            mine = [i for i, r in enumerate(self.rows) if r["kind"] == kind]
+            if mine:
+                at = next((i for i in mine if i in sel), None)
+                if at is None:
+                    at = next((i for i in mine
+                               if not (self.rows[i].get("notes") or "")),
+                              mine[-1])
+                self.rows[at]["notes"] = txt
+            elif not self.notes.text().strip():
+                self.notes.setText(txt)
+            box.clear()
+        self.render_rows()
+
+    def _reset_form(self):
+        """السند التالي يبدأ نظيفاً: لا سطر ولا بيان ولا خصم من سابقه."""
+        self._staff_touched = False
+        self._note0 = ""
+        self.rows = []
+        self.adj_enable.setChecked(False)
+        self.toggle_adjustments()
+        self.render_rows()
+        for w in (self.g_note, self.c_note, self.notes):
+            w.clear()
+        for w in (self.g_weight, self.c_amount, self.net_diff,
+                  self.disc_cash, self.disc_gold):
+            w.setValue(0)
+
+    def on_edit_cancelled(self):
+        self._reset_form()
 
     def toggle_adjustments(self):
         """تعطيل حقول الخصم وفرق الصافي وتصفيرها ما لم تُفعَّل صراحةً."""
@@ -638,6 +782,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
                     return
                 if choice == "add":
                     self._add_pending(pend)
+            self._settle_notes()
             rows = list(self.rows)
             if not rows and not any((nd, dc, dg)):
                 raise ValueError("أضف سطراً واحداً على الأقل في السند")
@@ -648,6 +793,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
                      if r.get("kind") == "gold")
             tc = sum(float(r.get("amount") or 0) for r in rows
                      if r.get("kind") == "cash")
+            note = vouchers.doc_note(self.notes.text(), rows)
             if not confirm_post(
                     self,
                     f"{k_label}\n\n"
@@ -656,7 +802,8 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
                     + (f" — في «{self.g_acc.currentText()}»" if tg else "")
                     + "\n"
                     f"النقد: {_nf.f2(tc)} ريال\n"
-                    f"التاريخ: {dstr(self.date)}"):
+                    f"التاريخ: {dstr(self.date)}"
+                    + (f"\nالبيان: {note}" if note else "")):
                 return
             kw = dict(
                     entity_id=val if mode == "entity" else None,
@@ -698,11 +845,10 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
                               if res.get("moved_date")
                               else "" if _rn
                               else "رقم السند وتاريخه وقيده لم تتغيّر."))
+                # 5.12.114: كان التعديل يُبقي البيان في خانته فيُكتب على
+                # السند التالي — والآن تُفرَّغ الشاشة كما بعد كل ترحيل
                 self.end_edit()
-                self._staff_touched = False
-                self.rows = []
                 self._drop_draft()
-                self.render_rows()
                 self.refresh()
                 return
             posted(self, f"تم ترحيل السند {res['voucher_no']} إلى "
@@ -712,18 +858,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
                    "vouchers", res["id"],
                    editing=bool(res.get("replaced_id")))
             self.end_edit()
-            self._staff_touched = False
-            self.rows = []
             self._drop_draft()
-            self.adj_enable.setChecked(False)
-            self.toggle_adjustments()
-            self.render_rows()
-            self.g_note.clear()
-            self.c_note.clear()
-            for w in (self.g_weight, self.c_amount, self.net_diff,
-                      self.disc_cash, self.disc_gold):
-                w.setValue(0)
-            self.notes.clear()
             self.refresh()
         except Exception as e:
             err(self, e)
@@ -778,6 +913,8 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
             # خانات الإدخال تبقى فارغة: الأسطر معروضة في الجدول
             self.g_weight.setValue(0)
             self.c_amount.setValue(0)
+            self.g_note.clear()
+            self.c_note.clear()
             i = self.g_karat.findData(v.get("gold_karat") or 18)
             if i >= 0:
                 self.g_karat.setCurrentIndex(i)
@@ -809,6 +946,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
             self.disc_cash.setValue(v.get("disc_cash") or 0)
             self.disc_gold.setValue(kv.g(v.get("disc_gold") or 0))
             self.notes.setText(v.get("notes") or "")
+            self._note0 = (v.get("notes") or "").strip()
             self.begin_edit(eid, source_id)
         except Exception as e:
             err(self, e)
@@ -915,6 +1053,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         i = self.c_target.findData(keep)
         self.c_target.setCurrentIndex(i if i >= 0 else 0)
         self.c_target.blockSignals(False)
+        self._show_cash_acc(conn)
 
     def refresh(self):
         with db() as conn:

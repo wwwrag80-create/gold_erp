@@ -1471,6 +1471,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
 
     def on_edit_cancelled(self):
         self.batch = []
+        self.reference.clear()     # 5.12.114: لا يبقى بيانها للدفعة التالية
         self.render_batch()
 
     def refresh(self):

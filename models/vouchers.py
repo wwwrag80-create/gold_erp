@@ -57,20 +57,71 @@ def voucher_gold_account(conn, v):
 
 
 def karat_balances(conn, account_id=None):
-    """{العيار: الوزن الفعلي} لحساب الذهب — صندوق الكسر بعياراته كما في
-    لوحته، وغيره من أسطر سنداته (ما دخله وما خرج منه بكل عيار)."""
+    """{العيار: الوزن الفعلي} لحساب الذهب بالأعيرة الأربعة — صندوق الكسر
+    كما في لوحته، وغيره من كل ما حُفظ بعياره.
+
+    5.12.114: كان غير الصندوق يُقرأ من أسطر سنداته وحدها، فرصيده الافتتاحي
+    بالعيارات وقيوده اليدوية لا تظهر. الآن: السندات (وهو حساب ذهبها أو
+    طرفها) + القيود اليدوية بعيارها + الأرصدة الافتتاحية بالعيارات +
+    فواقد الورشة. وما لا عيار له (توريد أطقم مثلاً) يُنسب لعيار الأساس 18
+    كما في الصندوق — فمجموع الأعيرة بمكافئها هو رصيد الحساب دائماً."""
+    import config
+    from services import gold_math
+    from services.accounting_engine import account_balance
     gid, on_scrap = resolve_gold_account(conn, account_id)
     if on_scrap:
         from models.inventory import scrap_actuals
         return {int(k): float(w) for k, w in scrap_actuals(conn).items()}
-    out = {}
+    out = {int(k): 0.0 for k in config.KARATS}
+
+    def add(k, w):
+        k = int(k or config.BASE_KARAT)
+        if k in out:
+            out[k] += float(w or 0)
+    for col, sign in (("gold_account_id", 1), ("target_account_id", -1)):
+        for r in conn.execute(
+                "SELECT l.gold_karat k, SUM(CASE WHEN v.kind='receipt'"
+                " THEN l.gold_weight ELSE -l.gold_weight END) w"
+                " FROM voucher_lines l JOIN vouchers v ON v.id=l.voucher_id"
+                f" WHERE v.is_deleted=0 AND v.{col}=?"
+                " AND l.line_kind='gold' GROUP BY l.gold_karat", (gid,)):
+            add(r["k"], sign * float(r["w"] or 0))
+    net = "SUM(COALESCE(l.gold_debit,0)-COALESCE(l.gold_credit,0))"
+    for sql in (
+            f"SELECT k.karat k, {net} g FROM journal_lines l"
+            " JOIN journal_entries e ON e.id=l.entry_id AND e.is_deleted=0"
+            "  AND COALESCE(e.source_table,'') IN ('','manual')"
+            " JOIN entry_karats k ON k.entry_id=e.id"
+            " WHERE l.account_id=? GROUP BY k.karat",
+            f"SELECT w.karat k, {net} g FROM journal_lines l"
+            " JOIN journal_entries e ON e.id=l.entry_id AND e.is_deleted=0"
+            "  AND e.source_table='workshop_losses'"
+            " JOIN workshop_losses w ON w.id=e.source_id"
+            " WHERE l.account_id=? GROUP BY w.karat"):
+        try:
+            rows = conn.execute(sql, (gid,)).fetchall()
+        except Exception:                            # noqa: BLE001
+            continue                  # قاعدةٌ لم تُنشأ فيها أعيرة القيود بعد
+        for r in rows:
+            k = int(r["k"] or config.BASE_KARAT)
+            add(k, gold_math.from_base_karat(float(r["g"] or 0), k))
+    from models.closing import parse_opening_karats
     for r in conn.execute(
-            "SELECT l.gold_karat k, SUM(CASE WHEN v.kind='receipt'"
-            " THEN l.gold_weight ELSE -l.gold_weight END) w"
-            " FROM voucher_lines l JOIN vouchers v ON v.id=l.voucher_id"
-            " WHERE v.is_deleted=0 AND v.gold_account_id=?"
-            " AND l.line_kind='gold' GROUP BY l.gold_karat", (gid,)):
-        out[int(r["k"] or 18)] = round(float(r["w"] or 0), 3)
+            "SELECT l.line_desc d, COALESCE(l.gold_debit,0)"
+            "-COALESCE(l.gold_credit,0) g FROM journal_lines l"
+            " JOIN journal_entries e ON e.id=l.entry_id AND e.is_deleted=0"
+            "  AND e.source_table='opening_entry' WHERE l.account_id=?",
+            (gid,)):
+        ks = parse_opening_karats(r["d"])
+        eq = sum(gold_math.to_base_karat(w, k) for k, w in ks.items())
+        if ks and abs(eq - abs(float(r["g"] or 0))) <= 0.002:
+            for k, w in ks.items():
+                add(k, w if r["g"] > 0 else -w)
+    out = {k: round(w, 3) for k, w in out.items()}
+    gap = round(account_balance(conn, gid)[0] - sum(
+        gold_math.to_base_karat(w, k) for k, w in out.items()), 3)
+    if abs(gap) > 0.01:
+        out[config.BASE_KARAT] = round(out[config.BASE_KARAT] + gap, 3)
     return out
 
 

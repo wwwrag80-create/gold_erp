@@ -63,6 +63,7 @@ class MoveAccountDialog(QtWidgets.QDialog):
     def __init__(self, parent, acc, targets, cur_parent):
         super().__init__(parent)
         self.acc = acc
+        self._codes = {}               # {الأب: (الكود الجديد، سبب بقائه)}
         self.setWindowTitle(f"نقل الحساب — {acc['code']} {acc['name']}")
         self.setLayoutDirection(QtCore.Qt.RightToLeft)
         self.setMinimumWidth(620)
@@ -78,9 +79,9 @@ class MoveAccountDialog(QtWidgets.QDialog):
         comp = self.combo.completer()
         comp.setFilterMode(QtCore.Qt.MatchContains)
         comp.setCompletionMode(QtWidgets.QCompleter.PopupCompletion)
-        self.recode = kit.CheckBox(
-            "إعادة ترقيم الكود تحت الحساب الجديد (يبقى كوده كما هو إن لم"
-            " يُختر)")
+        # 5.12.114: الكود يُعاد ترقيمه من نفسه — ويُعرض قبل النقل
+        self.new_code = QtWidgets.QLabel()
+        self.new_code.setWordWrap(True)
         self.preview = QtWidgets.QLabel()
         self.preview.setWordWrap(True)
         self.preview.setObjectName("cardSub")
@@ -91,7 +92,7 @@ class MoveAccountDialog(QtWidgets.QDialog):
             f"{cur_parent['code']} — {cur_parent['name']}"
             if cur_parent else f"{acc['code']} — {acc['name']}"))
         form.addRow("يُنقل تحت:", self.combo)
-        form.addRow("", self.recode)
+        form.addRow("الكود بعد النقل:", self.new_code)
         bb = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
         bb.button(QtWidgets.QDialogButtonBox.Ok).setText("⇄ نقل")
@@ -107,12 +108,27 @@ class MoveAccountDialog(QtWidgets.QDialog):
     def target_id(self):
         return self.combo.currentData()
 
+    def _code_text(self, parent_id):
+        if parent_id not in self._codes:
+            try:
+                with db(readonly=True) as conn:
+                    self._codes[parent_id] = coa.move_preview(
+                        conn, self.acc["id"], parent_id)
+            except Exception:                        # noqa: BLE001
+                self._codes[parent_id] = ("", "")
+        code, why = self._codes[parent_id]
+        if why:
+            return f"<b>{code}</b> — يبقى كما هو: {why}"
+        return f"<b>{code}</b> بدلاً من {self.acc['code']}" if code else "—"
+
     def _update(self, *_):
         i = self.combo.currentIndex()
         if not (0 <= i < len(self.targets)):
             self.preview.setText("")
+            self.new_code.setText("—")
             return
         t = self.targets[i]
+        self.new_code.setText(self._code_text(t["id"]))
         same = t["type"] == self.acc["type"]
         self.preview.setText(
             "ينتقل الحساب بمعرّفه: قيوده كلها وأرصدته تبقى كما هي، ويتغيّر"
@@ -503,8 +519,7 @@ class CoaScreen(QtWidgets.QWidget):
                 from services import desk_guard
                 desk_guard.require(conn, "نقل الحسابات")
                 res = coa.move_account(conn, aid, dlg.target_id(),
-                                       self.user["username"],
-                                       recode=dlg.recode.isChecked())
+                                       self.user["username"], recode=True)
             info(self, "تم النقل — الحركة والأرصدة كما هي.\n\n"
                        + res["message"]
                        + (f"\n\nنُقل معه {res['moved'] - 1} حساب فرعي."

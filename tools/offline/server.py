@@ -154,6 +154,9 @@ while True:
             with db(readonly=True) as c:
                 v = dict(c.execute("SELECT * FROM vouchers ORDER BY id DESC"
                                    " LIMIT 1").fetchone())
+                v["un"] = c.execute(
+                    "SELECT user_note FROM journal_entries WHERE id=?",
+                    (v["entry_id"],)).fetchone()[0]
                 ls = [list(r) for r in c.execute(
                     "SELECT a.name, l.gold_debit, l.gold_credit, l.cash_debit,"
                     " l.cash_credit FROM journal_lines l JOIN accounts a ON"

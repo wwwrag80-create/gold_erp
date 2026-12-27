@@ -203,7 +203,7 @@ items = [w.g_acc.itemData(i) for i in range(w.g_acc.count())]
 check("خانة «حساب الذهب» على صندوق الكسر افتراضاً، والأمانات في القائمة",
       w.g_acc.currentData() == SCRAP and AMANA in items, items)
 check("وتحتها رصيده بعياراته",
-      "عيار 21" in w.g_acc_bal.text(), w.g_acc_bal.text())
+      "عيار 21" in w.g_kt[21].text(), w.g_kt[21].text())
 NEWID = []
 
 
@@ -238,8 +238,8 @@ check("الترحيل من الشاشة إلى الأمانات",
       not ERRS and POSTED and last["gold_account_id"] == AMANA
       and near(kb8.get(21, 0), 10), (ERRS, POSTED, kb8))
 check("والخانة تبقى على الأمانات للسند التالي، ورصيدها محدَّث",
-      w.g_acc.currentData() == AMANA and "عيار 21: 10.00" in w.g_acc_bal.text(),
-      w.g_acc_bal.text())
+      w.g_acc.currentData() == AMANA and w.g_kt[21].text().endswith("10.00"),
+      w.g_kt[21].text())
 w.load_document(r1["id"])
 check("فتح سندٍ رُحِّل إلى صندوق الكسر للتعديل يختار الصندوق",
       w.g_acc.currentData() == SCRAP and not ERRS, (w.g_acc.currentData(),

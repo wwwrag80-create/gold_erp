@@ -107,6 +107,8 @@ jobs:
           python tools/check_tax_auto.py
           python tools/check_party_activity.py
           python tools/check_ui_smooth.py
+          python tools/check_move_recode.py
+          python tools/check_note_cleared.py
           python tools/check_photo_qr_toggle.py
           python tools/check_opening_scrap_karat.py
           python tools/check_delete_toggle.py

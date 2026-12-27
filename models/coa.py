@@ -581,8 +581,10 @@ def child_count_safe(account_id):
 #     في بندها من قائمة الدخل، ومن الأصول إلى الخصوم يظهر في الميزانية
 #     مطلوباً لا أصلاً. والحساب المقابل (طبيعته عكس أبيه) يبقى مقابلاً.
 #   • نوع القياس (نقد/ذهب) يبقى له — فهو صفة حركته لا مكانه.
-#   • الكود يبقى كما هو افتراضاً، ويُعاد ترقيمه تحت الأب الجديد عند
-#     الطلب (إلا الحسابات التي يقرؤها النظام بكودها).
+#   • الكود يُعاد ترقيمه تحت الأب الجديد من نفسه (5.12.114) متى نُقل من
+#     شاشة «دليل الحسابات» — هو وما تحته — إلا الحسابات التي يقرؤها
+#     النظام بكودها؛ وما حُفظ بالكود القديم (صندوق السند، لوحة التحكم،
+#     صناديق الرابط، آخر اختيار في الشاشات) يتبع الجديد.
 #   • يُوسم «منقولاً بيد المستخدم» فلا تُعيده الهيكلة القياسية عند
 #     الإقلاع إلى مكانه القديم.
 #
@@ -616,6 +618,108 @@ def _program_codes():
         return {a[0] for a in ACCOUNTS}
     except Exception:
         return set()
+
+
+# صناديق كسرٍ من إصداراتٍ قديمة ما زال النظام يبحث عنها بكودها
+_OLD_CODES = {"1320", "1325", "1330"}
+
+
+def _keep_code(conn, acc, parent_id):
+    """لماذا يبقى كود الحساب كما هو — أو '' فيُعاد ترقيمه."""
+    if (acc["system_tag"] or "") or acc["code"] in _OLD_CODES \
+            or acc["code"] in _program_codes():
+        return "النظام يقرأ هذا الحساب بكوده"
+    # الصندوق يُعرف من بداية كوده (14) فيُكتب «نقداً» لا «بنكي»: لا يُفقد
+    # ذلك بنقله إلى مجموعةٍ داخل النقدية كودها غير ذلك
+    if acc["code"].startswith("14"):
+        from models.accounts import CASH_GROUP, subtree_ids_by_code
+        par = get_account(conn, parent_id)
+        if par and not par["code"].startswith("14") and int(parent_id) in (
+                subtree_ids_by_code(conn, CASH_GROUP) or []):
+            return "يُعرف منه أنه صندوق نقد"
+    return ""
+
+
+def code_under(conn, parent_id):
+    """5.12.114: كود حسابٍ يُنقل تحت هذا الأب — كما لو أُنشئ تحته الآن:
+    العميل بعد آخر عميل (1628 ← 1629)، وفي مجموعةٍ من كودها (160102)."""
+    from models import entities
+    par = get_account(conn, parent_id)
+    if not par:
+        raise ValueError("الحساب الأب غير موجود")
+    if par["code"] in entities.sequence_parents():
+        return entities._next_child_code(conn, par["code"])[0]
+    return next_child_code(conn, parent_id)
+
+
+def move_preview(conn, account_id, new_parent_id):
+    """(الكود الذي سيأخذه، سببُ بقائه كما هو إن بقي) — تُعرض قبل النقل."""
+    acc = get_account(conn, account_id)
+    why = _keep_code(conn, acc, new_parent_id)
+    return (acc["code"], why) if why else (code_under(conn, new_parent_id),
+                                           "")
+
+
+def _recode_tree(conn, acc, new):
+    """يعطي الحساب كوده الجديد ويرقّم ما تحته منه — وما يقرؤه النظام
+    بكوده تحته يبقى هو وفروعه."""
+    conn.execute("UPDATE accounts SET code=? WHERE id=?", (new, acc["id"]))
+    todo = [(acc["id"], acc["code"], new)]
+    while todo:
+        pid, was, now = todo.pop(0)
+        for k in conn.execute("SELECT * FROM accounts WHERE parent_id=?"
+                              " ORDER BY code", (pid,)).fetchall():
+            if _keep_code(conn, k, pid):
+                continue
+            tail = (k["code"][len(was):] if k["code"].startswith(was)
+                    else "")
+            cand = now + tail
+            if not tail or conn.execute(
+                    "SELECT 1 FROM accounts WHERE code=? AND id<>?",
+                    (cand, k["id"])).fetchone():
+                cand = next_child_code(conn, pid)
+            conn.execute("UPDATE accounts SET code=? WHERE id=?",
+                         (cand, k["id"]))
+            todo.append((k["id"], k["code"], cand))
+
+
+def _follow_codes(conn, changed):
+    """ما حُفظ بالكود القديم يتبع الجديد — {القديم: الجديد}: صندوق السند
+    وفاتورة المشتريات (فتُفتح للتعديل على صندوقها)، وآخر حسابٍ اختير في
+    الشاشات، وأقسام «الصناديق» في رابط المدير."""
+    import json
+    if not changed:
+        return
+    old = list(changed)
+    case = " ".join("WHEN ? THEN ?" for _ in old)
+    pairs = [x for o in old for x in (o, changed[o])]
+    q = ",".join("?" * len(old))
+    for table, col in (("vouchers", "cash_account_code"),
+                       ("purchases", "pay_account_code")):
+        cols = {r["name"] for r in conn.execute(
+            f"PRAGMA table_info({table})")}
+        if col in cols:
+            conn.execute(f"UPDATE {table} SET {col}=CASE {col} {case} END"
+                         f" WHERE {col} IN ({q})", [*pairs, *old])
+    conn.execute(
+        f"UPDATE app_settings SET value=CASE value {case} END WHERE"
+        f" (key='supply_dest_account' OR key LIKE '%\\_source_account'"
+        f" ESCAPE '\\') AND value IN ({q})", [*pairs, *old])
+    r = conn.execute("SELECT value FROM app_settings WHERE key='mw_boxes'"
+                     ).fetchone()
+    try:
+        boxes = json.loads(r["value"]) if r and r["value"] else []
+        hit = False
+        for b in boxes:
+            codes = [changed.get(str(c), c) for c in b.get("codes") or []]
+            if codes != (b.get("codes") or []):
+                b["codes"], hit = codes, True
+        if hit:
+            conn.execute("UPDATE app_settings SET value=? WHERE"
+                         " key='mw_boxes'",
+                         (json.dumps(boxes, ensure_ascii=False),))
+    except (ValueError, AttributeError, TypeError):
+        pass
 
 
 def move_targets(conn, account_id):
@@ -674,29 +778,13 @@ def move_account(conn, account_id, new_parent_id, username, recode=False,
         conn.execute("UPDATE accounts SET type=?, nature=? WHERE id=?",
                      (par["type"], n, aid))
     old_code = acc["code"]
-    new_code = old_code
     codes0 = {aid: get_account(conn, aid)["code"] for aid in sub}
-    if recode:
-        prog = _program_codes()
-        q = ",".join("?" * len(sub))
-        bad = conn.execute(
-            f"SELECT code FROM accounts WHERE id IN ({q}) AND"
-            " COALESCE(system_tag,'')<>''", sub).fetchone()
-        if bad or any(get_account(conn, a)["code"] in prog for a in sub):
-            raise ValueError(
-                "حسابٌ يقرؤه النظام بكوده لا يُعاد ترقيمه — يُنقل بكوده"
-                " كما هو (ألغِ «إعادة الترقيم»)")
-        new_code = next_child_code(conn, par["id"])
-        for aid in sub[1:]:
-            c = get_account(conn, aid)["code"]
-            if c.startswith(old_code):
-                cand = new_code + c[len(old_code):]
-                if not conn.execute("SELECT 1 FROM accounts WHERE code=?",
-                                    (cand,)).fetchone():
-                    conn.execute("UPDATE accounts SET code=? WHERE id=?",
-                                 (cand, aid))
-    conn.execute("UPDATE accounts SET parent_id=?, code=?, parent_locked=1"
-                 " WHERE id=?", (par["id"], new_code, acc["id"]))
+    new_code, kept = (move_preview(conn, acc["id"], par["id"]) if recode
+                      else (old_code, ""))
+    conn.execute("UPDATE accounts SET parent_id=?, parent_locked=1"
+                 " WHERE id=?", (par["id"], acc["id"]))
+    if new_code != old_code:
+        _recode_tree(conn, acc, new_code)
     # الأب الجديد صار تجميعياً؛ والقديم إن خلا من الأبناء ولا حركة له
     # يعود حساب حركة فلا يبقى مجموعةً فارغة لا تقبل شيئاً
     if par["is_postable"]:
@@ -709,9 +797,10 @@ def move_account(conn, account_id, new_parent_id, username, recode=False,
                      (old_par["id"],))
     recompute_levels(conn)
     # 5.11.15: اللوحات تتبع الكود الجديد (بعد إعادة الترقيم)
+    moved_codes = {codes0[a]: get_account(conn, a)["code"] for a in sub
+                   if get_account(conn, a)["code"] != codes0[a]}
+    _follow_codes(conn, moved_codes)
     try:
-        moved_codes = {codes0[a]: get_account(conn, a)["code"] for a in sub
-                       if get_account(conn, a)["code"] != codes0[a]}
         if moved_codes:
             from models import dash_panels as _dp
             _dp.rename_codes(moved_codes)
@@ -728,7 +817,7 @@ def move_account(conn, account_id, new_parent_id, username, recode=False,
     msg = (f"نقل {old_code} — {acc['name']}: من {old_par['code'] if old_par else '—'}"
            f" إلى {par['code']} — {par['name']}"
            + (f" · الكود {old_code} ← {new_code}" if new_code != old_code
-              else "")
+              else f" · بقي الكود {old_code}: {kept}" if kept else "")
            + (f" · النوع {TYPE_LABELS.get(acc['type'])} ← "
               f"{TYPE_LABELS.get(par['type'])}" if cross else "")
            + "".join(f" · الجهة «{n}»: {a} ← {b}" for n, a, b in synced))
@@ -737,4 +826,5 @@ def move_account(conn, account_id, new_parent_id, username, recode=False,
             "parent": f"{par['code']} — {par['name']}",
             "type": par["type"], "nature": new_nature,
             "moved": len(sub), "cross": bool(cross), "message": msg,
-            "entities": synced}
+            "entities": synced, "kept": kept,
+            "codes": moved_codes}

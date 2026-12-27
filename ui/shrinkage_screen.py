@@ -79,11 +79,15 @@ class ShrinkageScreen(EditModeMixin, QtWidgets.QWidget):
             info(self, f"تم ترحيل التسوية {res['op_no']} "
                        f"بوزن {_nf.f2(kv.g(res['weight']), sep=False)} {kv.unit()}")
             self.end_edit()
-            self.weight.setValue(0)
-            self.notes.clear()
             self.refresh()
         except Exception as e:
             err(self, e)
+
+    def on_edit_cancelled(self):
+        # 5.12.114: لا يبقى بيان المستند المعدَّل ولا وزنه للتالي
+        self.weight.setValue(0)
+        self.notes.clear()
+        self.period.setText(datetime.now().strftime("%Y-%m"))
 
     def load_document(self, source_id):
         try:

@@ -326,6 +326,15 @@ QLabel#chipValueS { color: @ink; font-size: 17px; font-weight: bold; }
 QFrame#chipSum QLabel#chipTitleS, QFrame#chipSum QLabel#chipValueS,
 QFrame#chipSum QLabel#chipTitle, QFrame#chipSum QLabel#chipValue,
 QFrame#chipSum QLabel#chipSub { color: @sumInk; }
+/* أعيرة حساب الذهب في السندات (5.12.114) — أربع خاناتٍ في سطرٍ واحد */
+QLabel#karatChip { color: @muted; background: @surface; font-size: 13px;
+  border: 1px solid @line; border-radius: 6px; padding: 2px; }
+QLabel#karatChip[has="yes"] { color: @ink; font-weight: bold;
+  border: 1px solid @goldBright; }
+QLabel#karatChip[has="neg"] { color: @redText; font-weight: bold;
+  border: 1px solid @red; }
+QLabel#karatChip[has="sum"] { color: @sumInk; font-weight: bold;
+  background: @sumBg; border: 1px solid @sumEdge; }
 /* زرٌّ صغير داخل اللوحة (5.12.64: «عرض» في رصيد ذهب الكشف) — هادئ لا يرفعها */
 QToolButton#cardBtn { color: @sumInk; background: transparent;
   border: 1px solid @sumEdge; border-radius: 7px; padding: 1px 10px;

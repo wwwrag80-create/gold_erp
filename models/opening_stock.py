@@ -103,9 +103,9 @@ def prev_stock(conn, skip=()):
         k = (r.get("model_no"), r.get("db_year"))
         if k not in names:
             names[k] = str(my.current_name(conn, *k) or "") if k[0] else ""
-        h = r.get("home_code")
+        h = (r.get("home_code"), r.get("home_acc") or "")
         if h not in homes:
-            homes[h] = home_for(conn, h)
+            homes[h] = home_for(conn, *h)
         out.append(dict(left(r), work_order_no=no,
                         model_no=names[k] or my.saved_model(conn, no) or "",
                         home_code=homes[h][0], home_name=homes[h][1]))
@@ -206,13 +206,21 @@ def warn_text(lines):
             + (f"\n• و{more} غيرها" if more > 0 else ""))
 
 
-def home_for(conn, code):
+def home_for(conn, code, name=""):
     """(الرمز، الاسم) للحساب الذي يدخله طقمٌ مستورد من السنة السابقة: حسابه
-    نفسه إن كان في دليل هذه السنة ويقبل أرقام الباركود، وإلا الذهب المشغول."""
+    نفسه إن كان في دليل هذه السنة ويقبل أرقام الباركود، وإلا الذهب المشغول.
+
+    5.12.114: الكود يتغيّر بنقل الحساب في الدليل، فمن اختلف اسمه بين
+    السنتين يُبحث عنه باسمه أولاً."""
     from models import stock_home
     a = conn.execute(
         "SELECT code, name, balance_type FROM accounts WHERE code=? AND"
         " is_postable=1 AND is_active=1", (str(code or ""),)).fetchone()
+    if name and (not a or a["name"] != name):
+        same = conn.execute(
+            "SELECT code, name, balance_type FROM accounts WHERE name=? AND"
+            " is_postable=1 AND is_active=1", (name,)).fetchall()
+        a = same[0] if len(same) == 1 else a
     if a and not stock_home.wo_refusal(a["code"], a["balance_type"]):
         return a["code"], a["name"]
     a = conn.execute("SELECT code, name FROM accounts WHERE code=?",

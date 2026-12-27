@@ -836,8 +836,8 @@ def prev_in_stock():
         except Exception:
             continue
         try:
-            codes = {r["id"]: r["code"] for r in c.execute(
-                "SELECT id, code FROM accounts")}
+            homes = {r["id"]: (r["code"], r["name"]) for r in c.execute(
+                "SELECT id, code, name FROM accounts")}
             here = set()
             for r in c.execute(
                     "SELECT * FROM work_orders WHERE is_deleted=0"
@@ -849,7 +849,10 @@ def prev_in_stock():
                 if r["status"] == "in_stock" and no not in seen:
                     out.append(dict(
                         r, db_year=y or ((first - 1) if first else None),
-                        home_code=codes.get(r["stock_account_id"]) or ""))
+                        home_code=homes.get(r["stock_account_id"],
+                                            ("", ""))[0],
+                        home_acc=homes.get(r["stock_account_id"],
+                                           ("", ""))[1]))
             seen |= here
         except Exception:
             continue
