@@ -251,7 +251,18 @@ osk.wanted = lambda pref="auto": True
 finger(w.edit, [w.edit.rect().center()])
 pump(1100)
 ck("لمس خانة كتابة يُظهرها", asked == [1] and w.edit.hasFocus(), asked)
-bot = w.edit.mapTo(w, QtCore.QPoint(0, w.edit.height())).y()
+
+
+def edit_bottom():
+    return w.edit.mapTo(w, QtCore.QPoint(0, w.edit.height())).y()
+
+
+# جهازٌ مزدحم يتأخّر مؤقّته: ننتظر الرفع نفسه لا مدةً ثابتة
+for _ in range(40):
+    if edit_bottom() <= 260:
+        break
+    pump(100)
+bot = edit_bottom()
 ck("والخانة تُرفع فوقها", bot <= 260, bot)
 kb["on"] = None
 pump(800)
