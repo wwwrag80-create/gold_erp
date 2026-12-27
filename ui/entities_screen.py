@@ -223,10 +223,12 @@ class EntitiesScreen(QtWidgets.QWidget):
         tpl.addWidget(self._credit_box())
         tpl.addStretch(1)
 
+        # 5.12.110: «إضافة جهة» أول قسم — تُفتح الشاشة عليه مباشرة
         self.tabs = TitledSections("التكويد الموحّد لجهات التعامل")
-        self.tabs.addTab(dir_page, "📒 دليل جهات التعامل")
         self.tabs.addTab(add_page, "➕ إضافة جهة")
+        self.tabs.addTab(dir_page, "📒 دليل جهات التعامل")
         self.tabs.addTab(terms_page, "⚖ شروط التعامل")
+        self.tabs.tabBar().setCurrentIndex(0)
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(self.tabs, 1)
         self._type_changed()

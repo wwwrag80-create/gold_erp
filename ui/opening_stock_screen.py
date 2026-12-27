@@ -288,7 +288,15 @@ class OpeningStockScreen(QtWidgets.QWidget):
         brief = str(load_pref(ENTRY_KIND_PREF, "detail")) == "brief"
         (self.b_brief if brief else self.b_full).setChecked(True)
         self.b_brief.toggled.connect(self._kind_changed)
+        # 5.12.110: «نوع الفواتير المعتمد» من قائمة «عرض» يحوّله في الحال
+        from ui import doc_layout
+        doc_layout.bus().changed.connect(self._follow_kind)
         return row
+
+    def _follow_kind(self):
+        from ui.widgets.common import load_pref
+        brief = str(load_pref(ENTRY_KIND_PREF, "detail")) == "brief"
+        (self.b_brief if brief else self.b_full).setChecked(True)
 
     def is_brief(self):
         return self.b_brief.isChecked()

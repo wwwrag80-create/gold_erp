@@ -124,6 +124,57 @@ def _groups(conn):
     return out
 
 
+def _sub_groups(conn, etype):
+    """5.12.110: مجموعةٌ فرعية أنشأها المستخدم تحت حساب نوعٍ في الدليل
+    (العملاء · الموردون · الجهات الأخرى · نوعٌ أنشأه) لوحةٌ باسمها
+    وحساباتها — «مدينون آخرون» أو «عملاء الرميزان» لا تذوب في «الجهات
+    الأخرى». والأعلى وحدها (ما تحتها ضمنها)، وتبقى حساباتها في لوحة النوع
+    أيضاً: هو إجماليها."""
+    from models import entities
+    from models.accounts import subtree_ids
+    if str(etype).startswith(entities.GROUP_PREFIX):
+        return []
+    root = entities.ledger_root(conn, etype)
+    if not root:
+        return []
+    out = []
+    for r in conn.execute(
+            "SELECT a.id, a.name FROM accounts a WHERE a.parent_id=?"
+            " AND COALESCE(a.is_active,1)=1 AND EXISTS (SELECT 1 FROM"
+            " accounts k WHERE k.parent_id=a.id) ORDER BY a.code",
+            (root,)).fetchall():
+        ids = [i for i in subtree_ids(conn, r["id"]) if i != r["id"]]
+        q = ",".join("?" * len(ids))
+        if ids and conn.execute(
+                f"SELECT 1 FROM accounts WHERE id IN ({q}) AND is_postable=1"
+                " LIMIT 1", ids).fetchone():
+            out.append((f"{entities.GROUP_PREFIX}{r['id']}",
+                        display_name(r["name"])))
+    return out
+
+
+def _root_label(conn, etype):
+    """اسم حساب النوع في الدليل متى غيّره المستخدم (بلا «إجمالي») — فإن
+    سمّى «الجهات الأخرى» «مدينون آخرون» ظهرت لوحتها بهذا الاسم."""
+    from models import entities
+    if etype not in entities.TREE_LEDGER:
+        return None
+    code = entities.PARENT_CODE.get(etype)
+    r = conn.execute("SELECT name FROM accounts WHERE code=?",
+                     (code,)).fetchone() if code else None
+    name = ((r["name"] if r else "") or "").strip()
+    try:
+        from database import seed
+        if not name or name == seed.RENAMES.get(code):
+            return None
+    except Exception:                                # noqa: BLE001
+        return None
+    for p in ("إجمالي ", "اجمالي "):
+        if name.startswith(p):
+            name = name[len(p):].strip()
+    return name or None
+
+
 def _has_accounts(conn, etype):
     if conn.execute("SELECT 1 FROM entities WHERE entity_type=? AND"
                     " is_deleted=0 AND COALESCE(is_internal,0)=0 LIMIT 1",
@@ -141,10 +192,18 @@ def party_types(conn=None):
         from database.database import db
         with db(readonly=True) as c:
             return party_types(c)
-    out = [(t, plural_of(t)) for t in ("customer", "supplier")]
-    out += [(t, plural_of(t)) for t in ("partner", "employee", "worker",
-                                        "other") if _has_accounts(conn, t)]
-    out += [(t, entities.PLURALS[t]) for t in entity_types.codes()]
+    out = []
+
+    def add(t, label):
+        out.append((t, label))
+        out.extend(_sub_groups(conn, t))     # 5.12.110: بعد نوعها مباشرة
+    for t in ("customer", "supplier"):
+        add(t, plural_of(t, conn))
+    for t in ("partner", "employee", "worker", "other"):
+        if _has_accounts(conn, t):
+            add(t, plural_of(t, conn))
+    for t in entity_types.codes():
+        add(t, entities.PLURALS[t])
     return out + _groups(conn)
 
 
@@ -158,6 +217,18 @@ def plural_of(etype, conn=None):
         r = conn.execute("SELECT name FROM accounts WHERE id=?",
                          (entities.ledger_root(conn, etype),)).fetchone()
         return r["name"] if r else "الجهات"
+    if etype in entities.TREE_LEDGER:
+        try:
+            if conn is None:
+                from database.database import db
+                with db(readonly=True) as c:
+                    own = _root_label(c, etype)
+            else:
+                own = _root_label(conn, etype)
+        except Exception:                            # noqa: BLE001
+            own = None
+        if own:
+            return own
     return _PLURALS.get(etype) or entities.PLURALS.get(etype) or "الجهات"
 
 

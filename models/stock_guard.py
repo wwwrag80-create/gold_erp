@@ -281,12 +281,34 @@ def worked(conn):
         + svc + home, p).fetchone()
     gl = _gl(conn, fin)
     st = round(float(r["w"] or 0.0), 3)
+    # 5.12.110 — «باركود 00010/0010: عام»: الرقمان داخل الذهب المشغول —
+    # فيُوزنان معه، وما بقي على «ايطالي / نواعم» (إن بقي) يُحسب معه كذلك
+    if _bulk_general(conn):
+        try:
+            from models import italian as _it
+            st = round(st + sum(c["balance"] for c in _it.cards(conn)), 3)
+            ita = _acc(conn, "1210")
+            if ita:
+                gl = round(gl + _gl(conn, ita), 3)
+        except Exception:                            # noqa: BLE001
+            pass
     return {"gl": gl, "stock": st, "diff": round(gl - st, 3),
             "count": int(r["n"] or 0)}
 
 
+def _bulk_general(conn):
+    try:
+        from models import stock_home
+        return stock_home.bulk_general(conn)
+    except Exception:                                # noqa: BLE001
+        return False
+
+
 def italian(conn):
-    """{"gl", "stock", "diff"} لحساب ايطالي/نواعم — الدفتر والبطاقتان."""
+    """{"gl", "stock", "diff"} لحساب ايطالي/نواعم — الدفتر والبطاقتان.
+    (None في وضع «عام» — 5.12.110: الرقمان يُوزنان مع الذهب المشغول.)"""
+    if _bulk_general(conn):
+        return None
     try:
         from models import italian as _it
         a = _it.account_id(conn)
@@ -596,7 +618,8 @@ def _problems(conn, rows):
     numeric = _wmn.numeric()
 
     fin, ita = _acc(conn, "1200"), _acc(conn, "1210")
-    if jes or wos or (fin and fin in accs):
+    if jes or wos or (fin and fin in accs) or (
+            ita and ita in accs and _bulk_general(conn)):
         w = worked(conn)
         if w is not None:
             base = float(_get(conn, "worked_diff") or 0.0)

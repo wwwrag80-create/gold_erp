@@ -477,6 +477,14 @@ class InvoiceLayoutBox(QtWidgets.QFrame):
             w.setFocusPolicy(QtCore.Qt.NoFocus)   # لا يقطع سلسلة Enter
             lay.addWidget(w)
         self.b_simple.toggled.connect(self._save)
+        # 5.12.110: «نوع الفواتير المعتمد» من قائمة «عرض» يحوّلها في الحال
+        from ui import doc_layout
+        doc_layout.bus().changed.connect(self._follow)
+
+    def _follow(self):
+        from ui.widgets.common import load_pref
+        simple = str(load_pref(self.key, "full")) == "simple"
+        (self.b_simple if simple else self.b_full).setChecked(True)
 
     def is_simple(self):
         return self.b_simple.isChecked()

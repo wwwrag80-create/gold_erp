@@ -3266,6 +3266,33 @@ class MainWindow(QtWidgets.QMainWindow):
                                  "(الفوترة الإلكترونية)…")
         a_zatca.setFont(f)
         a_zatca.triggered.connect(self.open_fatoora)
+        # ══ 5.12.110: نوع الفواتير المعتمد — مفصّلة أو مختصرة لكل الشاشات ══
+        m_inv = menu.addMenu("🧾 نوع الفواتير المعتمد")
+        self._inv_acts = {}
+        for key, label in (
+                ("full", "مفصّلة — كل الخانات والأعمدة"),
+                ("brief", "مختصرة — الباركود والعدد والوزن والعيار والأجر")):
+            a = m_inv.addAction(label)
+            a.setCheckable(True)
+            a.triggered.connect(
+                lambda _c=False, k=key: self._set_doc_layout(k))
+            self._inv_acts[key] = a
+        m_inv.aboutToShow.connect(self._sync_doc_layout)
+        self._sync_doc_layout()
+        # ══ 5.12.110: باركود 00010/0010 — فصل (حسابٌ وفاتورةٌ مستقلة) أو عام ══
+        m_bulk = menu.addMenu("🏷 باركود 00010/0010")
+        self._bulk_acts = {}
+        for key, label in (
+                ("split", "فصل — حسابٌ مخصّص «ايطالي / نواعم» وفاتورةٌ مستقلة"),
+                ("general", "عام — مع الأطقم في الذهب المشغول، بلا حسابٍ"
+                            " مخصّص ولا فاتورةٍ مفصولة (كما كان)")):
+            a = m_bulk.addAction(label)
+            a.setCheckable(True)
+            a.triggered.connect(
+                lambda _c=False, k=key: self._set_bulk_mode(k))
+            self._bulk_acts[key] = a
+        m_bulk.aboutToShow.connect(self._sync_bulk_mode)
+        self._sync_bulk_mode()
         menu.addSeparator()
 
         cur_theme = theme.current_theme()
@@ -3383,6 +3410,50 @@ class MainWindow(QtWidgets.QMainWindow):
         btn.setMenu(menu)
         self._view_menu = menu          # مرجع يمنع جمعه مبكّراً
         return btn
+
+    # ══ 5.12.110: «نوع الفواتير المعتمد» ══
+    def _sync_doc_layout(self):
+        from ui import doc_layout
+        cur = doc_layout.current()
+        for k, a in getattr(self, "_inv_acts", {}).items():
+            a.setChecked(k == cur)
+
+    def _set_doc_layout(self, kind):
+        """كل الشاشات على النوع المختار — والمفتوح منها يتحوّل في الحال؛
+        ولكلّ شاشةٍ بعدها أن تُغيَّر من خانتها «نوع الفاتورة»."""
+        from ui import doc_layout
+        try:
+            doc_layout.set_all(kind, self.user.get("username", ""))
+        except Exception as e:                       # noqa: BLE001
+            err(self, e)
+        self._sync_doc_layout()
+
+    def _sync_bulk_mode(self):
+        try:
+            from models import stock_home
+            with db(readonly=True) as conn:
+                cur = stock_home.bulk_mode(conn)
+        except Exception:                            # noqa: BLE001
+            cur = "split"
+        for k, a in getattr(self, "_bulk_acts", {}).items():
+            a.setChecked(k == cur)
+
+    def _set_bulk_mode(self, mode):
+        """«فصل» أو «عام» للرقمين التجميعيين — والسنة كلها تتبعه (بقيود
+        مستنداتها نفسها)، فيصحّ بعده تعديل أي مستندٍ قديم وحذفه."""
+        from models import italian
+        try:
+            with busy(self):
+                with db() as conn:
+                    italian.set_mode(conn, mode,
+                                     self.user.get("username", ""))
+        except Exception as e:                       # noqa: BLE001
+            err(self, e)
+        self._sync_bulk_mode()
+        try:
+            self._refresh_current()
+        except Exception:                            # noqa: BLE001
+            pass
 
     def _qr_mode(self):
         try:

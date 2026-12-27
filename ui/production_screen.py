@@ -283,6 +283,9 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
             b.setFocusPolicy(QtCore.Qt.NoFocus)   # لا يقطع سلسلة Enter
             kb.addWidget(b)
         self.b_normal.toggled.connect(self._entry_kind_changed)
+        # 5.12.110: «نوع الفواتير المعتمد» من قائمة «عرض» يحوّله في الحال
+        from ui import doc_layout
+        doc_layout.bus().changed.connect(self._follow_kind)
 
         g = QtWidgets.QGridLayout(box)
         g.setHorizontalSpacing(10)
@@ -471,6 +474,10 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
     # ══ نوع الإدخال: عادي · تفصيلي (5.12.100) ══
     def is_normal(self):
         return self.b_normal.isChecked()
+
+    def _follow_kind(self):
+        normal = str(load_pref(ENTRY_KIND_PREF, "detail")) == "normal"
+        (self.b_normal if normal else self.b_detail).setChecked(True)
 
     def _entry_kind_changed(self, *_):
         from ui.widgets.common import save_pref

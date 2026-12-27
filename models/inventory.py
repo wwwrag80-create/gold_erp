@@ -307,11 +307,15 @@ def sync_diamonds(conn, entry_id, rows):
             " wo_batch_lines WHERE entry_id=?)", (d, no, entry_id))
 
 
-def _italian_share(conn, prepared):
+def _italian_share(conn, prepared, dest_id=None):
     """(حساب الإيطالي، وزن الرقمين التجميعيين في الدفعة) — 5.2.0.
-    بلا حساب إيطالي (قاعدةٌ لم تُرقَّ بعد) تبقى الحصة في الوجهة كما كانت."""
+    بلا حساب إيطالي (قاعدةٌ لم تُرقَّ بعد) تبقى الحصة في الوجهة كما كانت.
+    و5.12.110 في وضع «عام»: حسابهما الذهب المشغول — فإن كان هو الوجهة
+    بقيت الدفعة سطراً واحداً كما كانت قبل."""
     from models import stock_home
     ita = stock_home.italian_account(conn)
+    if ita and dest_id and int(ita) == int(dest_id):
+        return None, 0.0
     bulk = round(sum(p["reg"] for p in prepared if is_bulk_no(p["wo_no"])), 3)
     return (ita, bulk) if ita and bulk > 0 else (None, 0.0)
 
@@ -326,7 +330,7 @@ def split_italian_line(conn, entry_id, only_from=None):
     يعيد الوزن المنقول (موجباً أو سالباً)."""
     from models import stock_home
     ita = stock_home.italian_account(conn)
-    if not ita:
+    if not ita or stock_home.bulk_general(conn):
         return 0.0
     bulk = round(float(conn.execute(
         "SELECT COALESCE(SUM(l.registered_weight),0) t FROM wo_batch_lines l"
@@ -412,9 +416,12 @@ def batch_totals(conn, entry_id):
 def batch_mismatches(conn, entry_ids=None):
     """دفعات التوريد التي يختلف قيدها عن سطورها (5.12.63) — ما يطبعه
     القالب غير ما في الحسابات. [{entry_id, doc, date, lines, bulk,
-    debit, credit, italian}] — الوزن بمكافئ 18."""
+    debit, credit, italian}] — الوزن بمكافئ 18.
+    و5.12.110 في وضع «عام»: الإجمالي وحده (الرقمان مع الأطقم، وحارس الذهب
+    المشغول يزن موضعهما)."""
     from models import stock_home
-    ita = stock_home.italian_account(conn)
+    ita = (None if stock_home.bulk_general(conn)
+           else stock_home.italian_account(conn))
     q = ("SELECT DISTINCT l.entry_id eid FROM wo_batch_lines l"
          " JOIN journal_entries e ON e.id=l.entry_id AND e.is_deleted=0")
     p = []
@@ -515,13 +522,18 @@ def sync_batch_entry(conn, entry_id):
     from models import stock_home
     total, bulk = batch_totals(conn, entry_id)
     ita = stock_home.italian_account(conn)
-    if not ita:
-        bulk = 0.0
-    single = round(total - bulk, 3)
     jl = conn.execute(
         "SELECT id, account_id, COALESCE(gold_debit,0) gd,"
         " COALESCE(gold_credit,0) gc FROM journal_lines WHERE entry_id=?"
         " ORDER BY id", (entry_id,)).fetchall()
+    # 5.12.110 — وضع «عام»: حساب الرقمين هو الذهب المشغول؛ فإن كان هو
+    # الوجهة (لا سطر مدين على غيره) فالدفعة سطرٌ واحد بإجماليها
+    if ita and stock_home.bulk_general(conn) and not any(
+            x["gd"] > 0 and int(x["account_id"]) != int(ita) for x in jl):
+        ita = None
+    if not ita:
+        bulk = 0.0
+    single = round(total - bulk, 3)
     # الطرف الدائن: خزينة التصنيع للتوريد، والأرصدة الافتتاحية (3900)
     # للرصيد الافتتاحي المخزني — حسابٌ واحد في الحالتين
     tz_l = [x for x in jl if x["gc"] > 0]
@@ -658,7 +670,7 @@ def create_work_orders_batch(conn, rows, entry_date, username,
                         (dest_id,)).fetchone()
     # 5.2.0: حصة الرقمين التجميعيين تدخل حساب «ايطالي / نواعم» وحده،
     # والأطقم حساب الوجهة — سطران مدينان، ودائن خزينة التصنيع بالإجمالي
-    ita_id, bulk_reg = _italian_share(conn, prepared)
+    ita_id, bulk_reg = _italian_share(conn, prepared, dest_id)
     lines = []
     if round(total_reg - bulk_reg, 3) > 0:
         lines.append({"account_id": dest_id,
@@ -1059,7 +1071,7 @@ def opening_stock_batch(conn, rows, entry_date, username,
 
     total_reg = round(sum(p["reg"] for p in prepared), 3)
     n = len(prepared)
-    ita_id, bulk_reg = _italian_share(conn, prepared)
+    ita_id, bulk_reg = _italian_share(conn, prepared, dest_id)
     lines = []
     if round(total_reg - bulk_reg, 3) > 0:
         lines.append({"account_id": dest_id,
@@ -1894,6 +1906,17 @@ def batch_dest_line(conn, entry_id):
     """
     # سطر الإيطالي (5.2.0) ليس الوجهة: حصةٌ ثابتة لحسابها لا يختارها أحد
     from models.accounts import ITALIAN_GOLD
+    from models import stock_home
+    if stock_home.bulk_general(conn):
+        # 5.12.110 «عام»: حصة الرقمين على الذهب المشغول — والوجهة سطرٌ
+        # على غيره إن وُجد، وإلا فهي الذهب المشغول نفسه
+        ita = stock_home.italian_account(conn) or -1
+        return conn.execute(
+            "SELECT l.id, l.account_id, l.gold_debit, a.code, a.name"
+            " FROM journal_lines l JOIN accounts a ON a.id=l.account_id"
+            " WHERE l.entry_id=? AND COALESCE(l.gold_debit,0) > 0"
+            " AND a.code<>? ORDER BY (l.account_id=?), l.id LIMIT 1",
+            (entry_id, ITALIAN_GOLD, ita)).fetchone()
     return conn.execute(
         "SELECT l.id, l.account_id, l.gold_debit, a.code, a.name"
         " FROM journal_lines l JOIN accounts a ON a.id=l.account_id"

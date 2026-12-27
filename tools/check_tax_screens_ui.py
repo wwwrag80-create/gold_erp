@@ -340,6 +340,10 @@ from ui.entities_screen import EntitiesScreen  # noqa: E402
 import ui.entity_type_dialog as etd  # noqa: E402
 es = EntitiesScreen(user)
 es.refresh()
+ok("5.12.110: الشاشة تُفتح على «➕ إضافة جهة» — أول قسم",
+   es.tabs.tabText(0) == "➕ إضافة جهة" and es.tabs.stack.currentIndex() == 0
+   and es.tabs.stack.currentWidget().isAncestorOf(es.name),
+   [es.tabs.tabText(i) for i in range(es.tabs.count())])
 ok("نوع «مكتب صيانة» في قائمة الأنواع وقائمة الفرز",
    es.etype.findData(SHOP) >= 0 and es.f_type.findData(SHOP) >= 0)
 

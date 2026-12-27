@@ -138,11 +138,35 @@ def home_of(wo):
     return int(v) if v else None
 
 
+# ══ 5.12.110: «باركود 00010/0010» — فصل أو عام (من قائمة «عرض») ══
+# «فصل» (الافتراضي منذ 5.2.0): للرقمين حسابهما «ايطالي / نواعم» (1210)
+# وفاتورتهما المستقلة إن اجتمعا مع الأطقم. و«عام» كما كان قبل: يدخلان
+# الذهب المشغول (1200) مع الأطقم ويُباعان في الفاتورة نفسها — بلا حسابٍ
+# مخصّص ولا فاتورةٍ مفصولة. التبديل من `models.italian.set_mode`.
+BULK_MODE_KEY = "bulk_barcode_mode"
+SPLIT, GENERAL = "split", "general"
+
+
+def bulk_mode(conn):
+    try:
+        from models import fiscal
+        v = fiscal.get_setting(conn, BULK_MODE_KEY, "") or ""
+    except Exception:                                # noqa: BLE001
+        v = ""
+    return GENERAL if v == GENERAL else SPLIT
+
+
+def bulk_general(conn):
+    return bulk_mode(conn) == GENERAL
+
+
 def italian_account(conn):
-    """حساب «ايطالي / نواعم» (1210) — أو None إن لم يُنشأ بعد."""
-    from models.accounts import ITALIAN_GOLD
+    """حساب الرقمين التجميعيين (0010 · 00010): «ايطالي / نواعم» (1210) في
+    وضع «فصل»، و«الذهب المشغول» (1200) في وضع «عام» — أو None."""
+    from models.accounts import FINISHED_GOLD, ITALIAN_GOLD
+    code = FINISHED_GOLD if bulk_general(conn) else ITALIAN_GOLD
     r = conn.execute("SELECT id FROM accounts WHERE code=? AND is_active=1",
-                     (ITALIAN_GOLD,)).fetchone()
+                     (code,)).fetchone()
     return int(r["id"]) if r else None
 
 

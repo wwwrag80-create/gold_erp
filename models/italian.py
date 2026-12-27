@@ -193,6 +193,12 @@ def migrate(conn, username="system", today=None):
     ita = account_id(conn)
     if not ita:
         return None
+    from models import stock_home as _sh
+    if _sh.bulk_general(conn):
+        # 5.12.110: وضع «عام» مختار — لا فصل (التبديل من قائمة «عرض»)
+        set_setting(conn, MIGRATION_KEY,
+                    (today or _dt.date.today().isoformat()), username)
+        return None
     fin = acc_id(conn, FINISHED_GOLD)
     bulk_ids = [r["id"] for r in conn.execute(
         "SELECT id FROM work_orders WHERE is_bulk=1")]
@@ -250,4 +256,199 @@ def migrate(conn, username="system", today=None):
     from services.audit import log_action
     log_action(conn, username, "update", "accounts", ita,
                f"ترقية حساب الإيطالي: {out}")
+    return out
+
+
+# ══════════════════════════════════════════════════════════════════
+#  5.12.110 — «باركود 00010/0010»: فصل ↔ عام (من قائمة «عرض»)
+# ------------------------------------------------------------------
+#  «فصل»: للرقمين حسابهما «ايطالي / نواعم» (1210) وفاتورتهما المستقلة.
+#  «عام» (كما كان قبل 5.2.0): يدخلان الذهب المشغول (1200) مع الأطقم.
+#  التبديل يجعل السنة كلها كأنها كُتبت بالوضع الجديد — فيصحّ بعده
+#  تعديلُ أي مستندٍ قديم وحذفُه، وتبقى الحسابات = الخزنة:
+#   ١) حصة الرقمين في كل مستند (فاتورة · توريد ورصيد افتتاحي · شراء
+#      أطقم) تنتقل في قيده نفسه من حسابٍ إلى الآخر — الوزن هو هو، ولا
+#      يتغيّر رقم مستندٍ ولا تاريخه ولا مبلغه.
+#   ٢) ما بقي فرقاً (رصيدٌ قديم بلا مستندات) يُنقل بقيد تحويلٍ ظاهر.
+#  ومجموع المخزون (1200 + 1210) لا يتغيّر بالتبديل.
+# ══════════════════════════════════════════════════════════════════
+TRANSFER_PREFIX = "تحويل رصيد ايطالي / نواعم (0010 · 00010)"
+
+
+def _shift(conn, entry_id, col, amount, frm, to, desc):
+    """ينقل `amount` من سطور `frm` (العمود `col`) في القيد إلى `to` —
+    بلا مساسٍ بغيره. يعيد True إن نُقل كاملاً (وإلا لا يغيّر شيئاً)."""
+    amount = round(float(amount or 0), 3)
+    if amount <= EPS:
+        return False
+    rows = conn.execute(
+        f"SELECT id, COALESCE({col},0) v, COALESCE(gold_debit,0)"
+        " +COALESCE(gold_credit,0)+COALESCE(cash_debit,0)"
+        f" +COALESCE(cash_credit,0)-COALESCE({col},0) other"
+        " FROM journal_lines WHERE entry_id=? AND account_id=?"
+        f" AND COALESCE({col},0)>0 ORDER BY id", (entry_id, frm)).fetchall()
+    if sum(float(r["v"]) for r in rows) < amount - EPS:
+        return False
+    rest = amount
+    for r in rows:
+        if rest <= EPS:
+            break
+        take = min(rest, float(r["v"]))
+        left = round(float(r["v"]) - take, 3)
+        if left > EPS or float(r["other"]) > EPS:
+            conn.execute(f"UPDATE journal_lines SET {col}=? WHERE id=?",
+                         (left if left > EPS else 0.0, r["id"]))
+        else:
+            conn.execute("DELETE FROM journal_lines WHERE id=?", (r["id"],))
+        rest = round(rest - take, 3)
+    t = conn.execute(
+        f"SELECT id, COALESCE({col},0) v FROM journal_lines WHERE entry_id=?"
+        f" AND account_id=? AND COALESCE({col},0)>0 ORDER BY id LIMIT 1",
+        (entry_id, to)).fetchone()
+    if t:
+        conn.execute(f"UPDATE journal_lines SET {col}=? WHERE id=?",
+                     (round(float(t["v"]) + amount, 3), t["id"]))
+    else:
+        conn.execute(
+            "INSERT INTO journal_lines(entry_id,account_id,gold_debit,"
+            "gold_credit,cash_debit,cash_credit,line_desc)"
+            " VALUES(?,?,?,?,0,0,?)",
+            (entry_id, to, amount if col == "gold_debit" else 0.0,
+             amount if col == "gold_credit" else 0.0, desc))
+    try:
+        from models import integrity
+        integrity.mark(conn, entry_id)
+    except Exception:                                # noqa: BLE001
+        pass
+    return True
+
+
+def _have(conn, entry_id, col, account):
+    r = conn.execute(f"SELECT COALESCE(SUM({col}),0) v FROM journal_lines"
+                     " WHERE entry_id=? AND account_id=?",
+                     (entry_id, account)).fetchone()
+    return round(float(r["v"] or 0), 3)
+
+
+def _rehome(conn, frm, to, fin, general):
+    """الخطوة ١ — حصة الرقمين في المستندات من `frm` إلى `to`."""
+    out = {"invoices": 0, "batches": 0, "purchases": 0}
+    desc = ("0010 · 00010 — الذهب المشغول" if general
+            else "ايطالي / نواعم (0010 · 00010)")
+    bulk = [r["id"] for r in conn.execute(
+        "SELECT id FROM work_orders WHERE is_bulk=1")]
+    if not bulk:
+        return out
+    q = ",".join("?" * len(bulk))
+    # ── الفواتير (بيع · مرتجع · مشتريات ومرتجعها · ضريبية وعادية)
+    from models.accounts import acc_id
+    from models.invoices import DEFAULT_SOURCE
+    dflt = acc_id(conn, DEFAULT_SOURCE) or fin
+    per = {}
+    for r in conn.execute(
+            "SELECT it.id, it.invoice_id iid, it.registered_weight w,"
+            " i.kind, i.entry_id eid FROM invoice_items it"
+            " JOIN invoices i ON i.id=it.invoice_id"
+            f" WHERE it.work_order_id IN ({q})"
+            " AND COALESCE(it.stock_account_id, i.source_account_id, ?)=?",
+            bulk + [dflt, frm]):
+        d = per.setdefault(r["iid"], {"eid": r["eid"], "kind": r["kind"],
+                                      "w": 0.0, "items": []})
+        d["w"] = round(d["w"] + float(r["w"] or 0), 3)
+        d["items"].append(r["id"])
+    for iid, d in per.items():
+        col = "gold_credit" if d["kind"] == "sale" else "gold_debit"
+        if d["eid"] and d["w"] > EPS and not _shift(
+                conn, d["eid"], col, d["w"], frm, to, desc):
+            continue                     # قيدٌ لا يطابق بنوده — يبقى كما هو
+        conn.executemany("UPDATE invoice_items SET stock_account_id=?"
+                         " WHERE id=?", [(to, i) for i in d["items"]])
+        # فاتورة الرقمين وحدهما: حسابها في رأسها يتبع سطورها
+        if not conn.execute(
+                "SELECT 1 FROM invoice_items it JOIN work_orders w"
+                " ON w.id=it.work_order_id WHERE it.invoice_id=?"
+                " AND COALESCE(w.is_bulk,0)=0 AND COALESCE(w.is_service,0)=0"
+                " LIMIT 1", (iid,)).fetchone():
+            conn.execute("UPDATE invoices SET source_account_id=? WHERE id=?"
+                         " AND COALESCE(source_account_id, ?)=?",
+                         (to, iid, dflt, frm))
+        out["invoices"] += 1
+    # ── دفعات التوريد والرصيد الافتتاحي المخزني
+    for r in conn.execute(
+            "SELECT l.entry_id eid, SUM(l.registered_weight) w"
+            f" FROM wo_batch_lines l WHERE l.work_order_id IN ({q})"
+            " GROUP BY l.entry_id", bulk).fetchall():
+        w = round(float(r["w"] or 0), 3)
+        # «فصل»: سطر الإيطالي = حصتهما · «عام»: لا شيء على الإيطالي
+        need = (_have(conn, r["eid"], "gold_debit", frm) if general
+                else round(w - _have(conn, r["eid"], "gold_debit", to), 3))
+        if need > EPS and _shift(conn, r["eid"], "gold_debit", need, frm, to,
+                                 desc):
+            out["batches"] += 1
+    # ── شراء الأطقم ومرتجعه (`set_purchases`)
+    try:
+        sp = conn.execute(
+            "SELECT p.entry_id eid, p.kind, SUM(l.registered_weight) w"
+            " FROM set_purchases p JOIN set_purchase_lines l ON l.doc_id=p.id"
+            f" WHERE l.work_order_id IN ({q}) AND p.entry_id IS NOT NULL"
+            " GROUP BY p.id", bulk).fetchall()
+    except Exception:                                # noqa: BLE001
+        sp = []
+    for r in sp:
+        col = "gold_debit" if r["kind"] == "purchase" else "gold_credit"
+        w = round(float(r["w"] or 0), 3)
+        need = (_have(conn, r["eid"], col, frm) if general
+                else round(w - _have(conn, r["eid"], col, to), 3))
+        if need > EPS and _shift(conn, r["eid"], col, need, frm, to, desc):
+            out["purchases"] += 1
+    return out
+
+
+def set_mode(conn, mode, username="system", today=None):
+    """يبدّل «باركود 00010/0010» إلى `mode` ("split" فصل · "general" عام)
+    في معاملة الاستدعاء. يعيد ملخّصه، أو None إن كان الوضع هو هو."""
+    import datetime as _dt
+    from models import stock_home as _sh, stock_guard as _sg
+    from models.fiscal import set_setting
+    from models.accounts import acc_id, FINISHED_GOLD
+    general = mode == _sh.GENERAL
+    mode = _sh.GENERAL if general else _sh.SPLIT
+    if _sh.bulk_mode(conn) == mode:
+        return None
+    fin, ita = acc_id(conn, FINISHED_GOLD), account_id(conn)
+    if not fin or not ita:
+        raise ValueError("حساب «الذهب المشغول» (1200) أو «ايطالي / نواعم»"
+                         " (1210) غير موجود في دليل الحسابات")
+    conn.execute("UPDATE accounts SET is_active=1 WHERE id=?", (ita,))
+    frm, to = (ita, fin) if general else (fin, ita)
+    label = "عام" if general else "فصل"
+    with _sg.allow(f"باركود 00010/0010: {label}", conn):
+        set_setting(conn, _sh.BULK_MODE_KEY, mode, username)
+        out = _rehome(conn, frm, to, fin, general)
+        # ٢) ما بقي: «عام» ← لا رصيد على الإيطالي · «فصل» ← رصيده = البطاقتان
+        card = round(sum(c["balance"] for c in cards(conn)), 3)
+        want = 0.0 if general else card
+        diff = round(want - account_balance(conn), 3)
+        out["transfer"] = 0.0
+        if abs(diff) > EPS:
+            from services.accounting_engine import post_entry
+            day = today or _dt.date.today().isoformat()
+            if diff > 0:
+                lines = [{"account_id": ita, "gold_debit": diff,
+                          "line_desc": "رصيد الرقمين إلى حسابهما (فصل)"},
+                         {"account_id": fin, "gold_credit": diff,
+                          "line_desc": "خروج وزن الإيطالي من الذهب المشغول"}]
+            else:
+                lines = [{"account_id": fin, "gold_debit": -diff,
+                          "line_desc": "عودة وزن الإيطالي إلى الذهب المشغول"},
+                         {"account_id": ita, "gold_credit": -diff,
+                          "line_desc": "رصيد الرقمين مع الأطقم (عام)"}]
+            post_entry(conn, day, f"{TRANSFER_PREFIX} — باركود 00010/0010:"
+                       f" {label}", lines, username=username,
+                       note=f"تبديل باركود 00010/0010 إلى «{label}»")
+            out["transfer"] = diff
+    from services.audit import log_action
+    log_action(conn, username, "update", "app_settings", None,
+               f"باركود 00010/0010 ← {label}: {out}")
+    out["mode"] = mode
     return out

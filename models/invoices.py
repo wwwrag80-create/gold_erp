@@ -1048,7 +1048,10 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
 #  فقط» تتبع فاتورة الأطقم.
 # ══════════════════════════════════════════════════════════════════
 def split_cart(conn, cart):
-    """(أطقم + أجور، إيطالي) إن اجتمع النوعان في السلة — وإلا None."""
+    """(أطقم + أجور، إيطالي) إن اجتمع النوعان في السلة — وإلا None.
+    و5.12.110: في وضع «عام» لا فصل — فاتورةٌ واحدة كما كان قبل."""
+    if stock_home.bulk_general(conn):
+        return None
     italian, sets, wage = [], [], []
     for c in cart or []:
         if c.get("wage_only"):
@@ -1068,8 +1071,9 @@ def _save_split(conn, kind, entity_id, cart, invoice_date, username,
     parts = split_cart(conn, cart)
     if not parts:
         # فاتورة إيطالي وحده: حسابها في رأسها حساب الإيطالي كسطورها
+        # (وفي وضع «عام» يبقى حساب الفاتورة كما اختير)
         goods = [c for c in cart or [] if not c.get("wage_only")]
-        if goods and all((conn.execute(
+        if goods and not stock_home.bulk_general(conn) and all((conn.execute(
                 "SELECT is_bulk FROM work_orders WHERE id=?",
                 (c.get("work_order_id"),)).fetchone() or {"is_bulk": 0})
                 ["is_bulk"] for c in goods):

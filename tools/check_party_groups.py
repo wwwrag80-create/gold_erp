@@ -334,6 +334,62 @@ check("والأعداد على اللوحات: المشتريات 2 · مرتج�
       and tile(ho, "أخرى") == len(re.findall(r'<tr data-s=', ho)),
       [tile(ho, t) for t in ("المشتريات", "مرتجع المشتريات", "أخرى")])
 
+print("── 6ج) 5.12.110: كل جهةٍ باسمها وحساباتها — لا تذوب في «الجهات الأخرى»")
+with db() as c:
+    MD = coa.add_sub_account(c, acc_id(c, "1650"), "مدينون آخرون", "t")["id"]
+    FH = coa.add_sub_account(c, MD, "فهد السالم", "t")["id"]
+    RM = coa.add_sub_account(c, acc_id(c, "1600"), "عملاء الرميزان", "t")["id"]
+    R1 = coa.add_sub_account(c, RM, "محل الرميزان الأول", "t")["id"]
+    vouchers.create_voucher(c, "payment", D, "t", account_id=FH, rows=[
+        {"kind": "gold", "karat": 18, "weight": 4},
+        {"kind": "cash", "amount": 250}])
+    vouchers.create_voucher(c, "payment", D, "t", account_id=R1, rows=[
+        {"kind": "cash", "amount": 90}])
+with db(readonly=True) as c:
+    pt = cb.party_types(c)
+    ks = [k for k, _t in pt]
+    check("«مدينون آخرون» لوحةٌ باسمها بعد «الجهات الأخرى» مباشرة",
+          (f"acc:{MD}", "مدينون آخرون") in pt
+          and ks.index(f"acc:{MD}") == ks.index("other") + 1, pt)
+    check("و«عملاء الرميزان» (تحت العملاء) لوحةٌ باسمها بعد العملاء",
+          (f"acc:{RM}", "عملاء الرميزان") in pt
+          and ks.index(f"acc:{RM}") == ks.index("customer") + 1, pt)
+
+    def names(k):
+        return {r["name"]: r for r in cb.board(c, None, D, k)["rows"]}
+    md, oth = names(f"acc:{MD}"), names("other")
+    check("وفيها حساباتها وحدها بأرصدتها (4 جم · 250 ريال)",
+          list(md) == ["فهد السالم"]
+          and abs(md["فهد السالم"]["gold"]["remaining"] - 4) < 1e-6
+          and abs(md["فهد السالم"]["cash"]["remaining"] - 250) < 1e-6, md)
+    check("وتبقى في «الجهات الأخرى» — هي إجماليها",
+          "فهد السالم" in oth and "جهة حكومية" in oth
+          and "جهة حكومية" not in md, list(oth))
+    rm = names(f"acc:{RM}")
+    check("و«عملاء الرميزان» حساباته وحده (90 ريال)", list(rm) == [
+        "محل الرميزان الأول"] and abs(rm["محل الرميزان الأول"]["cash"][
+            "remaining"] - 90) < 1e-6, rm)
+    check("ونشاطها بطبيعة حسابها: نبيع لهم", cb.mode_of(
+        c, f"acc:{MD}") == cb.SALE and cb.mode_of(c, f"acc:{RM}") == cb.SALE)
+    bar = mw._party_bar(c, {}, B)
+    pg = mw.page_html(c, {"tab": "customers", "party": f"acc:{MD}"}, B)
+    check("رابط المدير: الاسمان في سطر «الجهة»، وصفحتها بعنوانها وحساباتها",
+          ">مدينون آخرون</a>" in bar and ">عملاء الرميزان</a>" in bar
+          and "<h1>مدينون آخرون" in pg and "فهد السالم" in pg
+          and "جهة حكومية" not in pg, re.findall(r"<h1>[^<]*", pg))
+with db() as c:
+    c.execute("UPDATE accounts SET name='إجمالي جهات التعامل' WHERE"
+              " code='1650'")
+    lbl = dict(cb.party_types(c)).get("other")
+    lbl2 = cb.plural_of("other", c)
+    c.execute("UPDATE accounts SET name=? WHERE code='1650'",
+              ("إجمالي الجهات الأخرى (مدينون آخرون)",))
+check("وتسمية «الجهات الأخرى» في الدليل تسمّي لوحتها (بلا «إجمالي»)",
+      lbl == lbl2 == "جهات التعامل", (lbl, lbl2))
+with db(readonly=True) as c:
+    check("وبالاسم الأصلي تبقى «الجهات الأخرى»",
+          dict(cb.party_types(c)).get("other") == "الجهات الأخرى")
+
 print("── 7) جوال المدير بلا جهاز: كل جهةٍ وكل اسمٍ محفوظ")
 with db(readonly=True) as c:
     us = [x["u"] for x in mweb.offline_list(c, B, True)]
