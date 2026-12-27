@@ -526,4 +526,9 @@ QSS = theme.build(TEMPLATE, theme.LIGHT, 1.0)
 
 def apply(app):
     """يطبّق المظهر المحفوظ (فاتح/ليلي) بمقاس الخط المحفوظ."""
+    try:
+        from ui.widgets import arabic_buttons
+        arabic_buttons.install(app)
+    except Exception:
+        pass
     return theme.apply(app)

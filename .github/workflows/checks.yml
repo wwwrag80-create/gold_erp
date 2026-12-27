@@ -280,10 +280,17 @@ jobs:
 
       - name: 4.9367) تعديل السطر · البحث الفوري · لا سحب أفقي · الفتح بلا تأخير (5.12.116)
         run: |
-          python tools/check_row_edit.py
-          python tools/check_quick_search.py
-          python tools/check_no_sideways.py
-          python tools/check_fast_start.py
+          bad=0
+          for t in row_edit quick_search no_sideways fast_start arabic_buttons; do
+            rc=0
+            python tools/check_$t.py > out.txt 2>&1 || rc=$?
+            cat out.txt
+            if [ $rc -ne 0 ]; then
+              bad=1
+              (grep -E "✘|Error" out.txt || tail -3 out.txt) | head -6 | cut -c1-600 | sed "s/^/::error title=check_$t (rc $rc)::/"
+            fi
+          done
+          exit $bad
 
       - name: 5) زمن الاستجابة على دفترٍ كبير — ui_stress
         # `verify_all` يثبت أن الشاشات تعمل ولا يقول شيئاً عن بطئها.

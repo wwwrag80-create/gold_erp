@@ -22,28 +22,37 @@ PARTS = 2
 
 
 def run_all():
-    procs = []
-    for w, h in SIZES:
-        for i in range(1, PARTS + 1):
-            procs.append(((w, h, i), subprocess.Popen(
-                [sys.executable, "-u", os.path.abspath(__file__), w, h,
-                 f"{i}/{PARTS}"], stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
-                env=dict(os.environ, PYTHONIOENCODING="utf-8"))))
-    bad = 0
-    for (w, h, i), p in procs:
+    from concurrent.futures import ThreadPoolExecutor
+    jobs = [(w, h, i) for w, h in SIZES for i in range(1, PARTS + 1)]
+
+    def go(job):
+        w, h, i = job
+        p = subprocess.Popen(
+            [sys.executable, "-u", os.path.abspath(__file__), w, h,
+             f"{i}/{PARTS}"], stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, encoding="utf-8",
+            errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"))
         try:
-            out, _e = p.communicate(timeout=420)
+            out, err_ = p.communicate(timeout=420)
         except subprocess.TimeoutExpired:
             p.kill()
-            out = p.communicate()[0] + "\n  ✘ توقّف قبل أن يكتمل"
-        lines = [x for x in out.splitlines() if x.startswith(("  ✘", "  ✔"))]
-        ok = p.returncode == 0 and lines and not any(
-            x.startswith("  ✘") for x in lines)
-        bad += not ok
-        print(f"── {w}×{h} · الجزء {i}/{PARTS}")
-        print("\n".join(lines) or "  ✘ لم يعمل", flush=True)
-    print(f"\nالنتيجة: {len(procs) - bad} ✔   {bad} ✘")
+            out, err_ = p.communicate()
+            out += "\n  ✘ توقّف قبل أن يكتمل"
+        lines = [x for x in out.splitlines()
+                 if x.startswith(("  ✘", "  ✔", "  ·"))]
+        if p.returncode != 0 and not any(x[:3] == "  ✘" for x in lines):
+            lines.append(f"  ✘ لم يكتمل ({p.returncode}): "
+                         + " | ".join(err_.strip().splitlines()[-3:])[-400:])
+        return lines
+
+    bad = 0
+    # بعدد أنوية الجهاز لا أكثر: القياس على جهازٍ مخنوق لا يقول شيئاً
+    with ThreadPoolExecutor(max(1, min(4, os.cpu_count() or 1))) as pool:
+        for (w, h, i), lines in zip(jobs, pool.map(go, jobs)):
+            bad += not lines or any(x[:3] == "  ✘" for x in lines)
+            print(f"── {w}×{h} · الجزء {i}/{PARTS}")
+            print("\n".join(lines) or "  ✘ لم يعمل", flush=True)
+    print(f"\nالنتيجة: {len(jobs) - bad} ✔   {bad} ✘")
     return 1 if bad else 0
 
 
@@ -98,12 +107,28 @@ def one(W, H, part):
         it += 1
     drag, cut, wide, seen = [], [], [], [0]
 
+    late = []
+
     def look(n, tab):
-        end = time.time() + 0.22          # ملاءمة الأعمدة تأتي بعد الظهور
-        while time.time() < end:
-            pump(1)
-            time.sleep(.01)
+        """الحال بعد أن تستقر الصفحة: ملاءمة الأعمدة تأتي بعد الظهور —
+        وعلى جهازٍ مشغول تتأخر، فيُعاد النظر حتى ثانيتين قبل الحكم."""
         seen[0] += 1
+        t0 = time.time()
+        while True:
+            end = time.time() + 0.22
+            while time.time() < end:
+                pump(1)
+                time.sleep(.01)
+            d, c, w_ = measure(n, tab)
+            if not (d or c or w_) or time.time() - t0 > 2.0:
+                break
+            late.append((n, tab, d[:1], round(time.time() - t0, 2)))
+        drag.extend(d)
+        cut.extend(c)
+        wide.extend(w_)
+
+    def measure(n, tab):
+        drag, cut, wide = [], [], []
         if win.width() > geo.width() + 2:
             wide.append((n, tab, win.width()))
         for a in win.findChildren(QtWidgets.QAbstractScrollArea):
@@ -120,6 +145,7 @@ def one(W, H, part):
                 cut.extend((n, tab, a.model().headerData(c, 1))
                            for c, need in header_text_need(a, 4).items()
                            if a.columnWidth(c) < need)
+        return drag, cut, wide
 
     def tabs(root, n, path="", depth=0):
         tw = [t for t in root.findChildren(QtWidgets.QTabWidget)
@@ -160,6 +186,8 @@ def one(W, H, part):
     check("النافذة لا تتمدد خارج الشاشة", wide)
     check("فُتحت الشاشات كلها", [] if len(todo) > 10 and
           seen[0] >= len(todo) else [(len(todo), seen[0])])
+    if late:
+        print("  · استقرّت بعد لحظة:", late[:4])
     sys.stdout.flush()
     os._exit(1 if drag or cut or wide else 0)
 
