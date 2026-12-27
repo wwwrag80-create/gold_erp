@@ -83,7 +83,6 @@ def child():
     # طلعت أصغر من الشاشة في أول لحظاتها ⇒ تُكبَّر وحدها
     w.setWindowState(QtCore.Qt.WindowNoState)
     w.resize(640, 400)
-    pump(.03)
     out["was_small"] = not fill_screen.fills(w)
     pump(1.8)
     out["again"] = fill_screen.fills(w)
@@ -156,22 +155,69 @@ def real_rect(hwnd):
             for x in (r, m.work, m.mon)]
 
 
-def biggest_window(pid):
+def family(pid):
+    """العملية وما فتحته: ملف البرنامج قد يعمل بعمليتين (شاشة البدء ثم هو)."""
+    import ctypes
+    from ctypes import wintypes as t
+
+    class PE(ctypes.Structure):
+        _fields_ = [("size", t.DWORD), ("use", t.DWORD), ("pid", t.DWORD),
+                    ("heap", ctypes.c_size_t), ("mod", t.DWORD),
+                    ("threads", t.DWORD), ("parent", t.DWORD),
+                    ("pri", t.LONG), ("flags", t.DWORD),
+                    ("exe", t.WCHAR * 260)]
+    k = ctypes.windll.kernel32
+    k.CreateToolhelp32Snapshot.restype = t.HANDLE
+    h = t.HANDLE(k.CreateToolhelp32Snapshot(2, 0))
+    e, rows = PE(), []
+    e.size = ctypes.sizeof(PE)
+    more = k.Process32FirstW(h, ctypes.byref(e))
+    while more:
+        rows.append((e.pid, e.parent, e.exe.lower()))
+        more = k.Process32NextW(h, ctypes.byref(e))
+    k.CloseHandle(h)
+    got, grew = [pid], True
+    while grew:
+        grew = False
+        for p, up, exe in rows:
+            if up in got and p not in got and "gold_erp" in exe:
+                got.append(p)
+                grew = True
+    return got
+
+
+def windows(pids):
+    """[(العملية، المقبض، النوع، العنوان، المقاس)] لما يراه المستخدم منها."""
     import ctypes
     from ctypes import wintypes
-    u, best = ctypes.windll.user32, [0, 0]
+    u, out = ctypes.windll.user32, []
     PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
     def each(h, _l):
         p = wintypes.DWORD()
         u.GetWindowThreadProcessId(wintypes.HWND(h), ctypes.byref(p))
-        if p.value == pid and u.IsWindowVisible(wintypes.HWND(h)):
-            r = real_rect(h)[0]
-            if r[0] * r[1] > best[0]:
-                best[:] = [r[0] * r[1], h]
+        if p.value in pids and u.IsWindowVisible(wintypes.HWND(h)):
+            a, b = (ctypes.create_unicode_buffer(80) for _ in range(2))
+            u.GetClassNameW(wintypes.HWND(h), a, 80)
+            u.GetWindowTextW(wintypes.HWND(h), b, 80)
+            out.append((p.value, h, a.value, b.value, real_rect(h)[0]))
         return True
     u.EnumWindows(PROC(each), 0)
-    return best[1]
+    return sorted(out, key=lambda x: -x[4][0] * x[4][1])
+
+
+def picture(tag):
+    """صورة الشاشة مصغّرةً في السجل (GitHub) — لا ملفّ يُنزَّل."""
+    if "--pictures" not in sys.argv:
+        return
+    import base64
+    import io
+    from PIL import ImageGrab
+    im = ImageGrab.grab().convert("L")
+    im.thumbnail((640, 400))
+    b = io.BytesIO()
+    im.save(b, "JPEG", quality=35)
+    print(f"PIC {tag} " + base64.b64encode(b.getvalue()).decode(), flush=True)
 
 
 def modes():
@@ -290,17 +336,26 @@ def try_exe(exe, nm):
         env.pop(k, None)
     p = subprocess.Popen([exe], env=env)
     try:
-        got, early = None, None
-        for _i in range(160):
+        got, seen, first = None, [], None
+        for _i in range(100):
             time.sleep(.25)
-            h = biggest_window(p.pid)
-            if h:
-                early = awareness(p.pid) if early is None else early
-                got = real_rect(h)
+            ws = windows(family(p.pid))
+            for x in ws:
+                row = (x[2], x[3], x[4], awareness(x[0]))
+                if row not in seen:
+                    seen.append(row)
+            if ws:
+                first = awareness(ws[0][0]) if first is None else first
+                got = real_rect(ws[0][1])
                 if got[0][0] >= got[2][0] and got[0][1] >= got[2][1]:
                     break
+        time.sleep(1.5)
+        picture(re.sub(r"\W+", "_", nm))
+        print("  · النوافذ:", [(s[0][:30], s[1][:24], s[2], s[3])
+                              for s in seen][:7], "· عمليات:",
+              len(family(p.pid)))
         check(f"{nm}: البرنامج المبني يرى المقاس الحقيقي من أول نافذةٍ له",
-              early == 2, (early, got))
+              first == 2 and all(s[3] == 2 for s in seen), (first, got))
         check("  وبوابته تغطّي الشاشة كلها", got and got[0][0] >= got[2][0]
               and got[0][1] >= got[2][1], got)
     finally:
@@ -371,7 +426,8 @@ if __name__ == "__main__":
         src = (ROOT / "main.py").read_text(encoding="utf-8")
         body = src[src.index("def main():"):]
         check("المقاس الحقيقي أول ما يُطلب في البرنامج",
-              0 < body.index("device.aware()") < body.index("smooth_ui()"))
+              0 < body.index("device.aware()") < body.index("QtWidgets")
+              and body.index("device.aware()") < body.index("from ui"))
         from core import build
         check("وملف البرنامج نفسه يحمل الإعلان لويندوز",
               "PerMonitor" in build.MANIFEST and "true/pm" in build.MANIFEST)

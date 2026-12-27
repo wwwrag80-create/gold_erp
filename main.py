@@ -41,14 +41,14 @@ def smooth_ui():
 
 
 def main():
-    # 5.12.116: أول سطرٍ في البرنامج — المقاس الحقيقي مهما كان التكبير في
+    smooth_ui()
+    # 5.12.116: أول ما يشتغل البرنامج — المقاس الحقيقي مهما كان التكبير في
     # ويندوز، قبل أن تُنشأ أي نافذة (وملف البرنامج نفسه يحمل الإعلان ذاته)
     try:
         from services import device
         device.aware()
     except Exception:
         pass
-    smooth_ui()
     from services import crash_guard
     crash_guard.trace("بدء التشغيل")
     # 5.12.86: كل اتصالٍ مشفّر يتحقق بجذور ويندوز وقائمة موزيلا معاً
