@@ -165,7 +165,7 @@ def main():
 
 
 # 5.4: اتّضاح النظام فوق مشهد البوابة الساكن — هادئٌ لا خاطف
-REVEAL_MS = 700
+REVEAL_MS = 260
 
 
 def fade_ok():
@@ -238,7 +238,7 @@ def wire_gate(app, gate, main_window_factory=None):
         up.setEndValue(1.0)
         up.setDuration(REVEAL_MS)
         up.setEasingCurve(QtCore.QEasingCurve.InOutSine)
-        up.finished.connect(lambda: QtCore.QTimer.singleShot(60, _close_gate))
+        up.finished.connect(lambda: QtCore.QTimer.singleShot(40, _close_gate))
         # احتياط: إن لم تكتمل حركة الشفافية (بطاقة عرضٍ لا تدعمها) تُغلق
         # البوابة على أي حال — لا نافذةٌ سوداء تبقى خلف النظام
         QtCore.QTimer.singleShot(REVEAL_MS + 1600, _close_gate)
@@ -296,7 +296,7 @@ def wire_gate(app, gate, main_window_factory=None):
             pass
         # إطارٌ يُرسم فيه النظام كاملاً (وهو شفّاف) قبل أن يبدأ اتّضاحه —
         # فلا يُرسم أول مرةٍ في منتصف الحركة فتتعثّر
-        QtCore.QTimer.singleShot(60, lambda: _reveal(win))
+        QtCore.QTimer.singleShot(20, lambda: _reveal(win))
 
     def _on_signed_in(session):
         from services import crash_guard

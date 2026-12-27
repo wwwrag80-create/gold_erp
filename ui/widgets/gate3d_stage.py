@@ -38,14 +38,6 @@ _WEB_ERR = ""
 # الشبكة ومن الانتقال إلى أي عنوان (انظر `_Page`) — فلا محتوى غريبَ يُعزل
 # عنه. يُضبط قبل أن يبدأ المحرّك، ولا يغلب ضبطاً صريحاً من البيئة.
 os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
-try:
-    if QtCore.QCoreApplication.instance() is None:
-        QtCore.QCoreApplication.setAttribute(
-            QtCore.Qt.AA_ShareOpenGLContexts, True)
-    from PyQt5 import QtWebEngineWidgets as _web   # noqa: E402
-except Exception as _e:                            # ملفٌّ تنفيذيّ بلا المحرّك
-    _web = None
-    _WEB_ERR = str(_e)
 
 PAGE = "index.html"
 FILES = ("index.html", "gate3d.js", "data.js")
@@ -171,8 +163,9 @@ def remember_failure(why):
         pass
 
 
-def why_not():
-    """سبب تعذّر المشهد ثلاثي الأبعاد — أو "" إن كان متاحاً."""
+def why_not(engine=True):
+    """سبب تعذّر المشهد ثلاثي الأبعاد — أو "" إن كان متاحاً.
+    `engine=False`: ما يُعرف قبل تحميل محرّك الويب نفسه."""
     v = os.environ.get("JADEITE_GATE3D", "").strip().lower()
     if v in ("0", "off", "no", "false"):
         return "أُطفئ بالإعداد"
@@ -180,7 +173,7 @@ def why_not():
         old = remembered_failure()
         if old:
             return "تعذّر سابقاً على هذا الجهاز: " + old
-    if _web is None:
+    if engine and _web is None:
         return "محرّك الويب غير مضمَّن" + (f" ({_WEB_ERR})" if _WEB_ERR else "")
     if page_dir() is None:
         return "ملفّات المشهد غير موجودة"
@@ -202,6 +195,30 @@ def why_not():
 LOW_MEM_MB = 2500          # 5.12.85: كان 1500 — جهازٌ متاحه 1.8 ج.ب حُبس 10 ث
 SLOW_READY_S = 7.0
 SLOW_START_S = 4.0         # إنشاء المحرّك نفسه (على خيط الواجهة) أبطأ من هذا
+# 5.12.116: وما دون ذلك بطءٌ محسوس — إن تكرّر في فتحتين متتاليتين (لا مرةً
+# عابرة بعد تشغيل الجهاز) انتقل الجهاز إلى المقطع الخفيف
+DRAG_READY_S = 3.5
+DRAG_START_S = 1.5
+
+
+def note_speed(ready_s=0.0, start_s=0.0):
+    """يحسب الفتحات البطيئة المتتالية — الثانية تُتذكّر، والسريعة تُصفّرها."""
+    if forced():
+        return False
+    try:
+        m = _memory()
+        if ready_s <= DRAG_READY_S and start_s <= DRAG_START_S:
+            m.setValue("slow_runs", 0)
+            return False
+        n = int(m.value("slow_runs", 0) or 0) + 1
+        m.setValue("slow_runs", n)
+        if n >= 2:
+            remember_failure(f"بطيءٌ مرتين على هذا الجهاز ({ready_s:.1f} ث)")
+            m.setValue("slow_runs", 0)
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _low_memory():
@@ -244,6 +261,32 @@ def _trace(msg):
     except Exception:
         pass
 
+
+def _load_engine():
+    """يستورد محرّك الويب — إن كان هذا الجهاز سيستعمله.
+
+    5.12.116: كان يُحمَّل في كل فتح (مئة ميجابايت من القرص) ولو كان الجهاز
+    يعرض المقطع الخفيف أصلاً: تعذّر عليه المشهد أو ذاكرته قليلة."""
+    global _web, _WEB_ERR
+    try:
+        why = why_not(engine=False)
+    except Exception:
+        why = ""
+    if why:
+        _WEB_ERR = why
+        return
+    try:
+        if QtCore.QCoreApplication.instance() is None:
+            QtCore.QCoreApplication.setAttribute(
+                QtCore.Qt.AA_ShareOpenGLContexts, True)
+        from PyQt5 import QtWebEngineWidgets as web
+        _web = web
+    except Exception as e:                         # ملفٌّ تنفيذيّ بلا المحرّك
+        _web = None
+        _WEB_ERR = str(e)
+
+
+_load_engine()
 
 if _web is not None:
     class _Page(_web.QWebEnginePage):
@@ -365,6 +408,8 @@ class Gate3DStage(QtWidgets.QWidget):
                 # ولا «لا يستجيب»). وإصدارٌ جديد يجرّبه مرةً أخرى
                 if took > SLOW_READY_S and not forced():
                     remember_failure(f"بطيءٌ على هذا الجهاز ({took:.0f} ث)")
+                else:
+                    note_speed(took, getattr(self, "_start_s", 0.0))
                 self.ready.emit()
                 self._arm_watch()
         elif kind == "nogl":            # كرتٌ لا يرسم WebGL2 أو يرسم بالمعالج
@@ -541,7 +586,7 @@ def make_stage(parent):
         t0 = time.monotonic()
         try:
             st = Gate3DStage(parent)
-            took = time.monotonic() - t0
+            took = st._start_s = time.monotonic() - t0
             # إنشاء المحرّك يجري على خيط الواجهة — إن أبطأ هنا حُبست شاشة
             # الدخول: يكمل هذه المرة، ومن التالية المقطعُ الخفيف
             if took > SLOW_START_S and not forced():

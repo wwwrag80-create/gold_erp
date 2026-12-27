@@ -307,6 +307,9 @@ class PurchaseInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         # 5.12.83: «ضريبية / عادية» — يبقى محفوظاً حتى يُغيَّر
         self.vat_kind = tk.VatKindBox(VAT_PREF,
                                       self.user.get("username", ""))
+        # 5.12.116: خاناتٌ تضيق مع النافذة — فلا تنسحب الشاشة يميناً ويساراً
+        for f in (self.notes, self.disc, self.sup_inv):
+            f.setMinimumWidth(92)
         dest_f = tk.field("حساب المخزون", tk.hbox(self.dest, b_acc))
         dest_f.layout().addWidget(self.dest_bal)
         self.kind_field = tk.field("الضريبة", self.vat_kind)

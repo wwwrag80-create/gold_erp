@@ -260,7 +260,10 @@ class CoaScreen(QtWidgets.QWidget):
         try:
             hh = self.tree.header()
             hh.setSectionResizeMode(QtWidgets.QHeaderView.Fixed)
-            widths = (280, 70, 70, 60, 60, 80, 70, 70)
+            # 5.12.116: أدنى عرضٍ للعمود كان 117 فلا تُطبَّق العروض هذه —
+            # فيضيق اسم الحساب وتنسحب الشجرة يميناً ويساراً
+            hh.setMinimumSectionSize(50)
+            widths = (280, 72, 72, 72, 72, 92, 92, 72, 92)
             for c in range(len(HEADERS)):
                 self.tree.setColumnWidth(
                     c, widths[c] if c < len(widths) else 80)

@@ -117,7 +117,9 @@ t0 = time.time()
 b = cloud_auth.login("shop", PW["shop"])
 check("العميل يدخل بالبيانات المحفوظة على الجهاز",
       b["username"] == "shop" and not b["online"], b)
-check("بلا محاولاتٍ تؤخّره (الإيقاف ليس عابراً)", len(HITS) == 1
+# 5.12.116: الطلبات الثلاثة تُرسل معاً مرةً واحدة — ولا يُعاد أيٌّ منها
+check("بلا محاولاتٍ تؤخّره (الإيقاف ليس عابراً)",
+      HITS.count("auth_login2") == 1 and "auth_salt" not in HITS
       and time.time() - t0 < 3, (HITS, time.time() - t0))
 check("ويُقال له إن الخدمة متوقفة — بلا تعليمات صاحب النظام",
       "متوقفة" in b["notice"] and "supabase" not in b["notice"].lower(),
@@ -189,7 +191,9 @@ for code in (503, 530, 599):
     HITS.clear()
     b = cloud_auth.login("shop", PW["shop"])
     check(f"{code}: يُعاد مرةً ثم يُدخل بالمحفوظ", not b["online"]
-          and len(HITS) == cloud_auth.LOGIN_TRIES, (b, HITS))
+          and HITS.count("auth_login2") == 1
+          and HITS.count("auth_salt") == cloud_auth.LOGIN_TRIES - 1,
+          (b, HITS))
 MSG.clear()
 sas.SuperAdminScreen.check_keys(scr)
 check("والفحص يقول «انتظر دقيقة»", MSG and "انتظر دقيقة" in MSG[0][1], MSG)

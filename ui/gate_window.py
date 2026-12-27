@@ -68,11 +68,11 @@ ASK_LOGIN = "يرجى تسجيل الدخول"
 #  · وأثناء التحقق خطٌّ ذهبيٌّ يسري تحت الزر، وبعده المشهد يعتم ويقترب
 #    والتحية تظهر، ثم يُبنى النظام ويتمازجان.
 HERO_DELAY = 0
-CARD_DELAY = 140            # الحقول تلحق الترحيب بلحظة
+CARD_DELAY = 80             # الحقول تلحق الترحيب بلحظة
 # 5.3 — مع المشهد ثلاثي الأبعاد: المشهد يخرج من العتمة، فالشعار المجسّم
 # يستدير إليك، فالترحيب، فالحقول والزر — كلٌّ بعد سابقه بلحظة
 LOGO_W_3D = 236             # الشعار المجسّم أكبر قليلاً من الصورة
-FADE_IN = 450               # ظهور البوابة نفسها من الشفافية
+FADE_IN = 240               # ظهور البوابة نفسها من الشفافية
 SLIDE = 26                  # مسافة الانزلاق بالبكسل
 
 # ══ 5.4: إقلاعٌ هادئ ودخولٌ مريح ══
@@ -84,12 +84,14 @@ SLIDE = 26                  # مسافة الانزلاق بالبكسل
 # «يخرج كاملاً ثم يدخل». الآن: الحقول تفسح للتحيّة في مكانها، والمشهد يهدأ
 # حتى يسكن بإضاءةٍ أخفض قليلاً (لا سواد)، فيُبنى النظام فوق مشهدٍ ساكنٍ
 # بطبعه، ثم يتّضح النظام فوقه تدريجاً وتُغلق البوابة من تحته.
-BOOT_GRACE = 1600           # أقصى انتظارٍ للمشهد الحيّ بعد التجهيز
+BOOT_GRACE = 900            # أقصى انتظارٍ للمشهد الحيّ بعد التجهيز
 BOOT_SLOW = 1500            # إقلاعٌ طال: تظهر الستارة وسطر التجهيز (المقطع)
-HERO_AT_3D = 700            # الترحيب بعد بدء المشهد الحيّ (المجسّم يستدير)
-HERO_AT = 380               # ومع المقطع حين تكون النافذة ظاهرةً أصلاً
-CARD_AFTER = 480            # والحقول بعد الترحيب
-LEAVE_MS = 1000             # الدخول: التحيّة مكان الحقول والمشهد يسكن
+HERO_AT_3D = 220            # الترحيب بعد بدء المشهد الحيّ (المجسّم يستدير)
+HERO_AT = 140               # ومع المقطع حين تكون النافذة ظاهرةً أصلاً
+CARD_AFTER = 120            # والحقول بعد الترحيب
+LEAVE_MS = 420              # الدخول: التحيّة مكان الحقول والمشهد يسكن
+INTRO_MS = 480              # 5.12.116: الترحيب والحقول يظهران في نصف ثانية
+CARD_MS = 420               # (كانا قرابة ثلاث ثوانٍ من الانتظار في كل فتح)
 SETTLE_DIM = 0.24           # إضاءةٌ أخفض قليلاً عند السكون — لا عتمة
 
 GATE_QSS = """
@@ -522,7 +524,7 @@ class GateWindow(QtWidgets.QDialog):
         self._intro = QtCore.QVariantAnimation(self)
         self._intro.setStartValue(0.0)
         self._intro.setEndValue(1.0)
-        self._intro.setDuration(900)
+        self._intro.setDuration(INTRO_MS)
         self._intro.setEasingCurve(QtCore.QEasingCurve.OutCubic)
         self._intro.valueChanged.connect(self._on_intro)
         # المؤثّرات تُرفع عند اكتمال الظهور: مؤثّرُ شفافيةٍ باقٍ على
@@ -543,7 +545,7 @@ class GateWindow(QtWidgets.QDialog):
         self._card_in = QtCore.QVariantAnimation(self)
         self._card_in.setStartValue(0.0)
         self._card_in.setEndValue(1.0)
-        self._card_in.setDuration(820)
+        self._card_in.setDuration(CARD_MS)
         self._card_in.setEasingCurve(QtCore.QEasingCurve.OutCubic)
         self._card_in.valueChanged.connect(self._apply_card)
         self._card_in.finished.connect(self._card_done)
@@ -981,7 +983,7 @@ class GateWindow(QtWidgets.QDialog):
         fade = QtCore.QVariantAnimation(self)
         fade.setStartValue(1.0)
         fade.setEndValue(0.0)
-        fade.setDuration(900)
+        fade.setDuration(500)
         fade.setEasingCurve(QtCore.QEasingCurve.InOutSine)
         fade.valueChanged.connect(
             lambda v: self._fade_pixmap(self.logo, float(v)))
@@ -991,7 +993,7 @@ class GateWindow(QtWidgets.QDialog):
             self.logo.setPixmap(blank)
         fade.finished.connect(_done)
         self._anims.append(fade)
-        QtCore.QTimer.singleShot(350, fade.start)
+        QtCore.QTimer.singleShot(120, fade.start)
 
     def _stage_failed(self, why):
         """تعذّر المشهد الحيّ: المقطع المصوَّر مكانه — والدخول كما هو."""

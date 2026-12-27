@@ -280,6 +280,9 @@ class LedgerView(kit.TableView):
         self.verticalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Fixed)
         hh = self.horizontalHeader()
         hh.setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
+        # 5.12.116: أدنى عرضٍ يتّسع به الجدول كلّه — كان 117 للعمود فيخرج
+        # آخره عن الإطار في النافذة الضيقة
+        hh.setMinimumSectionSize(56)
         hh.setDefaultAlignment(QtCore.Qt.AlignCenter)
         hh.setHighlightSections(False)
         hh.setSortIndicatorShown(True)

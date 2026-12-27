@@ -189,6 +189,9 @@ class PurchasesScreen(EditModeMixin, QtWidgets.QWidget):
         self.lbl_inv = None
         from ui import tax_trade_kit as tk
         self.box_head = box_head = tk.section("① فاتورة مشتريات")
+        # 5.12.116: خاناتٌ تضيق مع النافذة — فلا تنسحب الشاشة يميناً ويساراً
+        for f in (self.inv_no, self.inv_type, self.pay, self.kind):
+            f.setMinimumWidth(104)
         self.f_inv = tk.field("رقم فاتورة المورد", self.inv_no)
         self.f_life = tk.field("العمر الإنتاجي", self.life)
         self.life_lbl = self.f_life.caption

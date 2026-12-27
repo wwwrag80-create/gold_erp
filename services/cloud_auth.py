@@ -277,6 +277,134 @@ def _secure_login(username, password, timeout=15):
     return row
 
 
+# ══════════ الدخول السريع (5.12.116) ══════════
+# كان الدخول أربعة طلباتٍ متتابعة (الملح · التحقق · الخطة · الملف)، كلٌّ
+# باتصالٍ جديد: ثوانٍ على إنترنتٍ عادي، وعلى البطيء ينتظر كلٌّ منها ١٥
+# ثانية قبل أن يُفتح من بيانات الجهاز. الآن — لمن سبق دخوله على هذا الجهاز
+# وكلمة مروره هي نفسها — تُرسل الثلاثة **معاً**، وإن لم يُجب الخادم في أربع
+# ثوانٍ يُفتح من بيانات الجهاز بشروط «الدخول بلا إنترنت» نفسها، ويُكمل
+# التحقق في الخلفية: ما يصل متأخراً يُحفظ، والإيقاف يغلقه حارس الحساب.
+FAST_WAIT = 4.0
+
+
+def _known_proof(username, password):
+    """(السجلّ المحفوظ، الملح، الإثبات) إن طابقت كلمةُ المرور آخرَ دخولٍ
+    ناجح على هذا الجهاز — وإلا None فيُسلك الطريق المعتاد."""
+    import hashlib
+    import hmac
+    from services.auth import ITER
+    c = _cache_get(username) or {}
+    salt, _, old = str(c.get("password_hash") or "").partition("$")
+    if not (salt and old):
+        return None
+    try:
+        raw = bytes.fromhex(salt)
+    except ValueError:
+        return None
+    proof = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"),
+                                raw, ITER).hex()
+    return (c, salt, proof) if hmac.compare_digest(proof, old) else None
+
+
+def _offline_ok(cached):
+    """هل يصلح السجلّ المحفوظ لفتح البرنامج بلا جواب الخادم؟"""
+    return bool(cached.get("is_active", True)) and (
+        time.time() - cached.get("cached_at", 0)
+        <= OFFLINE_GRACE_DAYS * 86400)
+
+
+def _keep_row(username, row):
+    _cache_put(username, row)
+    if row.get("admin_token"):
+        save_admin_token(row["admin_token"])
+
+
+def _fast_login(username, known):
+    """الجلسة — أو None ليُسلك الطريق المعتاد (خطأٌ أو كلمة مرورٍ تغيّرت)."""
+    cached, salt, proof = known
+    got, lock, box = {}, threading.Lock(), {"late": False, "sess": None}
+    done = {}
+
+    def full_row(row):
+        """سجلّ الدخول كاملاً كما يبنيه `_secure_login`."""
+        row["password_hash"] = f"{salt}${proof}"
+        if row.get("role") != ROLE_SUPER:
+            ok, plan_row = got.get("plan", (False, None))
+            if not ok and isinstance(plan_row, ValueError):
+                raise plan_row         # رفضٌ صريح (اشتراك · أجهزة)
+            row["plan"] = plan_row if ok else cached.get("plan")
+            ok, prof = got.get("profile", (False, None))
+            row["profile"] = prof if ok else None
+        return row
+
+    def late(row):
+        # جوابٌ وصل بعد أن فُتح البرنامج من بيانات الجهاز
+        try:
+            if row:
+                _keep_row(username, full_row(row))
+                if box["sess"] is not None:
+                    box["sess"]["online"] = True
+            elif row is not None:
+                # كلمة المرور تغيّرت على الخادم: لا تفتح القديمة بعد الآن
+                data = _cache_read()
+                u = data.get("users", {}).get(username.lower())
+                if u:
+                    u["password_hash"] = ""
+                    _cache_write(data)
+        except Exception:
+            pass
+
+    def ask(name, fn):
+        try:
+            r = (True, fn())
+        except Exception as e:                   # noqa: BLE001
+            r = (False, e)
+        with lock:
+            got[name] = r
+            was_late = box["late"]
+        done[name].set()
+        if name == "user" and was_late and r[0]:
+            for k in ("plan", "profile"):
+                if k in done:
+                    done[k].wait(15)
+            late(r[1] or {})
+
+    jobs = {"user": lambda: _first(_rpc(
+        "auth_login2", {"p_username": username, "p_proof": proof},
+        timeout=15))}
+    if cached.get("role") != ROLE_SUPER:
+        jobs["plan"] = lambda: fetch_plan(username, proof)
+        jobs["profile"] = lambda: fetch_profile(
+            username, proof, tenant_id=cached.get("tenant_id"))
+    for k in jobs:
+        done[k] = threading.Event()
+    for k, fn in jobs.items():
+        threading.Thread(target=ask, args=(k, fn), daemon=True,
+                         name=f"FastLogin-{k}").start()
+    end = time.monotonic() + (FAST_WAIT if _offline_ok(cached) else 30)
+    done["user"].wait(max(0.0, end - time.monotonic()))
+    with lock:
+        ok, row = got.get("user", (None, None))
+        box["late"] = ok is None
+    if ok is None:                               # لم يُجب الخادم في وقته
+        if not _offline_ok(cached):
+            return None
+        box["sess"] = _session(username, cached, online=False)
+        return box["sess"]
+    if not ok and not isinstance(row, ValueError):
+        raise row                                # تعثّرٌ في الشبكة أو الخادم
+    if not ok or not row or row.get("role") != cached.get("role") \
+            or (row.get("tenant_id") or "") != (cached.get("tenant_id") or "") \
+            or not bool(row.get("is_active", True)):
+        return None                              # الطريق المعتاد يقول السبب
+    for k in ("plan", "profile"):
+        if k in done:
+            done[k].wait(max(1.0, end - time.monotonic()))
+    row = full_row(row)
+    _keep_row(username, row)
+    return _session(username, row, online=True)
+
+
 def _applied_profile_ver(tenant_id=None):
     """رقم ملف المدير المطبَّق — **في قاعدة هذا الحساب نفسه**.
 
@@ -450,8 +578,23 @@ def login(username, password):
     # 5.6.0: تعثّرٌ عابر في الشبكة أو الخادم يُعاد مرةً بعد لحظة — قبل
     # النزول إلى الذاكرة المحلية (كان يُحسم من أول تعثّر)
     online, row, net_err = True, None, ""
-    secure, paused = None, False
-    for attempt in range(LOGIN_TRIES):
+    secure, paused, tries = None, False, LOGIN_TRIES
+    known = _known_proof(username, password)
+    if known:                      # 5.12.116: الطلبات معاً لا متتابعة
+        try:
+            fast = _fast_login(username, known)
+            if fast is not None:
+                return fast
+        except ValueError:
+            raise                  # رفضٌ صريح من الخادم (اشتراك · أجهزة)
+        except ProjectPaused as e:
+            online, net_err, paused, tries = False, str(e), True, 0
+        except Exception as e:                   # noqa: BLE001
+            online, net_err = False, (str(e) if isinstance(e, ServerBusy)
+                                      else type(e).__name__)
+            tries -= 1             # هذه محاولةٌ — تبقى الثانية
+            _retry_pause(LOGIN_RETRY_WAIT)
+    for attempt in range(tries):
         online, row, net_err, secure = True, None, "", None
         try:
             secure = _secure_login(username, password)
@@ -466,7 +609,7 @@ def login(username, password):
         except Exception as e:
             online, net_err = False, (str(e) if isinstance(e, ServerBusy)
                                       else type(e).__name__)
-            if attempt + 1 < LOGIN_TRIES:
+            if attempt + 1 < tries:
                 _retry_pause(LOGIN_RETRY_WAIT)
 
     if online:

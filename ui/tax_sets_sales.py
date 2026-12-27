@@ -413,6 +413,9 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         self.acc_bal.setObjectName("cardSub")
         self.disc = tk.discount_spin()
         self.disc.valueChanged.connect(lambda *_: self._render())
+        # 5.12.116: خاناتٌ تضيق مع النافذة — فلا تنسحب الشاشة يميناً ويساراً
+        for f in (self.notes, self.disc, self.e_total):
+            f.setMinimumWidth(92)
         types = tk.hbox(self.b_std, self.b_simple, stretch=[0, 1])
         # 5.12.83: «ضريبية / عادية» — يبقى محفوظاً حتى يُغيَّر
         self.vat_kind = tk.VatKindBox(VAT_PREF,

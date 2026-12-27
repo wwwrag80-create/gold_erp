@@ -445,7 +445,7 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         # عرض الشاشة يتوزّع على الخانات بنسبها
         self.model_no.setMinimumWidth(76)
         self.after.setMinimumWidth(58)
-        _min = {self.wo_no: 88, self.karat: 80, self.notes: 52}
+        _min = {self.wo_no: 84, self.karat: 78, self.notes: 48}
         self._entry_grid = g
         self._entry_cols = []          # (عنوان، خانة، تمدّد، عنوانها)
         for c, (label, widget, stretch) in enumerate(fields):
