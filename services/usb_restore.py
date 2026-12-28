@@ -440,10 +440,10 @@ def offer():
     أو هذا جهازٌ جديد لا بيانات عليه — أو None. (سطرٌ في شاشة الدخول)."""
     if um.running_from_mirror():
         return None
-    srcs = [s for s in sources(local=False)
-            if not s["old"] and s["snaps"][0]["kind"] == "latest"]
-    if not srcs:
+    found = [s for s in sources(local=False) if not s["old"]]
+    if not found:
         return None
+    srcs = [s for s in found if s["snaps"][0]["kind"] == "latest"]
     mine = {t["id"] for t in um.targets()}
     for s in srcs:
         if s["id"] and s["id"] not in mine and mine & set(s["prev"]):
@@ -452,7 +452,8 @@ def offer():
             return dict(s, why="newer")  # فُتحت الفلاشة نفسها على جهاز آخر
     here = summary(um._base())
     if not here["entries"] and not here["last"]:
-        return dict(srcs[0], why="empty")
+        # 5.12.120: وإن تلفت «آخر نسخة» كلها فنسخ الأيام تُعرض كذلك
+        return dict((srcs or found)[0], why="empty")
     return None
 
 
@@ -511,10 +512,13 @@ def _kept(rel):
             or rel.startswith(".restore"))
 
 
-def _collect(snap):
-    """[(النسبي, المسار, هل قاعدة)] لكل ما في النسخة."""
+def _collect(snap, lost=None):
+    """[(النسبي, المسار, هل قاعدة)] لكل ما في النسخة.
+
+    `lost`: يُضاف إليها ما تعذّرت قراءة مجلده على الفلاشة."""
     data, seen, out = Path(snap["data"]), set(), []
-    for rel, p in um._walk(data):
+    bad = []
+    for rel, p in um._walk(data, bad):
         if _kept(rel):
             continue
         seen.add(rel.lower())
@@ -527,18 +531,118 @@ def _collect(snap):
                     or low.endswith(um.DB_EXT):
                 continue
             out.append((rel, p, False))
+    if lost is not None:
+        lost.extend(Path(b).name for b in bad)
     return out
 
 
 def _dbish(rel, p):
     if not rel.lower().endswith(um.DB_EXT):
         return False
-    if um._is_db(p):
+    # القاعدة الرئيسية ولو تلف أولها: يُقال ذلك أو تُنقَذ (`_read_main`)
+    return Path(rel).name == MAIN_DB or um._is_db(p)
+
+
+# ── فلاشةٌ نُزعت أثناء الكتابة أو تلف فيها ملف (5.12.120) ──────────────
+
+def _missing(src, snap, have):
+    """قواعدُ حساباتٍ كُتبت على هذه الفلاشة ولم تعد في «آخر نسخة» — كانت
+    الاستعادة تكتمل بدونها ولا يُقال شيء."""
+    if snap["kind"] != "latest" or not src.get("mroot"):
+        return []
+    want = set(um._load_state(Path(src["mroot"]), files=False).get("dbs")
+               or {})
+    day = next((s for s in src["snaps"] if s["kind"] == "day"), None)
+    if day:
+        want |= {rel for rel, _p in _dbs_of(day["data"])}
+    low = {h.lower() for h in have}
+    return sorted(r for r in want if Path(r).name == MAIN_DB
+                  and r.lower() not in low)
+
+
+def _unreadable(p):
+    """الملف نفسه لا يُقرأ كاملاً من الفلاشة؟ (لا خطأٌ على هذا الجهاز)."""
+    try:
+        n = 0
+        with open(p, "rb") as f:
+            while True:
+                b = f.read(1 << 20)
+                if not b:
+                    return n != os.stat(p).st_size
+                n += len(b)
+    except OSError:
         return True
-    if Path(rel).name == MAIN_DB:
-        raise RestoreError(f"القاعدة {rel} على الفلاشة تالفة — اختر نسخة يومٍ "
-                           "سابق من القائمة")
+
+
+def _alive(snap):
+    """الفلاشة ما زالت موصولةً وتُقرأ؟ وإلا فالخطأ نزعٌ لا ملفٌّ تالف."""
+    try:
+        for _rel, p in _dbs_of(snap["data"]):
+            with open(p, "rb") as f:
+                return bool(f.read(16)) or True
+    except OSError:
+        pass
     return False
+
+
+def _read_main(src, snap, rel, p, dst):
+    """القاعدة من الفلاشة مفحوصةً. تالفة أو مفقودة: مما كُتب كاملاً ونُزعت
+    الفلاشة قبل تسميته — وإلا يُسمّى اليوم الذي تُؤخذ منه، ولا يُسكت عنها."""
+    try:
+        um.read_db(p, dst)
+        _check_tables(dst, rel)
+        return
+    except (sqlite3.DatabaseError, um.MirrorError, OSError) as e:
+        if isinstance(e, OSError) and (_full(e) or not _alive(snap)):
+            raise
+    tmp = Path(str(p) + ".mirror-tmp")
+    if tmp.is_file():
+        try:
+            um.read_db(tmp, dst)
+            _check_tables(dst, rel)
+            return
+        except (sqlite3.DatabaseError, um.MirrorError, OSError) as e:
+            if isinstance(e, OSError) and _full(e):
+                raise
+    day = next((s["title"] for s in src.get("snaps") or []
+                if s["kind"] != "latest" and s["key"] != snap["key"]
+                and (Path(s["data"]) / rel).is_file()), "")
+    raise RestoreError(
+        f"القاعدة {rel} على الفلاشة "
+        + ("تالفة" if Path(p).is_file() else "غير موجودة أو تالفة")
+        + " — اختر نسخة يومٍ سابق من القائمة"
+        + (f" («{day}»)" if day else "")
+        + ". لم يتغيّر شيء في بياناتك ولا على الفلاشة.")
+
+
+def _read_file(snap, rel, p, dst, size):
+    """ملفٌّ غير القواعد (صورة، إعداد) — False إن كان تالفاً على الفلاشة.
+
+    صورةٌ واحدة لا تُقرأ كانت توقف الاستعادة كلها. والنزع يوقفها كما كان."""
+    for again in (True, False):
+        try:
+            um._put(p, dst)
+            if os.stat(dst).st_size != size:
+                raise OSError(f"نقصٌ في نسخ {rel}")
+            return True
+        except OSError as e:
+            if _full(e):
+                raise
+            if again:
+                time.sleep(0.2)
+                continue
+            if not _alive(snap) or not _unreadable(p):
+                raise
+    try:
+        dst.unlink()
+    except OSError:
+        pass
+    return False
+
+
+def _full(e):
+    return getattr(e, "errno", None) == 28 or \
+        getattr(e, "winerror", None) in (39, 112)
 
 
 def _check_tables(path, rel):
@@ -700,10 +804,13 @@ def _prepare(src, snap, adopt, say):
     base = um._base()
     say(0.0, "قراءة محتوى النسخة…")
     guard = _flash_guard(src)
+    lost = []                            # ما تعذّرت قراءته: يُقال ولا يوقف
     try:
-        items = _collect(snap)
+        items = _collect(snap, lost)
         if not any(d and Path(r).name == MAIN_DB for r, _p, d in items):
             raise RestoreError("لا توجد بيانات البرنامج في هذا المكان")
+        for rel in _missing(src, snap, [i[0] for i in items]):
+            items.append((rel, Path(snap["data"]) / rel, True))
         names = (_json(Path(src["mroot"]) / um.FILES_STATE)
                  if src.get("mroot") else {})
         todo, need, same = [], 0, 0
@@ -711,7 +818,10 @@ def _prepare(src, snap, adopt, say):
             if rel == ".env" and (base / rel).exists():
                 continue                 # مفاتيح هذا الجهاز تبقى
             fs = um._sig(p)
+            if fs is None and isdb:
+                fs = um._sig(str(p) + ".mirror-tmp") or (0, 0)
             if fs is None:
+                lost.append(rel)
                 continue
             if isdb:
                 wal = um._sig(str(p) + "-wal")
@@ -743,21 +853,20 @@ def _prepare(src, snap, adopt, say):
                 dst = new / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 if isdb:
-                    um.read_db(p, dst)
                     if Path(rel).name == MAIN_DB:
-                        _check_tables(dst, rel)
+                        _read_main(src, snap, rel, p, dst)
+                    else:
+                        um.read_db(p, dst)
                     with open(dst, "r+b") as f:
                         os.fsync(f.fileno())
                     dbs.append(rel)
                 elif rel == AUTH:
                     um._put(None, dst, keep_time=False,
                             data=_merge_auth(base / rel, p))
-                else:
-                    um._put(p, dst)
-                    if os.stat(dst).st_size != fs[0]:
-                        raise OSError(f"نقصٌ في نسخ {rel}")
-                    if sig:              # وقت الملف الأصلي على جهازه الأول
-                        os.utime(dst, ns=(sig[1], sig[1]))
+                elif not _read_file(snap, rel, p, dst, fs[0]):
+                    lost.append(rel)
+                elif sig:                # وقت الملف الأصلي على جهازه الأول
+                    os.utime(dst, ns=(sig[1], sig[1]))
                 done += fs[0]
             code_v = _stage_code(snap, base, say)
             udir_files = _stage_settings(src, work)
@@ -766,7 +875,8 @@ def _prepare(src, snap, adopt, say):
             shutil.rmtree(work, ignore_errors=True)
             raise
         plan = {"stamp": stamp, "at": time.time(),
-                "items": [t[0] for t in todo], "dbs": dbs,
+                "items": [t[0] for t in todo if t[0] not in lost],
+                "dbs": dbs, "lost": lost[:500],
                 "stale": _stale(base, dbs), "settings": udir_files,
                 "from": {k: src.get(k) for k in
                          ("kind", "id", "prev", "root", "drive", "pc",
@@ -944,7 +1054,7 @@ def apply_pending(on_text=None):
     before = um.targets()
     out = {"at": time.time(), "snap": plan.get("snap") or {},
            "from": plan.get("from") or {}, "summary": plan.get("summary") or {},
-           "stamp": stamp}
+           "stamp": stamp, "lost": plan.get("lost") or []}
     try:
         _swap(base, work, plan)
     except Exception as e:                       # noqa: BLE001
@@ -1071,10 +1181,14 @@ def result_text(d):
         return ("لم تكتمل الاستعادة وبياناتك كما كانت لم تتغيّر — أعد المحاولة"
                 + (f" ({d.get('why')})" if d.get("why") else ""))
     s, sm = d.get("snap") or {}, d.get("summary") or {}
-    n = sm.get("entries") or 0
-    return ("✔ استُعيدت بياناتك كاملة"
+    n, lost = sm.get("entries") or 0, d.get("lost") or []
+    return ("✔ استُعيدت بياناتك" + ("" if lost else " كاملة")
             + (f" — نسخة {um._when(s.get('when'))}" if s.get("when") else "")
-            + (f" · {n:,} قيداً" if n else "") + " — سجّل الدخول كالمعتاد")
+            + (f" · {n:,} قيداً" if n else "") + " — سجّل الدخول كالمعتاد"
+            + (f"\n⚠ {len(lost)} من الصور أو الملفات تالفٌ على الفلاشة فلم "
+               f"يُنسخ ({'، '.join(Path(x).name for x in lost[:3])}"
+               + ("…" if len(lost) > 3 else "") + ") — والحسابات كلها سليمة"
+               if lost else ""))
 
 
 def _boot_message(text):

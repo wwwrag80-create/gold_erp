@@ -814,10 +814,14 @@ def check_diverged(target, state=None):
 
 # ── المرور الواحد ──────────────────────────────────────────────────────
 
-def _walk(base):
-    """(المسار النسبي, المسار) لكل ملفٍ يُنسخ من مجلد البيانات."""
+def _walk(base, bad=None):
+    """(المسار النسبي, المسار) لكل ملفٍ يُنسخ من مجلد البيانات.
+
+    `bad`: قائمةٌ تُضاف إليها المجلدات التي تعذّرت قراءتها."""
     base = Path(base)
-    for dirpath, dirnames, filenames in os.walk(base):
+    for dirpath, dirnames, filenames in os.walk(
+            base, onerror=None if bad is None else
+            lambda e: bad.append(str(e.filename or ""))):
         dirnames[:] = sorted(d for d in dirnames if not _skip(d))
         for n in sorted(filenames):
             if _skip(n):

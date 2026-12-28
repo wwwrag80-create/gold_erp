@@ -546,6 +546,66 @@ check("قاعدةٌ تالفة على الفلاشة: تُرفض ويُقترح 
       and "سابق" in r["x"]["error"], r)
 (M / "Data/data/tenants/F1/gold_erp.db").write_bytes(good)
 
+# ── 5.12.120: نُزعت الفلاشة لحظة الكتابة فتضرّر ما عليها
+HURT = """
+import builtins
+_open = builtins.open
+def hurt(p, mode="r", *a, **k):
+    if "M3.jpg" in str(p) and "TreeSoft_Mirror" in str(p) and "r" in mode:
+        raise OSError(22, "The file or directory is corrupted and unreadable")
+    return _open(p, mode, *a, **k)
+builtins.open = hurt
+"""
+r = C.run(HURT + """
+x = restore()
+plan = json.loads((BASE / ".restore_plan.json").read_text("utf-8"))
+out = {"x": x, "lost": plan["lost"], "in": [i for i in plan["items"] if "M3" in i],
+       "say": ur.result_text(dict(plan, ok=True))}
+ur.cancel()
+""")
+check("صورةٌ تالفة على الفلاشة لا توقف الاستعادة — وتُسمّى", r and "plan" in r["x"]
+      and len(r["lost"]) == 1 and not r["in"] and "M3.jpg" in r["say"]
+      and "كاملة" not in r["say"], r)
+f1 = M / "Data/data/tenants/F1/gold_erp.db"
+half = pathlib.Path(str(f1) + ".mirror-tmp")
+os.replace(f1, half)                    # كُتبت كاملةً ونُزعت قبل تسميتها
+r = C.run("""
+x = restore()
+plan = json.loads((BASE / ".restore_plan.json").read_text("utf-8"))
+out = {"x": x, "f1": "data/tenants/F1/gold_erp.db" in plan["dbs"], "lost": plan["lost"]}
+ur.cancel()
+""")
+check("ملف حسابٍ كُتب كاملاً ونُزعت الفلاشة قبل تسميته: يُستعاد", r
+      and "plan" in r["x"] and r["f1"] and not r["lost"], r)
+half.write_bytes(good[:len(good) // 3])
+r = C.run("""
+x = restore()
+d = restore(snap="day")
+out = {"x": x, "d": d}
+ur.cancel()
+""")
+check("ملف حسابٍ اختفى: لا يُقال «تمّت» بدونه — يُسمّى اليوم الذي يعيده", r
+      and "F1" in r["x"].get("error", "") and "نسخة يوم" in r["x"]["error"]
+      and "plan" in r["d"], r)
+half.unlink()
+keep = {p: p.read_bytes() for p in (M / "Data").rglob("gold_erp.db")}
+f1.write_bytes(good)
+keep[f1] = good
+for p in keep:
+    p.unlink()
+N9 = PC("PC-9")
+r = N9.run("""
+boot()
+o = ur.offer()
+d = restore(snap="day")
+out = {"why": o and o["why"], "d": d}
+ur.cancel()
+""")
+check("«آخر نسخة» كلها ضاعت: شاشة الدخول تعرض نسخ الأيام — وتعمل", r
+      and r["why"] == "empty" and "plan" in r["d"], r)
+for p, b in keep.items():
+    p.write_bytes(b)
+
 crash = """
 import os as _o
 real = ur._move
