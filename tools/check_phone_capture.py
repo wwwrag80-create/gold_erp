@@ -53,7 +53,10 @@ def http(method, url, body=None, ctype="image/jpeg"):
         with _OPEN.open(req, timeout=15) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as e:
-        return e.code, e.read()
+        try:
+            return e.code, e.read()
+        except ConnectionError:      # رُفض الكبير وأُغلق الاتصال أثناء رفعه
+            return e.code, b""
     except (urllib.error.URLError, ConnectionError) as e:
         # الخادم يرفض الطلب الكبير ويغلق الاتصال قبل قراءته
         return -1, str(e).encode()
@@ -247,6 +250,11 @@ hotspot.status = lambda: dict(SPOT)
 hotspot.running = lambda: SPOT["state"] == "on"
 
 
+# جدار حماية الجهاز الذي يجري عليه الفحص لا شأن له بهذا القسم (له قسمُه 5.12.98)
+_real_ask = pcd.PhoneCaptureDialog._ask_firewall
+pcd.PhoneCaptureDialog._ask_firewall = lambda self: self._fw_seen(True)
+
+
 def beat(d, n=1):
     for _ in range(n * d.NET_EVERY):
         d._poll()
@@ -298,7 +306,7 @@ check("جهازٌ لا يستطيع البثّ: يقول السبب والبدي
 d.reject()
 
 # ── 5.12.98: جدار الحماية يمنع الجوال في الشبكة «العامة» (بلا إنترنت) ──
-_ask, _allow = pcd.PhoneCaptureDialog._ask_firewall, models_web.firewall_allow
+_ask, _allow = _real_ask, models_web.firewall_allow
 WALL = {"ok": False, "asked": 0}
 pcd.PhoneCaptureDialog._ask_firewall = lambda self: self._fw_seen(WALL["ok"])
 models_web.firewall_allow = lambda *_a: WALL.update(

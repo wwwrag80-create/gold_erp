@@ -79,6 +79,8 @@ def _bootstrap_tenant_db():
     seed_initial_data()
     ensure_new_accounts()
     _trade_all_years()
+    from models import purchase_pair
+    purchase_pair.clean_quietly()                # 5.12.125
     with db() as conn:
         ensure_internal_counterparties(conn)
         ensure_employee_accrual_accounts(conn)

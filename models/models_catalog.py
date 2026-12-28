@@ -786,7 +786,9 @@ def _newest(base):
     return best
 
 
-_IDX = {"key": None, "map": {}, "canon": {}}
+_IDX = {"key": None, "map": {}, "canon": {}, "at": 0, "t": 0.0}
+_IDX_TICK = 2_500_000_000        # دقّة تاريخ المجلد: 16 م.ث (NTFS) — ثانيتان (FAT)
+_IDX_FRESH = 0.05
 
 
 def _image_index(d):
@@ -795,12 +797,19 @@ def _image_index(d):
     على القرص (امتدادٌ امتداد): دليلٌ من 400 موديل = 2000 عملية عند كل
     فتح — وعلى ويندوز مع مضاد الفيروسات يصير ذلك ثوانيَ."""
     import os
+    import time
     try:
         mt = os.stat(d).st_mtime_ns
     except OSError:
         return {}
     key = (str(d), mt)
-    if _IDX["key"] != key:
+    # 5.12.125: صورةٌ تُضاف بعد القراءة في «دقّة الساعة» نفسها لا تغيّر تاريخ
+    # المجلد — فكانت لا تظهر حتى يتغيّر المجلد ثانيةً. فما قُرئ والمجلد
+    # تغيّر للتوّ تُعاد قراءته (كل 50 م.ث على الأكثر)
+    if _IDX["key"] != key or (
+            _IDX["at"] - mt < _IDX_TICK
+            and not 0 <= time.monotonic() - _IDX["t"] < _IDX_FRESH):
+        now, t = time.time_ns(), time.monotonic()
         m = {}
         try:
             with os.scandir(d) as it:
@@ -814,7 +823,7 @@ def _image_index(d):
         cn = {}
         for stem in m:
             cn.setdefault(canon_model(stem), stem)
-        _IDX["key"], _IDX["map"], _IDX["canon"] = key, m, cn
+        _IDX.update(key=key, map=m, canon=cn, at=now, t=t)
     return _IDX["map"]
 
 
@@ -878,6 +887,7 @@ def _drop_files(base, tries=8):
     """
     import time
     left = []
+    _IDX["key"] = None
     for ext in IMAGE_EXTS:
         p = base.with_suffix(ext)
         for i in range(tries):
@@ -1090,6 +1100,7 @@ def set_image(model_no, src_path, username="admin"):
     # تاريخ الملف «الآن» لا تاريخ الملف المصدر: به يُعرف أنه الأحدث،
     # ويتغيّر رابطه في رابط المدير فلا يعرض الجوال الصورة السابقة
     os.utime(dst, None)
+    _IDX["key"] = None
     return str(dst)
 
 

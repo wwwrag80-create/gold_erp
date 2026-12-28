@@ -44,7 +44,10 @@ REASONS = {
     "auto": "تلقائية", "manual": "يدوية", "exit": "عند الإغلاق",
     "before_restore": "قبل الاسترجاع", "before_reset": "قبل التهيئة",
     "before_update": "قبل التحديث", "login": "عند الدخول",
+    "before_purchase_clean": "قبل تنظيف أوزان المشتريات",
 }
+# 5.12.125: لا تُحذف مع القديم — لا يُستبدل بها غيرها
+KEEP_FOREVER = ("before_purchase_clean",)
 DB_NAME = "gold_erp.db"
 
 
@@ -426,7 +429,7 @@ def purge_old(keep=KEEP_LAST):
     """يُبقي آخر `keep` نسخة ويحذف ما قبلها مع ملفاتها المرافقة."""
     removed = 0
     try:
-        rows = list_backups()
+        rows = [r for r in list_backups() if r["reason"] not in KEEP_FOREVER]
         for r in rows[keep:]:
             try:
                 for x in ("-wal", "-shm", ""):

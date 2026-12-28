@@ -15,6 +15,7 @@ import pathlib
 import re
 import sys
 import tempfile
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -78,6 +79,24 @@ png(mc._orig_dir() / (mc._safe_name("PM1") + ".png"), "#20a040")
 def uris(html):
     return re.findall(r'src="(data:image/[^"]{20,})"', html)
 
+
+print("── 0) صورةٌ أُضيفت بعد أخرى في لحظتها تظهر (5.12.125)")
+# ويندوز يكتب تاريخ المجلد كل 16 م.ث (والفلاشة كل ثانيتين): صورتان في الدقّة
+# نفسها لا تُغيّر ثانيتهما تاريخه — فتُحاكى بإعادة التاريخ كما كان
+_dir = mc.images_dir()
+_st = os.stat(_dir)
+assert mc.image_path("PM1") is not None
+png(_dir / "PM9.png", "#777777")
+os.utime(_dir, ns=(_st.st_atime_ns, _st.st_mtime_ns))
+time.sleep(0.12)
+check("أُضيفت والمجلد بتاريخه السابق: تظهر", mc.image_path("PM9") is not None)
+mc.set_image("PM8", _dir / "PM9.png")
+os.utime(_dir, ns=(_st.st_atime_ns, _st.st_mtime_ns))
+check("وما يضيفه البرنامج يظهر فوراً", mc.image_path("PM8") is not None)
+mc.remove_image("PM8")
+mc.remove_image("PM9")
+check("وما يحذفه يختفي فوراً", mc.image_path("PM8") is None
+      and mc.image_path("PM9") is None and mc.image_path("PM1") is not None)
 
 print("── 1) الشبكة")
 pp, cols, css, nrows = pm._recv_grid(4)
