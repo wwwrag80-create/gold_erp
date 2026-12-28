@@ -92,7 +92,10 @@ var MWB=(function(){
    return tx(['pt'],'readwrite',function(t){if(e.why==='bad'||e.why==='gone')t.objectStore('pt').clear();}).then(function(){throw e;});})
   .then(function(){return prune(p.t);}).then(function(){return p;});});});}
  // ── الصور: الجديد والمتغيّر وحده، واحدةً واحدة ──
- function pics(base,m,s){if(m.nophoto||(m.phs===s&&m.phok))return Promise.resolve();
+ function pics(base,m,s){if(m.nophoto)return Promise.resolve();
+  // 5.12.124: كلها وصلت من قبل — وما زالت هنا؟ وما ضاع من ذاكرة الجوال يُطلب ثانيةً
+  if(m.phs===s&&m.phok)return keys('ph').then(function(K){var n=0;K.forEach(function(k){if(k.indexOf(m.t+'|')===0)n++;});
+   if(n<(+m.phn||0)){m.phs='';return pics(base,m,s);}});
   return get('mt','nopics').then(function(x){if(x&&Date.now()-x.at<604800000)return;
   return ask(base+'/backup/photos',60000).then(function(j){var t=j.t,L=j.l||[],pre=t+'|';
    return get('mt','pm:'+t).then(function(o){var M=(o&&o.m)||{};return keys('ph').then(function(K){
@@ -147,7 +150,7 @@ var MWB=(function(){
    var v=new DataView(b.buffer,b.byteOffset+b.length-22,22);
    if(v.getUint32(0,true)!==0x06054b50)return out([b]);
    var cnt=v.getUint16(10,true),cs=v.getUint32(12,true),co=v.getUint32(16,true),
-    parts=[b.subarray(0,co)],cd=[b.subarray(co,co+cs)],off=co,csz=cs,n=0,enc=new TextEncoder(),used={};
+    parts=[b.subarray(0,co)],cd=[b.subarray(co,co+cs)],off=co,csz=cs,n=0,miss=[],enc=new TextEncoder(),used={};
    var d=new Date(c.at*1000),tm=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1),
     dt=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate();
    function head(sig,x,name){var cen=sig===0x02014b50,h=new DataView(new ArrayBuffer(cen?46:30)),p=0;
@@ -156,13 +159,14 @@ var MWB=(function(){
     if(cen){w2(0);w2(0);w2(0);w4(0);w4(off);}return new Uint8Array(h.buffer);}
    function step(i){if(i>=K.length||cnt+n>=65000||off>3.5e9)return Promise.resolve();var x=M[K[i]];
     if(on)on(i+1,K.length);
-    return get('ph',c.t+'|'+K[i]).then(function(r){if(!r||!r.b||r.b.size!==x.z||used[x.n])return;used[x.n]=1;
+    return get('ph',c.t+'|'+K[i]).then(function(r){if(!r||!r.b||r.b.size!==x.z){miss.push(K[i]);return;}if(used[x.n])return;used[x.n]=1;
      var name=enc.encode(o.p+x.n);
      cd.push(head(0x02014b50,x,name),name);csz+=46+name.length;
      parts.push(head(0x04034b50,x,name),name,r.b);off+=30+name.length+x.z;n++;}).then(function(){return step(i+1);});}
    return step(0).then(function(){var e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);
     e.setUint16(8,cnt+n,true);e.setUint16(10,cnt+n,true);e.setUint32(12,csz,true);e.setUint32(16,off,true);
-    var f=out(parts.concat(cd,[e.buffer]));f.pics=n;return f;});});});}
+    var f=out(parts.concat(cd,[e.buffer]));f.pics=n;if(!miss.length)return f;
+    miss.forEach(function(k){delete o.m[k];});return put('mt',o).then(function(){return f;});});});});}
  function on(base){return get('mt','on:'+base).then(function(m){if(m){m.wait=0;return put('mt',m);}
   return put('mt',{k:'on:'+base,at:Date.now()});});}
  function clear(){return tx(['cp','bl','pt','ph','mt'],'readwrite',function(t){['cp','bl','pt','ph','mt'].forEach(function(s){t.objectStore(s).clear();});});}
@@ -233,10 +237,25 @@ PAGE_JS = LIB_JS + r"""
   $('bkm').textContent='يأخذ آخر ما على الجهاز الرئيسي…';
   return new Promise(function(ok){(function look(){MWB.get('mt','on:'+b).then(function(m){m=m||{};var n=Date.now(),st=m.st>=t0;
     if(st&&m.fin>=m.st){ok(m.ok>=t0);return;}
-    if(st&&m.ok>=t0){t1=t1||n;if(!$('bkph').checked||n-t1>60000){ok(true);return;}}   // الحسابات وصلت وبقيت صور
+    // الحسابات وصلت وبقيت صور: ينتظرها ما دامت تصل — فالملف كاملٌ من أول مرة
+    if(st&&m.ok>=t0){t1=t1||n;var mv=m.pg&&m.pg.w==='ph'&&n-m.pg.ts<45000;
+     if(mv)$('bkm').textContent='يأخذ الصور… '+num(m.pg.d)+' من '+num(m.pg.n);
+     if(!$('bkph').checked||n-t1>(mv?1200000:60000)){ok(true);return;}}
     else if(n-t0>(st&&m.inf>=m.st?180000:12000)){ok(false);return;}                 // لا يردّ
     if(!st&&!own&&n-t0>4000){own=true;MWB.sync(b,{force:true});}   // عاملٌ قديم في المتصفح
     setTimeout(look,250);},function(){ok(false);});})();}).then(function(y){fr=false;$('bkm').textContent='';draw();return y;});}
+ // 5.12.124: ما ليس في الملف يُقال ساعة تنزيله: صورٌ لم تصل الجوال بعد،
+ // وعملياتٌ سُجّلت عليه والجهاز مطفأ ولم تُرسل
+ function held(){return new Promise(function(ok){try{var q=indexedDB.open('mw-out',1);
+   q.onupgradeneeded=function(){if(!q.result.objectStoreNames.contains('q'))q.result.createObjectStore('q',{keyPath:'k'});};
+   q.onerror=function(){ok(0);};q.onsuccess=function(){var d=q.result,g=d.transaction('q','readonly').objectStore('q').count();
+    g.onsuccess=function(){d.close();ok(g.result||0);};g.onerror=function(){d.close();ok(0);};};}catch(_){ok(0);}});}
+ function lacks(f,id){return Promise.all([held(),MWB.get('mt','on:'+b)]).then(function(r){var m=r[1]||{},s='',
+   p=id||m.t!==f.c.t||!$('bkph').checked?0:Math.max(0,(+m.pht||0)-(f.pics||0));
+  if(p&&m.phok)MWB.mark(m,{phs:'',phok:false});   // يُراجعها كلها في الجولة التالية
+  if(p)s+='\n⚠ بقيت '+num(p)+' صورة لم تصل هذا الجهاز بعد: اترك الصفحة مفتوحة والجهاز الرئيسي يعمل، ثم نزّل الملف مرةً أخرى.';
+  if(r[0])s+='\n⚠ '+num(r[0])+' عملية سجّلتها هنا والجهاز الرئيسي مطفأ ليست في الملف: تدخله بعد أن يعمل، وإن تعطّل فسجّلها على الجهاز الجديد.';
+  $('bkm').style.whiteSpace='pre-line';if(s)setTimeout(function(){$('bkm').textContent=s.slice(1);},0);}).catch(function(){});}
  function load(){return Promise.all([MWB.get('mt','on:'+b),MWB.list(),MWB.get('mt','nopics')]);}
  function draw(){return load().then(function(r){var m=r[0]||{},L=r[1],np=r[2],mine=m.t?L.filter(function(x){return x.t===m.t;}):L,
    top=mine[0]||L[0],pg=m.pg&&Date.now()-m.pg.ts<60000?m.pg:null,on=!off();
@@ -274,9 +293,9 @@ PAGE_JS = LIB_JS + r"""
  function save(id){var on=!off();(id?Promise.resolve(null):fresh()).then(function(y){return make(id).then(function(f){var a=document.createElement('a'),u=URL.createObjectURL(f.blob);a.href=u;a.download=f.name;
    document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u);},120000);
    say(y?'نُزّل «'+f.name+'» في «التنزيلات» — وفيه آخر ما على الجهاز الرئيسي الآن':
-    (y===false&&on?'الجهاز الرئيسي لا يردّ الآن — ':'')+'نُزّل «'+f.name+'» في «التنزيلات» — نسخة '+when(y===null?f.c.ats:f.c.sats||f.c.ats),true);});}).catch(function(){});}
+    (y===false&&on?'الجهاز الرئيسي لا يردّ الآن — ':'')+'نُزّل «'+f.name+'» في «التنزيلات» — نسخة '+when(y===null?f.c.ats:f.c.sats||f.c.ats),true);return lacks(f,id);});}).catch(function(){});}
  function send(){var go=function(f){var x=new File([f.blob],f.name,{type:'application/zip'});
-   return navigator.share({files:[x],title:f.name}).then(function(){ready=null;},function(e){
+   lacks(f);return navigator.share({files:[x],title:f.name}).then(function(){ready=null;},function(e){
     if(e&&e.name==='NotAllowedError'){ready=f;setTimeout(function(){ready=null;},120000);say('الملف جاهز — اضغط «إرسال» مرةً أخرى',true);}});};
   if(ready){go(ready);return;}fresh().then(function(){return make();}).then(go,function(){});}
  var can=false;try{can=!!(navigator.canShare&&navigator.canShare({files:[new File(['x'],'a.zip',{type:'application/zip'})]}));}catch(_){}

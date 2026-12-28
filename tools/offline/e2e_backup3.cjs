@@ -18,9 +18,10 @@ let CFGTXT = '';
 const nap = ms => new Promise(r => setTimeout(r, ms));
 async function until(fn, ms) { const end = performance.now() + ms; let v;
   while (performance.now() < end) { try { v = await fn(); if (v) return v; } catch (_) {} await nap(300); } return v; }
-function start() {
+function start(port) {
+  OUT = '';
   return new Promise((res, rej) => {
-    srv = spawn('python3', [path.join(ROOT, 'tools/offline/server.py'), CFG], { cwd: ROOT, env: Object.assign({}, process.env, { QT_QPA_PLATFORM: 'offscreen' }) });
+    srv = spawn('python3', [path.join(ROOT, 'tools/offline/server.py'), CFG].concat(port ? [String(port)] : []), { cwd: ROOT, env: Object.assign({}, process.env, { QT_QPA_PLATFORM: 'offscreen' }) });
     srv.stdout.on('data', d => { OUT += d; if (/ready /.test(OUT)) res(); }); srv.stderr.on('data', () => {});
     srv.on('exit', c => rej(new Error('server exited ' + c))); setTimeout(() => rej(new Error('server timeout')), 60000); });
 }
@@ -86,12 +87,32 @@ let base = '';
   await change('receipt', '644'); t0 = performance.now(); z = await down('c.zip');
   check(`السند الجديد والصور كلها في الملف (${((performance.now() - t0) / 1000).toFixed(1)} ث)`, !!mid && z.v.includes(644) && z.ph.filter(x => /^ZZ/.test(x)).length === N, [mid, z.v, z.ph.length]);
 
+  // صورٌ ضاعت من ذاكرة الجوال، وأخرى بقي منها بعضها: تُطلب ثانيةً ويكتمل الملف
+  await page.evaluate(() => new Promise(ok => { const q = indexedDB.open('mw-bak', 1); q.onsuccess = () => { const d = q.result, t = d.transaction(['ph'], 'readwrite'), s = t.objectStore('ph'), g = s.getAllKeys();
+    g.onsuccess = () => g.result.slice(0, 7).forEach(k => s.delete(k)); t.oncomplete = () => { d.close(); ok(); }; }; }));
+  z = await down('c2.zip'); check('وصورٌ ضاعت من ذاكرة الجوال تُطلب ثانيةً ويكتمل الملف', z.ph.filter(x => /^ZZ/.test(x)).length === N && z.ph.length === N + 2, z.ph.length);
+
   console.log('── 5) انقطع الجهاز والصفحة مفتوحة');
   await page.goto(base + '/backup'); await page.waitForSelector('#bkh'); await nap(1500);
   srv.removeAllListeners('exit'); srv.kill('SIGKILL'); await nap(300);
   t0 = performance.now(); z = await down('b.zip'); const w = (performance.now() - t0) / 1000;
   check(`يُنزَّل المحفوظ بعد ${w.toFixed(1)} ث وفيه كل ما سُجّل قبل الانقطاع`, [611, 622, 633, 644].every(x => z.v.includes(x)) && w < 16, [z, w]);
   check('ويُقال إن الجهاز لا يردّ، ووقت النسخة', /لا يردّ|نسخة اليوم/.test(toast), toast);
+
+  console.log('── 6) سندٌ سُجّل على الجوال والجهاز مطفأ');
+  await page.goto(base + '/ops/receipt');
+  await page.locator('#party').pressSequentially('عميل النسخة', { delay: 20 });
+  await page.locator('.ac .list [data-i], .list [data-i]').first().dispatchEvent('mousedown');
+  await page.selectOption('#lk', 'cash'); await page.fill('#la', '655'); await page.click('#post'); await nap(300);
+  await page.locator('#dlg .yes').click({ timeout: 8000 }); await nap(1200);
+  await page.goto(base + '/backup'); await page.waitForSelector('#bkh'); await nap(800);
+  await MARK(page, { pht: 900 });      // كأن صوراً لم تصل بعد
+  z = await down('d.zip'); await nap(700);
+  const note = () => page.textContent('#bkm');
+  check('والجهاز مطفأ: ليس في الملف، ويُقال ذلك ساعة تنزيله — وما بقي من الصور', !z.v.includes(655) && /1 عملية سجّلتها هنا/.test(await note()) && /بقيت \d+ صورة لم تصل/.test(await note()), [z.v, await note()]);
+  await start(JSON.parse(CFGTXT).port);
+  await page.goto(base + '/backup'); await page.waitForSelector('#bkh'); z = await down('e.zip'); await nap(700);
+  check('عاد الجهاز: «تنزيل» يُرسله أولاً فيدخل الملف — بلا تنبيه', z.v.includes(655) && !/⚠/.test(await note()), [z.v, await note()]);
   check('ولا خطأ في الصفحات', errs.length === 0, errs);
   await browser.close(); console.log(`\n${ok} ✔  ${bad} ✘`); process.exit(bad ? 1 : 0);
 })().catch(e => { console.log('  ✘ ' + e.stack); process.exit(1); });

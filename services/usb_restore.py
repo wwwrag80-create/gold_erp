@@ -32,6 +32,7 @@ import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from datetime import datetime
 from pathlib import Path
 
@@ -55,6 +56,7 @@ AUTH = "data/auth_cache.json"
 _BUSY = threading.Lock()
 FILE_GLOB = "TreeSoft_Backup_*.zip"     # الاسم الذي يُنزَّل به من الرابط
 _OPENED = {}                            # (الملف, بصمته) ← مجلده المفكوك
+_BAD = {}                               # مجلدٌ مفكوك ← صورٌ تالفة في ملفه
 _OPEN_LOCK = threading.Lock()
 
 
@@ -273,14 +275,24 @@ def _open_file(src):
         if d is None or not (Path(d) / um.ROOT_NAME / "Data").is_dir():
             d = _OPENED[key] = _unzip(p)
     mroot = Path(d) / um.ROOT_NAME
-    src["mroot"] = str(mroot)
+    src["mroot"], src["bad"] = str(mroot), list(_BAD.get(d) or [])
     src["snaps"][0]["data"] = str(mroot / "Data")
 
 
 def _close_file(src):
     with _OPEN_LOCK:
         for k in [k for k in _OPENED if k[0] == src.get("file")]:
-            shutil.rmtree(_OPENED.pop(k), ignore_errors=True)
+            d = _OPENED.pop(k)
+            _BAD.pop(d, None)
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def _is_photo(name):
+    """صورةٌ في ملف النسخة (لا قاعدةٌ ولا إعداد)."""
+    from services import link_backup as lb
+    return Path(name).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp",
+                                         ".bmp") and any(
+        f"/{d}/" in name for d in lb.PHOTO_DIRS)
 
 
 def _unzip(p):
@@ -307,8 +319,17 @@ def _unzip(p):
                     raise RestoreError("هذا الملف ليس نسخةً من البرنامج")
                 dst = d.joinpath(*parts)
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                with z.open(i) as fi, open(dst, "wb") as fo:
-                    shutil.copyfileobj(fi, fo, 1 << 20)
+                try:
+                    with z.open(i) as fi, open(dst, "wb") as fo:
+                        shutil.copyfileobj(fi, fo, 1 << 20)
+                except (zipfile.BadZipFile, zlib.error):
+                    # 5.12.124: صورةٌ تالفة لا تمنع استعادة الحسابات: تُترك
+                    # وتُذكر باسمها. وما عدا الصور لا يُقبل فيه تلفٌ أبداً
+                    if not _is_photo(i.filename):
+                        raise
+                    dst.unlink()
+                    _BAD.setdefault(str(d), []).append(
+                        i.filename[len(top + "Data/"):])
     except BaseException as e:
         shutil.rmtree(d, ignore_errors=True)
         if isinstance(e, RestoreError):
@@ -953,7 +974,7 @@ def _prepare(src, snap, adopt, say):
     say(0.0, "قراءة محتوى النسخة…")
     _open_file(src)
     guard = _flash_guard(src)
-    lost = []                            # ما تعذّرت قراءته: يُقال ولا يوقف
+    lost = list(src.get("bad") or [])    # ما تعذّرت قراءته: يُقال ولا يوقف
     try:
         items = _collect(snap, lost)
         if not any(d and Path(r).name == MAIN_DB for r, _p, d in items):
@@ -1334,7 +1355,9 @@ def result_text(d):
     return ("✔ استُعيدت بياناتك" + ("" if lost else " كاملة")
             + (f" — نسخة {um._when(s.get('when'))}" if s.get("when") else "")
             + (f" · {n:,} قيداً" if n else "") + " — سجّل الدخول كالمعتاد"
-            + (f"\n⚠ {len(lost)} من الصور أو الملفات تالفٌ على الفلاشة فلم "
+            + (f"\n⚠ {len(lost)} من الصور أو الملفات تالفٌ "
+               + ("في ملف النسخة" if (d.get("from") or {}).get("kind")
+                  == "file" else "على الفلاشة") + " فلم "
                f"يُنسخ ({'، '.join(Path(x).name for x in lost[:3])}"
                + ("…" if len(lost) > 3 else "") + ") — والحسابات كلها سليمة"
                if lost else "")

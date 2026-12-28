@@ -445,7 +445,7 @@ def photos(now=False):
     """[(المكان داخل مجلد الحساب, بصمته)] — صور الدليل وصور الفواتير.
 
     `now`: صورةٌ أضيفت قبل لحظةٍ تدخل ما يُنزَّل الآن."""
-    from models.models_catalog import IMAGE_EXTS
+    from models.models_catalog import IMAGE_EXTS, file_stamp
     root = _where()[0]
     hit = _PH.get(str(root))
     if hit and not now and time.monotonic() - hit[0] < 20:
@@ -460,10 +460,18 @@ def photos(now=False):
                             in IMAGE_EXTS:
                         s = e.stat()
                         got.append((f"{d}/{e.name}",
-                                    f"{s.st_size}-{s.st_mtime_ns // 1000000}"))
+                                    f"{s.st_size}-{s.st_mtime_ns // 1000000}",
+                                    file_stamp(s)))
         except OSError:
             continue
-        out += sorted(got)
+        if d.startswith("model_images"):
+            # 5.12.124: بقي للموديل ملفان بامتدادين؟ يُعرض الأحدث — فهو وحده
+            # يدخل النسخة، وإلا ظهرت القديمة بعد الاستعادة (تتساوى أوقاتهما)
+            new = {}
+            for r, s, t in sorted(got, key=lambda x: x[2]):
+                new[os.path.splitext(r)[0].casefold()] = (r, s, t)
+            got = list(new.values())
+        out += sorted((r, s) for r, s, _t in got)
     _PH[str(root)] = (time.monotonic(), out)
     return out
 

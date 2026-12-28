@@ -146,6 +146,12 @@ if len(sys.argv) > 1 and sys.argv[1] == "--main-pc":
     pic(root / "model_images" / "M2.png", 2400, 1800, True, "PNG")
     pic(root / "invoice_photos" / "inv7_wo3_ab.jpg", 2600, 2000, False,
         "JPEG")
+    # بقي لموديلٍ ملفان بامتدادين: المعروض أحدثهما وحده
+    pic(root / "model_images" / "M7.png", 40, 40, False, "PNG")
+    os.utime(root / "model_images" / "M7.png", (1e9, 1e9))
+    import time
+    time.sleep(0.05)
+    pic(root / "model_images" / "M7.jpg", 50, 50, False, "JPEG")
     pic(root / "model_images" / "_original" / "M2.jpg", 2200, 1500, False,
         "JPEG")
     # فاتورةٌ معلّقة ومسوّدة، ولكلٍّ صورة سطر (5.12.123)
@@ -229,6 +235,17 @@ if len(sys.argv) > 1 and sys.argv[1] == "--main-pc":
                       for x in ("../auth_cache.json", "fatoora/egs_production"
                                 ".json", "model_images/../gold_erp.db")]
     R["p"] = {k: v for k, v in p.items() if k != "ok"}
+    # كل ملفٍ في مجلد الحساب: دخل النسخة، أو من القليل المعروف الذي لا يدخل
+    with zipfile.ZipFile(f) as z:
+        inside = {x.split(f"/{A}/", 1)[1].rsplit(".", 1)[0]
+                  for x in z.namelist() if f"/{A}/" in x}
+    R["left"] = sorted(
+        r for r in (x.relative_to(root).as_posix() for x in root.rglob("*")
+                    if x.is_file())
+        if r.rsplit(".", 1)[0] not in inside
+        and not r.startswith(("cache/", "barcodes/"))    # تُبنى وحدها
+        and not r.startswith("fatoora/egs_")             # مفتاح الهيئة
+        and not r.endswith(("-wal", "-shm", "-journal")))
     # ما على الجهاز لحظة أخذ النسخة — يُقارن به الجهاز الجديد
     out.joinpath("dump.json").write_text(json.dumps(dump(base)),
                                          encoding="utf-8")
@@ -469,10 +486,15 @@ N = R["p"]["n"]
 check("بطاقته: عدد القيود وآخر عمل — وفيه كل نوعٍ من العمليات", N > 60
       and R["p"]["last"] and not R["seed"], [R["p"], R["seed"]])
 check("كل الصور: الموديلات وأصولها، وأسطر الفواتير والمعلّقة والمسوّدة — "
-      "والكبيرة صُغّرت", len(R["photos"]) == 6 and sum(
+      "والكبيرة صُغّرت", len(R["photos"]) == 7 and sum(
           "/pending/" in x for x in R["photos"]) == 2 and any(
           "/_original/" in x for x in R["photos"])
       and F.stat().st_size < 5_000_000, [R["photos"], F.stat().st_size])
+check("ولموديلٍ بقي له ملفان: المعروض منهما وحده", [
+    x for x in R["photos"] if "/M7." in x] == ["model_images/M7.jpg"],
+    R["photos"])
+check("ولا ملفّ في مجلد الحساب بقي خارجها (عدا ما يُبنى وحده ومفتاح الهيئة)",
+      not R["left"], R["left"])
 print("── 2) من يأخذها")
 check("جوالٌ لم يفتح اللوحة: مرفوض", R["قبل فتح اللوحة"][0] == 403,
       R["قبل فتح اللوحة"])
@@ -502,6 +524,20 @@ b = bytearray(F.read_bytes())
 for k in range(20000, 20400):
     b[k] ^= 0xFF
 flip.write_bytes(b)
+# صورةٌ واحدة تلفت: الحسابات تُستعاد وتُذكر الصورة باسمها (5.12.124)
+hurt = T / "DOC-20260101 (1).zip"        # وباسمٍ غيّره تطبيق المراسلة
+b = bytearray(F.read_bytes())
+with zipfile.ZipFile(F) as z:
+    i = [x for x in z.infolist() if x.filename.endswith("inv7_wo3_ab.jpg")][0]
+    at = i.header_offset + 30 + len(i.filename.encode("utf-8")) + 5000
+for k in range(at, at + 300):
+    b[k] ^= 0xFF
+hurt.write_bytes(b)
+# وفُكّ ضغطه (آيفون يفكّه بنقرة): يُختار مجلده
+flat = T / "flat" / "TreeSoft_Backup_2026"
+with zipfile.ZipFile(F) as z:
+    z.extractall(flat)
+    z.extractall(T / "flat2")
 other = T / "other.zip"
 with zipfile.ZipFile(other, "w") as z:
     z.writestr("a.txt", "x")
@@ -518,7 +554,8 @@ with zipfile.ZipFile(F) as z, zipfile.ZipFile(newer, "w") as w:
             d = json.dumps(dict(json.loads(d), version="9.9.9")).encode()
         w.writestr(n, d)
 jobs = {k: pc(f"pc_{k}", "--new-pc", "bad", v, wait=False) for k, v in
-        (("cut", cut), ("flip", flip), ("other", other))}
+        (("cut", cut), ("flip", flip), ("other", other), ("hurt", hurt),
+         ("flat", flat), ("flat2", T / "flat2" / "TreeSoft_Mirror"))}
 g = pc("new", "--new-pc", "restore", F, home=home)
 jobs2 = {k: pc(f"pc_{k}", "--new-pc", "bad", v, wait=False) for k, v in
          (("evil", evil), ("newer", newer))}
@@ -583,6 +620,18 @@ check("ملفٌّ لم يكتمل تنزيله", bad["cut"] == [{"none": True}, 
       bad["cut"])
 check("ملفٌّ تلف في الطريق: رسالةٌ واضحة", "ناقصٌ أو تالف" in str(
     bad["flip"][0].get("err")) and bad["flip"][1] is False, bad["flip"])
+for k in ("hurt", "flat", "flat2"):
+    pc(f"pc_{k}", "--new-pc", "boot", F)
+ok_ = {k: dump(T / f"pc_{k}") for k in ("hurt", "flat", "flat2")}
+txt = (T / "pc_hurt" / "text.txt").read_text(encoding="utf-8")
+check("صورةٌ واحدة تالفة (والملف باسمٍ آخر): الحسابات كلها تعود وتُذكر الصورة",
+      bad["hurt"] == [{"ok": True}, True] and ok_["hurt"] == want
+      and "inv7_wo3_ab.jpg" in txt and "ملف النسخة" in txt
+      and len(list((T / "pc_hurt").rglob("م1.png"))) == 1, [bad["hurt"], txt])
+check("ملفٌّ فُكّ ضغطه: يُستعاد من مجلده كذلك", all(
+    bad[k] == [{"ok": True}, True] and ok_[k] == want
+    and len(list((T / f"pc_{k}").rglob("inv7_wo3_ab.jpg"))) == 1
+    for k in ("flat", "flat2")), [bad["flat"], bad["flat2"]])
 check("ملفٌّ ليس نسخة", bad["other"] == [{"none": True}, False], bad["other"])
 check("ملفٌّ يكتب خارج مكانه: مرفوض", "ليس نسخة" in str(
     bad["evil"][0].get("err")) and not list(T.rglob("evil.txt")), bad["evil"])
