@@ -38,10 +38,18 @@ def source_text(s):
         return "🖥 هذا الجهاز — بياناته قبل استعادةٍ سابقة (للتراجع)"
     if s["kind"] == "folder":
         return f"📁 {s['root']}"
+    if s["kind"] == "file":
+        who = f" — {s['factory']}" if s.get("factory") else ""
+        return f"📱 من رابط المدير{who} — {s['drive']}"
     label = f" · {s['label']}" if s.get("label") else ""
     who = f" — {s['factory']}" if s.get("factory") else ""
     old = " — نسخة قديمة محفوظة جانباً" if s.get("old") else ""
     return f"🛡 {s['drive']}{label}{who}{old}"
+
+
+def _key(s):
+    """المصدر نفسه؟ — ملف الرابط يُعرف باسمه (ومجلده المفكوك مؤقت)."""
+    return s["root"] + ("" if s["kind"] == "file" else s["mroot"])
 
 
 class _Job(QtCore.QObject):
@@ -91,7 +99,7 @@ class UsbRestoreDialog(QtWidgets.QDialog):
 
         row = QtWidgets.QHBoxLayout()
         self.box = QtWidgets.QComboBox()
-        self.box.setMinimumWidth(380)
+        self.box.setMinimumWidth(240)
         self.box.currentIndexChanged.connect(self._source_changed)
         row.addWidget(self.box, 1)
         self.btn_refresh = kit.PushButton("↻ تحديث")
@@ -103,10 +111,16 @@ class UsbRestoreDialog(QtWidgets.QDialog):
                                    "على قرصٍ لم يظهر في القائمة")
         self.btn_folder.clicked.connect(self.pick_folder)
         row.addWidget(self.btn_folder)
+        self.btn_file = kit.PushButton("📄 ملف من الرابط…")
+        self.btn_file.setToolTip("الملف الذي نزّلته من «نسخة احتياطية» في رابط "
+                                 "المدير — كما هو، بلا فكّ ضغط")
+        self.btn_file.clicked.connect(self.pick_file)
+        row.addWidget(self.btn_file)
         lay.addLayout(row)
         self.none = QtWidgets.QLabel(
             "لا توجد فلاشة عليها نسخة من البرنامج — صِلها بالجهاز ثم اضغط "
-            "«تحديث»، أو اختر مجلد النسخة بيدك.")
+            "«تحديث»، أو اختر مجلد النسخة بيدك، أو الملف الذي نزّلته من رابط "
+            "المدير.")
         self.none.setWordWrap(True)
         self.none.setStyleSheet("color:#b26a00")
         lay.addWidget(self.none)
@@ -152,7 +166,8 @@ class UsbRestoreDialog(QtWidgets.QDialog):
         self.btn_close.clicked.connect(self._close_or_stop)
         btns.addWidget(self.btn_close)
         lay.addLayout(btns)
-        for b in (self.btn_refresh, self.btn_folder, self.btn_close):
+        for b in (self.btn_refresh, self.btn_folder, self.btn_file,
+                  self.btn_close):
             b.setAutoDefault(False)
         self._show_sources([])
         self.info.setText("جارٍ البحث عن الفلاشات…")
@@ -173,9 +188,9 @@ class UsbRestoreDialog(QtWidgets.QDialog):
         self.btn_refresh.setEnabled(not self.busy)
         # ما اختاره المستخدم بيده يبقى أول القائمة بعد التحديث
         mine = [s for s in self.srcs if s.get("picked")]
-        have = {s["root"] + s["mroot"] for s in mine}
+        have = {_key(s) for s in mine}
         self._show_sources(mine + [s for s in srcs or []
-                                   if s["root"] + s["mroot"] not in have])
+                                   if _key(s) not in have])
 
     def _show_sources(self, srcs, pick=None):
         self.srcs = list(srcs)
@@ -202,6 +217,29 @@ class UsbRestoreDialog(QtWidgets.QDialog):
         if d:
             self.use_folder(d)
 
+    def pick_file(self):
+        """ملف النسخة الذي نُزّل من رابط المدير (5.12.121)."""
+        from pathlib import Path
+        start = Path.home() / "Downloads"
+        f, _k = QtWidgets.QFileDialog.getOpenFileName(
+            self, "اختر ملف النسخة الذي نزّلته من رابط المدير",
+            str(start if start.is_dir() else Path.home()),
+            "ملف النسخة (*.zip)")
+        if f:
+            self.use_file(f)
+
+    def use_file(self, f):
+        s = ur.file_source(f)
+        if s is None:
+            err(self, "هذا الملف ليس نسخةً من رابط المدير، أو لم يكتمل تنزيله."
+                      "\n\nنزّله من الرابط ← «نسخة احتياطية» مرةً أخرى، وانقله "
+                      "كما هو بلا فكّ ضغط.")
+            return False
+        s["picked"] = True
+        self._show_sources([s] + [x for x in self.srcs
+                                  if _key(x) != _key(s)], pick=0)
+        return True
+
     def use_folder(self, d):
         try:
             s = ur.resolve(d)
@@ -213,8 +251,7 @@ class UsbRestoreDialog(QtWidgets.QDialog):
                       f"نفسها، أو مجلد «{um.ROOT_NAME}» الذي عليها.")
             return False
         s["picked"] = True
-        srcs = [x for x in self.srcs if x["root"] != s["root"]
-                or x["mroot"] != s["mroot"]]
+        srcs = [x for x in self.srcs if _key(x) != _key(s)]
         self._show_sources([s] + srcs, pick=0)
         return True
 
@@ -359,8 +396,8 @@ class UsbRestoreDialog(QtWidgets.QDialog):
         self.bar.setVisible(on)
         self.step.setText("")
         self.bar.setValue(0)
-        for w in (self.box, self.btn_refresh, self.btn_folder, self.table,
-                  self.go_on, self.btn_go):
+        for w in (self.box, self.btn_refresh, self.btn_folder, self.btn_file,
+                  self.table, self.go_on, self.btn_go):
             w.setEnabled(not on)
         self.btn_close.setText("إلغاء" if on else "إغلاق")
 

@@ -1512,7 +1512,9 @@ class GateWindow(QtWidgets.QDialog):
             text = RESTORE_TEXT
             if got:
                 text = (f"♻ على الفلاشة {got['drive']} عملٌ أحدث — استعده"
-                        if got.get("why") == "newer"
+                        if got.get("why") == "newer" else
+                        "♻ استعد بياناتك من نسخة رابط المدير"
+                        if got.get("kind") == "file"
                         else f"♻ استعد بياناتك من الفلاشة {got['drive']}")
             hot = "yes" if got else "no"
             if self.restore_btn.text() != text \

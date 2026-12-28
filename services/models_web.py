@@ -1070,15 +1070,17 @@ function doSync(){var b=self.registration.scope.replace(/\/$/,''),due=Date.now()
   say({end:1,ok:full,done:done,total:total});});}
 self.addEventListener('message',function(e){var d=e.data;
  if(d==='mw-flush')e.waitUntil(flush());
- else if(d==='mw-bg')e.waitUntil(flush().then(function(){return bgSync('');}));
- else if(d&&d.t==='v'){lastV(d.v);e.waitUntil(alive());}
- else if(d&&d.t==='bg'){lastV(d.v);down=0;e.waitUntil(flush().then(function(){return bgSync(d.v);}));}
+ else if(d==='mw-bg'){e.waitUntil(flush().then(function(){return bgSync('');}));e.waitUntil(MWB.sync(HB()));}
+ else if(d&&d.t==='bak')e.waitUntil(MWB.sync(HB(),{force:d.force}));
+ else if(d&&d.t==='v'){lastV(d.v);down=0;e.waitUntil(alive());}
+ else if(d&&d.t==='bg'){lastV(d.v);down=0;e.waitUntil(flush().then(function(){return bgSync(d.v);}));e.waitUntil(MWB.sync(HB()));}
  // الجهاز لا يردّ — أو يطلب رمز الدخول / تغيّر الرابط: لا عرض فوري من الجوال
  else if(d&&d.t==='down'){down=Date.now();LV='';}
- else if(d&&d.t==='auth'){LV='';CUR={v:'',f:{}};}});
+ // 5.12.121: الجهاز ردّ (فليس مطفأً): الصفحة التالية تُسأل عنه لا من المحفوظ
+ else if(d&&d.t==='auth'){LV='';down=0;CUR={v:'',f:{}};}});
 self.addEventListener('sync',function(e){if(e.tag!=='mw-out')return;
  e.waitUntil(flush().then(waiting).then(function(w){if(w)throw new Error('wait');}));});
-self.addEventListener('periodicsync',function(e){if(e.tag==='mw-pages')e.waitUntil(flush().then(function(){return bgSync('');}));});
+self.addEventListener('periodicsync',function(e){if(e.tag==='mw-pages'){e.waitUntil(MWB.sync(HB(),{soon:1}));e.waitUntil(flush().then(function(){return bgSync('');}));}});
 // 5.12.30: بلا إشعاراتٍ ولا سؤالٍ أبداً. التحديث في الخلفية بما يسمح به المتصفح
 // بصمت (لا يشترط إذناً ولا إشعاراً):
 //  · «sync» (mw-pages): يُطلب كلما أُغلق الرابط أو انطفأت الشاشة — فيُكمل
@@ -1098,6 +1100,7 @@ self.addEventListener('push',function(e){e.waitUntil(drop().then(flush).catch(fu
  .then(function(){return bgSync('');}).then(function(){if(!SY.ok)return retry();}));});
 self.addEventListener('pushsubscriptionchange',function(e){e.waitUntil(drop());});
 self.addEventListener('sync',function(e){if(e.tag!=='mw-pages')return;
+ e.waitUntil(MWB.sync(HB(),{soon:1}));
  e.waitUntil(flush().catch(function(){}).then(function(){return bgSync('');}).then(function(){if(!SY.ok)throw new Error('wait');}));});
 self.addEventListener('notificationclick',function(e){e.notification.close();});
 function noedit(){return new Response('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
@@ -1134,8 +1137,35 @@ function anyPage(){return caches.open(P).then(function(c){return c.keys().then(f
  var home=self.registration.scope.replace(/\/$/,''),k=null;
  ks.forEach(function(x){var v=new URL(x.url);if(k||/\/(offline|api)\//.test(v.pathname))return;k=x;});
  return c.match(home).then(function(h){return h||(k?c.match(k):null);});});});}
+// ══ 5.12.121: «نسخة احتياطية» — محفوظةٌ على الجوال نفسه (`link_backup_ui`) ══
+// صفحتها في خزانةٍ مستقلة لا يمسحها الخروج ولا تغيّر الرابط: تُفتح من الجوال
+// إن أُطفئ الجهاز أو تعطّل، وإن أُوقف الرابط أو تغيّر أو توقّف الحساب
+// المسار وحده (كما في الصفحة `data-base`) — به تُعرف النسخة في الموضعين
+function HB(){return new URL(self.registration.scope).pathname.replace(/\/$/,'');}
+function bakKept(frozen){return caches.open('mw-bak-v1').then(function(c){return c.match(HB()+'/backup');}).then(function(x){
+ if(!x)return null;if(!frozen)return stale(x);
+ // الجهاز يردّ لكن هذا الرابط لم يعد يعمل: صفحةٌ ساكنة لا تسأله ولا تُعيد نفسها
+ return x.text().then(function(t){return new Response(t.replace(' data-base="',' data-base0="').replace(/● مباشر/g,'● محفوظةٌ هنا')
+  .replace(/مباشرةً من الجهاز الرئيسي/g,'من هذا الجهاز').replace(/<nav class="mnav">[\s\S]*?<\/nav>/,''),
+  {status:200,headers:{'Content-Type':'text/html; charset=utf-8','X-MW-From':'phone'}});});});}
+function bakPage(r){var quick=Date.now()-down<60000;
+ return (quick?Promise.reject(0):timed(fetch(r),8000)).then(function(res){
+  if(res.type==='opaqueredirect')return res;if(!ours(res))throw 0;down=0;
+  if(res.headers.get('X-MW-Gone')==='1')wipe();
+  if(res.status===200&&res.headers.get('X-MW-Gone')!=='1'){
+   if(res.headers.get('X-BK')==='1'){var c2=res.clone();caches.open('mw-bak-v1').then(function(c){return c.put(HB()+'/backup',c2);}).catch(function(){});}
+   return res;}
+  return bakKept(true).then(function(x){return x||res;});})
+ .catch(function(){down=Date.now();return bakKept(false).then(function(x){return x||anyPage().then(function(a){return a?stale(a):wait();});});});}
+// صفحة «الرابط موقوف» أو «جارٍ الاتصال» على جوالٍ عليه نسخ: بابٌ إليها
+function withBak(res){return MWB.any().then(function(y){if(!y)return res;return caches.open('mw-bak-v1').then(function(c){return c.match(HB()+'/backup');}).then(function(p){
+ if(!p)return res;return res.text().then(function(t){var a='<p style="text-align:center;margin:26px 0"><a href="'+HB()+'/backup" style="display:inline-block;'+
+  'padding:12px 18px;border-radius:12px;background:#c9a24a;color:#2b2010;font-weight:700;text-decoration:none">🛡️ نسختك الاحتياطية محفوظةٌ هنا — افتحها</a></p>';
+  t=t.indexOf('</body>')>=0?t.replace('</body>',function(){return a+'</body>';}):t+a;var h=bare(res.headers);
+  return new Response(t,{status:res.status,headers:h});});});}).catch(function(){return res;});}
 // لا شيء محفوظ بعد: صفحةٌ تتصل وحدها كل بضع ثوانٍ وتُفتح حين يرد الجهاز
-function wait(){var b=self.registration.scope.replace(/\/$/,'');
+function wait(){return withBak(wait0());}
+function wait0(){var b=self.registration.scope.replace(/\/$/,'');
  // 5.11.22: صفحة الانتظار تقول السبب الحقيقي، وتُصلح نفسها: إن ردّ الجهاز
  // ولم تُفتح الصفحة عبر العامل مرتين — يُزال العامل وتُفتح مباشرةً من الجهاز
  return new Response('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
@@ -1154,6 +1184,10 @@ function wait(){var b=self.registration.scope.replace(/\/$/,'');
  'var go=function(){location.replace(B+(B.indexOf("?")<0?"?":"&")+"mwfresh="+Date.now());};'+
  'if(navigator.serviceWorker&&navigator.serviceWorker.getRegistrations){navigator.serviceWorker.getRegistrations()'+
  '.then(function(rs){return Promise.all(rs.map(function(r){return r.unregister();}));}).then(go,go);}else go();}'+
+ // 5.12.121: لا يُزال العامل إلا والجهاز يردّ والرابط يعمل — وإلا ضاع باب
+ // النسخة الاحتياطية المحفوظة هنا
+ 'function ask(){fetch(B+"/ver",{cache:"no-store",credentials:"same-origin"}).then(function(r){'+
+ 'if(r.headers.get("X-MW")==="1"&&r.headers.get("X-MW-Gone")!=="1"&&r.headers.get("X-MW-Wait")!=="1")direct();else t();}).catch(t);}'+
  'function t(){n++;fetch(B+"/ver",{cache:"no-store",credentials:"same-origin"}).then(function(r){'+
  'if(r.headers.get("X-MW-Wait")==="1"){say("الجهاز الرئيسي يردّ، لكن البرنامج عليه لم يجهّز الرابط بعد — افتح البرنامج على الجهاز (أو انتظر اكتمال فتحه).");return;}'+
  'if(r.headers.get("X-MW-Gone")==="1"){say("هذا الرابط أُوقف أو تغيّر من البرنامج — اطلب الرابط الجديد من «رابط المدير» على الجهاز.");return;}'+
@@ -1166,7 +1200,7 @@ function wait(){var b=self.registration.scope.replace(/\/$/,'');
  'var k=0;try{k=+(sessionStorage.getItem("mw_wait_n")||0)+1;sessionStorage.setItem("mw_wait_n",k);}catch(e){}'+
  'if(k>=3){say("الجهاز يردّ — تُفتح الصفحة مباشرةً منه…");direct();return;}location.reload();'+
  '}).catch(function(){say("لا يصل الجوال إلى الجهاز الرئيسي الآن (محاولة "+n+") — تأكّد من إنترنت الجهاز والجوال"+(location.hostname.indexOf(".ts.net")>0?"، ومن أن Tailscale متصلٌ على الجهاز وعلى الجوال":"")+". يعيد المحاولة وحده.");});}'+
- 'document.getElementById("again").onclick=t;document.getElementById("direct").onclick=direct;'+
+ 'document.getElementById("again").onclick=t;document.getElementById("direct").onclick=ask;'+
  't();setInterval(t,3000);document.addEventListener("visibilitychange",function(){if(!document.hidden)t();});window.addEventListener("online",t);})();'+
  '</script></body></html>',{status:200,headers:{'Content-Type':'text/html; charset=utf-8','X-MW-Page':'wait'}});}
 function none(){return new Response('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'+
@@ -1184,6 +1218,7 @@ self.addEventListener('fetch',function(e){
    return new Response(JSON.stringify({ok:false,error:'الجهاز الرئيسي مغلق أو غير متصل — التسجيل والتعديل يعملان حين يعود'}),
     {status:503,headers:{'Content-Type':'application/json; charset=utf-8'}});}));return;}
  var p=u.pathname;
+ if(p===HB()+'/backup'&&r.mode==='navigate'){e.respondWith(bakPage(r));return;}
  if(/\/logout$/.test(p)){e.respondWith(wipe().then(function(){return fetch(r);}));return;}
  // 5.12.4: نماذج المبيعات والمشتريات الضريبية والجهاز مطفأ — من بياناتها المحفوظة
  var tm=p.match(/\/tax\/api\/(party|bal|sret|pret)$/);
@@ -1230,7 +1265,8 @@ self.addEventListener('fetch',function(e){
   if(res.type==='opaqueredirect')return res;    // تحويلٌ من الجهاز: يتبعه المتصفح
   if(!ours(res))throw new Error('relay');      // صفحة خطأٍ من الوسيط: الجهاز مطفأ
   down=0;
-  if(res.headers.get('X-MW-Gone')==='1'){e.waitUntil(wipe());return res;}
+  if(res.headers.get('X-MW-Gone')==='1'){e.waitUntil(wipe());return withBak(res);}
+  if(res.headers.get('X-MW-Blocked'))return withBak(res);
   if(res.status===200&&(html(res)||/\/offline\/(index|wo|tax)$/.test(p))&&res.headers.get('X-MW-Offline')!=='no'){
    var rv=res.headers.get('X-MW-V'),kf=save?r.headers.get('X-MW-F'):(CUR.v&&CUR.v===rv?(CUR.f[r.url]||null):null);
    e.waitUntil(keep(r.url,res.clone(),kf,save?r.headers.get('X-MW-V'):null));}
@@ -1268,7 +1304,9 @@ def _sw(base):
     # وحده (المتصفح يقارن نصّ العامل فيرى الجديد)
     import config
     ver = str(getattr(config, "APP_VERSION", "")).replace("'", "")
-    body = _SW_JS + f"\nvar SWV='{ver}';\n// jadeite {ver}\n"
+    from services import link_backup_ui
+    body = (link_backup_ui.LIB_JS + _SW_JS
+            + f"\nvar SWV='{ver}';\n// jadeite {ver}\n")
     return _resp(200, body, "text/javascript; charset=utf-8",
                  {"Cache-Control": "no-cache",
                   "Service-Worker-Allowed": base})
@@ -1550,6 +1588,22 @@ def _locate_tenant(token):
 
 
 def handle(method, parts, query, headers, body):
+    """`_route`، ومعه بابٌ إلى النسخ المحفوظة على الجوال إن أُوقف الرابط أو
+    تغيّر (5.12.121) — ولو أُزيل عامل الرابط من المتصفح أو كان بلا https."""
+    r = _route(method, parts, query, headers, body)
+    try:
+        h = r.get("headers") or {}
+        b = r.get("body")
+        if method == "GET" and (h.get("X-MW-Gone") or h.get("X-MW-Blocked")) \
+                and isinstance(b, str) and b.endswith("</body></html>"):
+            from services import link_backup_ui
+            r["body"] = b[:-14] + link_backup_ui.rescue() + "</body></html>"
+    except Exception:                            # noqa: BLE001
+        pass
+    return r
+
+
+def _route(method, parts, query, headers, body):
     """معالج `/m/<رمز>/…` — يستدعيه `photo_server` في خيط الطلب.
 
     5.11.22: لم يجد الرابط رمزه في القاعدة المفتوحة (مصنعٌ آخر دخل · ضاع ملفّ
@@ -1771,6 +1825,13 @@ def _handle_once(method, parts, query, headers, body):
         return _resp(200, _memo(what, (base, v, unl, tax_ok), build),
                      "application/json",
                      {"Cache-Control": "no-store", "X-MW-V": v})
+    # 5.12.121: النسخة الاحتياطية للجوال الذي فتح لوحتها (`link_backup`)
+    if rest[:1] == ["backup"] and len(rest) > 1:
+        if method != "GET":
+            return _resp(405, "", headers={"X-MW-Offline": "no"})
+        from services import link_backup
+        return link_backup.api(rest[1:], query, headers,
+                               _csrf(token, secret))
     # 5.6.0: الهيكل الجديد — الرئيسية والصناديق وحركة المصنع وكشف الحساب
     # وتسجيل العمليات (`services.manager_web`)
     from services import manager_web

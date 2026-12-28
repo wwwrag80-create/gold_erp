@@ -9,9 +9,11 @@
 وأمر «post» في ملف `<الإعداد>.cmd` يضيف قيداً (= «تغيّرت البيانات»).
 """
 import datetime
+import faulthandler
 import json
 import os
 import pathlib
+import signal
 import sys
 import tempfile
 import threading
@@ -110,12 +112,16 @@ with db(readonly=True) as c:
                     ("عميل النسخة",)).fetchone()[0]
 OUT.write_text(json.dumps({"url": url, "data": T, "port": port, "acc": acc}),
                encoding="utf-8")
+if hasattr(faulthandler, "register"):    # «أين وقف الخادم؟» عند تعثّر تجربة
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
 print("ready", url, flush=True)
 cmd = pathlib.Path(str(OUT) + ".cmd")
 while True:
     time.sleep(0.3)
     if cmd.exists():
         what = cmd.read_text(encoding="utf-8").strip()
+        if not what:                     # أُنشئ الملف ولم يُكتب بعد
+            continue
         cmd.unlink()
         if what == "post":
             with db() as c:
@@ -168,6 +174,15 @@ while True:
             tmp.write_text(json.dumps({"v": v, "lines": ls, "n": n},
                                       default=str), encoding="utf-8")
             tmp.replace(str(OUT) + ".last")
+        elif what == "newlink":
+            # 5.12.121: تغيّر الرابط من البرنامج — القديم لا يعمل بعد الآن
+            with db() as c:
+                mw._set(c, mw.K_TOKEN, "changed" + mw._get(c, mw.K_TOKEN)[7:])
+            print("newlink", flush=True)
+        elif what == "oldlink":
+            with db() as c:
+                mw._set(c, mw.K_TOKEN, tok)
+            print("oldlink", flush=True)
         elif what == "pin":
             with db() as c:
                 if hasattr(mw, "set_pin"):

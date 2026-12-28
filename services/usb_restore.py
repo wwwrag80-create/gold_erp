@@ -17,13 +17,21 @@
   منتصفه يُكمَل في التشغيل التالي، وتعذّرُه يعيد القائم كما كان.
 * بيانات الجهاز قبل الاستعادة تبقى في القائمة نفسها: «استعادتها» تراجعٌ.
 * ما يخصّ هذا الجهاز وحده لا يُستبدل: رمزه، وإعداد فلاشاته، ومفاتيح `.env`.
+
+**وملف النسخة من رابط المدير (5.12.121)**: المحفوظ على جوال المدير
+(`services.link_backup`) بترتيب الفلاشة نفسه — يُختار الملف كما نُزّل (أو يُعثر
+عليه في «التنزيلات» وسطح المكتب والفلاشة)، فيُفكّ إلى مجلدٍ مؤقت ويُستعاد
+بالخطوات نفسها.
 """
+import atexit
 import json
 import os
 import shutil
 import sqlite3
+import tempfile
 import threading
 import time
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -45,6 +53,9 @@ CODE = um.EXACT_PREFIX                  # app_code… يُعالَج بإصدا�
 AUTH = "data/auth_cache.json"
 
 _BUSY = threading.Lock()
+FILE_GLOB = "TreeSoft_Backup_*.zip"     # الاسم الذي يُنزَّل به من الرابط
+_OPENED = {}                            # (الملف, بصمته) ← مجلده المفكوك
+_OPEN_LOCK = threading.Lock()
 
 
 class RestoreError(um.MirrorError):
@@ -187,6 +198,132 @@ def _local_source():
             "last_ok": 0.0, "version": "", "snaps": snaps}
 
 
+# ── ملف النسخة من رابط المدير (5.12.121) ──────────────────────────────
+
+def file_source(path):
+    """وصف ملف نسخةٍ نُزّل من رابط المدير — أو None إن لم يكن منه.
+
+    يُقرأ منه سطرٌ واحد، ولا يُفكّ إلا حين يُقارَن أو يُستعاد (`_open_file`)."""
+    p = Path(path)
+    try:
+        with zipfile.ZipFile(p) as z:
+            top = um.ROOT_NAME + "/"
+            mk = json.loads(z.read(top + um.MARKER).decode("utf-8"))
+            st = json.loads(z.read(top + um.STATE_NAME).decode("utf-8"))
+            if not any(n.startswith(top + "Data/data/")
+                       and n.endswith("/" + MAIN_DB) for n in z.namelist()):
+                return None
+    except (OSError, ValueError, KeyError, RuntimeError,
+            zipfile.BadZipFile, NotImplementedError):
+        return None
+    if not isinstance(mk, dict) or not isinstance(st, dict):
+        return None
+    when = st.get("last_ok") or 0.0
+    pc = mk.get("pc") or ""
+    return {"kind": "file", "mroot": "", "root": str(p), "drive": p.name,
+            "file": str(p), "label": "", "old": False, "id": "", "prev": [],
+            "last": {}, "factory": mk.get("factory") or "", "pc": pc,
+            "relink": bool(mk.get("relink")), "last_ok": when, "upto": when,
+            "version": st.get("version") or "",
+            "snaps": [_snap("latest", "latest", "نسخة من رابط المدير", "",
+                            when, pc=pc)]}
+
+
+def _files():
+    """ملفات النسخ حيث يضعها الناس: التنزيلات · سطح المكتب · جذر الفلاشة."""
+    places = []
+    try:
+        home = Path.home()
+        places = [home / "Downloads", home / "Desktop",
+                  home / "OneDrive" / "Desktop", home / "Documents"]
+    except Exception:
+        pass
+    try:
+        places += [Path(r) for r in um._drive_roots()]
+    except Exception:
+        pass
+    out, seen = [], set()
+    with um._quiet_errors():
+        for d in places:
+            try:
+                found = sorted(d.glob(FILE_GLOB), key=_mtime, reverse=True)
+            except OSError:
+                continue
+            for p in found[:5]:
+                s = file_source(p) if str(p) not in seen else None
+                seen.add(str(p))
+                if s:
+                    out.append(s)
+    out.sort(key=lambda s: -s["snaps"][0]["when"])
+    return out[:6]
+
+
+def _open_file(src):
+    """يفكّ ملف النسخة إلى مجلدٍ مؤقت (مرةً واحدة) ويضع مكانه في `src`."""
+    if src.get("kind") != "file":
+        return
+    p = Path(src["file"])
+    with _OPEN_LOCK:
+        try:
+            s = p.stat()
+        except OSError:
+            raise RestoreError(f"الملف «{p.name}» لم يعد موجوداً في مكانه")
+        key = (str(p), s.st_size, s.st_mtime_ns)
+        d = _OPENED.get(key)
+        if d is None or not (Path(d) / um.ROOT_NAME / "Data").is_dir():
+            d = _OPENED[key] = _unzip(p)
+    mroot = Path(d) / um.ROOT_NAME
+    src["mroot"] = str(mroot)
+    src["snaps"][0]["data"] = str(mroot / "Data")
+
+
+def _close_file(src):
+    with _OPEN_LOCK:
+        for k in [k for k in _OPENED if k[0] == src.get("file")]:
+            shutil.rmtree(_OPENED.pop(k), ignore_errors=True)
+
+
+def _unzip(p):
+    tmp = Path(tempfile.gettempdir())
+    try:
+        for d in tmp.glob("treesoft_zip_*"):     # بقايا مرةٍ سابقة
+            if time.time() - _mtime(d) > 86400:
+                shutil.rmtree(d, ignore_errors=True)
+    except OSError:
+        pass
+    d = Path(tempfile.mkdtemp(prefix="treesoft_zip_"))
+    atexit.register(shutil.rmtree, str(d), ignore_errors=True)
+    try:
+        with zipfile.ZipFile(p) as z:
+            top = um.ROOT_NAME + "/"
+            infos = [i for i in z.infolist() if i.filename.startswith(top)
+                     and not i.is_dir()]
+            _free_local(tmp, sum(i.file_size for i in infos),
+                        margin=50 * 1024 * 1024)
+            for i in infos:
+                parts = i.filename.split("/")
+                if ".." in parts or any(":" in x or "\\" in x or not x
+                                        for x in parts):
+                    raise RestoreError("هذا الملف ليس نسخةً من البرنامج")
+                dst = d.joinpath(*parts)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                with z.open(i) as fi, open(dst, "wb") as fo:
+                    shutil.copyfileobj(fi, fo, 1 << 20)
+    except BaseException as e:
+        shutil.rmtree(d, ignore_errors=True)
+        if isinstance(e, RestoreError):
+            raise
+        if isinstance(e, OSError) and _full(e):
+            raise RestoreError("امتلأ قرص هذا الجهاز — لم يتغيّر شيء في "
+                               "بياناتك")
+        if isinstance(e, Exception):
+            raise RestoreError(
+                f"الملف «{p.name}» ناقصٌ أو تالف — نزّله من رابط المدير مرةً "
+                "أخرى، وانقله كما هو. لم يتغيّر شيء في بياناتك.")
+        raise
+    return str(d)
+
+
 def sources(local=True):
     """كل ما يمكن الاستعادة منه الآن: الفلاشات والأقراص الموصولة أولاً."""
     out = []
@@ -207,6 +344,7 @@ def sources(local=True):
                     s = None
                 if s:
                     out.append(s)
+    out += _files()
     # ما أكمل عليه جهازٌ آخر بعد هذا الجهاز أولاً — ثم الأحدث
     mine = {t["id"] for t in um.targets()}
     out.sort(key=lambda s: (s["old"], s["id"] in mine
@@ -224,6 +362,8 @@ def resolve(path):
     مجلد يومٍ من History، أو مجلد بياناتٍ منسوخ — أو None."""
     p = Path(path)
     if p.is_file():
+        if p.suffix.lower() == ".zip":
+            return file_source(p)
         p = p.parent
     with um._quiet_errors():
         try:
@@ -248,6 +388,10 @@ def resolve(path):
                                        or p.name.lower() == "data"
                                        or p == d / "data"):
                     return _plain_source(d)
+            for f in sorted(p.glob(FILE_GLOB), key=_mtime, reverse=True):
+                s = file_source(f)       # مجلدٌ فيه ملف النسخة نفسه
+                if s:
+                    return s
         except OSError:
             return None
     return None
@@ -404,6 +548,7 @@ def einvoice_back(snap):
 
 def compare(src, snap):
     """كل ما يلزم لسؤالٍ واضح قبل الاستعادة."""
+    _open_file(src)
     here = summary(um._base())
     there = summary(snap["data"], still=True)
     empty = not here["entries"] and not here["last"]
@@ -700,7 +845,10 @@ def prepare(src, snap, adopt=True, on_progress=None):
     if not _BUSY.acquire(blocking=False):
         raise RestoreError("استعادةٌ أخرى جارية الآن")
     try:
-        return _prepare(src, snap, adopt, on_progress or (lambda p, t: None))
+        out = _prepare(src, snap, adopt, on_progress or (lambda p, t: None))
+        if src.get("kind") == "file":    # جُهّزت كلها هنا: لا يبقى منها مؤقت
+            _close_file(src)
+        return out
     except sqlite3.DatabaseError as e:
         raise RestoreError(f"تعذّرت قراءة النسخة: {e}")
     except RestoreError:
@@ -803,6 +951,7 @@ def _prepare(src, snap, adopt, say):
             "الاستعادة — فلا يقرأ برنامجٌ قديم بيانات أحدث منه.")
     base = um._base()
     say(0.0, "قراءة محتوى النسخة…")
+    _open_file(src)
     guard = _flash_guard(src)
     lost = []                            # ما تعذّرت قراءته: يُقال ولا يوقف
     try:
@@ -880,7 +1029,7 @@ def _prepare(src, snap, adopt, say):
                 "stale": _stale(base, dbs), "settings": udir_files,
                 "from": {k: src.get(k) for k in
                          ("kind", "id", "prev", "root", "drive", "pc",
-                          "last_ok", "factory")},
+                          "last_ok", "factory", "relink")},
                 "snap": {k: snap[k] for k in ("key", "kind", "title", "when")},
                 "adopt": bool(adopt and can_continue(src)),
                 "code": code_v, "summary": now}
@@ -1188,7 +1337,18 @@ def result_text(d):
             + (f"\n⚠ {len(lost)} من الصور أو الملفات تالفٌ على الفلاشة فلم "
                f"يُنسخ ({'، '.join(Path(x).name for x in lost[:3])}"
                + ("…" if len(lost) > 3 else "") + ") — والحسابات كلها سليمة"
-               if lost else ""))
+               if lost else "")
+            + ("\nالربط مع هيئة الزكاة لا يُحفظ في نسخة الرابط: اربط هذا الجهاز "
+               "برمزٍ جديد من بوابة «فاتورة»" if (d.get("from") or {}).get(
+                   "relink") and not _has_zatca_key() else ""))
+
+
+def _has_zatca_key():
+    try:
+        return any((um._base() / "data").glob(
+            "**/fatoora/egs_production.json"))
+    except OSError:
+        return False
 
 
 def _boot_message(text):

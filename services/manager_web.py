@@ -643,7 +643,8 @@ def panel_locked(conn, key):
 # ══════════════════════════════════════════════════════════════════
 
 # 5.12.4: المبيعات والمشتريات الضريبية تُحفظ كذلك (يُسجَّل منها والجهاز مطفأ)
-NO_OFFLINE = ("sec", "tax", "api", "vis", "login", "logout")
+# 5.12.121: «backup» له خزانته المستقلة على الجوال (`link_backup_ui`)
+NO_OFFLINE = ("sec", "tax", "api", "vis", "login", "logout", "backup")
 OFFLINE_MAX = 12000                  # أقصى ما يُحفظ على الجوال
 # 5.12.5: حركة الطقم لآخر الأطقم وحدها (كانت لكل طقمٍ منذ البداية — آلاف
 # الصفحات)، وإصدار شكل الصفحات المحفوظة (يُرفع حين يتغيّر شكلها وحده)
@@ -1101,6 +1102,8 @@ _ICON = {
     "trash": '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2'
              '-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
     "edit": '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
+    "backup": '<path d="M12 2 4 5v6c0 5 3.4 9.3 8 11 4.6-1.7 8-6 8-11V5Z"/>'
+              '<path d="M12 8v7"/><path d="m9 12 3 3 3-3"/>',
     "lock": '<rect x="3" y="11" width="18" height="11" rx="2"/>'
             '<path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
 }
@@ -1587,7 +1590,8 @@ def frame(base, active, title, inner, csrf="", css="", js="", sub=""):
 
 
 # صفحاتٌ فيها نماذج إدخال — لا تُعاد وحدها أبداً (يظهر شريط «بيانات جديدة»)
-NO_LIVE = ("ops", "sec", "taxs", "taxp", "tax", "sale", "purchase")
+NO_LIVE = ("ops", "sec", "taxs", "taxp", "tax", "sale", "purchase",
+           "backup")
 
 LIVE_CSS = ""
 
@@ -1852,7 +1856,7 @@ _LOCK_JS = r"""
 # ══════════════════════════════════════════════════════════════════
 
 ROUTES = ("home", "ages", "sets", "boxes", "moves", "stmt", "analytics", "ops",
-          "doc", "api", "taxs", "taxp", "tax", "sec")
+          "doc", "api", "taxs", "taxp", "tax", "sec", "backup")
 
 
 def handles(rest, query):
@@ -1959,6 +1963,8 @@ def route(method, rest, query, headers, body, base, csrf, pin_set=False):
         return _json({"ok": False, "error": "غير موجود"}, 404)
     if method != "GET":
         return _resp(405, "")
+    if head == "backup":
+        return _backup_page(base, headers, csrf)
     _pick_year(query)
     if head == "api":
         with db(readonly=True) as conn:
@@ -2478,7 +2484,8 @@ def home(conn, base, csrf):
 
     def tile(key, title, sub, href, main=False, badge=""):
         title = title + (lk(key) if key in dict(lockable()) else "")
-        return (f'<a class="tile{" main" if main else ""}" href="{_e(href)}">'
+        return (f'<a class="tile{" main" if main else ""}" data-k="{key}" '
+                f'href="{_e(href)}">'
                 f'{icon(key, 38)}<b>{_e(title)}</b>'
                 + (f'<small>{_e(sub)}</small>' if sub else "")
                 + (f'<span class="n">{_e(badge)}</span>' if badge else "")
@@ -2519,6 +2526,9 @@ def home(conn, base, csrf):
              _link(base, "/taxs")),
         tile("purchase", "المشتريات الضريبية" + lk("tax"), "مشتريات ذهب · "
              "مرتجع · المشتريات النقدية · السجل", _link(base, "/taxp")),
+        # 5.12.121: محفوظةٌ على الجوال نفسه — تُنزَّل والجهاز مطفأ أو تالف
+        tile("backup", "نسخة احتياطية", "تُحفظ وحدها على هذا الجهاز — افتحها "
+             "مرةً لتبدأ", _link(base, "/backup")),
         # 5.12.52: بلا نصٍّ تحتها — اسمها يكفي
         tile("lock", "الرموز والأقفال", "", _link(base, "/sec"))))
     # 5.11.3: لوحات «المزيد» مفتوحةٌ دائماً عند الفتح — وتُطوى بالنقر عليها
@@ -2536,7 +2546,9 @@ def home(conn, base, csrf):
            "transform .15s}.more[open]>summary::before{transform:"
            "rotate(-90deg)}.more .mhint{font-weight:500;font-size:13px;"
            "opacity:.7}.more[open] .mhint{display:none}")
-    return frame(base, "home", "الرئيسية", inner, csrf, css=css)
+    from services import link_backup_ui
+    return frame(base, "home", "الرئيسية", inner, csrf, css=css,
+                 js=link_backup_ui.HOME_JS)
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -4581,6 +4593,26 @@ def _lock_page(base, csrf, why):
         '<p class="note">التسجيل من الرابط يكتب في الدفاتر مباشرةً. '
         f'لتفعيله: <a href="{_e(base + "/sec")}">🔐 الرموز والأقفال</a> ← '
         '«السماح بالتسجيل».</p></div>'), csrf)
+
+
+def _backup_page(base, headers, csrf):
+    """5.12.121: لوحة «نسخة احتياطية» — أول فتحٍ لها (برمز اللوحات إن كان
+    لها رمز) يعلّم هذا الجوال، فتُحفظ عليه النسخة وحدها بعد ذلك."""
+    from database.database import db
+    from services import link_backup, link_backup_ui
+    with db(readonly=True) as conn:
+        if not link_backup.may_open(conn, headers, csrf):
+            return _resp(200, unlock_page(base, csrf, base + "/backup"))
+        new = not link_backup.enrolled(conn, headers, csrf)
+        val = link_backup._cookie_value(conn, csrf)
+    if new:
+        with db() as conn:
+            _mw()._audit(conn, WEB_USER, "رابط المدير: جوالٌ (أو كمبيوتر) "
+                         "بدأ حفظ النسخة الاحتياطية عليه")
+    ck = (f"{link_backup.COOKIE}={val}; Path={base}; Max-Age="
+          f"{link_backup.COOKIE_DAYS * 86400}; HttpOnly; SameSite=Lax")
+    return _resp(200, link_backup_ui.page(base, csrf),
+                 headers={"X-BK": "1", "Set-Cookie": ck})
 
 
 def unlock_page(base, csrf, nxt, error=""):

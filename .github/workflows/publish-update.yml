@@ -121,6 +121,7 @@ jobs:
           python tools/check_phone_capture.py
           python tools/check_update_restart.py
           python tools/check_link_offline.py
+          python tools/check_link_backup.py
           python tools/check_link_push.py
           python tools/check_tax_vat_cols.py
           python tools/check_set_card.py
