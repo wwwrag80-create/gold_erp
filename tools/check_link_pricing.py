@@ -248,7 +248,10 @@ def by_post(s):
         elif li["by"] == "n":
             x["wage18"] = round(tx.incl_doc_net(float(li["v"])) / x["w18"], 6)
         elif s["mode"] == "wage":
-            x["wage18"] = SETS[li["no"][1:]][1] if li["no"][0] == "@" else 5
+            with db(readonly=True) as c:             # أجر بطاقته — كما تقرؤه الصفحة (0010 كذلك)
+                r = c.execute("SELECT wage_per_gram FROM work_orders WHERE work_order_no=? AND is_deleted=0",
+                              (no,)).fetchone()
+            x["wage18"] = float(r[0]) if r else 5
         lines.append(x)
     raw = {"party": CUS if s["head"] == "taxs" else SUP, "subtype": "standard", "date": D, "pay": "credit",
            "pricing": s["mode"], "src": s["src"], "stock": STOCK if s["src"] == "free" else dest,
@@ -361,7 +364,7 @@ def facts(head, ids):
 
 
 print("── 1) الصفحتان في المتصفّح")
-B = browser()
+B = None if os.environ.get("NO_BROWSER") else browser()   # NO_BROWSER=1: كجهازٍ بلا متصفّح
 if B is None:
     print("  · المتصفّح غير مثبّت على هذا الجهاز — يُفحص الترحيل وحده")
 else:
@@ -383,7 +386,7 @@ bad = {"seen": [], "kp": [], "doc": [], "fail": []}
 n_auto = 0
 for s in ALL:
     got = B["docs"].get(str(s["i"])) if B else by_post(s)
-    d = desk(s) if B or s["mode"] == "auto" or s["src"] == "free" else None
+    d = desk(s)
     tag = f"{s['i']} {tax_web.PAGES[s['head']]} {s['mode']} {s['src']} «{s['name']}»"
     if not got or not got["ok"] or not d or not d["ok"]:
         bad["fail"].append((tag, got and got["msg"], d and d["msg"]))
