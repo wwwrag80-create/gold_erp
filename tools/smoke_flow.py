@@ -3970,7 +3970,9 @@ def main():
     check("وخطوات الإقلاع مسمّاة تُعرض على البوابة وهي تُنفَّذ",
           len(_steps9) >= 7
           and all(isinstance(a, str) and callable(b) for a, b in _steps9)
-          and "قاعدة البيانات" in _steps9[0][0],
+          # 5.12.119: القاعدة المفقودة تُستعاد **قبل** أن تُنشأ فارغةً مكانها
+          and "سلامة البيانات" in _steps9[0][0]
+          and "قاعدة البيانات" in _steps9[1][0],
           f"{len(_steps9)} خطوات")
     _init9 = _insp9.getsource(_gw9.GateWindow.__init__)
     # 4.97: المشهد يُبنى كاملاً قبل أول إطار والنافذة شفّافةٌ حتى تظهر
@@ -9959,7 +9961,9 @@ def main():
           "single_instance.claim(app)" in _main122
           and "GOLD_ERP_RELAUNCH" in _main122
           and "GOLD_ERP_RELAUNCH" in _mw122
-          and "GOLD_ERP_RELAUNCH" in _bk122)
+          # 5.12.119: نافذة النسخ تعيد التشغيل بالطريق نفسه (`spawn_again`)
+          and "default_relaunch()" in _bk122
+          and "startDetached" not in _bk122)
     try:
         from PyQt5 import QtWidgets as _QW122, QtTest as _QT122
         _app122 = _QW122.QApplication.instance() or _QW122.QApplication([])

@@ -424,8 +424,8 @@ def _applied_profile_ver(tenant_id=None):
                 tenant_db.unpin_thread_tenant()
             if not path.exists():
                 return 0
-            c = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
-                                timeout=5)
+            c = sqlite3.connect(path.resolve().as_uri() + "?mode=ro",
+                                uri=True, timeout=5)
             try:
                 r = c.execute("SELECT value FROM app_settings WHERE key=?",
                               (account_profile.KEY_VER,)).fetchone()

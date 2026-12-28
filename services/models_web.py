@@ -1533,8 +1533,8 @@ def _locate_tenant(token):
                  "years/*/" + Path(str(t["path"])).name))]
     for tid, path in paths:
         try:
-            c = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
-                                timeout=3)
+            c = sqlite3.connect(path.resolve().as_uri() + "?mode=ro",
+                                uri=True, timeout=3)
             try:
                 r = c.execute("SELECT value FROM app_settings WHERE key=?",
                               (K_TOKEN,)).fetchone()

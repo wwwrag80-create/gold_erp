@@ -448,6 +448,7 @@ class MainWindow(QtWidgets.QMainWindow):
         QtCore.QTimer.singleShot(1500, self._boot_ok)
         # وبعد تحديثٍ: تأكيدٌ صغير بالإصدار الجديد
         QtCore.QTimer.singleShot(2500, self._announce_version)
+        QtCore.QTimer.singleShot(1200, self._say_recovered)
         # 5.7.1: إن كانت حماية المخزون موقوفةً مؤقتاً — تنبيهٌ واضح عند الدخول
         QtCore.QTimer.singleShot(2200, self._warn_guard_off)
         # 5.11.19: العملاء المتأخرون في السداد — تنبيهٌ مرةً في اليوم
@@ -2318,6 +2319,13 @@ class MainWindow(QtWidgets.QMainWindow):
                            7000)
         except Exception:
             pass
+
+    def _say_recovered(self):
+        """5.12.119: ملف البيانات كان مفقوداً أو تالفاً فاستُعيد وحده من آخر
+        نسخةٍ سليمة عند الدخول — يُقال مرةً واحدة، فقد يكون بعدها عملٌ."""
+        text = (self.user or {}).pop("recovered", "")
+        if text:
+            info(self, text + ".")
 
     def _announce_version(self):
         """أول تشغيلٍ بإصدارٍ جديد: «✔ تم التحديث إلى …» — مرةً واحدة."""

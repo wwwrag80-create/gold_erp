@@ -231,7 +231,6 @@ def migrate_legacy_into(base_dir, tenant_id):
     يُستدعى عند أول دخول للمالك بعد الترقية، فلا تضيع بياناته السابقة
     ولا تُرى من بقية المصانع.
     """
-    import shutil
     base = Path(base_dir)
     legacy = base / "data" / LEGACY_NAME
     target = tenant_db_path(base, tenant_id)
@@ -239,11 +238,15 @@ def migrate_legacy_into(base_dir, tenant_id):
         return False
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(legacy, target)
-        for ext in ("-wal", "-shm"):
-            src = Path(str(legacy) + ext)
-            if src.exists():
-                shutil.copy2(src, Path(str(target) + ext))
+        # 5.12.119: لقطةٌ كاملة مفحوصة بجوار مكانها ثم توضع فيه دفعةً واحدة —
+        # كان امتلاء القرص في منتصف النسخ يترك للحساب قاعدةً ناقصة
+        from services import usb_mirror
+        tmp = target.with_name(target.name + ".moving")
+        try:
+            usb_mirror.read_db(legacy, tmp)
+            os.replace(tmp, target)
+        finally:
+            tmp.unlink(missing_ok=True)
         # نُبقي الأصل كنسخة احتياطية بدل حذفه
         legacy.rename(legacy.with_name("gold_erp_legacy_backup.db"))
         return True

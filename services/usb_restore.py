@@ -174,6 +174,8 @@ def _local_source():
         if (d / "new").exists() or not is_data_dir(old):
             continue
         inf = _json(d / "info.json")
+        if (inf.get("from") or {}).get("kind") == "backup":
+            continue        # قاعدةٌ واحدة: تراجُعها من «النسخ الاحتياطية»
         when = inf.get("at") or _mtime(d)
         snaps.append(_snap(d.name, "local", "بيانات هذا الجهاز قبل استعادة "
                            + um._when(when), old, when))
@@ -576,9 +578,9 @@ def _write_json(path, d):
             data=json.dumps(d, ensure_ascii=False).encode("utf-8"))
 
 
-def _free_local(base, need):
+def _free_local(base, need, margin=None):
     free = shutil.disk_usage(str(base)).free
-    if free - need < MARGIN:
+    if free - need < (MARGIN if margin is None else margin):
         raise RestoreError(
             f"المساحة على هذا الجهاز لا تكفي — يلزم {need / 1048576:,.0f} م.ب "
             f"والمتاح {free / 1048576:,.0f} م.ب")
@@ -610,6 +612,57 @@ def prepare(src, snap, adopt=True, on_progress=None):
                                "شيء في بياناتك")
         raise RestoreError("انقطعت قراءة الفلاشة أثناء النسخ — لم يتغيّر شيء "
                            f"في بياناتك. صِلها جيداً وأعد المحاولة. ({e})")
+    finally:
+        _BUSY.release()
+
+
+def prepare_backup(path, dst):
+    """نسخةٌ من «النسخ الاحتياطية» (5.12.119) تُجهَّز لتحلّ محلّ القاعدة `dst`
+    أول التشغيل التالي — بالتركيب نفسه الذي للفلاشة.
+
+    False إن كانت القاعدة خارج مجلد البيانات (فتُسترجع في مكانها)."""
+    base = um._base()
+    try:
+        rel = Path(dst).resolve().relative_to(base.resolve()).as_posix()
+    except ValueError:
+        return False
+    if not _BUSY.acquire(blocking=False):
+        raise RestoreError("استعادةٌ أخرى جارية الآن")
+    work = None
+    try:
+        if (_json(base / PLAN).get("from") or {}).get("kind") == "backup":
+            cancel()                     # اختار نسخةً أخرى قبل إعادة التشغيل
+        size = os.stat(path).st_size
+        _free_local(base, 2 * size, margin=20 * 1024 * 1024)
+        _drop_unfinished(base)
+        work = um._new_name(base / WORK,
+                            datetime.now().strftime("%Y%m%d_%H%M%S"))
+        new = work / "new" / rel
+        new.parent.mkdir(parents=True)
+        um.read_db(path, new)
+        _check_tables(new, Path(path).name)
+        with open(new, "r+b") as f:
+            os.fsync(f.fileno())
+        plan = {"stamp": work.name, "at": time.time(), "items": [rel],
+                "dbs": [rel], "stale": [], "settings": [],
+                "from": {"kind": "backup"},
+                "snap": {"key": Path(path).name, "kind": "backup",
+                         "title": "نسخة احتياطية", "when": _mtime(path)},
+                "adopt": False, "code": "", "summary": summary(work / "new")}
+        _write_json(work / "info.json", plan)
+        _write_json(base / PLAN, plan)
+        return True
+    except BaseException as e:
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
+        if isinstance(e, sqlite3.DatabaseError):
+            raise RestoreError(f"تعذّرت قراءة النسخة: {e}")
+        if isinstance(e, OSError) and (
+                getattr(e, "errno", None) == 28
+                or getattr(e, "winerror", None) in (39, 112)):
+            raise RestoreError("امتلأ قرص هذا الجهاز — لم يتغيّر شيء في "
+                               "بياناتك")
+        raise
     finally:
         _BUSY.release()
 

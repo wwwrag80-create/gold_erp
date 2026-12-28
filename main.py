@@ -351,10 +351,11 @@ def prepare_steps():
                                  ensure_internal_counterparties)
 
     def _recover():
-        # استرداد تلقائي: إن كانت القاعدة مفقودة تُسحب أحدث نسخة
+        # استرداد تلقائي: إن كانت القاعدة مفقودة أو تالفة تُسحب أحدث نسخة
+        # سليمة. 5.12.119: **قبل** إنشاء الجداول — كان بعده فلا يعمل أبداً
         try:
             from services import storage
-            rec = storage.auto_recover()
+            rec = storage.heal_shared()
             if rec.get("recovered"):
                 print(f"[recovery] استُعيدت البيانات من {rec['from']}")
         except Exception:
@@ -449,8 +450,8 @@ def prepare_steps():
 def _steps(create_tables, _recover, migrate_schema, run_migrations_files,
            seed_initial_data, ensure_new_accounts, _identities, _branding):
     return [
-        ("جارٍ تجهيز قاعدة البيانات…", create_tables),
         ("جارٍ التحقّق من سلامة البيانات…", _recover),
+        ("جارٍ تجهيز قاعدة البيانات…", create_tables),
         ("جارٍ ترقية المخطّط…", migrate_schema),
         ("جارٍ تطبيق التحديثات…", run_migrations_files),
         ("جارٍ تهيئة شجرة الحسابات…", seed_initial_data),

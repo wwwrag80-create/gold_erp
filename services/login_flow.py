@@ -44,7 +44,29 @@ def _diagnosed(msg):
 
 
 def bootstrap_tenant_db():
-    """يُنشئ جداول المصنع وشجرة حساباته إن كانت قاعدته جديدة."""
+    """يُنشئ جداول المصنع وشجرة حساباته إن كانت قاعدته جديدة.
+
+    5.12.119: والقاعدة المفقودة أو التالفة تُستعاد أولاً من أحدث نسخةٍ
+    سليمة — كانت تُنشأ فارغةً فيظنّ صاحبها أن بياناته ضاعت، أو يتعذّر
+    الدخول. وتلفٌ لا يظهر إلا أثناء فتحها يُصلَح بالطريقة نفسها مرةً."""
+    import sqlite3
+
+    from services import storage
+    storage.heal()
+    try:
+        _bootstrap_tenant_db()
+    except sqlite3.OperationalError:
+        raise                                    # محجوزةٌ أو لا تُفتح الآن
+    except sqlite3.DatabaseError as e:
+        if isinstance(e, sqlite3.IntegrityError) or not (
+                "malformed" in str(e) or "not a database" in str(e)):
+            raise
+        if not storage.auto_recover(force=True)["recovered"]:
+            raise
+        _bootstrap_tenant_db()
+
+
+def _bootstrap_tenant_db():
     from database.database import (create_tables, db, migrate_schema,
                                    run_migrations_files)
     from database.seed import (ensure_new_accounts, ensure_system_tags,
@@ -140,6 +162,10 @@ def _after_auth(session, user, say=_noop):
         if tid:
             say("جارٍ تجهيز مساحة الحساب…")
             tenant_db.set_active_tenant(tid)
+            # قاعدة الحساب المفقودة تعود من نسخها هي — قبل أن تحلّ محلّها
+            # القاعدة المشتركة القديمة (5.12.119)
+            from services import storage
+            storage.heal()
             if session.get("is_super"):
                 tenant_db.migrate_legacy_into(config.BASE_DIR, tid)
         # 5.11: سنة عمل المستخدم — إن كانت سنةً مستقلة فقاعدتها هي
@@ -175,6 +201,18 @@ def _after_auth(session, user, say=_noop):
     try:
         from services import storage
         storage.start_backup_worker()
+    except Exception:
+        pass
+    try:
+        # ما استُعيد وحده من نسخةٍ يُقال ويُسجَّل — لا يُكتشف بالصدفة
+        from services import storage
+        told = storage.take_recovered()
+        if told:
+            session["recovered"] = told
+            from database.database import db
+            from services.audit import log_action
+            with db() as conn:
+                log_action(conn, user, "auto_recover", "database", 0, told)
     except Exception:
         pass
     say(session.get("notice") or "")

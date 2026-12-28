@@ -139,6 +139,8 @@ jobs:
           python tools/check_full_window.py
           python tools/check_split_notice.py
           python tools/check_buy_auto.py
+          python tools/check_link_pricing.py
+          python tools/check_restore.py
 
       - name: النشر — الحزمة ثم البيان، وتبقى آخر حزمتين، ثم التحقق
         env:

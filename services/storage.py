@@ -21,8 +21,8 @@
 * **كل استرجاع قابلٌ للتراجع**: قبل استبدال البيانات تُؤخذ نسخة
   «قبل الاسترجاع» تظهر في القائمة نفسها.
 
-**الاسترداد التلقائي**: عند الإقلاع، إن كانت قاعدة البيانات مفقودة
-تُسحب أحدث نسخة متوفرة وتُستعاد بسلاسة.
+**الاسترداد التلقائي**: عند الإقلاع والدخول وفتح السنة، إن كانت قاعدة
+البيانات مفقودةً أو تالفة تُستعاد من أحدث نسخةٍ سليمة، والتالفة تُحفظ جانباً.
 """
 import os
 import shutil
@@ -203,6 +203,45 @@ def unhide_directory(path):
 # 3) النسخ الاحتياطي
 # ══════════════════════════════════════════════════════════════════
 
+class Stalled(OSError):
+    """القاعدة محجوزةٌ ولا تتقدّم نسختها — لا تُنتظر إلى ما لا نهاية."""
+
+
+STALL_SEC = 20.0                  # أطول وقفةٍ بلا تقدّم قبل أن يُقال السبب
+
+
+def _uri(path, params="mode=ro"):
+    """عنوان ملف القاعدة — يصحّ ولو في اسم المجلد # أو % أو ? أو مسافة."""
+    return Path(path).resolve().as_uri() + "?" + params
+
+
+def _open_backup(path):
+    """نسخةٌ محفوظة تُفتح للقراءة وحدها، ولا يُكتب بجوارها شيء."""
+    import sqlite3
+    still = not Path(str(path) + "-wal").exists()
+    return sqlite3.connect(
+        _uri(path, "mode=ro" + ("&immutable=1" if still else "")), uri=True,
+        timeout=5)
+
+
+def _copy_pages(src_con, dst_con, pages=64, sleep=0.002, stall=None):
+    """`Connection.backup` لا يتوقف أبداً إن بقي أحد الملفين محجوزاً: يعيد
+    المحاولة إلى الأبد فتتجمّد الواجهة. هنا وقفةٌ بلا تقدّم تُنهيه بخطأ —
+    ويبقى الملف الوجهة كما كان (النسخ كلّه معاملةٌ واحدة)."""
+    import time as _t
+    limit = STALL_SEC if stall is None else stall
+    seen = [None, _t.monotonic()]
+
+    def step(_status, left, _total):
+        now = _t.monotonic()
+        if left != seen[0]:
+            seen[:] = [left, now]
+        elif now - seen[1] > limit:
+            raise Stalled("قاعدة البيانات محجوزةٌ لعمليةٍ أخرى — أغلق البرنامج"
+                          " وافتحه ثم أعد المحاولة")
+    src_con.backup(dst_con, pages=pages, sleep=sleep, progress=step)
+
+
 def safe_copy_db(source, dest):
     """ينسخ قاعدة البيانات بواجهة SQLite لا بنسخ الملف.
 
@@ -212,18 +251,61 @@ def safe_copy_db(source, dest):
     فلا تتجمّد الواجهة ولا تتلف النسخة.
     """
     import sqlite3
-    src_con = sqlite3.connect(f"file:{source}?mode=ro", uri=True,
-                              timeout=5)
+    src_con = sqlite3.connect(_uri(source), uri=True, timeout=1)
     try:
         dst_con = sqlite3.connect(str(dest))
         try:
             # 64 صفحة لكل دفعة، مع تنفّس 2 مللي ثانية بينها
-            src_con.backup(dst_con, pages=64, sleep=0.002)
+            _copy_pages(src_con, dst_con)
         finally:
             dst_con.close()
     finally:
         src_con.close()
     return dest
+
+
+def _disk_full(e):
+    return (getattr(e, "errno", None) == 28
+            or getattr(e, "winerror", None) in (39, 112)
+            or "is full" in str(e).lower())
+
+
+FULL = ("امتلأ القرص فلم تُحفظ النسخة — وبياناتك كما هي لم تتغيّر.\nأفرغ مساحةً"
+        " على القرص ثم أعد المحاولة")
+
+
+def _write_copy(source, dest):
+    """النسخة تُكتب باسمٍ مؤقت ثم تأخذ اسمها كاملةً: لا نسخة ناقصة تظهر في
+    القائمة إن امتلأ القرص أو انقطعت الكهرباء (5.12.119)."""
+    part = Path(str(dest) + ".part")
+    try:
+        try:
+            safe_copy_db(source, part)
+        except Exception as e:                    # noqa: BLE001
+            if _disk_full(e):
+                raise
+            try:
+                # محجوزةٌ أو تعذّر فتحها: ملفّها **مع** ملف WAL ثم لقطةٌ منهما
+                from services import usb_mirror
+                part.unlink(missing_ok=True)
+                usb_mirror.read_db(source, part)
+            except Exception as e2:               # noqa: BLE001
+                if _disk_full(e2):
+                    raise
+                # القاعدة نفسها تالفة: تُحفظ كما هي (قبل استرجاعٍ يصلحها)
+                part.unlink(missing_ok=True)
+                shutil.copy2(source, part)
+        os.replace(part, dest)
+    except Exception as e:
+        if _disk_full(e):
+            raise ValueError(FULL) from e
+        raise
+    finally:
+        for x in ("", "-wal", "-shm", "-journal"):
+            try:
+                Path(str(part) + x).unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _digest(path):
@@ -253,10 +335,8 @@ def make_backup(reason="auto", src=None, force=False, purge=True):
     while dest.exists():                       # نسختان في الثانية نفسها
         n += 1
         dest = dest_dir / f"{DB_NAME}_{stamp}-{n}_{reason}.bak"
-    try:
-        safe_copy_db(source, dest)
-    except Exception:
-        shutil.copy2(source, dest)          # بديل عند أي تعذّر
+    _write_copy(source, dest)
+    _note_source(dest, source)
     keep_always = force or reason.startswith("before_") or reason == "manual"
     if prev and not keep_always:
         try:
@@ -265,6 +345,11 @@ def make_backup(reason="auto", src=None, force=False, purge=True):
                 return prev[0]["path"]
         except Exception:
             pass
+    sound = verify_backup(dest)[0]
+    if not sound and prev and not keep_always and \
+            not verify_backup(prev[0]["path"])[0]:
+        dest.unlink(missing_ok=True)     # نسخةٌ واحدة من القاعدة التالفة تكفي
+        return prev[0]["path"]
     # الإعدادات المرافقة
     for name in ("tenant.json", "nav_layout.json"):
         f = data_dir() / name
@@ -273,9 +358,55 @@ def make_backup(reason="auto", src=None, force=False, purge=True):
                 shutil.copy2(f, dest_dir / f"{name}_{stamp}.bak")
             except Exception:
                 pass
-    if purge:
+    # 5.12.119: القاعدة تلفت؟ لا يُحذف شيءٌ من النسخ السابقة السليمة — كانت
+    # عشرون نسخةً تالفة تمحو كل ما قبلها في يوم عمل
+    if purge and sound:
         purge_old()
     return str(dest)
+
+
+SOURCES = "sources.json"          # من أي ملفٍ أُخذت كل نسخة
+
+
+def _sources():
+    import json
+    try:
+        d = json.loads((backup_dir() / SOURCES).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:                             # noqa: BLE001
+        return {}
+
+
+def _note_source(dest, source):
+    """يُحفظ مع كل نسخةٍ مسار قاعدتها: مجلد النسخ على الجهاز واحد، وقد يعمل
+    عليه البرنامج من فلاشةٍ أو من قرصٍ آخر — فلا تُستعاد نسخةُ هذه إلى تلك."""
+    import json
+    try:
+        folder = Path(dest).parent
+        d = {k: v for k, v in _sources().items() if (folder / k).exists()}
+        d[Path(dest).name] = str(Path(source).resolve())
+        tmp = folder / (SOURCES + ".part")
+        tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1),
+                       encoding="utf-8")
+        os.replace(tmp, folder / SOURCES)
+    except Exception:                             # noqa: BLE001
+        pass
+
+
+def _installed():
+    """البرنامج المثبَّت على مجلد بياناته المعتاد (لا فلاشة ولا اختبار)."""
+    from core import config as _cfg
+    return bool(getattr(sys, "frozen", False)
+                and not (os.environ.get(_cfg.DATA_DIR_ENV) or "").strip())
+
+
+def _own(backup, dst, sources):
+    """النسخة من هذه القاعدة نفسها؟ وما قبل 5.12.119 بلا مصدرٍ محفوظ:
+    يُعدّ لها في التثبيت العادي وحده."""
+    src = sources.get(backup["name"])
+    if not src:
+        return _installed()
+    return os.path.normcase(src) == os.path.normcase(str(dst.resolve()))
 
 
 def _stamp_of(name):
@@ -298,7 +429,8 @@ def purge_old(keep=KEEP_LAST):
         rows = list_backups()
         for r in rows[keep:]:
             try:
-                Path(r["path"]).unlink(missing_ok=True)
+                for x in ("-wal", "-shm", ""):
+                    Path(r["path"] + x).unlink(missing_ok=True)
                 removed += 1
                 st = _stamp_of(r["name"]).split("-")[0]
                 for comp in backup_dir().glob(f"*.json_{st}.bak"):
@@ -332,9 +464,8 @@ def list_backups():
 
 def verify_backup(path):
     """هل النسخة سليمة وقابلة للاسترجاع؟ يعيد (سليمة، سبب)."""
-    import sqlite3
     try:
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        con = _open_backup(path)
         try:
             ok = con.execute("PRAGMA quick_check").fetchone()[0]
             if str(ok).lower() != "ok":
@@ -352,7 +483,10 @@ def verify_backup(path):
         finally:
             con.close()
     except Exception as ex:
-        return False, str(ex)[:150]
+        t = str(ex)
+        if "not a database" in t or "malformed" in t:
+            t = "الملف تالف"
+        return False, t[:150]
 
 
 class BackupWorker(threading.Thread):
@@ -403,39 +537,202 @@ def status():
 # 4) الاسترداد التلقائي
 # ══════════════════════════════════════════════════════════════════
 
-def auto_recover(target=None):
-    """يستعيد أحدث نسخة إن كانت قاعدة البيانات مفقودة.
+RESET_MARK = ".data_reset_at"     # تهيئةٌ كاملة طلبها المستخدم: لا تُسترجع
+RECOVERED = ".recovered.json"      # ما استُعيد تلقائياً — يُقال مرةً واحدة
 
-    يُستدعى **قبل** تهيئة قاعدة البيانات في `main.py`، فيلتقط حالة
-    حذف الملف بالخطأ أو تلف القرص ويعيد آخر نسخة سليمة تلقائياً.
-    """
-    dst = Path(target) if target else db_path()
-    if dst.exists() and dst.stat().st_size > 0:
-        return {"recovered": False, "reason": "قاعدة البيانات موجودة"}
-    backups = list_backups()
-    if not backups:
-        return {"recovered": False, "reason": "لا توجد نسخة احتياطية"}
-    latest = backups[0]
+
+def _base_dir():
+    import config
+    return Path(str(config.BASE_DIR))
+
+
+def mark_reset():
+    """التهيئة الكاملة تحذف القواعد عمداً: النسخ التي قبلها لا تعود وحدها
+    (تبقى في القائمة لمن يريدها)."""
+    import time as _t
     try:
-        # تحقق من سلامة النسخة قبل اعتمادها
-        import sqlite3
-        con = sqlite3.connect(latest["path"])
+        d = _base_dir() / "data"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / RESET_MARK).write_text(repr(_t.time()), encoding="utf-8")
+    except Exception:                             # noqa: BLE001
+        pass
+
+
+def _reset_at():
+    try:
+        return float((_base_dir() / "data" / RESET_MARK)
+                     .read_text(encoding="utf-8"))
+    except Exception:                             # noqa: BLE001
+        return 0.0
+
+
+def db_state(path):
+    """حال ملف القاعدة: missing · bad · ok. و«محجوزة» ليست تالفة."""
+    import sqlite3
+    p = Path(path)
+    try:
+        if not p.exists() or p.stat().st_size == 0:
+            return "missing"
+    except OSError:
+        return "ok"
+    try:
+        con = sqlite3.connect(str(p), timeout=2)
         try:
-            n = con.execute(
-                "SELECT COUNT(*) FROM sqlite_master"
-                " WHERE type='table'").fetchone()[0]
-            if n < 5:
-                return {"recovered": False, "reason": "النسخة غير صالحة"}
+            con.execute("PRAGMA schema_version").fetchone()
+            names = {r[0] for r in con.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            for t in ("accounts", "users", "journal_entries",
+                      "journal_lines"):
+                if t in names:
+                    con.execute(f"SELECT * FROM {t} LIMIT 1").fetchone()
         finally:
             con.close()
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        for ext in ("-wal", "-shm"):
-            Path(str(dst) + ext).unlink(missing_ok=True)
-        shutil.copy2(latest["path"], dst)
-        return {"recovered": True, "from": latest["name"],
-                "when": latest["when"]}
-    except Exception as e:
-        return {"recovered": False, "reason": str(e)[:150]}
+    except sqlite3.OperationalError:
+        return "ok"                      # محجوزة أو لا تُفتح الآن — لا تُمسّ
+    except sqlite3.DatabaseError:
+        return "bad"
+    return "ok"
+
+
+def _aside(dst):
+    """القاعدة التالفة تُنقل جانباً بملفّاتها — لا يُحذف منها شيء."""
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    n, keep = 1, dst.with_name(f"{dst.name}.damaged_{stamp}")
+    while keep.exists():
+        n += 1
+        keep = dst.with_name(f"{dst.name}.damaged_{stamp}-{n}")
+    for x in ("-wal", "-shm", "-journal", ""):   # القاعدة نفسها آخراً
+        p = Path(str(dst) + x)
+        if p.exists():
+            os.replace(p, str(keep) + x)
+    return keep
+
+
+def auto_recover(target=None, force=False):
+    """يستعيد أحدث نسخةٍ **سليمة** إن كانت القاعدة مفقودةً أو تالفة.
+
+    يُستدعى قبل فتح القاعدة وإنشاء جداولها (الإقلاع، ودخول الحساب، وفتح
+    السنة). 5.12.119: كان يُستدعى بعد إنشاء الجداول فلا يجد شيئاً مفقوداً،
+    ولا يجرّب إلا أحدث نسخةٍ ولو كانت تالفة، ولا يعرف قواعد الحسابات. الآن
+    يمرّ على النسخ من الأحدث حتى يجد السليمة، ويبنيها بجوار مكانها ثم
+    يضعها فيه دفعةً واحدة، والتالفة تُنقل جانباً ولا تُحذف.
+
+    `force`: ظهر التلف أثناء فتحها (في موضعٍ لا يصله الفحص السريع)."""
+    dst = Path(target) if target else db_path()
+    state = "bad" if force else db_state(dst)
+    if state == "ok":
+        return {"recovered": False, "reason": "قاعدة البيانات موجودة"}
+    since = _reset_at()
+    tried = []
+    tmp = Path(str(dst) + ".recovering")
+    known = _sources()
+    for b in list_backups():
+        try:
+            if not _own(b, dst, known):
+                continue
+            if since and Path(b["path"]).stat().st_mtime <= since:
+                continue
+            ok, why = verify_backup(b["path"])
+            if not ok:
+                tried.append(f"{b['name']}: {why}")
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp.unlink(missing_ok=True)
+            con = _open_backup(b["path"])
+            try:
+                import sqlite3
+                out = sqlite3.connect(str(tmp))
+                try:
+                    _copy_pages(con, out, pages=-1)
+                finally:
+                    out.close()
+            finally:
+                con.close()
+            with open(tmp, "r+b") as f:
+                os.fsync(f.fileno())
+            try:
+                from database.database import close_thread_connection
+                close_thread_connection()
+            except Exception:                     # noqa: BLE001
+                pass
+            kept = _aside(dst) if state == "bad" else None
+            for x in ("-wal", "-shm", "-journal"):
+                p = Path(str(dst) + x)
+                if p.exists():                    # بقايا قاعدةٍ لم تعد موجودة
+                    os.replace(p, str(dst) + f".lost{x}")
+            os.replace(tmp, dst)
+            res = {"recovered": True, "from": b["name"], "when": b["when"],
+                   "why": state, "kept": str(kept or ""), "entries": why}
+            _tell(res)
+            return res
+        except Exception as e:                    # noqa: BLE001
+            if _disk_full(e):
+                return {"recovered": False, "reason": FULL, "state": state}
+            tried.append(f"{b['name']}: {e}"[:200])
+        finally:
+            for x in ("", "-wal", "-shm", "-journal"):
+                try:
+                    Path(str(tmp) + x).unlink(missing_ok=True)
+                except OSError:
+                    pass
+    return {"recovered": False, "state": state, "tried": tried,
+            "reason": ("كل النسخ الاحتياطية تالفة" if tried
+                       else "لا توجد نسخة احتياطية")}
+
+
+def _tell(res):
+    """يُحفظ ما استُعيد ليُقال في شاشة الدخول وسجلّ النشاط — مرةً واحدة."""
+    import json
+    try:
+        d = _base_dir() / "data"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / RECOVERED).write_text(json.dumps(res, ensure_ascii=False),
+                                   encoding="utf-8")
+    except Exception:                             # noqa: BLE001
+        pass
+
+
+def take_recovered():
+    """نصّ ما استُعيد تلقائياً منذ آخر سؤال — ثم يُمحى."""
+    import json
+    try:
+        p = _base_dir() / "data" / RECOVERED
+        d = json.loads(p.read_text(encoding="utf-8"))
+        p.unlink(missing_ok=True)
+    except Exception:                             # noqa: BLE001
+        return ""
+    return (("ملف البيانات كان تالفاً" if d.get("why") == "bad"
+             else "ملف البيانات كان مفقوداً")
+            + f" — فاستُعيد وحده من نسخة {d.get('when')} ({d.get('entries')})."
+              " راجع ما أُدخل بعدها")
+
+
+def heal_shared():
+    """قبل الدخول: القاعدة المشتركة القديمة (`data/gold_erp.db`).
+
+    تُستعاد فقط إن كانت هي قاعدة العمل (لا حسابات على الجهاز): وإلا فقد
+    انتقلت بياناتها إلى حسابها ولا تعود — لا تُرى بيانات حسابٍ في غيره."""
+    from services import tenant_db
+    dst = db_path()
+    if tenant_db.list_tenant_dbs(_base_dir()) or \
+            dst.with_name("gold_erp_legacy_backup.db").exists():
+        if db_state(dst) == "bad":
+            _aside(dst)                           # فارغةٌ تُنشأ من جديد
+        return {"recovered": False, "reason": "البيانات في حساباتها"}
+    return auto_recover(dst)
+
+
+def heal():
+    """قبل فتح قاعدة الحساب أو السنة: المفقودة والتالفة تُستعادان من نسخها.
+
+    يرفع خطأً واضحاً إن كانت تالفةً ولا نسخة سليمة — ولا يُنشئ فوقها."""
+    r = auto_recover()
+    if not r["recovered"] and r.get("state") == "bad":
+        raise ValueError(
+            "ملف بيانات هذا الحساب تالف، ولم تُستعد نسخةٌ منه: "
+            f"{r['reason']}.\nلم يُحذف شيء — استعد من الفلاشة من شاشة الدخول"
+            f" («استعادة من فلاشة»).\nالملف: {db_path()}")
+    return r
 
 
 def einvoice_head(path):
@@ -444,8 +741,7 @@ def einvoice_head(path):
     يُقرأ للقراءة وحدها: يُقارَن به قبل الاسترجاع (5.0.7)."""
     import sqlite3
     try:
-        con = sqlite3.connect(f"file:{Path(path)}?mode=ro", uri=True,
-                              timeout=5)
+        con = sqlite3.connect(_uri(path), uri=True, timeout=5)
         try:
             if not con.execute("SELECT 1 FROM sqlite_master WHERE"
                                " type='table' AND name='fatoora_documents'"
@@ -474,12 +770,16 @@ def einvoice_rollback(backup_path):
     return cur, einvoice_head(backup_path)
 
 
-def restore(backup_path, target=None):
+def restore(backup_path, target=None, staged=False):
     """يسترجع نسخة محددة — ويحفظ الحالية أولاً نسخةً «قبل الاسترجاع».
 
-    الاستبدال عبر واجهة `sqlite3.backup` **داخل** ملف القاعدة القائم لا
-    بنسخ الملف فوقه: الاتصالات المفتوحة تقرأ المحتوى الجديد مباشرة،
-    ولا يبقى ملف WAL قديمٌ يخلط بيانات النسختين.
+    `staged` (5.12.119، وهو ما تستعمله نافذة النسخ): تُجهَّز النسخة وتُفحص
+    الآن وتوضع مكان القاعدة **أول التشغيل التالي** قبل أن يفتحها أحد
+    (`usb_restore.apply_pending`): لا قفل يمنعها، ولا خيط خلفي يكتب فيها
+    قبل إعادة التشغيل، وانقطاع الكهرباء يُكمَل أو تبقى البيانات كما هي.
+    يُعيد pending=True. وإلا (أو كانت القاعدة خارج مجلد البيانات) فالاستبدال
+    عبر `sqlite3.backup` **داخل** ملف القاعدة القائم: الاتصالات المفتوحة
+    تقرأ المحتوى الجديد مباشرة، ولا يبقى ملف WAL قديمٌ يخلط النسختين.
     """
     import sqlite3
     dst = Path(target) if target else db_path()
@@ -495,22 +795,33 @@ def restore(backup_path, target=None):
         # التدوير قبل قراءتها. يُدوَّر بعد اكتمال الاسترجاع.
         before = make_backup("before_restore", src=dst, force=True,
                              purge=False)
+    if staged:
+        from services import usb_restore
+        if usb_restore.prepare_backup(src, dst):
+            purge_old()
+            return {"restored": src.name, "before": before, "pending": True}
     try:
         from database.database import close_thread_connection
         close_thread_connection()
     except Exception:
         pass
     dst.parent.mkdir(parents=True, exist_ok=True)
-    s_con = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
-    d_con = sqlite3.connect(str(dst), timeout=30)
+    if db_state(dst) == "bad":
+        _aside(dst)                      # لا يُكتب داخل ملفٍ تالف
+    s_con = _open_backup(src)
+    d_con = sqlite3.connect(str(dst), timeout=1)
     try:
-        s_con.backup(d_con, pages=256, sleep=0.002)
+        _copy_pages(s_con, d_con, pages=256)
         d_con.commit()
+    except sqlite3.OperationalError as e:
+        if _disk_full(e):
+            raise ValueError(FULL) from e
+        raise
     finally:
         d_con.close()
         s_con.close()
     purge_old()
-    return {"restored": src.name, "before": before}
+    return {"restored": src.name, "before": before, "pending": False}
 
 
 def info():

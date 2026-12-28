@@ -6,15 +6,12 @@
 آخر 20 نسخة بتاريخها وسببها، و«استرجاع» أيٍّ منها بضغطة — مع نسخةٍ
 «قبل الاسترجاع» تُؤخذ تلقائياً فيُتراجَع عن الاسترجاع نفسه إن لزم.
 """
-import os
-import sys
-
 from PyQt5 import QtCore, QtWidgets
 
 from ui import kit
 
 from services import storage
-from ui.widgets.common import ask, err, fill, info, make_table
+from ui.widgets.common import ask, err, fill, info, make_table, run_bg
 from ui.widgets.table_fit import fit_columns
 
 COLS = ["#", "التاريخ والوقت", "النوع", "الحجم (ك.ب)", "الملف"]
@@ -125,13 +122,20 @@ class BackupsDialog(QtWidgets.QDialog):
                    "فتستطيع الرجوع إليها من هذه القائمة.\n"
                    "• يُعاد تشغيل النظام بعدها ليقرأ البيانات المسترجعة."):
             return
-        try:
-            storage.restore(r["path"])
-        except Exception as e:                        # noqa: BLE001
-            err(self, e)
+        # 5.12.119: تُجهَّز وتُفحص هنا، وتوضع مكان البيانات عند الفتح التالي
+        # قبل أن يلمسها شيء — فلا يفشل الاسترجاع بقفلٍ ولا يقف في منتصفه
+        done, res, ex = run_bg(
+            lambda: storage.restore(r["path"], staged=True), self,
+            "جارٍ تجهيز النسخة وفحصها…")
+        if ex is not None:
+            err(self, ex)
+            return
+        if not done:
             return
         self.restored = True
-        info(self, "تم الاسترجاع بنجاح.\n\nسيُعاد تشغيل النظام الآن.")
+        info(self, ("النسخة جاهزة وسليمة.\n\nيُعاد تشغيل النظام الآن فتظهر "
+                    "بياناتها." if (res or {}).get("pending") else
+                    "تم الاسترجاع بنجاح.\n\nسيُعاد تشغيل النظام الآن."))
         self.accept()
         restart_app()
 
@@ -145,19 +149,12 @@ class BackupsDialog(QtWidgets.QDialog):
 
 
 def restart_app():
-    """يُعيد تشغيل البرنامج — فتُقرأ البيانات المسترجعة من أولها."""
-    app = QtWidgets.QApplication.instance()
-    try:
-        exe = sys.executable
-        args = sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv
-        if not os.environ.get("QT_QPA_PLATFORM") == "offscreen":
-            # 5.0.5: الجديدة تنتظر خروج هذه (`services.single_instance`)
-            os.environ["GOLD_ERP_RELAUNCH"] = "1"
-            QtCore.QProcess.startDetached(exe, list(args))
-    except Exception:
-        pass
-    if app is not None:
-        QtCore.QTimer.singleShot(0, app.quit)
+    """يُعيد تشغيل البرنامج — فتُقرأ البيانات المسترجعة من أولها.
+
+    بالطريقة نفسها التي للاستعادة من الفلاشة (5.12.119): النافذة تُغلق
+    إغلاقها العادي، والجديد لا يبدأ إلا بعد خروج هذا تماماً."""
+    from ui import usb_restore_dialog
+    usb_restore_dialog.default_relaunch()
 
 
 def open_dialog(parent=None, user=None):

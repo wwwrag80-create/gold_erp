@@ -714,6 +714,49 @@ def undo_plain(conn, o, username):
                f" {od.get('doc_no')}")
 
 
+def redo_plain(conn, o, username):
+    """عكس `undo_plain` (5.12.119): استعادة فاتورة مشترياتٍ عادية حُذفت —
+    بطاقات أطقمها تعود إلى الخزنة كما كانت، ورصيد الرقم التجميعي معها.
+
+    يُرفض إن أُدخل أحد أرقامها من جديد بعد الحذف (لا رقم لطقمين). يعيد
+    معرّفات بطاقاتها."""
+    from models.inventory import adjust_bulk_wo
+    od = dict(o)
+    singles, bulks, taken = [], [], []
+    if not od.get("free_lines"):
+        for ln in conn.execute(
+                "SELECT l.wo_no, l.registered_weight reg, w.id wid,"
+                " w.is_deleted wdel, COALESCE(w.is_bulk,0) bulk"
+                " FROM set_purchase_lines l JOIN work_orders w"
+                " ON w.id=l.work_order_id WHERE l.doc_id=? ORDER BY l.line_no",
+                (od["id"],)).fetchall():
+            if ln["bulk"]:
+                bulks.append((ln["wid"], float(ln["reg"] or 0)))
+                continue
+            if ln["wdel"] and conn.execute(
+                    "SELECT 1 FROM work_orders WHERE work_order_no=? AND"
+                    " is_deleted=0 AND id<>?",
+                    (ln["wo_no"], ln["wid"])).fetchone():
+                taken.append(ln["wo_no"])
+            singles.append((ln["wid"], ln["wdel"]))
+    if taken:
+        raise ValueError(
+            "أُدخلت هذه الأرقام إلى الخزنة من جديد بعد حذف الفاتورة: "
+            + "، ".join(taken) + "\nلا يكون لطقمين رقمٌ واحد — احذف الجديد "
+            "أولاً إن أردت استعادة هذه الفاتورة.")
+    for wid, gone in singles:
+        if gone:
+            conn.execute("UPDATE work_orders SET is_deleted=0, out_doc=''"
+                         " WHERE id=?", (wid,))
+            log_action(conn, username, "restore", "work_orders", wid,
+                       "استعادة فاتورة المشتريات العادية")
+    for wid, reg in bulks:
+        adjust_bulk_wo(conn, reg, username, wo_id=wid)
+    conn.execute("UPDATE set_purchases SET is_deleted=0 WHERE id=?",
+                 (od["id"],))
+    return [wid for wid, _g in singles]
+
+
 def lines_for_edit(conn, doc_id):
     """أسطر الفاتورة كما كُتبت — لإعادتها إلى الشاشة عند التعديل."""
     ensure_schema(conn)

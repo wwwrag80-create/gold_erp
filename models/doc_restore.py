@@ -14,7 +14,7 @@
 **يُرفض بسببٍ واضح** ولا يُحفظ منه شيء:
   · طقمٌ في الفاتورة صار في مستندٍ آخر (بِيع ثانيةً أو رُدّ) — استعادتها
     تجعله يخرج مرتين.
-  · سطر وزنٍ حُذفت بطاقته مع الفاتورة.
+  · طقمٌ حُذف هو نفسه من الخزنة بعد حذف فاتورته، أو أُدخل رقمه من جديد.
   · تاريخه في فترةٍ مقفلة.
 
 والدمج ليس حذفاً: الفاتورة المدموجة صار وزنها في الباقية، فلا تظهر هنا.
@@ -31,7 +31,7 @@ KINDS = {"sale": "فاتورة المبيعات", "sale_return": "فاتورة �
          "set_purchase_return": "مرتجع المشتريات العادي"}
 # نوع المستند ← جدوله وعمود رقمه
 _TABLES = {"invoices": "invoice_no", "vouchers": "voucher_no",
-           "fixing_ops": "op_no"}
+           "fixing_ops": "op_no", "set_purchases": "doc_no"}
 
 
 def _has(conn, table):
@@ -251,13 +251,18 @@ def _restore(conn, entry_id, username):
             " w.is_bulk, w.is_deleted, w.work_order_no FROM invoice_items it"
             " JOIN work_orders w ON w.id=it.work_order_id"
             " WHERE it.invoice_id=?", (sid,)).fetchall()
-        gone = [r["work_order_no"] for r in items if r["is_deleted"]]
+        from models.inventory import (adjust_bulk_wo, is_weight_no,
+                                      revive_weight_stubs)
+        gone = [r["work_order_no"] for r in items if r["is_deleted"]
+                and not is_weight_no(r["work_order_no"])]
         if gone:
             raise ValueError(
-                "في الفاتورة سطرٌ حُذفت بطاقته معها (" + "، ".join(gone[:5])
-                + ") — لا تُستعاد؛ أدخلها من جديد من شاشة المبيعات.")
+                "حُذف من الخزنة بعد حذف الفاتورة: " + "، ".join(gone[:5])
+                + "\nلا تُستعاد بلا أطقمها — أدخلها من جديد من "
+                + ("شاشة المشتريات." if _buy else "شاشة المبيعات."))
         wos = [r["wid"] for r in items]
-        from models.inventory import adjust_bulk_wo
+        # 5.12.119: أسطر الذهب بالوزن (بلا باركود) تعود بطاقاتها معها
+        revive_weight_stubs(conn, wos, username)
         from models.operations import _one_move
         with _one_move(conn, wos, username):
             conn.execute("UPDATE invoices SET is_deleted=0 WHERE id=?",
@@ -291,9 +296,23 @@ def _restore(conn, entry_id, username):
         conn.execute("UPDATE workshop_losses SET is_deleted=0 WHERE id=?"
                      " OR entry_id=?", (sid or 0, eid))
     elif src == "set_purchases":
-        raise ValueError("فاتورة المشتريات العادية حُذفت أطقمها معها — لا"
-                         " تُستعاد؛ أدخلها من جديد من شاشة المشتريات"
-                         " الضريبية.")
+        # 5.12.119: تعود أطقمها إلى الخزنة معها — كانت تُرفض
+        from models import set_purchases as _sp
+        o = conn.execute("SELECT * FROM set_purchases WHERE id=?",
+                         (sid,)).fetchone()
+        if not o:
+            raise ValueError("الفاتورة غير موجودة")
+        table, rec_id = "set_purchases", o["id"]
+        kind = ("set_purchase_return" if o["kind"] == "purchase_return"
+                else "set_purchase")
+        from models.operations import _one_move
+        with _one_move(conn, [r[0] for r in conn.execute(
+                "SELECT work_order_id FROM set_purchase_lines WHERE doc_id=?"
+                " AND work_order_id IS NOT NULL", (sid,))], username):
+            _sp.redo_plain(conn, o, username)
+            conn.execute("UPDATE journal_entries SET is_deleted=0,"
+                         " deleted_by=NULL, deleted_at=NULL WHERE id=?",
+                         (eid,))
     elif src not in (None, "", "manual"):
         raise ValueError("هذا النوع من العمليات لا يُستعاد من هنا")
 

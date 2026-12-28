@@ -1641,6 +1641,27 @@ def retire_weight_stubs(conn, wo_ids, username):
     return done
 
 
+def revive_weight_stubs(conn, wo_ids, username):
+    """عكس `retire_weight_stubs` (5.12.119): فاتورةٌ فيها سطرٌ بالوزن وحده
+    تُستعاد بعد حذفها — تعود بطاقته المخفية، وقيدُ إثباتها إن كان لها قيد
+    طُوي معها. (كانت الاستعادة تُرفض.)"""
+    for wid in dict.fromkeys(i for i in (wo_ids or []) if i):
+        wo = conn.execute("SELECT * FROM work_orders WHERE id=?"
+                          " AND is_deleted=1", (wid,)).fetchone()
+        if not wo or not is_weight_no(wo["work_order_no"]):
+            continue
+        conn.execute("UPDATE work_orders SET is_deleted=0 WHERE id=?", (wid,))
+        if wo["entry_id"]:
+            conn.execute(
+                "UPDATE journal_entries SET is_deleted=0, deleted_by=NULL,"
+                " deleted_at=NULL WHERE id=? AND is_deleted=1 AND"
+                " source_table='work_orders'", (wo["entry_id"],))
+            from models import integrity
+            integrity.mark(conn, wo["entry_id"])
+        log_action(conn, username, "restore", "work_orders", wid,
+                   "عودة بطاقة سطرٍ بالوزن مع استعادة فاتورته")
+
+
 def migrate_weight_labels(conn):
     """أسطر الوزن التي كتبتها 5.12.52 «وزن N» ظاهرةً ⇒ «⚖N» الداخلي.
 

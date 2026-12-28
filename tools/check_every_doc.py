@@ -181,7 +181,7 @@ def around(name, fn):
     ids = live(c, top)
     for h in health(c):
         bad(f"بعد «{name}»: {h}")
-    gone, KEEP[0] = [], name != "plain_buy"
+    gone, KEEP[0] = [], True
     c.execute("SAVEPOINT back")
     for eid in ids:
         if eid in gone or not c.execute(
@@ -233,6 +233,79 @@ t0 = time.time()
 with db() as c:
     CONN.append(c)
     ids = full_seed.seed(c, around=around)
+
+# ══ 5.12.119: ما كانت استعادته تُرفض ══
+from models import invoices, set_purchases  # noqa: E402
+from models import inventory as inv  # noqa: E402
+
+DAY = time.strftime("%Y-%m-%d")
+
+
+def weight_line(c, sale=True, more=()):
+    """فاتورةٌ فيها سطر ذهبٍ بالوزن بلا باركود — كما ترحّلها الشاشة."""
+    no = inv.next_weight_label(c)
+    wo = inv.create_direct_stock(c, no, 33.0, 0, 0, .5, 20, DAY, U) if sale \
+        else inv.create_return_stub(c, no, 21.5, 0, 0, .5, 14, U)
+    cart = [{"work_order_id": wo["id"],
+             "weight": float(wo["registered_weight"])}] + [
+        {"work_order_id": ids["W"][n], "weight": w} for n, w in more]
+    fn = invoices.create_sale if sale else invoices.create_sale_return
+    return fn(c, ids["A"], cart, DAY, U, apply_vat=False)
+
+
+def spare(c):
+    """طقمٌ في الخزنة بوزنه كله."""
+    r = c.execute("SELECT work_order_no n, registered_weight w FROM"
+                  " work_orders WHERE status='in_stock' AND is_deleted=0 AND"
+                  " is_bulk=0 AND work_order_no GLOB '7[0-9][0-9]' ORDER BY id"
+                  " LIMIT 1").fetchone()
+    return r["n"], float(r["w"])
+
+
+def vault_buy(c, *lines):
+    return set_purchases.create_purchase(
+        c, ids["S"], DAY, f"V-{N[0]}-{lines[0][:2]}", [
+            {"wo_no": n, "registered": w, "weight": w, "karat": k, "wage": 9,
+             "model_no": "M1"} for n, w, k in lines], U, mode="vault",
+        vat=False)
+
+
+MORE = [("بيعٌ بالوزن بلا باركود", lambda c: weight_line(c)),
+        ("مرتجعٌ بالوزن بلا باركود", lambda c: weight_line(c, False)),
+        ("بيعٌ بالوزن ومعه طقمٌ و0010",
+         lambda c: weight_line(c, True, [spare(c), ("0010", 2.5)])),
+        ("مشترياتٌ عادية: طقمان إلى الخزنة",
+         lambda c: vault_buy(c, ("9101", 12.345, 18), ("9102", 7.5, 21))),
+        ("مشترياتٌ عادية: طقمٌ و0010",
+         lambda c: vault_buy(c, ("9103", 4.4, 18), ("0010", 6.25, 18)))]
+with db() as c:
+    CONN[0] = c
+    for name, fn in MORE:
+        was = N[2]
+        try:
+            around(name, lambda: fn(c))
+        except Exception as e:                       # noqa: BLE001
+            bad(name, e)
+        if N[2] == was:
+            bad(f"«{name}» لم تُستعد")
+    # رقمٌ أُدخل من جديد بعد حذف فاتورته: يُرفض بسببه وبلا أثر
+    r = vault_buy(c, ("9200", 3, 18))
+    eid = c.execute("SELECT entry_id FROM set_purchases WHERE id=?",
+                    (r["id"],)).fetchone()[0]
+    drop(c, eid)
+    r2 = vault_buy(c, ("9200", 5, 18))
+    s0 = snap(c)
+    e = tried(c, "رقمٌ أُدخل من جديد", lambda: doc_restore.restore(c, eid, U))
+    if e is None or "9200" not in str(e) or diff(s0, snap(c)):
+        bad(f"استعادة رقمٍ أُدخل من جديد: {e} {diff(s0, snap(c))}")
+    drop(c, c.execute("SELECT entry_id FROM set_purchases WHERE id=?",
+                      (r2["id"],)).fetchone()[0])
+    doc_restore.restore(c, eid, U)       # وبعد حذف الجديد تُستعاد
+    for h in health(c):
+        bad(f"بعد استعادة 9200: {h}")
+    names = {d["eid"]: d["label"] for d in doc_restore.deleted_docs(c)}
+    if eid in names:
+        bad("المستعاد ما زال في قائمة المحذوفات")
 with db(readonly=True) as c:             # عجز خزينة التصنيع يُرحَّل (كان يُرفض)
     if not c.execute(
             "SELECT 1 FROM journal_lines l JOIN journal_entries e ON"

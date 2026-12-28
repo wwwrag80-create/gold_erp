@@ -213,6 +213,12 @@ def full_reset(conn, wipe_backups_too=True, wipe_other_tenants=True):
 
     result["local"] = wipe_local(conn)
     if wipe_other_tenants:
+        try:
+            # ما حُذف عمداً لا يعود وحده من نسخه (5.12.119)
+            from services import storage
+            storage.mark_reset()
+        except Exception:
+            pass
         # قواعد المصانع الأخرى على الجهاز — نُبقي المصنع النشط لأنه
         # فُرِّغ للتوّ وأُعيد بناء شجرته
         try:
