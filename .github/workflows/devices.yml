@@ -112,5 +112,6 @@ jobs:
           tools/check_model_profit_print.py tools/check_usb_mirror.py
           tools/check_usb_restore.py tools/check_restore.py
           tools/check_link_backup.py
+          tools/check_link_fresh.py
           tools/check_new_year_opening.py
           tools/check_year_db.py
