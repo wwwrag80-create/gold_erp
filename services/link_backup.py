@@ -51,11 +51,16 @@ PART = 1024 * 1024                       # يُنزَّل أجزاءً: انقط
 IDLE = 600.0                             # النسخة المجهَّزة تبقى في الذاكرة
 SMALL = 2 * 1024 * 1024                  # أكبر ملف إعداداتٍ يدخلها
 SMALL_ALL = 30 * 1024 * 1024
+DRAFTS = ".drafts"                       # مسوّدات الشاشات (`services.drafts`)
 PHOTO_RAW = 350 * 1024                   # صورةٌ أكبر من هذا تُصغَّر للجوال
 PHOTO_W = 1600
 PHOTO_DIRS = ("model_images", "invoice_photos")
+# 5.12.123: وما تحتهما كذلك — صور الفواتير المعلّقة والمسوّدات، وأصول صور
+# الموديلات المحسّنة (تُطبع «بخلفيتها» ويُعاد التحسين منها). والأصول آخراً
+PHOTO_SUBS = ("model_images", "invoice_photos", "invoice_photos/pending",
+              "model_images/_original")
 # مجلداتٌ في مساحة الحساب لا تدخل: تُبنى وحدها، أو تُرسل على حدة
-SKIP_DIRS = set(PHOTO_DIRS) | {"cache", "vision", "years", "tenants",
+SKIP_DIRS = set(PHOTO_DIRS) | {"cache", "vision", "tenants",
                                "backups", "barcodes", "phone_capture", "logs",
                                um.RESTORE_DIR, "__pycache__"}
 # ملفاتٌ تخصّ الجهاز أو فيها سرّ — لا تخرج منه
@@ -123,7 +128,8 @@ def _small_files(root):
             except OSError:
                 continue
             total += size
-            if size > SMALL or total > SMALL_ALL:
+            keep = n.lower().endswith((".json", DRAFTS))
+            if (size > SMALL and not keep) or total > SMALL_ALL:
                 total -= size
                 continue
             yield p.relative_to(root).as_posix(), p
@@ -136,6 +142,39 @@ def _small_files(root):
                     yield p.relative_to(root).as_posix(), p
         except OSError:
             continue
+
+
+def _read_small(p):
+    """محتوى ملفٍ صغير. المسوّدات قاعدةٌ صغيرة قد تُكتب الآن: لقطةٌ متّسقة."""
+    if not p.name.lower().endswith(DRAFTS):
+        return p.read_bytes()
+    fd, tmp = tempfile.mkstemp(prefix="treesoft_dr_")
+    os.close(fd)
+    try:
+        um.snapshot_db(p, tmp)
+        return Path(tmp).read_bytes()
+    except (um.MirrorError, sqlite3.Error):
+        return p.read_bytes()
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def version():
+    """بصمة كل ما يدخل النسخة: الحسابات، والمسوّدات وترتيب الشاشات معها —
+    فما تغيّر منها وحده يدخل النسخة التالية كذلك (5.12.123)."""
+    from services import models_web
+    root, _rel, _tid = _where()
+    h = hashlib.sha1()
+    for r, p in _small_files(root):
+        try:
+            s = p.stat()
+        except OSError:
+            continue
+        h.update(f"{r}|{s.st_size}|{s.st_mtime_ns}".encode("utf-8"))
+    return f"{models_web.data_version()}.{h.hexdigest()[:10]}"
 
 
 def _service_key(v):
@@ -188,8 +227,7 @@ def _shared(tid):
         if tid:
             found += [(base / "data").glob("*.json")]
         found += [(base / "branding").glob("*"),
-                  (base / "assets").glob("letterhead.*"),
-                  base.glob("ui_kit.json")]
+                  (base / "assets").glob("letterhead.*")]
         for g in found:
             try:
                 for p in sorted(g):
@@ -199,6 +237,10 @@ def _shared(tid):
                                     p.read_bytes()))
             except OSError:
                 continue
+    try:                                 # شكل الواجهة الذي اختاره
+        out.append(("ui_kit.json", (base / "ui_kit.json").read_bytes()))
+    except OSError:
+        pass
     return out
 
 
@@ -274,9 +316,8 @@ def build():
 
     كل قاعدةٍ تُؤخذ لقطةً متّسقة والبرنامج يعمل ثم تُفحص — وقاعدةٌ تالفة توقف
     التجهيز، فلا تحلّ نسخةٌ تالفة محل نسخةٍ سليمة على الجوال."""
-    from services import models_web
     root, rel, tid = _where()
-    v = models_web.data_version()
+    v, st = version(), _stamp(root)
     began = time.time()
     tmp = Path(tempfile.mkdtemp(prefix="treesoft_link_"))
     try:
@@ -311,7 +352,7 @@ def build():
                 if (rel + r).lower() in seen:
                     continue
                 try:
-                    data = p.read_bytes()
+                    data = _read_small(p)
                 except OSError:
                     continue
                 put(DATA + rel + r, data)
@@ -336,7 +377,7 @@ def build():
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return {"id": f"{int(began)}{os.urandom(3).hex()}", "at": int(began),
-            "ats": when.strftime("%Y-%m-%d %H:%M"), "v": v, "size": len(data),
+            "ats": when.strftime("%Y-%m-%d %H:%M"), "v": v, "st": st, "size": len(data),
             "crc": zlib.crc32(data) & 0xFFFFFFFF, "ps": PART,
             "h": body.hexdigest()[:24], "n": n, "last": last, "ver": ver,
             "t": tag(tid), "co": _company(), "data": data,
@@ -364,13 +405,22 @@ def _later():
             t.start()
 
 
-def package():
-    """النسخة الحالية — المجهَّزة إن لم يتغيّر بعدها شيء، وإلا جديدة."""
-    from services import models_web
-    key = str(_where()[0])
+def _stamp(root):
+    """حال ملفات القواعد نفسها — تتغيّر مع كل كتابةٍ ولو لم تُعدّ «بيانات»
+    (تفضيلات العرض)."""
+    return [um._db_sig(p) for _r, p in _databases(root)]
+
+
+def package(exact=False):
+    """النسخة الحالية — المجهَّزة إن لم يتغيّر بعدها شيء، وإلا جديدة.
+
+    `exact`: طلبها الآن بيده: ولا يفوتها حتى تفضيلُ عرضٍ تغيّر وحده."""
+    root = _where()[0]
+    key = str(root)
     with _LOCK:
         p = _PKG.get(key)
-        if p is None or p["v"] != models_web.data_version():
+        if p is None or p["v"] != version() or (
+                exact and p["st"] != _stamp(root)):
             p = _PKG[key] = build()
         p["used"] = time.monotonic()
     _later()
@@ -391,26 +441,29 @@ def _part(pid, i):
 _PH = {}                                 # مجلّد الحساب ← (متى, القائمة)
 
 
-def photos():
-    """[(المكان داخل مجلد الحساب, بصمته)] — صور الدليل وصور الفواتير."""
+def photos(now=False):
+    """[(المكان داخل مجلد الحساب, بصمته)] — صور الدليل وصور الفواتير.
+
+    `now`: صورةٌ أضيفت قبل لحظةٍ تدخل ما يُنزَّل الآن."""
     from models.models_catalog import IMAGE_EXTS
     root = _where()[0]
     hit = _PH.get(str(root))
-    if hit and time.monotonic() - hit[0] < 20:
+    if hit and not now and time.monotonic() - hit[0] < 20:
         return hit[1]
     out = []
-    for d in PHOTO_DIRS:
+    for d in PHOTO_SUBS:
+        got = []
         try:
             with os.scandir(root / d) as it:
                 for e in it:
                     if e.is_file() and os.path.splitext(e.name)[1].lower() \
                             in IMAGE_EXTS:
                         s = e.stat()
-                        out.append((f"{d}/{e.name}",
+                        got.append((f"{d}/{e.name}",
                                     f"{s.st_size}-{s.st_mtime_ns // 1000000}"))
         except OSError:
             continue
-    out.sort()
+        out += sorted(got)
     _PH[str(root)] = (time.monotonic(), out)
     return out
 
@@ -512,6 +565,12 @@ def _every(size):
     return int(max(180, min(1800, size / 1048576 * 60)))
 
 
+def _soon(size):
+    """هدأ العمل على الجهاز؟ تُؤخذ النسخة بعد هذه المدّة من سابقتها لا أكثر —
+    فآخر ما سُجّل يصل الجوال بدقيقة (5.12.123)."""
+    return int(max(60, min(600, size / 1048576 * 20)))
+
+
 def _guess(root):
     p = _PKG.get(str(root))
     if p:
@@ -535,16 +594,17 @@ def api(rest, query, headers, csrf):
     what = rest[0] if rest else ""
     try:
         if what == "info":
-            ph = photos()
-            root = _where()[0]
-            return _json({"ok": True, "v": models_web.data_version(),
+            ph = photos(now=query.get("f") == "1")
+            size = _guess(_where()[0])
+            return _json({"ok": True, "v": version(),
+                          "ats": datetime.now().strftime("%Y-%m-%d %H:%M"),
                           "t": tag(), "co": _company(),
-                          "every": _every(_guess(root)),
+                          "every": _every(size), "soon": _soon(size),
                           "ph": {"n": len(ph), "s": _photos_sig(ph)}})
         if what == "new":
-            p = package()
+            p = package(exact=query.get("f") == "1")
             return _json({"ok": True, **{k: v for k, v in p.items()
-                                         if k not in ("data", "used")}})
+                                         if k not in ("data", "used", "st")}})
         if what == "part":
             i = str(query.get("i") or "")
             b = _part(query.get("id") or "", int(i)) if i.isdigit() else None

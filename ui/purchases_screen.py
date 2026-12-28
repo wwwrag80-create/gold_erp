@@ -9,6 +9,8 @@
     وصافيها وضريبتها، وإجمالي ضريبة المدخلات القابلة للخصم للفترة.
   • الأصول الثابتة والإهلاك.
 """
+import json
+
 from PyQt5 import QtCore, QtWidgets
 
 from ui import kit
@@ -18,10 +20,10 @@ from database.database import db
 from models import editing, entities, purchases
 from ui.widgets.common import StatChip as Chip
 from ui.widgets.common import (confirm_doc_date, date_edit, dstr,
-                               enter_chain, enter_saves, err,
+                               enter_chain, enter_saves, err, load_pref,
                                make_table, mspin, num_item, posted,
                                reload_combo, row_action_buttons, row_height,
-                               search_combo, tab_widget, text_item,
+                               save_pref, search_combo, tab_widget, text_item,
                                title_label)
 from ui.widgets.table_fit import fit_columns
 from services import numfmt as _nf
@@ -314,16 +316,18 @@ class PurchasesScreen(EditModeMixin, QtWidgets.QWidget):
 
     # ══ 5.3.2: الخيارات تبقى كما تركتها — حتى بعد الخروج ══
     _OPT_KEYS = ("kind", "treat", "pay", "inv_type", "account")
-
-    def _settings(self):
-        return QtCore.QSettings("Jadeite", "Purchases")
+    OPT_PREF = "purchases.options"
 
     def _restore_options(self):
         self._opt_loading = True
         try:
-            st = self._settings()
+            # 5.12.123: في إعدادات الحساب لا في سجلّ ويندوز — فتدخل النسخ
+            # الاحتياطية وتعود على الجهاز الجديد. وما في السجلّ يُقرأ مرةً
+            st = load_pref(self.OPT_PREF, "")
+            st = json.loads(st) if st else None
+            old = QtCore.QSettings("Jadeite", "Purchases")
             for key in self._OPT_KEYS:
-                v = st.value(key, None)
+                v = st.get(key) if st is not None else old.value(key, None)
                 cb = getattr(self, key)
                 if v is None:
                     continue
@@ -343,11 +347,11 @@ class PurchasesScreen(EditModeMixin, QtWidgets.QWidget):
                 getattr(self, "is_editing", False):
             return
         try:
-            st = self._settings()
-            for key in self._OPT_KEYS:
-                v = getattr(self, key).currentData()
-                if v is not None:
-                    st.setValue(key, v)
+            st = {key: getattr(self, key).currentData()
+                  for key in self._OPT_KEYS}
+            save_pref(self.OPT_PREF, json.dumps(
+                {k: v for k, v in st.items() if v is not None},
+                ensure_ascii=False))
         except Exception:
             pass
 

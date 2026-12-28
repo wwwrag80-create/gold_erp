@@ -16,7 +16,7 @@ from PyQt5 import QtCore
 
 
 from ui.widgets.common import (Card, bulk_rows, cell, err, fill, info,
-                               make_table, title_label)
+                               load_pref, make_table, save_pref, title_label)
 from services import numfmt as _nf
 from ui.widgets.common import guard_click
 from ui.widgets.common import live_search
@@ -46,11 +46,7 @@ class SubLedgerScreen(QtWidgets.QWidget):
         self.hide_zero = kit.CheckBox("إخفاء الحسابات الصفرية")
         self.hide_zero.setToolTip("لا يظهر في الجدول ولا في الطباعة إلا ما"
                                   " عليه رصيد (نقدي أو وزني)")
-        try:
-            self.hide_zero.setChecked(QtCore.QSettings(
-                "Jadeite", "SubLedger").value("hide_zero", False, type=bool))
-        except Exception:
-            pass
+        self.hide_zero.setChecked(self._remembered("hide_zero", "0") == "1")
         self.hide_zero.toggled.connect(self._hide_zero_changed)
 
         # 5.11.18: الذهب وحده أو النقد وحده أو كلاهما — في الجدول والطباعة
@@ -58,12 +54,8 @@ class SubLedgerScreen(QtWidgets.QWidget):
         for lbl, key in (("الذهب والنقد", "both"), ("الذهب فقط", "gold"),
                          ("النقد فقط", "cash")):
             self.dims.addItem(lbl, key)
-        try:
-            i = self.dims.findData(QtCore.QSettings("Jadeite", "SubLedger")
-                                   .value("dims", "both"))
-            self.dims.setCurrentIndex(max(i, 0))
-        except Exception:
-            pass
+        self.dims.setCurrentIndex(max(
+            self.dims.findData(self._remembered("dims", "both")), 0))
         self.dims.currentIndexChanged.connect(self._dims_changed)
 
         # 5.11.19: أي حسابٍ رئيسي في الدليل (شركةٌ بفروعها مثلاً) — يُختار من
@@ -282,20 +274,27 @@ class SubLedgerScreen(QtWidgets.QWidget):
         except Exception as e:
             err(self, e)
 
-    def _hide_zero_changed(self, on):
+    @staticmethod
+    def _remembered(key, default):
+        """5.12.123: في إعدادات الحساب لا في سجلّ ويندوز — فتدخل النسخ
+        الاحتياطية وتعود على الجهاز الجديد. وما في السجلّ يُقرأ حتى يُحفظ."""
+        v = load_pref("subledger." + key, "")
+        if v:
+            return v
         try:
-            QtCore.QSettings("Jadeite", "SubLedger").setValue(
-                "hide_zero", bool(on))
+            v = QtCore.QSettings("Jadeite", "SubLedger").value(key, None)
         except Exception:
-            pass
+            v = None
+        if v is None:
+            return default
+        return {"true": "1", "false": "0"}.get(str(v).lower(), str(v))
+
+    def _hide_zero_changed(self, on):
+        save_pref("subledger.hide_zero", "1" if on else "0")
         self.render()
 
     def _dims_changed(self, *_):
-        try:
-            QtCore.QSettings("Jadeite", "SubLedger").setValue(
-                "dims", self.dims.currentData() or "both")
-        except Exception:
-            pass
+        save_pref("subledger.dims", self.dims.currentData() or "both")
         self._show_cards()
         self.render()
 

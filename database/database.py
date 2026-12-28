@@ -1157,7 +1157,7 @@ def migrate_schema() -> None:
         # 19) توحيد صناديق الكسر: 1320 و1325 تُدمجان في 1310
         row = conn.execute("SELECT id FROM accounts WHERE code='1310'").fetchone()
         if row:
-            main = row["id"]
+            main, merged = row["id"], False
             for old in ("1320", "1325"):
                 r = conn.execute("SELECT id FROM accounts WHERE code=?",
                                  (old,)).fetchone()
@@ -1166,8 +1166,13 @@ def migrate_schema() -> None:
                 conn.execute("UPDATE journal_lines SET account_id=?"
                              " WHERE account_id=?", (main, r["id"]))
                 conn.execute("DELETE FROM accounts WHERE id=?", (r["id"],))
-            conn.execute("UPDATE accounts SET name='صندوق الكسر (18 · 21 · 22)'"
-                         " WHERE code='1310'")
+                merged = True
+            # 5.12.123: عند الدمج وحده — كان يُعاد هذا الاسم مع كل فتحٍ
+            # للبرنامج فيمحو الاسم الذي سمّاه به صاحب الحساب
+            if merged:
+                conn.execute(
+                    "UPDATE accounts SET name='صندوق الكسر (18 · 21 · 22)'"
+                    " WHERE code='1310' AND COALESCE(name_locked,0)=0")
             conn.execute("UPDATE accounts SET name='صندوق الصافي عيار 24'"
                          " WHERE code='1330'")
 

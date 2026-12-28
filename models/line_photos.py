@@ -90,6 +90,27 @@ def _is_pending(path):
         return False
 
 
+def here(path):
+    """صورةٌ حُفظ مسارها في مسوّدةٍ أو فاتورةٍ معلّقة — على هذا الجهاز.
+
+    5.12.123: المسار كاملٌ فيه مجلد الجهاز الذي كُتب عليه؛ وبعد الاستعادة على
+    جهازٍ آخر (اسم مستخدمٍ آخر) كانت الصورة موجودةً ولا تُعرف فتسقط من السطر.
+    فتُطلب باسمها في مجلدها هنا. يعيد مسارها أو ""."""
+    s = str(path or "").strip()
+    if not s:
+        return ""
+    try:
+        if Path(s).is_file():
+            return s
+        name = s.replace("\\", "/").rsplit("/", 1)[-1]
+        for d in (pending_dir(), photos_dir()):
+            if name and (d / name).is_file():
+                return str(d / name)
+    except OSError:
+        pass
+    return ""
+
+
 def attach(conn, invoice_id, work_order_id, src_path, username=None):
     """ينسخ الصورة إلى مساحة المصنع ويربطها بسطر الفاتورة — وتحلّ محلّ
     صورةٍ سابقة للسطر نفسه. يعيد مسار النسخة."""

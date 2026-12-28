@@ -1117,9 +1117,9 @@ function doSync(){var b=self.registration.scope.replace(/\/$/,''),due=Date.now()
 self.addEventListener('message',function(e){var d=e.data;
  if(d==='mw-flush')e.waitUntil(flush());
  else if(d==='mw-bg'){e.waitUntil(flush().then(function(){return bgSync('');}));e.waitUntil(MWB.sync(HB()));}
- else if(d&&d.t==='bak')e.waitUntil(MWB.sync(HB(),{force:d.force}));
+ else if(d&&d.t==='bak')e.waitUntil(MWB.sync(HB(),{force:d.force,now:d.now}));
  else if(d&&d.t==='v'){lastV(d.v);down=0;e.waitUntil(alive());}
- else if(d&&d.t==='bg'){lastV(d.v);down=0;e.waitUntil(flush().then(function(){return bgSync(d.v);}));e.waitUntil(MWB.sync(HB()));}
+ else if(d&&d.t==='bg'){lastV(d.v);down=0;e.waitUntil(flush().then(function(){return bgSync(d.v);}));e.waitUntil(MWB.sync(HB(),{v:d.v}));}
  // الجهاز لا يردّ — أو يطلب رمز الدخول / تغيّر الرابط: لا عرض فوري من الجوال
  else if(d&&d.t==='down'){down=Date.now();LV='';}
  // 5.12.121: الجهاز ردّ (فليس مطفأً): الصفحة التالية تُسأل عنه لا من المحفوظ

@@ -13,7 +13,7 @@ from services import link_backup as lb
 
 LIB_JS = r"""
 var MWB=(function(){
- var NAME='mw-bak',RUN=null,DAYS=7,LAST=3,T=null;
+ var NAME='mw-bak',RUN=null,Q=null,DAYS=7,LAST=3,T=null;
  function db(){return new Promise(function(ok,no){
   var ix=typeof indexedDB!=='undefined'&&indexedDB;if(!ix){no(new Error('idb'));return;}
   var q=ix.open(NAME,1);
@@ -49,7 +49,8 @@ var MWB=(function(){
   var nm=r.headers.get('X-BK-Name')||'';return r.arrayBuffer().then(function(b){return {b:new Uint8Array(b),n:nm?decodeURIComponent(nm):''};});}),ms||120000);}
  function full(e){return !!e&&/quota|full|space/i.test(String(e.name)+' '+String(e.message));}
  function list(t){return all('cp').then(function(L){if(t)L=L.filter(function(x){return x.t===t;});
-  return L.sort(function(a,b){return b.at-a.at;});});}
+  // الأحدثُ وصولاً أولاً: ساعة الجهاز قد تُضبط إلى الوراء، ونسختان في ثانيةٍ واحدة
+  return L.sort(function(a,b){return (b.rc||0)-(a.rc||0)||b.at-a.at;});});}
  function drop(id){return tx(['cp','bl'],'readwrite',function(t){t.objectStore('cp')['delete'](id);t.objectStore('bl')['delete'](id);});}
  // آخر ثلاث نسخ، ونسخةٌ لكل يومٍ من آخر سبعة أيام عملٍ، وما عُلّم «محفوظ»
  function prune(t){return list(t).then(function(L){var seen={},d=0,k=0,go=[];
@@ -68,7 +69,7 @@ var MWB=(function(){
   return room(t).then(function(ok){if(!ok)throw why('full');return fit(fn,t,n-1);});});}
  function mark(m,x){Object.keys(x).forEach(function(k){m[k]=x[k];});return put('mt',m);}
  // ── نسخة الحسابات: أجزاءٌ تُحفظ أولاً بأول، فانقطاعٌ في منتصفها يُكمَل ──
- function pull(base,m){return ask(base+'/backup/new',180000).then(function(p){return list(p.t).then(function(L){
+ function pull(base,m,f){return ask(base+'/backup/new'+(f?'?f=1':''),180000).then(function(p){return list(p.t).then(function(L){
   var top=L[0];
   if(top&&top.h===p.h){top.seen=p.at;top.sats=p.ats;return put('cp',top).then(function(){return p;});}
   var N=Math.ceil(p.size/p.ps),buf=new Uint8Array(p.size),i=0;
@@ -83,6 +84,7 @@ var MWB=(function(){
     return mark(m,{pg:{d:i,n:N,w:'cp',ts:Date.now()}});}).then(next);}
   return old().then(next).then(function(){if(crc(buf)!==p.crc)throw why('bad');
    var c={};Object.keys(p).forEach(function(k){if(k!=='ok')c[k]=p[k];});c.seen=p.at;c.sats=p.ats;
+   c.rc=Math.max(Date.now(),((top&&top.rc)||0)+1);
    return fit(function(){return tx(['cp','bl'],'readwrite',function(t){t.objectStore('bl').put({id:p.id,b:buf});t.objectStore('cp').put(c);});},p.t,20);})
   .then(function(){   // نسخةٌ أصغر كثيراً مما قبلها (تهيئةٌ أو حذف): تُبقى السابقة
    if(top&&top.n>20&&p.n<top.n*0.6){top.keep=1;return put('cp',top);}})
@@ -94,40 +96,47 @@ var MWB=(function(){
   return get('mt','nopics').then(function(x){if(x&&Date.now()-x.at<604800000)return;
   return ask(base+'/backup/photos',60000).then(function(j){var t=j.t,L=j.l||[],pre=t+'|';
    return get('mt','pm:'+t).then(function(o){var M=(o&&o.m)||{};return keys('ph').then(function(K){
-    var have={},want={},q=[],bad=0,done=0;K.forEach(function(k){have[k]=1;});
-    L.forEach(function(x){want[x[0]]=1;var h=M[x[0]];if(!h||h.s!==x[1]||!have[pre+x[0]])q.push(x);});
+    var have={},want={},q=[],bad=0,done=0,left=0;K.forEach(function(k){have[k]=1;});
+    L.forEach(function(x){want[x[0]]=1;var h=M[x[0]];if(!h||h.s!==x[1]||!have[pre+x[0]])q.push(x);});left=q.length;
     var gone=Object.keys(M).filter(function(k){return !want[k];});
     // صورٌ حُذفت من الجهاز تُحذف هنا — إلا إن اختفى أكثرها (تلفٌ أو تهيئة)
     if(L.length>=Object.keys(M).length/2)gone.forEach(function(k){delete M[k];});else gone=[];
     function note(){return put('mt',{k:'pm:'+t,m:M,p:j.p}).then(function(){
      return mark(m,{phn:Object.keys(M).length,pht:L.length,pg:{d:done,n:q.length,w:'ph',ts:Date.now()}});});}
-    function step(i){if(i>=q.length||bad>=3)return Promise.resolve();var x=q[i];
+    // طُلبت نسخةٌ الآن: تتقدّم الحسابات، ثم تُكمَل الصور من حيث وقفت
+    function step(i){if(i>=q.length||bad>=3||Q)return Promise.resolve();var x=q[i];
      return raw(base+'/backup/photo?n='+encodeURIComponent(x[0])).then(function(r){
-      var c=crc(r.b);return put('ph',{k:pre+x[0],b:new Blob([r.b])}).then(function(){bad=0;done++;
+      var c=crc(r.b);return put('ph',{k:pre+x[0],b:new Blob([r.b])}).then(function(){bad=0;done++;left--;
        M[x[0]]={s:x[1],c:c,z:r.b.length,n:r.n||x[0]};if(done%8===0||i===q.length-1)return note();});})
      .catch(function(e){if(full(e)){bad=9;return tight();}bad++;}).then(function(){return step(i+1);});}
     return tx(['ph'],'readwrite',function(tr){gone.forEach(function(k){tr.objectStore('ph')['delete'](pre+k);});}).then(note)
      .then(function(){return step(0);}).then(note).then(function(){
-      return mark(m,{phs:s,phok:Object.keys(M).length>=L.length&&!bad});});});});});});}
- function go(base,o){return get('mt','on:'+base).then(function(m){if(!m)return;var now=Date.now();
-  if(!o.force&&m.next&&now<m.next&&!(o.soon&&now-(m.ok||0)>60000))return;
-  if(!o.force&&m.wait&&now<m.wait)return;
-  return ask(base+'/backup/info').then(function(i){
-   return list(i.t).then(function(L){
-    var p=(!L.length||i.v!==m.v)?pull(base,m).then(function(p){
-     return mark(m,{v:p.v,ok:Date.now(),next:Date.now()+i.every*1000,t:p.t,err:'',msg:'',pg:null,n:0,wait:0});})
-     :mark(m,{ok:Date.now(),t:i.t,err:'',msg:'',pg:null,n:0,wait:0});
-    return p.then(function(){return keep(base);}).then(function(){return pics(base,m,i.ph.s);}).then(function(){return mark(m,{pg:null});});});})
+      return mark(m,{phs:s,phok:!left});});});});});});}
+ // 5.12.123: `force` = خذ نسخة هذه اللحظة (زرّ التنزيل و«خذ نسخة الآن») · `now` =
+ // انظر الآن وخذها إن تغيّر شيء (فُتحت اللوحة) · وإلا فحين يهدأ العمل على
+ // الجهاز (`v` بصمة بياناته الآن): آخر ما سُجّل يصل بدقيقةٍ لا بعد دقائق
+ function go(base,o){return get('mt','on:'+base).then(function(m){if(!m)return;var now=Date.now(),f=o.force||o.now,nv=!!o.v&&o.v!==m.lv;
+  if(nv){m.lv=o.v;m.lt=now;}
+  var calm=m.lv&&m.dv&&m.lv!==m.dv&&now-m.lt>=20000&&now-(m.ok||0)>=(m.soon||60)*1000;
+  if(!f&&((m.next&&now<m.next&&!calm&&!(o.soon&&now-(m.ok||0)>15000))||(m.wait&&now<m.wait)))return nv?put('mt',m):undefined;
+  return mark(m,{st:now}).then(function(){return ask(base+'/backup/info'+(o.force?'?f=1':''));}).then(function(i){
+   return mark(m,{inf:Date.now()}).then(function(){return list(i.t);}).then(function(L){
+    function had(x){return mark(m,{dv:String(x.v).replace(/\.[^.]*$/,''),soon:i.soon,ok:Date.now(),t:x.t,err:'',msg:'',pg:null,n:0,wait:0});}
+    var p=(!L.length||i.v!==m.v||o.force)?pull(base,m,o.force).then(function(p){m.v=p.v;m.next=Date.now()+i.every*1000;return had(p);})
+     :(L[0].sats=i.ats||L[0].sats,put('cp',L[0]).then(function(){return had(i);}));
+    return p.then(function(){return keep(base);}).then(function(){return pics(base,m,i.ph.s);}).then(function(){return mark(m,{pg:null,fin:Date.now()});});});})
   .catch(function(e){var n=(m.n||0)+1;
    // جهازٌ مطفأ ليس خطأً — والباقي يُعاد بعد مهلةٍ تطول ولا يُلحّ على الجهاز
-   return mark(m,{err:e.why||(full(e)?'full':'off'),msg:e.text||'',pg:null,n:n,wait:Date.now()+Math.min(900000,30000*n)});});});}
+   return mark(m,{err:e.why||(full(e)?'full':'off'),msg:e.text||'',pg:null,n:n,fin:Date.now(),wait:Date.now()+Math.min(900000,30000*n)});});});}
  // صفحة اللوحة نفسها تُحفظ مع النسخة: تُفتح والجهاز مطفأ ولو لم تُفتح من قبل
  function keep(base){if(typeof caches==='undefined')return Promise.resolve();
   return timed(fetch(base+'/backup',{cache:'no-store',credentials:'same-origin'}),30000).then(function(r){
    if(r.ok&&r.headers.get('X-BK')==='1')return caches.open('mw-bak-v1').then(function(c){return c.put(base+'/backup',r);});}).catch(function(){});}
  // «خذ نسخة الآن» أثناء جولةٍ صامتة: جولةٌ بعدها — لا تضيع ضغطته
- function sync(base,o){o=o||{};if(RUN){if(o.force&&!RUN.force){var p=RUN;p.force=1;return p.then(function(){return sync(base,o);});}return RUN;}
-  RUN=go(base,o).catch(function(){}).then(function(){RUN=null;});if(o.force)RUN.force=1;return RUN;}
+ function sync(base,o){o=o||{};var l=o.force?2:o.now?1:0;
+  if(RUN){if(!l||(l===1&&RUN.l))return RUN;if(Q){if(l===2)Q.o.force=1;return Q.p;}
+   Q={o:o};Q.p=RUN.then(function(){var x=Q.o;Q=null;return sync(base,x);});return Q.p;}
+  RUN=go(base,o).catch(function(){}).then(function(){RUN=null;});RUN.l=l;return RUN;}
  // ── ملفٌّ واحد كامل: نسخة الحسابات ومعها الصور (بلا فكّ ضغطٍ ولا جهاز) ──
  function file(id,withPics,on){return Promise.all([get('cp',id),get('bl',id)]).then(function(r){var c=r[0],b=r[1]&&r[1].b;
   if(!c||!b)throw why('none');if(crc(b)!==c.crc)throw why('bad');
@@ -173,8 +182,8 @@ HOME_JS = LIB_JS + r"""
   if(!L.length){el.textContent='جارٍ حفظ أول نسخةٍ على هذا الجهاز…';return;}
   el.textContent='آخر نسخةٍ على هذا الجهاز: '+(L[0].sats||L[0].ats);});}).catch(function(){});}
  show();setInterval(function(){if(!document.hidden)show();},15000);
- if(!window.isSecureContext||!('serviceWorker' in navigator)){var run=function(){if(!document.hidden)MWB.sync(b);};
-  setTimeout(run,1500);setInterval(run,60000);}
+ if(!window.isSecureContext||!('serviceWorker' in navigator)){var run=function(){if(!document.hidden)MWB.sync(b,{v:document.documentElement.getAttribute('data-ver')||''});};
+  setTimeout(run,1500);setInterval(run,20000);}
 })();
 """
 
@@ -205,7 +214,7 @@ html[data-base0] .elockb,html[data-base0] .mfoot{display:none}
 
 PAGE_JS = LIB_JS + r"""
 (function(){var de=document.documentElement,b=de.getAttribute('data-base')||de.getAttribute('data-base0'),
-  dead=!de.getAttribute('data-base'),$=function(i){return document.getElementById(i);},busy=false,ready=null;
+  dead=!de.getAttribute('data-base'),$=function(i){return document.getElementById(i);},busy=false,ready=null,fr=false;
  function off(){return dead||!!$('mwoff');}
  function say(t,ok){if(window.MW&&MW.toast)MW.toast(t,ok);}
  function mb(n){return n>=1048576?(n/1048576).toFixed(1)+' م.ب':Math.max(1,Math.round(n/1024))+' ك.ب';}
@@ -213,10 +222,21 @@ PAGE_JS = LIB_JS + r"""
  function z(n){return (n<10?'0':'')+n;}
  function when(s){s=String(s||'');var d=new Date(),y=new Date(d-86400000),f=function(x){return x.getFullYear()+'-'+z(x.getMonth()+1)+'-'+z(x.getDate());};
   var day=s.slice(0,10),h=s.slice(11,16);return (day===f(d)?'اليوم':day===f(y)?'أمس':day.split('-').reverse().join('/'))+' الساعة '+h;}
- function kick(force){var m={t:'bak',force:!!force};
+ // force: نسخة هذه اللحظة · وإلا: انظر هل تغيّر شيء
+ function kick(force){var m={t:'bak',force:!!force,now:1};
   if('serviceWorker' in navigator&&window.isSecureContext){var c=navigator.serviceWorker.controller;
    if(c){c.postMessage(m);return;}navigator.serviceWorker.ready.then(function(g){if(g.active)g.active.postMessage(m);});return;}
-  MWB.sync(b,{force:!!force});}
+  MWB.sync(b,{force:!!force,now:1});}
+ // 5.12.123: ما يُنزَّل هو ما على الجهاز هذه اللحظة — كان الزرّ ينزّل المحفوظ
+ // كما هو، وقد سبقته عملياتٌ سُجّلت بعده بدقائق. يعيد: أُخذ الآن؟
+ function fresh(){if(off())return Promise.resolve(false);var t0=Date.now(),t1=0,own=false;fr=true;kick(true);draw();
+  $('bkm').textContent='يأخذ آخر ما على الجهاز الرئيسي…';
+  return new Promise(function(ok){(function look(){MWB.get('mt','on:'+b).then(function(m){m=m||{};var n=Date.now(),st=m.st>=t0;
+    if(st&&m.fin>=m.st){ok(m.ok>=t0);return;}
+    if(st&&m.ok>=t0){t1=t1||n;if(!$('bkph').checked||n-t1>60000){ok(true);return;}}   // الحسابات وصلت وبقيت صور
+    else if(n-t0>(st&&m.inf>=m.st?180000:12000)){ok(false);return;}                 // لا يردّ
+    if(!st&&!own&&n-t0>4000){own=true;MWB.sync(b,{force:true});}   // عاملٌ قديم في المتصفح
+    setTimeout(look,250);},function(){ok(false);});})();}).then(function(y){fr=false;$('bkm').textContent='';draw();return y;});}
  function load(){return Promise.all([MWB.get('mt','on:'+b),MWB.list(),MWB.get('mt','nopics')]);}
  function draw(){return load().then(function(r){var m=r[0]||{},L=r[1],np=r[2],mine=m.t?L.filter(function(x){return x.t===m.t;}):L,
    top=mine[0]||L[0],pg=m.pg&&Date.now()-m.pg.ts<60000?m.pg:null,on=!off();
@@ -237,27 +257,28 @@ PAGE_JS = LIB_JS + r"""
   $('bkw').textContent=w;$('bkw').style.display=w?'':'none';
   var p=$('bkp');p.style.display=pg&&pg.n?'':'none';if(pg&&pg.n){p.firstChild.style.width=Math.round(pg.d*100/pg.n)+'%';
    if(pg.w==='ph')$('bks').textContent+='\nيحفظ الصور… '+num(pg.d)+' من '+num(pg.n);}
-  $('bkdl').disabled=!top||busy;$('bksh').disabled=!top||busy;$('bknow').style.display=on?'':'none';
+  $('bkdl').disabled=!top||busy||fr;$('bksh').disabled=!top||busy||fr;$('bknow').style.display=on?'':'none';
   $('bkph').checked=!m.nophoto;
   var o=L.filter(function(x){return x!==top;}),many=L.some(function(x){return x.t!==(top||{}).t;});
   $('bkold').style.display=o.length?'':'none';
   $('bkol').innerHTML=o.map(function(x){return '<div class="it"><div class="tx">'+MW.esc(when(x.ats))+(many?' — '+MW.esc(x.co||''):'')+
    '<small>'+num(x.n)+' قيداً · '+mb(x.size)+(x.keep?' · محفوظة لأنها أكبر مما بعدها':'')+'</small></div><button class="btn sm gh" data-id="'+
    MW.esc(x.id)+'">⬇ تنزيل</button></div>';}).join('');
-  [].forEach.call($('bkol').querySelectorAll('button'),function(q){q.disabled=busy;q.onclick=function(){save(q.getAttribute('data-id'));};});
+  [].forEach.call($('bkol').querySelectorAll('button'),function(q){q.disabled=busy||fr;q.onclick=function(){save(q.getAttribute('data-id'));};});
   return top;}).catch(function(e){$('bkh').textContent='هذا المتصفح لا يسمح بالحفظ';
    $('bks').textContent='افتح الرابط من متصفحٍ عادي (لا نافذةٍ خفيّة) أو ثبّته على الشاشة.';$('bkem').textContent='⚠️';});}
  function make(id){busy=true;draw();return Promise.resolve(id||draw().then(function(t){return t&&t.id;})).then(function(i){
    return MWB.file(i,$('bkph').checked,function(d,n){if(d%10===0||d===n)$('bkm').textContent='يجهّز الملف… '+num(d)+' من '+num(n)+' صورة';});})
   .then(function(f){busy=false;$('bkm').textContent='';draw();return f;},function(e){busy=false;$('bkm').textContent='';draw();
    say(e&&e.why==='bad'?'هذه النسخة تالفة على الجهاز — نزّل نسخةً غيرها من القائمة':'تعذّر تجهيز الملف — أعد المحاولة',false);throw e;});}
- function save(id){make(id).then(function(f){var a=document.createElement('a'),u=URL.createObjectURL(f.blob);a.href=u;a.download=f.name;
+ function save(id){var on=!off();(id?Promise.resolve(null):fresh()).then(function(y){return make(id).then(function(f){var a=document.createElement('a'),u=URL.createObjectURL(f.blob);a.href=u;a.download=f.name;
    document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u);},120000);
-   say('نُزّل الملف «'+f.name+'» — تجده في «التنزيلات»',true);},function(){});}
+   say(y?'نُزّل «'+f.name+'» في «التنزيلات» — وفيه آخر ما على الجهاز الرئيسي الآن':
+    (y===false&&on?'الجهاز الرئيسي لا يردّ الآن — ':'')+'نُزّل «'+f.name+'» في «التنزيلات» — نسخة '+when(y===null?f.c.ats:f.c.sats||f.c.ats),true);});}).catch(function(){});}
  function send(){var go=function(f){var x=new File([f.blob],f.name,{type:'application/zip'});
    return navigator.share({files:[x],title:f.name}).then(function(){ready=null;},function(e){
-    if(e&&e.name==='NotAllowedError'){ready=f;say('الملف جاهز — اضغط «إرسال» مرةً أخرى',true);}});};
-  if(ready){go(ready);return;}make().then(go,function(){});}
+    if(e&&e.name==='NotAllowedError'){ready=f;setTimeout(function(){ready=null;},120000);say('الملف جاهز — اضغط «إرسال» مرةً أخرى',true);}});};
+  if(ready){go(ready);return;}fresh().then(function(){return make();}).then(go,function(){});}
  var can=false;try{can=!!(navigator.canShare&&navigator.canShare({files:[new File(['x'],'a.zip',{type:'application/zip'})]}));}catch(_){}
  $('bksh').style.display=can?'':'none';
  $('bkdl').onclick=function(){save();};$('bksh').onclick=send;

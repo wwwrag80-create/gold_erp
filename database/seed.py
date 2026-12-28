@@ -469,7 +469,10 @@ def restore_gold_sale_pair(conn) -> int:
             " JOIN entities en ON en.id=i.customer_id"
             " JOIN journal_entries e ON e.source_table='invoices'"
             "  AND e.source_id=i.id AND e.is_deleted=0"
-            " WHERE i.is_deleted=0 AND COALESCE(en.entity_type,'')"
+            # 5.12.123: والمشتريات (في الجدول نفسه) لا زوج فيها — كان يُضاف
+            # إلى قيدها عند فتح البرنامج فيدخل وزنُها «إيرادات مبيعات ذهب»
+            " WHERE i.is_deleted=0 AND COALESCE(i.trade,'sale')<>'purchase'"
+            "  AND COALESCE(en.entity_type,'')"
             " <> 'internal' AND i.total_weight > 0.0005").fetchall():
         if conn.execute(
                 "SELECT 1 FROM journal_lines WHERE entry_id=? AND account_id"

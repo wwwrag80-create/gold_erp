@@ -8,7 +8,9 @@
 1. ما يخرج إلى الجوال: حساب الرابط وحده بسنواته وصوره — لا حسابٌ آخر على
    الجهاز، ولا مفتاح خدمةٍ أو نشر، ولا مفتاح الربط مع الهيئة.
 2. من يأخذه: جوالٌ فتح اللوحة (برمزها إن قُفلت) — وتغيير الرمز يوقفه.
-3. جهازٌ جديد: الملف كما نُزّل ← استعادة ← مطابقةٌ تامة صفاً صفاً.
+3. جهازٌ جديد: الملف كما نُزّل ← استعادة ← مطابقةٌ تامة صفاً صفاً — ودفترٌ فيه
+   كل نوعٍ من العمليات، والفاتورة المعلّقة بصورتها والمسوّدة وتفضيلات العرض،
+   وكل صفحةٍ من الرابط بأرقامها نفسها، ثم يُكمَل العمل عليه (5.12.123).
 4. ملفٌّ ناقص أو تالف أو ليس نسخةً: رسالةٌ واضحة ولا يتغيّر شيء.
 5. قاعدةٌ تالفة على الجهاز الرئيسي: لا تُرسل نسخةٌ تالفة.
 """
@@ -45,6 +47,33 @@ def dump(base):
     return out
 
 
+def pages():
+    """{الصفحة: نصّها} لكل ما يحفظه الجوال من الرابط — بلا ساعةٍ ولا بصمة."""
+    import re
+    from urllib.parse import parse_qsl, unquote, urlsplit
+
+    from database.database import db
+    from services import link_fp, manager_web as mweb, models_web as mw
+    with db(readonly=True) as c:
+        base = f"/{mw.PREFIX}/{mw._get(c, mw.K_TOKEN)}"
+        L = [p["u"] for p in mweb.offline_list(c, base) if not p.get("img")]
+    out = {}
+    for u in L:
+        s = urlsplit(u)
+        b = mw.handle("GET", [unquote(x) for x in s.path.split("/") if x][1:],
+                      dict(parse_qsl(s.query)), {}, b"")["body"]
+        b = b if isinstance(b, str) else b.decode("utf-8", "replace")
+        b = re.sub(r' data-(ver|csrf|h)="[^"]*"', "", link_fp.CLOCK.sub("", b))
+        # وقت ملف الصورة وحجمه (تُصغَّر الكبيرة) ليسا من البيانات
+        b = re.sub(r'([?&;]v=|data-v="|"ver": ")[\w.-]+', r"\1", b)
+        out[u] = re.sub(r"base64,[\w+/=]+", "base64,", b)
+    return out
+
+
+HELD = {"kind": "sale", "items": [
+    {"weight_line": True, "weight": 5.5, "wage": 10, "karat": 18}]}
+
+
 # ══════════════════ «جهازٌ» في عمليةٍ مستقلة ══════════════════
 if len(sys.argv) > 1 and sys.argv[1] == "--main-pc":
     os.chdir(ROOT)
@@ -78,10 +107,18 @@ if len(sys.argv) > 1 and sys.argv[1] == "--main-pc":
 
     work(B, "سرّ حسابٍ آخر", 3)
     work(A, "عمل", 25)
+    sys.path.insert(0, str(ROOT / "tools"))
+    import full_seed
+    with db() as c:                      # كل نوعٍ من العمليات
+        R["seed"] = full_seed.seed(c, n_wo=12).get("skipped")
+    for _l, f in main.prepare_steps():   # أُغلق البرنامج وفُتح
+        f()
     nxt = datetime.date.today().year + 1
     from services import year_db
     year_db.start_fresh_year(nxt, "t")
     work(A, "سنة جديدة", 4, nxt)
+    from services import drafts
+    drafts.save("journal", "admin", {"memo": "مسوّدة السنة الجديدة"})
     tenant_db.set_active_year(None)
     close_thread_connection()
     root = base / "data" / "tenants" / A
@@ -109,7 +146,20 @@ if len(sys.argv) > 1 and sys.argv[1] == "--main-pc":
     pic(root / "model_images" / "M2.png", 2400, 1800, True, "PNG")
     pic(root / "invoice_photos" / "inv7_wo3_ab.jpg", 2600, 2000, False,
         "JPEG")
-    (root / "model_images" / "_original" / "M2.jpg").write_bytes(b"x" * 9000)
+    pic(root / "model_images" / "_original" / "M2.jpg", 2200, 1500, False,
+        "JPEG")
+    # فاتورةٌ معلّقة ومسوّدة، ولكلٍّ صورة سطر (5.12.123)
+    from models import line_photos, pending
+    pic(out / "line.png", 300, 200, False, "PNG")
+    held = json.loads(json.dumps(HELD))
+    held["items"][0]["photo"] = line_photos.stage(out / "line.png")
+    with db() as c:
+        pending.hold_invoice(c, held, "admin", "معلّقة")
+        from models import fiscal
+        fiscal.set_setting(c, "subledger.dims", "gold", "admin")
+    held["items"][0]["photo"] = line_photos.stage(out / "line.png")
+    drafts.save("sales", "admin", held)
+    (base / "ui_kit.json").write_text('{"fluent": false}')
     (root / "cache" / "thumbs" / "t.jpg").write_bytes(b"y" * 9000)
     # أسرارٌ على الجهاز لا يجوز أن تخرج منه
     data = base / "data"
@@ -153,6 +203,8 @@ if len(sys.argv) > 1 and sys.argv[1] == "--main-pc":
     c0 = ck(r)
     R["فتحها"] = [r["code"], r["headers"].get("X-BK"),
                   c0.startswith(lb.COOKIE + "=")]
+    out.joinpath("pages.json").write_text(json.dumps(pages()),
+                                          encoding="utf-8")
     p = js(req("backup/new", c0))
     parts = b""
     i = 0
@@ -249,6 +301,62 @@ if len(sys.argv) > 1 and sys.argv[1] == "--new-pc":
         r = ur.take_result()
         (base / "text.txt").write_text(ur.result_text(r), encoding="utf-8")
         print(json.dumps({"ok": ok, "res": bool((r or {}).get("ok"))}))
+    elif step == "use":                  # البرنامج نفسه على ما استُعيد
+        import datetime
+
+        import main
+        from PyQt5 import QtWidgets
+        app = QtWidgets.QApplication([])
+        from database.database import close_thread_connection, db
+        from services import drafts, tenant_db
+        tenant_db.set_active_tenant(A)
+        close_thread_connection()
+        for _l, fn in main.prepare_steps():
+            fn()
+        got = {}
+        old = json.loads(f.with_name("pages.json").read_text("utf-8"))
+        now = pages()
+        got["pages"] = [len(old), sorted(set(old) ^ set(now))[:3],
+                        [u for u in old if now.get(u) != old[u]][:5]]
+        from models import invoices, line_photos, pending
+        from ui.sales_screen import SalesScreen
+        with db() as c:
+            h = pending.list_held(c)
+            st = pending.get_held(c, h[0]["id"])
+            from models import fiscal
+            got["pref"] = fiscal.get_setting(c, "subledger.dims")
+        scr = SalesScreen({"id": 1, "username": "admin", "role": "admin"})
+        res = []
+        for d in (st, drafts.load("sales", "admin")):
+            scr.items = []
+            ok = scr.apply_draft(d)
+            res.append([bool(ok), len(scr.items), bool(
+                scr.items and scr.items[0].get("photo", "").startswith(
+                    str(line_photos.pending_dir())))])
+        got["held"] = res
+        with db() as c:                  # ويُكمَل العمل: رقمٌ بعد آخر رقم
+            top = ("SELECT invoice_no FROM invoices WHERE kind='sale' AND"
+                   " trade='sale' AND is_deleted=0 ORDER BY id DESC LIMIT 1")
+            last = c.execute(top).fetchone()[0]
+            from models import inventory
+            inventory.create_work_orders_batch(c, [
+                {"wo_no": "990001", "model_no": "M2", "gold": 9,
+                 "small_stones": 0, "big_stones": 0, "wage_per_gram": 5}],
+                datetime.date.today().isoformat(), "admin")
+            w = c.execute("SELECT id FROM work_orders WHERE"
+                          " work_order_no='990001'").fetchone()
+            e = c.execute("SELECT id FROM entities WHERE entity_type="
+                          "'customer' ORDER BY id LIMIT 1").fetchone()[0]
+            invoices.create_sale(c, e, [{"work_order_id": w[0]}],
+                                 datetime.date.today().isoformat(), "admin",
+                                 apply_vat=False)
+            new = c.execute(top).fetchone()[0]
+        got["next"] = [last, new]
+        from services import year_db
+        tenant_db.set_active_year(max(year_db.fresh_years()))
+        close_thread_connection()
+        got["year"] = drafts.load("journal", "admin").get("memo")
+        print(json.dumps(got, ensure_ascii=False))
     elif step == "bad":
         s = ur.resolve(str(f))
         if s is None:
@@ -353,14 +461,18 @@ check("لا شيء من حسابٍ آخر على الجهاز نفسه",
 leak = [s for s in SECRETS if s.encode("utf-8") in whole]
 check("ولا مفتاح خدمةٍ ولا رمز مديرٍ عام ولا مفتاح الهيئة ولا كلمة شبكة",
       not leak, leak)
-check("ولا المصغّرات ولا أصول الصور (تُبنى وحدها)",
-      not any("cache/" in n or n.endswith("M2.jpg") for n in names), names)
+check("ولا المصغّرات (تُبنى وحدها)", not any("cache/" in n for n in names),
+      names)
 check("إعدادات الحساب معه", any(n.endswith("dashboard_panels.json")
                                 for n in names), names)
-check("بطاقته: عدد القيود وآخر عمل", R["p"]["n"] == 29
-      and R["p"]["last"], R["p"])
-check("الصور ثلاث، والكبيرة صُغّرت", len(R["photos"]) == 3
-      and F.stat().st_size < 3_000_000, [R["photos"], F.stat().st_size])
+N = R["p"]["n"]
+check("بطاقته: عدد القيود وآخر عمل — وفيه كل نوعٍ من العمليات", N > 60
+      and R["p"]["last"] and not R["seed"], [R["p"], R["seed"]])
+check("كل الصور: الموديلات وأصولها، وأسطر الفواتير والمعلّقة والمسوّدة — "
+      "والكبيرة صُغّرت", len(R["photos"]) == 6 and sum(
+          "/pending/" in x for x in R["photos"]) == 2 and any(
+          "/_original/" in x for x in R["photos"])
+      and F.stat().st_size < 5_000_000, [R["photos"], F.stat().st_size])
 print("── 2) من يأخذها")
 check("جوالٌ لم يفتح اللوحة: مرفوض", R["قبل فتح اللوحة"][0] == 403,
       R["قبل فتح اللوحة"])
@@ -415,7 +527,7 @@ check("شاشة الدخول تعرضه وحدها إن كان في «التنز
       g and g[0]["offer"] == ["file", "empty", g[0]["offer"][2],
                               "الجهاز القديم"], g)
 check("المقارنة: عدد القيود، والجهاز فارغ", g and g[0]["cmp"][:3] ==
-      [29, True, ""], g)
+      [N, True, ""], g)
 check("ولا يُكمل النسخ على «فلاشةٍ» ليست فلاشة", g and not g[0]["cmp"][3], g)
 check("ولا يبقى المجلد المؤقت بعد التحضير", g and not g[0]["temp"], g)
 b_ = pc("new", "--new-pc", "boot", F, home=home)
@@ -434,6 +546,10 @@ m1 = QtGui.QImage(str(nd / "model_images" / "م1.png"))
 m2 = [p for p in (nd / "model_images").glob("M2.*")]
 i2 = QtGui.QImage(str(m2[0])) if m2 else QtGui.QImage()
 i3 = QtGui.QImage(str(nd / "invoice_photos" / "inv7_wo3_ab.jpg"))
+o2 = [QtGui.QImage(str(p)) for p in
+      (nd / "model_images" / "_original").glob("M2.*")]
+check("وأصل الصورة المحسّنة معها", len(o2) == 1 and o2[0].width() == 1600,
+      [x.width() for x in o2])
 check("صور الموديلات تُفتح — والشفافة تبقى شفافة", not m1.isNull()
       and not i2.isNull() and i2.hasAlphaChannel()
       and i2.pixelColor(3, 3).alpha() < 20, [m2, i2.width()])
@@ -445,7 +561,21 @@ check("ورابط المدير على الحساب نفسه", (T / "new" / ".lin
       .read_text() == A)
 txt = (T / "new" / "text.txt").read_text(encoding="utf-8")
 check("ورسالةٌ تقول ما تمّ وما يلزم للهيئة", "✔ استُعيدت بياناتك كاملة" in txt
-      and "29 قيداً" in txt and "فاتورة" in txt, txt)
+      and f"{N:,} قيداً" in txt and "فاتورة" in txt, txt)
+check("وشكل الواجهة الذي اختاره", '"fluent": false' in (
+    T / "new" / "ui_kit.json").read_text())
+(T / "old").rename(T / "gone")           # الجهاز القديم لم يعد موجوداً
+us = (pc("new", "--new-pc", "use", F, home=home) or [{}])[-1]
+pg = us.get("pages") or [0, 1, 1]
+check(f"البرنامج يعمل عليه: كل صفحةٍ من الرابط بأرقامها نفسها ({pg[0]})",
+      pg[0] > 80 and not pg[1] and not pg[2], us)
+check("الفاتورة المعلّقة والمسوّدة تُكمَلان — وصورة السطر معهما",
+      us.get("held") == [[True, 1, True]] * 2, us)
+check("ومسوّدة السنة الجديدة وتفضيلات العرض", us.get("year") ==
+      "مسوّدة السنة الجديدة" and us.get("pref") == "gold", us)
+nx = [int("".join(ch for ch in x if ch.isdigit()) or 0)
+      for x in us.get("next") or ["0", "0"]]
+check("ويُكمَل العمل برقمٍ بعد آخر رقم", nx[0] > 0 and nx[1] == nx[0] + 1, us)
 
 print("── 4) ملفٌّ لا يصلح: لا يتغيّر شيء")
 bad = {k: end(v) for k, v in {**jobs, **jobs2}.items()}
@@ -464,7 +594,8 @@ u = u[0] if u else {}
 check("تجده في «التنزيلات» وحدها", any("📱 من رابط المدير" in x
                                         for x in u.get("found", [])), u)
 check("واختياره بيده يجهّز زرّ الاستعادة بلا تكرارٍ في القائمة",
-      u.get("ready") and u.get("n") == 2 and "29" in u.get("info", ""), u)
+      u.get("ready") and u.get("n") == 2 and f"{N:,}" in u.get("info", ""),
+      u)
 check("وملفٌّ آخر: رسالةٌ واضحة", u.get("bad") is False
       and "رابط المدير" in "".join(u.get("said", [])), u)
 check("والنافذة لا تتمدّد", u.get("fits"), u)

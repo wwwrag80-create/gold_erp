@@ -12,8 +12,6 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ui import kit
 
-import pathlib
-
 import config
 from database.database import db
 from models import entities, inventory, invoices, pending, stock_home
@@ -1645,6 +1643,7 @@ class SalesScreen(QtWidgets.QWidget):
 
     def apply_draft(self, d):
         """يعيد بناء الشاشة من مسوّدة — بتجاهل ما لم يعد موجوداً."""
+        from models import line_photos
         if not d or not d.get("items"):
             return False
         items = []
@@ -1669,8 +1668,8 @@ class SalesScreen(QtWidgets.QWidget):
                             model=it.get("model") or "",
                             diamond=float(it.get("diamond") or 0),
                             pieces=it.get("pieces")))
-                        ph = it.get("photo") or ""
-                        if ph and pathlib.Path(ph).is_file():
+                        ph = line_photos.here(it.get("photo"))
+                        if ph:
                             items[-1]["photo"] = ph
                         continue
                     wo = conn.execute(
@@ -1686,8 +1685,8 @@ class SalesScreen(QtWidgets.QWidget):
                         parts=(dict(it["parts"]) if it.get("parts")
                                and not wo["is_bulk"] else None),
                         diamond=it.get("diamond"), pieces=it.get("pieces")))
-                    ph = it.get("photo") or ""
-                    if ph and pathlib.Path(ph).is_file():
+                    ph = line_photos.here(it.get("photo"))
+                    if ph:
                         items[-1]["photo"] = ph
         except Exception:
             return False

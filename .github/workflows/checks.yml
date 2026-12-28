@@ -74,7 +74,9 @@ jobs:
       - name: 4) دورة العمل الكاملة والأرقام — smoke_flow
         # هذا هو الفحص الذي يُثبت أن ما يخرج من النظام **صحيح**،
         # لا أنه يعمل فقط: توازن الدفتر في البعدين بعد كل خطوة.
-        run: python tools/smoke_flow.py
+        run: |
+          python tools/smoke_flow.py
+          python tools/check_reopen.py
 
       - name: 4.5) المبيعات والمشتريات الضريبية بالأطقم · ملف الحساب (5.5)
         run: |
