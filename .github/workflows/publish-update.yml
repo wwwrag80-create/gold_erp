@@ -137,6 +137,7 @@ jobs:
           python tools/check_fast_start.py
           python tools/check_arabic_buttons.py
           python tools/check_full_window.py
+          python tools/check_split_notice.py
 
       - name: النشر — الحزمة ثم البيان، وتبقى آخر حزمتين، ثم التحقق
         env:

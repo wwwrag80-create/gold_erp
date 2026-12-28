@@ -4170,16 +4170,20 @@ class SalesScreen(QtWidgets.QWidget):
                        "invoices", res["id"])
             # 5.2.0: الإيطاليات (0010 · 00010) فُصلت في فاتورةٍ مستقلة على
             # حساب «ايطالي / نواعم» — تُعرض وتُنشر كالأولى
+            # 5.12.117: الرسالة تظهر دائماً — إخفاء رمز الصور (5.12.111) كان
+            # يخفيها معه، فلا يُعرف أن فاتورةً ثانية رُحّلت ولا تُعاين
             sp = res.get("split") if self.editing_id is None else None
-            if sp and self._qr_printed():
-                try:
-                    from services import invoice_share
-                    _sid, _co = sp["id"], config.COMPANY_NAME
-                    run_bg(lambda: invoice_share.ensure_published(_sid, _co),
-                           parent=self, text="جارٍ تجهيز صفحة الفاتورة…",
-                           stage="نشر صفحة الفاتورة", timeout=10.0)
-                except Exception:
-                    pass
+            if sp:
+                if self._qr_printed():
+                    try:
+                        from services import invoice_share
+                        _sid, _co = sp["id"], config.COMPANY_NAME
+                        run_bg(lambda: invoice_share.ensure_published(
+                            _sid, _co), parent=self,
+                            text="جارٍ تجهيز صفحة الفاتورة…",
+                            stage="نشر صفحة الفاتورة", timeout=10.0)
+                    except Exception:
+                        pass
                 if sp.get("vat_applied") and self.TRADE == "sale":
                     QRDialog(self, sp).exec_()
                 else:
