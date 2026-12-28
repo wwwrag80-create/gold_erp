@@ -426,11 +426,19 @@ with db(readonly=True) as c:
 _cfg.APP_VERSION = _old_ver
 check("تحديث البرنامج يجدّد بصمة البيانات (فتتجدّد الصفحات المفتوحة)", v_a != v_b,
       (v_a, v_b))
-# 5.12.5: بصمة كل صفحةٍ تحمل «إصدار شكل الصفحات» لا إصدار البرنامج — كل تحديثٍ
-# كان يُعيد تنزيل كل ما على الجوال فلا يكتمل الحفظ أبداً
-check("ولا يُعيد كل تحديثٍ تنزيل كل صفحات الجوال (بصمتها إصدار شكلها وحده)",
-      f_b and f_b[0].startswith(mweb.OFFLINE_LAYOUT + "|")
-      and ".test" not in f_b[0], f_b)
+# 5.12.122: قبل «|» شكل الصفحة (إصدار البرنامج) وبعدها ما فيها: كشفٌ لم يتحرّك
+# يصل بشكله الجديد بعد التحديث، **بعد** ما تغيّرت أرقامه وبلا أن يُحسب في النسبة
+with db(readonly=True) as c:
+    f_a = [p["f"] for p in mweb.offline_list(c, BASE)
+           if "/stmt?acc=" in p["u"]][:1]
+_sw0 = mw.handle("GET", [TOK, "sw.js"], {}, {}, None)["body"]
+check("تحديث البرنامج يُجدّد شكل كل صفحةٍ على الجوال — وما فيها كما هو",
+      f_b and f_b[0].startswith(_old_ver + ".test.") and f_a != f_b
+      and f_a[0].split("|")[1] == f_b[0].split("|")[1], (f_a, f_b))
+check("ويأتي ذلك بعد ما تغيّرت أرقامه، ولا تعود النسبة من أولها",
+      "tail(f)===tail(ef)" in _sw0 and "k:lo?k+1000000:k" in _sw0
+      and "q.filter(function(x){return !x.lo;})" in _sw0
+      and "if(it&&it.lo)return;" in _sw0)
 swb = mw.handle("GET", [TOK, "sw.js"], {}, {}, None)["body"]
 swb = swb if isinstance(swb, str) else swb.decode()
 check("نصّ العامل يحمل إصدار البرنامج (يُثبَّت الجديد على الجوال وحده)",

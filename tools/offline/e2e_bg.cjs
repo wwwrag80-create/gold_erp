@@ -106,7 +106,8 @@ async function until(fn, ms, every) { const end = Date.now() + ms; let v;
   check('لم يظهر أي إشعارٍ طوال الفحص', maxNotes === 0, maxNotes);
 
   console.log('── 5) اللابتوب: الرابط مفتوحٌ في تبويبٍ خلفيّ أو نافذةٍ مصغّرة');
-  await page.goto(base);
+  // (5.12.122: صفحةٌ تخصّها الحركة — فما لا يتغيّر فيه شيءٌ لا يُعاد)
+  await page.goto(base + '/moves?per=all&g=all');
   await sleep(2500);
   // نافذةٌ مصغّرة / تبويبٌ آخر: حالة «مخفيّ» كما يضعها المتصفح (Playwright يُبقي كل
   // تبويباته «ظاهرة» فتُضبط هنا بنفسها) — والعلامة تكشف إن تجدّدت الصفحة بعدها

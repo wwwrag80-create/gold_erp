@@ -859,7 +859,14 @@ self.addEventListener('install',function(e){self.skipWaiting();
 // فتتجدّد وحدها، ولا يبقى الجوال على شكل الإصدار السابق
 self.addEventListener('activate',function(e){e.waitUntil(self.clients.claim().then(function(){
  return self.clients.matchAll({includeUncontrolled:true});}).then(function(cs){
- cs.forEach(function(c){c.postMessage({mw:'sw-new',v:(typeof SWV==='string'?SWV:'')});});}).catch(function(){}).then(function(){
+ cs.forEach(function(c){c.postMessage({mw:'sw-new',v:(typeof SWV==='string'?SWV:'')});});
+ // 5.12.122: صفحةٌ من نسخةٍ قديمةٍ على الجوال لا تعرف التجدّد وحدها (الدليل ·
+ // سجلّ الضريبية · ورقة المستند): تُعاد مرةً واحدة عند تحديث البرنامج
+ return caches.open(P).then(function(x){return Promise.all(cs.map(function(c){
+  if(!/[?&]tab=(guide|received|reg)|\/doc\/|\/m\/[^\/?]+\/?$/.test(c.url)||!c.navigate)return null;
+  return x.match(c.url.split('#')[0]).then(function(h){// بلا انتظاره: فتحُها ينتظر هذا التفعيل نفسه
+   if(h&&!h.headers.get('X-MW-H'))c.navigate(c.url).catch(function(){});}).catch(function(){});}));});
+ }).catch(function(){}).then(function(){
  return waiting().then(function(w){return w?flush():null;}).catch(function(){});}));});
 // ردٌّ من الجهاز: بعلامته، أو تحويلٌ (بعد رمز الدخول) لا تُقرأ رؤوسه
 function ours(r){return !!(r&&(r.type==='opaqueredirect'||(r.headers&&r.headers.get('X-MW')==='1')));}
@@ -882,8 +889,21 @@ function put(n,url,mk){return caches.open(n).then(function(c){return c.put(url,m
 function trim(){return caches.open(P).then(function(c){return c.keys().then(function(ks){
  return Promise.all(ks.filter(function(k){return /\/doc\//.test(new URL(k.url).pathname);})
   .map(function(k){return c['delete'](k);}));});});}
-function keep(url,res,f,v){return res.blob().then(function(b){var h=bare(res.headers);
- h.set('X-MW-Saved',String(Date.now()));if(f!=null)h.set('X-MW-F',f);if(v!=null)h.set('X-MW-V',v);
+// 5.12.122: الجهاز يقول «نسختك كما هي»: يُجدَّد وقتها وبصمتها ولا يُنزَّل نصّها
+var MS=/(● مباشر|مباشرةً من الجهاز الرئيسي) · \d{4}-\d\d-\d\d \d\d:\d\d/g;
+function resay(t,hs){var T=hs.get('X-MW-T'),v=hs.get('X-MW-V');if(T)t=t.replace(MS,'$1 · '+T);
+ return v?t.replace(/data-ver="[^"]*"/,'data-ver="'+v+'"'):t;}
+function same(url,hit,hs,f,sn){return hit.text().then(function(t){t=resay(t,hs);var h=bare(hit.headers);
+ ['X-MW-V','X-MW-H','X-MW-T','X-MW-Lock','X-MW-Until'].forEach(function(k){var x=hs.get(k);if(x)h.set(k,x);else if(k==='X-MW-Lock'||k==='X-MW-Until')h['delete'](k);});
+ return keep(url,new Response(t,{status:200,headers:h}),f,null,sn).then(function(){h.set('X-MW-From','cache');
+  return new Response(t,{status:200,headers:h});});});}
+// يُسأل الجهاز ومعه بصمة ما عند الجوال
+function ask(r,hit){var H=hit&&hit.headers.get('X-MW-H');if(!H)return fetch(r);
+ var hs=new Headers(r.headers);hs.set('X-MW-H',H);
+ return fetch(new Request(r.url,{headers:hs,credentials:'same-origin',redirect:'manual',cache:'no-store'}));}
+// (`sn`: متى زارها المدير — تبقى معها وإن جُدّدت في الخلفية)
+function keep(url,res,f,v,sn){return res.blob().then(function(b){var h=bare(res.headers);
+ h.set('X-MW-Saved',String(Date.now()));if(f!=null)h.set('X-MW-F',f);if(v!=null)h.set('X-MW-V',v);if(sn)h.set('X-MW-Seen',String(sn));
  var mk=function(){return new Response(b,{status:200,headers:h});};
  return put(P,url,mk).catch(function(){return trim().then(function(){return put(P,url,mk);});});})
  .catch(function(){});}
@@ -893,12 +913,15 @@ function stale(c){return c.text().then(function(t){
   .replace(/● مباشر/g,'● آخر تحديث').replace(/مباشرةً من الجهاز الرئيسي/g,'آخر تحديث');
  var h=bare(c.headers);h.set('X-MW-From','phone');
  return new Response(t,{status:200,headers:h});});}
+var IDP=['acc','code','c','who','q','l','k','b','tab','edit','party','cat'];
 function near(u){return caches.open(P).then(function(c){
  // صفحةٌ لم تُحفظ بعينها (فترةٌ أخرى مثلاً): أقربُ محفوظٍ من الصفحة نفسها —
  // أكثرُها اشتراكاً في خياراتها (الحساب نفسه)، وإلا الرئيسية
  return c.match(u.href).then(function(x){if(x)return x;
   return c.keys().then(function(ks){var best=null,bs=-1,want=u.searchParams;
    ks.forEach(function(k){var v=new URL(k.url);if(v.pathname!==u.pathname)return;var sc=0;
+    // 5.12.122: كشفُ حسابٍ آخر أو لوحةٌ أخرى ليس «أقرب» — لا يُعرض مكان المطلوب
+    if(IDP.some(function(q){var a=v.searchParams.get(q);return a!==null&&a!==want.get(q);}))return;
     v.searchParams.forEach(function(val,key){if(want.get(key)===val)sc+=2;else sc-=1;});
     if(sc>bs||(sc===bs&&best&&k.url.length<best.length)){bs=sc;best=k.url;}});
    return best?c.match(best):null;});})
@@ -988,12 +1011,15 @@ function waiting(){return qall().then(function(L){return (L||[]).some(function(x
 function later(){try{if(self.registration.sync)return self.registration.sync.register('mw-out').catch(function(){});}catch(_){}
  return Promise.resolve();}
 // 5.11.13: آخر بصمةٍ لبيانات المنشأة يعرفها الجوال (من الصفحة المفتوحة كل لحظة)
-var LV='',LVt=0,CUR={v:'',f:{}};
+// (CH: متى تغيّرت آخر مرة — تُجدَّد اللوحات كلها حين تهدأ الحركة ثلث دقيقة)
+var LV='',LVt=0,CH=0,CUR={v:'',f:{}};
 // 5.11.17: هل يعرض هذا الجوال WebP؟ (فتُنزَّل الصور بها أخفّ بنحو الثلث)
 var WEBP=false;
 try{if(self.createImageBitmap)fetch('data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==')
  .then(function(r){return r.blob();}).then(function(b){return createImageBitmap(b);}).then(function(){WEBP=true;},function(){});}catch(_){}
-function lastV(v){if(v){LV=String(v);LVt=Date.now();}}
+var PV='';
+function lastV(v){if(v){LV=String(v);LVt=Date.now();if(LV!==PV){PV=LV;CH=LVt;}}}
+function tail(f){return String(f||'').split('%7C').pop();}
 function known(){return LV&&Date.now()-LVt<60000&&Date.now()-down>=60000?LV:'';}
 // 5.11.13: الحفظ كله في العامل لا في الصفحة — لا ينقطع بالتنقّل بين الصفحات.
 // القائمة بترتيبها (الرئيسية والصناديق والكشوف أولاً)، والصفحات بحُزمٍ من
@@ -1012,8 +1038,18 @@ function prune(c,L,v){var y=yr(v);if(!v||PY===y)return Promise.resolve();var k={
  return c.keys().then(function(ks){return Promise.all(ks.map(function(r){if(k[r.url])return null;
   return c.match(r).then(function(x){var w=x&&x.headers.get('X-MW-V');if(w&&yr(w)!==y)return c['delete'](r);});}));})
  .then(function(){PY=y;}).catch(function(){});}
+// 5.12.122: صفحةٌ زارها المدير وليست في القائمة (فترةٌ اختارها · عرضٌ بعينه)
+// كانت تبقى على الجوال كما زارها — فتُعرض والجهاز مطفأ بأرقام ذلك اليوم. الآن
+// تُجدَّد مع غيرها (آخر 60 زيارة)، وما بعدها يُزال: أقربُ محفوظٍ محدَّثٍ خيرٌ منه
+function seen(c,L){var k={};if(L.length<5)return Promise.resolve([]);L.forEach(function(it){k[abs(it.u)]=1;});
+ return c.keys().then(function(ks){return Promise.all(ks.map(function(r){if(k[r.url]||/\/offline\//.test(r.url))return null;
+  return c.match(r).then(function(x){return x&&!x.headers.get('X-MW-Lock')&&{u:r.url,f:'',r:300,s:1,t:+(x.headers.get('X-MW-Seen')||x.headers.get('X-MW-Saved')||0)};});}));})
+ .then(function(X){X=X.filter(Boolean).sort(function(a,b){return b.t-a.t;});
+  return Promise.all(X.slice(60).map(function(x){return c['delete'](x.u);})).then(function(){return X.slice(0,60);});})
+ .catch(function(){return [];});}
 function bgSync(v){if(SY.run){if(v&&v!==SY.rv)SY.again=true;return SY.run;}   // جديدٌ أثناء الحفظ: جولةٌ بعدها
  if(v&&SY.ok&&SY.v===v&&Date.now()<SY.due)return Promise.resolve();
+ if(v&&!SY.ok&&SY.rv===v&&Date.now()-SY.at<30000)return Promise.resolve();   // تعثّرت قبل قليل: مهلة
  SY.rv=v||'';SY.again=false;
  SY.run=doSync().catch(function(){}).then(function(){SY.run=null;if(SY.again){SY.again=false;return bgSync('');}});
  return SY.run;}
@@ -1021,7 +1057,8 @@ function doSync(){var b=self.registration.scope.replace(/\/$/,''),due=Date.now()
  // 5.12.5: التقدّم من القائمة كلها — ما حُفظ من قبل محسوبٌ منها، فتبدأ النسبة
  // مما على الجوال فعلاً وتصل 100% (لا تعود من الصفر مع كل جولة)
  var all=0,have=0;
- function step(){done++;var n=Date.now();if(total>=20&&(n-shown>800||done>=total)){shown=n;
+ // 5.12.122: وما اختلف شكله وحده (تحديثٌ للبرنامج) يُجدَّد آخراً ولا يُحسب فيها
+ function step(it){if(it&&it.lo)return;done++;var n=Date.now();if(total>=20&&(n-shown>800||done>=total)){shown=n;
   say({done:have+done,total:all,left:total-done});}}
  return timed(fetch(b+'/offline/list',{cache:'no-store',credentials:'same-origin'}),30000).then(function(r){
   if(r.headers.get('X-MW-Gone')==='1')return wipe().then(function(){throw 0;});
@@ -1029,34 +1066,41 @@ function doSync(){var b=self.registration.scope.replace(/\/$/,''),due=Date.now()
  .then(function(j){lastV(j.v);jv=j.v||'';AL=0;var fl=alive();return Promise.all([caches.open(P),caches.open(I),fl]).then(function(cs){var now=Date.now(),q=[],im=[];
   var L=j.pages||[],cf={};
   L.forEach(function(it){if(it.f&&!it.img)cf[abs(it.u)]=encodeURIComponent(it.f);});CUR={v:j.v,f:cf};
-  return prune(cs[0],L,j.v).then(function(){return Promise.all(L.map(function(it,k){var u=abs(it.u);
+  return prune(cs[0],L,j.v).then(function(){return seen(cs[0],L);}).then(function(more){L=L.concat(more);return Promise.all(L.map(function(it,k){var u=abs(it.u);
    return cs[it.img?1:0].match(u).then(function(x){if(it.img){if(!x)im.push({k:k,u:u});return;}
     var f=x&&x.headers.get('X-MW-F'),v=x&&x.headers.get('X-MW-V'),t=+((x&&x.headers.get('X-MW-Saved'))||0),ef=encodeURIComponent(it.f||'');
-    if(!x||(it.f&&f!==ef))q.push({k:k,u:u,f:ef});
-    else if(it.r&&v!==j.v){if(now-t>=it.r*1000||yr(v)!==yr(j.v))q.push({k:k,u:u,f:ef});else due=Math.min(due,t+it.r*1000);}});}));})
-  .then(function(){q.sort(function(a,b){return a.k-b.k;});im.sort(function(a,b){return a.k-b.k;});total=q.length+im.length;all=L.length;have=all-total;
+    var H=(x&&x.headers.get('X-MW-H'))||'',lo=!!(x&&it.f&&f&&f!==ef&&tail(f)===tail(ef)&&yr(v)===yr(j.v));
+    if(!x||(it.f&&f!==ef))q.push({k:lo?k+1000000:k,u:u,f:ef,h:H,lo:lo,sn:it.t});
+    // أثناء العمل: بمهلتها (r) · وحين تهدأ الحركة ثلث دقيقة: كل اللوحات معاً (s)
+    else if(it.r&&v!==j.v){var at=it.s?Math.min(t+it.r*1000,CH+20000):t+it.r*1000;
+     if(now>=at||yr(v)!==yr(j.v))q.push({k:k,u:u,f:ef,h:H,sn:it.t});else due=Math.min(due,at);}});}));})
+  .then(function(){q.sort(function(a,b){return a.k-b.k;});im.sort(function(a,b){return a.k-b.k;});total=q.filter(function(x){return !x.lo;}).length+im.length;all=L.length;have=all-total;
    var bad=0,packOK=true;
    function save(it,x,v){if(WG!==g0||!x||x.s!==200||(x.h&&x.h['X-MW-Offline']==='no'))return Promise.resolve();
     if(x.h&&x.h['X-MW-Gone']==='1')return wipe();
     var h=new Headers();Object.keys(x.h||{}).forEach(function(k){try{h.set(k,x.h[k]);}catch(_){}});
     h.set('Content-Type',x.c||'text/html; charset=utf-8');h.set('X-MW','1');
     var body=x.b64?Uint8Array.from(atob(x.b64),function(c){return c.charCodeAt(0);}):(x.b||'');
-    return keep(it.u,new Response(body,{status:200,headers:h}),it.f,(x.h&&x.h['X-MW-V'])||v);}
+    return keep(it.u,new Response(body,{status:200,headers:h}),it.f,(x.h&&x.h['X-MW-V'])||v,it.sn);}
    function single(it){return timed(fetch(it.u,{credentials:'same-origin',headers:{'Accept':'text/html'}}),30000).then(function(res){
      if(!ours(res)||!res.ok){bad++;return;}bad=0;if(WG!==g0||res.headers.get('X-MW-Offline')==='no')return;
-     return keep(it.u,res,it.f,res.headers.get('X-MW-V')||j.v);},function(){bad++;}).then(step);}
+     return keep(it.u,res,it.f,res.headers.get('X-MW-V')||j.v,it.sn);},function(){bad++;}).then(function(){step(it);});}
    var qi=0;
    function pages(){if(WG!==g0||qi>=q.length||bad>=3)return Promise.resolve();
     if(!packOK)return single(q[qi++]).then(pages);
-    var part=q.slice(qi,qi+25);qi+=part.length;
+    var part=q.slice(qi,qi+25),hv={};qi+=part.length;
+    part.forEach(function(x){if(x.h)hv[new URL(x.u).pathname+new URL(x.u).search]=x.h;});
     return timed(fetch(b+'/offline/pack',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({u:part.map(function(x){return new URL(x.u).pathname+new URL(x.u).search;})})}),90000).then(function(res){
+      body:JSON.stringify({h:hv,u:part.map(function(x){return new URL(x.u).pathname+new URL(x.u).search;})})}),90000).then(function(res){
      if(res.status===404||res.status===405||!ours(res)||!res.ok){if(ours(res)&&res.status!==200)packOK=false;throw 0;}return res.json();})
     .then(function(pk){bad=0;var got={};(pk.p||[]).forEach(function(x){got[abs(x.u)]=x;});var back=[];
      return part.reduce(function(pr,it){return pr.then(function(){var x=got[it.u];
       if(!x){back.push(it);return;}if(x.s===0)return single(it);
       if(x.s>=500&&!it.re){it.re=1;back.push(it);return;}   // تعثّرت لحظة: مرةً أخرى
-      return save(it,x,pk.v).then(step);});},Promise.resolve()).then(function(){
+      if(x.s===304)return caches.open(P).then(function(c){return c.match(it.u);}).then(function(hit){
+        if(WG!==g0)return;if(!hit||hit.headers.get('X-MW-H')!==it.h)return single(it);
+        return same(it.u,hit,new Headers(x.h||{}),it.f).then(function(){step(it);});});
+      return save(it,x,pk.v).then(function(){step(it);});});},Promise.resolve()).then(function(){
       if(back.length){q.splice.apply(q,[qi,0].concat(back));}});},
      function(){bad++;q.splice.apply(q,[qi,0].concat(part));})
     .then(pages);}
@@ -1064,9 +1108,9 @@ function doSync(){var b=self.registration.scope.replace(/\/$/,''),due=Date.now()
    function imgs(){if(WG!==g0||ii>=im.length||bad>=3)return Promise.resolve();var it=im[ii++];
     return timed(fetch(it.u,{credentials:'same-origin',headers:{'Accept':WEBP?'image/webp,image/*':'image/*'}}),30000).then(function(res){
      if(ours(res)&&res.ok&&WG===g0)return caches.open(I).then(function(c){return c.put(it.u,res);}).catch(function(){});},function(){})
-    .then(step).then(imgs);}
+    .then(function(){step(it);}).then(imgs);}
    return Promise.all([pages(),pages(),pages(),pages(),imgs(),imgs(),imgs(),imgs(),imgs(),imgs()]).then(function(){full=bad<3;});});});})
- .catch(function(){full=false;}).then(function(){SY.v=jv;SY.ok=full&&!!jv;SY.due=due;
+ .catch(function(){full=false;}).then(function(){SY.v=jv;SY.ok=full&&!!jv;SY.due=due;SY.at=Date.now();
   say({end:1,ok:full,done:done,total:total});});}
 self.addEventListener('message',function(e){var d=e.data;
  if(d==='mw-flush')e.waitUntil(flush());
@@ -1261,15 +1305,24 @@ self.addEventListener('fetch',function(e){
     .then(function(t){return t||(bad instanceof Response?bad:new Response('',{status:504}));});});}));return;}
  var save=r.headers.get('X-MW-Save')==='1',nav=r.mode==='navigate'||save;
  if(!nav)return;
- function net(){return fetch(r).then(function(res){
+ function net(hit){return ask(r,hit).then(function(res){
   if(res.type==='opaqueredirect')return res;    // تحويلٌ من الجهاز: يتبعه المتصفح
   if(!ours(res))throw new Error('relay');      // صفحة خطأٍ من الوسيط: الجهاز مطفأ
   down=0;
   if(res.headers.get('X-MW-Gone')==='1'){e.waitUntil(wipe());return withBak(res);}
   if(res.headers.get('X-MW-Blocked'))return withBak(res);
+  if(res.headers.get('X-MW-Same')==='1'){lastV(res.headers.get('X-MW-V'));e.waitUntil(alive());
+   var sv=res.headers.get('X-MW-V'),sf=CUR.v&&CUR.v===sv?(CUR.f[r.url]||null):null;
+   if(hit)return same(r.url,hit,res.headers,sf,Date.now());
+   // سؤال الصفحة المفتوحة عن نفسها: تُجدَّد نسختها المحفوظة إن كانت هي
+   e.waitUntil(caches.open(P).then(function(c){return c.match(r.url);}).then(function(x){
+    if(x&&x.headers.get('X-MW-H')===res.headers.get('X-MW-H'))return same(r.url,x,res.headers,sf);}).catch(function(){}));
+   return res;}
   if(res.status===200&&(html(res)||/\/offline\/(index|wo|tax)$/.test(p))&&res.headers.get('X-MW-Offline')!=='no'){
-   var rv=res.headers.get('X-MW-V'),kf=save?r.headers.get('X-MW-F'):(CUR.v&&CUR.v===rv?(CUR.f[r.url]||null):null);
-   e.waitUntil(keep(r.url,res.clone(),kf,save?r.headers.get('X-MW-V'):null));}
+   var rv=res.headers.get('X-MW-V'),kf=CUR.v&&CUR.v===rv?(CUR.f[r.url]||null):null;
+   var kp=keep(r.url,res.clone(),kf,null,Date.now());e.waitUntil(kp);
+   // الصفحة تُعيد نفسها بعد هذا الردّ: تجد الجديدة محفوظةً فتُفتح في لحظتها
+   if(save)return kp.then(function(){lastV(rv);return res;});}
   if(res.headers.get('X-MW-V'))lastV(res.headers.get('X-MW-V'));
   // 5.11.22: الجهاز ردّ — تُرسل العمليات المحفوظة على الجوال فوراً (لا تنتظر الصفحة)
   if(res.status===200)e.waitUntil(alive());
@@ -1279,17 +1332,22 @@ self.addEventListener('fetch',function(e){
   if(/\/ops(\/|$)/.test(p)&&u.search)return caches.open(P).then(function(c){return c.match(u.href);})
    .then(function(c){return c?(expired(c)?lockedPage():stale(c)):noedit();});
   return near(u).then(function(c){return c?(expired(c)?lockedPage():stale(c)):anyPage().then(function(a){return a?stale(a):wait();});});}
- if(save){e.respondWith(timed(net(),25000).catch(fall));return;}      // الحفظ في الخلفية
+ if(save){e.respondWith(timed(net(null),25000).catch(fall));return;}      // سؤال الصفحة عن نفسها
  e.respondWith(caches.open(P).then(function(c){return c.match(u.href);}).then(function(hit){
   if(expired(hit))hit=null;            // 5.12.4: انتهى فتح اللوحة المقفلة على الجوال
   // 5.11.13: النسخة المحفوظة هي آخر ما في الجهاز (بصمتها = بصمته الآن): تُعرض
   // فوراً كأنها من الجهاز — بلا انتظارٍ ولا «آخر تحديث»
   // (أو بصمة الصفحة نفسها = بصمتها في آخر قائمة — كشف حسابٍ لم يتحرّك)
-  var kv=known(),hf=hit&&hit.headers.get('X-MW-F');
-  if(hit&&kv&&(hit.headers.get('X-MW-V')===kv||(CUR.v===kv&&hf&&CUR.f[u.href]===hf))){var hh=new Headers(hit.headers);hh.set('X-MW-From','cache');
-   // بصمة الصفحة = الآن (فلا تظن الصفحة أن عندها قديماً فتعيد نفسها)
-   return hit.text().then(function(t){return new Response(t.replace(/data-ver="[^"]*"/,'data-ver="'+kv+'"'),{status:200,headers:hh});});}
-  var n=net();e.waitUntil(n.catch(function(){}));
+  // 5.12.122: والثانية تُعرض فوراً ثم **تسأل الجهاز عن نفسها** (mwchk) ومعها
+  // بصمة نصّها — فإن كان فيها شيءٌ لم تلتقطه بصمتها تجدّدت في لحظتها. وصفحات
+  // التسجيل (فيها أرصدةٌ تتغيّر مع كل حركة) تُطلب من الجهاز دائماً
+  var kv=known(),hf=hit&&hit.headers.get('X-MW-F'),eq=!!(hit&&kv&&hit.headers.get('X-MW-V')===kv);
+  if(eq||(hit&&kv&&CUR.v===kv&&hf&&CUR.f[u.href]===hf&&hit.headers.get('X-MW-H')&&!/\/(ops|taxs|taxp)(\/|$)/.test(p))){
+   var hh=bare(hit.headers);hh.set('X-MW-From','cache');
+   return hit.text().then(function(t){
+    if(!eq)t=t.replace(/<body([^>]*)>/,function(m){return m+'<i id="mwchk" hidden></i>';});
+    return new Response(t.replace(/data-ver="[^"]*"/,'data-ver="'+kv+'"'),{status:200,headers:hh});});}
+  var h2=hit&&hit.clone(),n=net(h2);e.waitUntil(n.catch(function(){}));
   if(!hit)return timed(n,25000).catch(fall);     // لا نسخة: يُنتظر الجهاز أطول
   return new Promise(function(ok){var done=false;
    var tm=setTimeout(function(){if(done)return;done=true;slow(hit).then(ok);},2000);
@@ -1391,6 +1449,7 @@ _NO_SAVE = {"X-MW-Offline": "no"}
 # ولا تتغيّر النتيجة إلا إذا تغيّرت البيانات نفسها
 _MEMO = {}
 _MEMO_LOCK = threading.Lock()
+_MEMO_BUSY = {}                   # نوعٌ يُحسب الآن: من يسأله معاً ينتظر ناتجه
 
 
 def _memo(kind, key, fn):
@@ -1401,10 +1460,27 @@ def _memo(kind, key, fn):
         hit = _MEMO.get(kind)
         if hit and hit[0] == k:
             return hit[1]
-    val = fn()
-    with _MEMO_LOCK:
-        _MEMO[kind] = (k, val)
-    return val
+        one = _MEMO_BUSY.setdefault(kind, threading.Lock())
+    with one:                     # 5.12.122: جوالان معاً — يُحسب مرةً لا مرتين
+        with _MEMO_LOCK:
+            hit = _MEMO.get(kind)
+            if hit and hit[0] == k:
+                return hit[1]
+        val = fn()
+        with _MEMO_LOCK:
+            _MEMO[kind] = (k, val)
+        return val
+
+
+# 5.12.122: بصمة البيانات **قبل** قراءة الصفحة. كانت الصفحة تحمل البصمة وقتَ
+# كتابتها لا وقتَ قراءة أرقامها: فإن حفظ البرنامج شيئاً بينهما حملت بصمةَ
+# الجديد وأرقامَ القديم — فلا تعلم أنها قديمة ولا تتجدّد حتى الحركة التالية
+_AT = threading.local()
+
+
+def page_version():
+    """بصمة البيانات التي تُرسم عليها صفحةُ هذا الطلب."""
+    return getattr(_AT, "v", None) or data_version()
 
 
 def data_version():
@@ -1414,16 +1490,13 @@ def data_version():
     استعلام، فسؤال الجوال كل دقيقة لا يكلّف الجهاز شيئاً."""
     import config
     from pathlib import Path
+    from services import link_fp
     p = Path(str(config.DB_PATH))
     # 5.11.13: واليوم نفسه — صفحات «اليوم» و«الشهر» تتجدّد بعد منتصف الليل
     # 5.11.22: وإصدار البرنامج — تحديث الجهاز يجدّد نسخة الجوال كلها
-    parts = [time.strftime("%Y-%m-%d"), str(getattr(config, "APP_VERSION", ""))]
-    for f in (p, Path(str(p) + "-wal")):
-        try:
-            st = os.stat(f)
-            parts.append(f"{st.st_mtime_ns}:{st.st_size}")
-        except OSError:
-            parts.append("-")
+    # 5.12.122: وعدّاد الحفظ في القاعدة نفسها، والصور — لا يفوت حفظٌ
+    parts = [time.strftime("%Y-%m-%d"),
+             str(getattr(config, "APP_VERSION", ""))] + link_fp.stamp(p)
     # 5.12.95: وبعد النقطة سنةُ القاعدة — يعرف بها الجوال أن كل ما حُفظ عنده من
     # سنةٍ أخرى فيجدّده فوراً، لا بعد مهلة كل صفحة
     year = p.parent.name if p.parent.parent.name == "years" else "main"
@@ -1499,9 +1572,12 @@ def _wait_change(w):
     return v
 
 
-def _pack(want, base, token, headers):
+def _pack(want, base, token, headers, have=None):
     """صفحاتٌ كثيرة في ردٍّ واحد: [{u, s, c, h, b|b64}] — كما يردّها الرابط
-    لكل صفحةٍ وحدها تماماً (المعالج نفسه بالرمز والدخول نفسيهما)."""
+    لكل صفحةٍ وحدها تماماً (المعالج نفسه بالرمز والدخول نفسيهما).
+
+    `have` (5.12.122): بصمات ما عند الجوال — وما لم يتغيّر نصّه يُردّ «304»."""
+    have = have if isinstance(have, dict) else {}
     import base64
     from urllib.parse import unquote, urlsplit
     v0, out, t0 = data_version(), [], time.monotonic()
@@ -1520,7 +1596,9 @@ def _pack(want, base, token, headers):
             continue
         q = {k: x[-1] for k, x in parse_qs(sp.query).items()}
         try:
-            r = _handle("GET", ps[1:], q, headers, None)
+            v1 = data_version()
+            r = _hashed(_handle("GET", ps[1:], q, headers, None), v1,
+                        str(have.get(u) or ""))
         except Exception:                        # noqa: BLE001
             out.append({"u": u, "s": 500})
             continue
@@ -1529,8 +1607,9 @@ def _pack(want, base, token, headers):
             continue
         h = dict(r.get("headers") or {})
         ct = r.get("ctype", "text/html; charset=utf-8")
-        if r.get("code") == 200 and ct.startswith("text/html"):
-            h.setdefault("X-MW-V", v0)
+        if h.get("X-MW-Same"):
+            out.append({"u": u, "s": 304, "h": h})
+            continue
         it = {"u": u, "s": r.get("code", 200), "c": ct, "h": h}
         b = r.get("body", b"")
         if isinstance(b, bytes):
@@ -1638,13 +1717,39 @@ def _handle_v(method, parts, query, headers, body):
     """المعالج مع بصمة البيانات على كل صفحة.
 
     5.11.13: كل صفحةٍ تحمل بصمة البيانات التي رُسمت عليها (X-MW-V) — فيعرف
-    الجوال أن نسخته المحفوظة هي آخر ما في الجهاز فيعرضها فوراً."""
+    الجوال أن نسخته المحفوظة هي آخر ما في الجهاز فيعرضها فوراً.
+
+    5.12.122: وبصمة نصّها (X-MW-H). من عنده النسخة نفسها (يرسل بصمتها) يُردّ
+    عليه «كما هي» بلا نصّها: يُسأل الجهاز عند كل فتحٍ بلا كلفة تنزيل."""
     v0 = data_version()
     r = _handle(method, parts, query, headers, body)
+    if method != "GET":
+        return r
+    return _hashed(r, v0, _hdr(headers, "X-MW-H"))
+
+
+def _hdr(headers, name):
     try:
-        if r.get("code") == 200 and str(r.get("ctype", "text/html")) \
-                .startswith("text/html"):
-            r.setdefault("headers", {}).setdefault("X-MW-V", v0)
+        return str(headers.get(name) or headers.get(name.lower()) or "")
+    except Exception:                            # noqa: BLE001
+        return ""
+
+
+def _hashed(r, v0, mine=""):
+    """يضع على الصفحة بصمتيها — ويُفرغ نصّها إن كان عند الجوال كما هو."""
+    try:
+        if r.get("code") == 200 and not r.get("file") and str(
+                r.get("ctype", "text/html")).startswith("text/html"):
+            from services import link_fp
+            h = r.setdefault("headers", {})
+            h.setdefault("X-MW-V", v0)
+            h.setdefault("X-MW-T", link_fp.clock())
+            if "X-MW-H" not in h:
+                h["X-MW-H"] = link_fp.body_hash(r.get("body") or "")
+                r["body"] = link_fp.tagged(r.get("body") or "", h["X-MW-H"])
+            if mine and mine == h["X-MW-H"] and h.get("X-MW-Offline") != "no":
+                h["X-MW-Same"] = "1"
+                r["body"] = ""
     except Exception:                            # noqa: BLE001
         pass
     return r
@@ -1657,11 +1762,14 @@ def _handle(method, parts, query, headers, body):
     from database.database import is_busy
     for n in range(4):
         try:
+            _AT.v = data_version()
             return _handle_once(method, parts, query, headers, body)
         except sqlite3.OperationalError as e:
             if method != "GET" or n == 3 or not is_busy(e):
                 raise
             time.sleep(0.15 * (n + 1))
+        finally:
+            _AT.v = None
 
 
 def _handle_once(method, parts, query, headers, body):
@@ -1792,12 +1900,14 @@ def _handle_once(method, parts, query, headers, body):
                                       "t": time.strftime("%Y-%m-%d %H:%M")}),
                      "application/json", {"Cache-Control": "no-store"})
     if rest == ["offline", "pack"] and method == "POST":
+        have = None
         try:
-            want = json.loads((body or b"{}").decode("utf-8")).get("u")
+            j = json.loads((body or b"{}").decode("utf-8"))
+            want, have = j.get("u"), j.get("h")
         except Exception:                        # noqa: BLE001
             want = []
         return _resp(200, _pack(want if isinstance(want, list) else [],
-                                base, token, headers),
+                                base, token, headers, have),
                      "application/json", {"Cache-Control": "no-store"})
     if rest[:1] == ["offline"] and len(rest) == 2 and method == "GET" \
             and rest[1] in ("index", "wo", "list", "tax"):
@@ -1815,12 +1925,13 @@ def _handle_once(method, parts, query, headers, body):
                 if what == "index":
                     x = _mwo.offline_index(conn)
                 elif what == "wo":
-                    x = _mwo.offline_wo(conn)
+                    x = _mwo.offline_wo(conn, v)
                 elif what == "tax":
                     from services import tax_web as _tw
                     x = _tw.offline_data(conn) if tax_ok else {}
                 else:
-                    x = {"v": v, "pages": _mwo.offline_list(conn, base, unl)}
+                    x = {"v": v, "pages": _mwo.offline_list(
+                        conn, base, unl, v)}
             return json.dumps(x, ensure_ascii=False).encode("utf-8")
         return _resp(200, _memo(what, (base, v, unl, tax_ok), build),
                      "application/json",
@@ -2832,12 +2943,12 @@ def page_html(conn, query, base):
              _link(base, tab=tab, view=view, sort=sort,
                    day=query.get('day')))
     return f"""<!DOCTYPE html>
-<html dir="rtl" lang="ar" data-cols="{DEFAULT_COLS}" data-base="{_e(base)}" data-ver="{_e(data_version())}" data-app="{_e(_version())}"><head>
+<html dir="rtl" lang="ar" data-cols="{DEFAULT_COLS}" data-base="{_e(base)}" data-ver="{_e(page_version())}" data-app="{_e(_version())}"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width={DESKTOP_W}">
 <meta name="robots" content="noindex,nofollow">{_install_head(base)}{refresh}
 <title>{title}</title>
-<style>{_CSS}{_BOARD_CSS}{_PNL_CSS}{_mweb.NAV_CSS}{_mweb.LIVE_CSS}</style></head><body data-live="{"1" if board else "0"}">
+<style>{_CSS}{_BOARD_CSS}{_PNL_CSS}{_mweb.NAV_CSS}{_mweb.LIVE_CSS}</style></head><body data-live="1">
 <header><div class="hi"><div class="t"><h1>{title}</h1>
 <div class="sub">{yr}مباشرةً من الجهاز الرئيسي · {now} · الأوزان {unit}</div></div>
 <div class="bar">{lock_chip}{cam}<button type="button" id="inst" class="inst"

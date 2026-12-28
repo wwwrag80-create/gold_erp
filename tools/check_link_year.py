@@ -295,7 +295,7 @@ L = json.loads(req("/offline/list")[1])
 F = [x["f"] for x in L["pages"] if "/stmt?acc=" in x["u"]]
 check(f"ونسخة الجوال المحفوظة تعرف أنها من {NEW} (فيُجدَّد كل ما حُفظ قبلها)",
       L["v"].endswith(f".{NEW}") and F
-      and all(f.startswith(f"{mwb.OFFLINE_LAYOUT}@{NEW}|") for f in F),
+      and all(f"@{NEW}|" in f for f in F),
       (L["v"], F[:2]))
 hh = req("/sets?by=no&q=700")[1]
 check("وحركة الطقم في السنة السابقة مرةً واحدة — لا تتكرّر",

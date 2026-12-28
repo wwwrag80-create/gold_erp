@@ -151,11 +151,20 @@ code, h = call("GET", "boxes", {"b": bid})
 check("قسمٌ جديد وحسابٌ فيه برصيده", r["ok"] and r2["ok"]
       and r.get("id") == bid and "صناديق الذهب" in h
       and "الصندوق الرئيسي" in h, (r, r2))
+
+
+def _stm(code_):
+    """رابط كشفه — برقمه الداخلي، فهو المحفوظ على الجوال (5.12.122)."""
+    with db(readonly=True) as c_:
+        return "/stmt?acc=%d" % c_.execute(
+            "SELECT id FROM accounts WHERE code=?", (code_,)).fetchone()[0]
+
+
 # 5.6.1: كـ«حركة المصنع» — لوحات الأقسام في الأعلى، والمختار جدوله تحته
 check("الأقسام لوحاتٌ في الأعلى، والمختار يُظهر جدول حساباته تحته",
       'class="btiles"' in h and h.count('class="tile') >= 2
       and 'class="tile main"' in h and f'data-box="{bid}"' in h
-      and 'class="tbl bx"' in h and "/stmt?code=1400" in h
+      and 'class="tbl bx"' in h and _stm("1400") in h
       and "الإجمالي" in h and f'data-box="{bid}"' not in h0, h[-500:])
 check("حسابٌ غير موجود يُرفض", r3["ok"] is False)
 # 5.6.5: «صندوق الكسر» قسمٌ في الصناديق — عيار 18 أولاً برصيده وكشفه
@@ -165,7 +174,7 @@ check("صندوق الكسر قسمٌ بأعيرته: 18 أولاً ثم الب�
       code == 200 and "<b>صندوق الكسر</b>" in h
       and h.index("<b>عيار 18</b>") < h.index("<b>عيار 21</b>")
       < h.index("<b>عيار 22</b>") < h.index("<b>عيار 24</b>")
-      and "كشف صندوق الكسر — عيار 18" in h and "/stmt?code=1310" in h
+      and "كشف صندوق الكسر — عيار 18" in h and _stm("1310") in h
       and 'class="accin"' not in h, h[-400:])
 code, h = call("GET", "boxes", {"b": "scrap", "k": "21", "per": "all"})
 check("«كشف» أمام عيارٍ آخر يُظهر كشفه هو",

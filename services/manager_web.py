@@ -647,9 +647,8 @@ def panel_locked(conn, key):
 NO_OFFLINE = ("sec", "tax", "api", "vis", "login", "logout", "backup")
 OFFLINE_MAX = 12000                  # أقصى ما يُحفظ على الجوال
 # 5.12.5: حركة الطقم لآخر الأطقم وحدها (كانت لكل طقمٍ منذ البداية — آلاف
-# الصفحات)، وإصدار شكل الصفحات المحفوظة (يُرفع حين يتغيّر شكلها وحده)
+# الصفحات)
 SETS_OFFLINE = 600
-OFFLINE_LAYOUT = "5.12.5"
 EDIT_OFFLINE = 150                   # آخر المستندات: تعديلها من الجوال بلا جهاز
 # 5.11.13: مستندات آخر العمليات (فاتورة · سند · قيد) تُفتح والجهاز مطفأ
 DOC_OFFLINE = 400
@@ -705,27 +704,32 @@ def offline_rule(conn, rest, query=None, unlocked=False):
     return True, ""
 
 
-def offline_list(conn, base, unlocked=False):
+def offline_list(conn, base, unlocked=False, v=None):
     """صفحات الرابط التي يحفظها جوال المدير وحده في الخلفية (5.11.6) —
-    [{"u": الرابط، "f": بصمتها، "r": أقلّ مدّةٍ بين تحديثين بالثواني}].
+    [{"u": الرابط، "f": بصمتها، "r": أقلّ مدّةٍ بين تحديثين بالثواني،
+    "s": تُحدَّث كلها بعد هدوء الحركة بثلث دقيقة}].
 
-    * كشف الحساب بصمته من حركة حسابه وحده: يُعاد تنزيله **فقط** إذا تحرّك
-      ذلك الحساب — فلا يُنزَّل كل شيءٍ مع كل قيدٍ في المصنع.
-    * تحليل العميل: بصمة حسابه، ومرةً كل نصف ساعةٍ إن تغيّر غيرُه (مكان
+    * كشف الحساب والمستند والطقم: بصمتها من **كل ما يظهر فيها** (5.12.122 —
+      `link_fp`): القيد وأسطره وأسماؤه ومستنده وبنوده. كانت من عدد الحركات
+      ومجموعها فلا يصل الجوال تعديلُ تاريخٍ أو بيانٍ أو اسم.
+    * تحليل العميل: بصمة حسابه، ومرةً كل عشر دقائق إن تغيّر غيرُه (مكان
       أرقام المرتجع الآن يتبع بيع جهاتٍ أخرى).
     * اللوحات المجمّعة (الرئيسية · الصناديق · الحركة · الدليل …): كلما
-      تغيّرت البيانات، وبحدٍّ أدنى بين تحديثين — يرفق بباقة الجوال.
+      تغيّرت البيانات، وبحدٍّ أدنى بين تحديثين أثناء العمل، وكلها معاً حين
+      تهدأ الحركة ثلث دقيقة — فيبقى على الجوال آخرُ ما في الجهاز إن انطفأ.
     المقفل برمزٍ لا يُدرج."""
+    from services import link_fp
+    px = link_fp.prints(conn, v)
     def ok(key):
         # 5.12.4: جوالٌ فتح اللوحات برمزها يحفظ المقفلة كذلك
         return unlocked or not (key in dict(lockable())
                                 and panel_locked(conn, key))
     # 5.11.13: أقلّ مدةٍ بين تحديثين صارت ثوانيَ للوحات الأساسية — الجديد
     # يصل الجوال فور حدوثه (والباقة غير محدودة عند المدير)
-    out = [{"u": base, "f": "", "r": 10}]
+    out = [{"u": base, "f": "", "r": 10, "s": 1}]
 
     def agg(url, every):
-        out.append({"u": url, "f": "", "r": every})
+        out.append({"u": url, "f": "", "r": every, "s": 1})
     if ok("guide"):
         agg(_link(base, tab="guide"), 120)
         # 5.11.7: كل عرضٍ للدليل (الكل · المتاح للبيع · المباع) بكل فرز — كما
@@ -735,20 +739,20 @@ def offline_list(conn, base, unlocked=False):
         for v in ("all", "in_stock", "sold"):
             agg(_link(base, tab="guide", view=v, sort="az"), 300)
     for key, url, every in (("boxes", _link(base, "/boxes"), 20),
-                            ("moves", _link(base, "/moves"), 60),
+                            ("moves", _link(base, "/moves"), 30),
                             ("received", _link(base, tab="received"), 120),
-                            ("customers", _link(base, tab="customers"), 120),
-                            ("pnl", _link(base, tab="pnl"), 120),
+                            ("customers", _link(base, tab="customers"), 60),
+                            ("pnl", _link(base, tab="pnl"), 60),
                             # 5.12.61: «تفصيلي» لوحة الأرباح على الجوال أيضاً
                             ("pnl", _link(base, tab="pnl", pv="det"), 120),
                             # 5.12.90: الأعمار · الربحية · وورقة الأعمار
                             ("ages", _link(base, "/ages"), 600),
                             ("ages", _link(base, "/ages", s="profit"), 600),
-                            ("ages", _link(base, "/doc/stock_aging/0"), 3600),
-                            ("ages", _link(base, "/doc/model_profit/0"), 3600),
-                            ("sets", _link(base, "/sets"), 600),
-                            ("analytics", _link(base, "/analytics"), 600),
-                            ("stmt", _link(base, "/stmt"), 600)):
+                            ("ages", _link(base, "/doc/stock_aging/0"), 900),
+                            ("ages", _link(base, "/doc/model_profit/0"), 900),
+                            ("sets", _link(base, "/sets"), 300),
+                            ("analytics", _link(base, "/analytics"), 300),
+                            ("stmt", _link(base, "/stmt"), 300)):
         if ok(key):
             agg(url, every)
     if ok("boxes"):
@@ -777,25 +781,19 @@ def offline_list(conn, base, unlocked=False):
             agg(_link(base, "/moves", g=k), 60)
             # 5.12.72: اللوحة تُفتح على اليوم — و«كل الحركة» بزرّها محفوظةٌ أيضاً
             agg(_link(base, "/moves", per="all", g=k), 120)
-    fp = {}
-    for r in conn.execute(
-            "SELECT l.account_id a, COUNT(*) n, MAX(l.id) m,"
-            " ROUND(SUM(COALESCE(l.cash_debit,0)-COALESCE(l.cash_credit,0)),2) c,"
-            " ROUND(SUM(COALESCE(l.gold_debit,0)-COALESCE(l.gold_credit,0)),3) g,"
-            " MAX(e.id) x FROM journal_lines l JOIN journal_entries e"
-            " ON e.id=l.entry_id AND e.is_deleted=0 GROUP BY l.account_id"):
-        fp[r["a"]] = f'{r["n"]}.{r["m"]}.{r["c"]}.{r["g"]}.{r["x"]}'
+    fp = {a: f"{h:x}" for a, h in px.acc.items()}
     # 5.12.106: المشتريات النقدية لا تمرّ بحساب المورد — بصمتها لصفحته
     buys = {}
     if ok("customers"):
         try:
             for r in conn.execute(
-                    "SELECT n.account_id a, COUNT(*) n, MAX(e.id) x,"
-                    " ROUND(SUM(p.total),2) t FROM purchases p JOIN entities n"
-                    " ON n.id=p.supplier_id JOIN journal_entries e ON"
+                    "SELECT n.account_id a, e.id x FROM purchases p"
+                    " JOIN entities n ON n.id=p.supplier_id"
+                    " JOIN journal_entries e ON"
                     " e.source_table='purchases' AND e.source_id=p.id AND"
-                    " e.is_deleted=0 GROUP BY n.account_id"):
-                buys[r["a"]] = f'b{r["n"]}.{r["x"]}.{r["t"]}'
+                    " e.is_deleted=0 ORDER BY e.id"):
+                buys[r["a"]] = "b" + link_fp.body_hash(
+                    buys.get(r["a"], "") + px.one("ent", r["x"]))
         except Exception:                        # noqa: BLE001
             pass
     if ok("boxes"):
@@ -814,9 +812,29 @@ def offline_list(conn, base, unlocked=False):
         except Exception:                        # noqa: BLE001
             pass
     if ok("stmt"):
-        for a in sorted(fp):
-            out.append({"u": _link(base, "/stmt", acc=a), "f": fp[a],
-                        "r": 86400})
+        # 5.12.122: كل حسابٍ يُفتح كشفه من الرابط — وما لم يتحرّك بعد، وحساب
+        # رئيسي في «الصناديق» (كشفه حركةُ كل ما تحته)
+        kids, rows_ = {}, conn.execute(
+            "SELECT id, code, parent_id p, is_postable k, is_active v"
+            " FROM accounts ORDER BY id").fetchall()
+        for r in rows_:
+            kids.setdefault(r["p"], []).append(r["id"])
+        shown = {str(c) for b in load_boxes(conn)
+                 for c in b.get("codes") or []}
+
+        def deep(i):
+            h, todo = 0, [i]
+            while todo:
+                x = todo.pop()
+                h += px.acc.get(x, px.names_of.get(x, 0))
+                todo += kids.get(x, ())
+            return f"{h:x}"
+        mine = [r for r in rows_ if r["id"] in fp or r["code"] in shown
+                or (r["v"] and r["k"])]
+        for r in sorted(mine, key=lambda r: r["id"] not in fp):
+            out.append({"u": _link(base, "/stmt", acc=r["id"]), "r": 86400,
+                        "f": fp[r["id"]] if r["k"] and r["id"] in fp
+                        else deep(r["id"])})
     if ok("analytics"):
         for r in conn.execute(
                 "SELECT DISTINCT i.customer_id c, n.account_id a FROM invoices"
@@ -832,19 +850,16 @@ def offline_list(conn, base, unlocked=False):
     if ok("ops") and ops_enabled(conn):
         agg(base + "/ops", 3600)
         # 5.12.94: بصمتها حسابات الشجرة — صندوقٌ أو بنكٌ أو حساب ذهبٍ جديد
-        # يظهر في نموذج الجوال فور إضافته، لا بعد ساعة
-        a = conn.execute("SELECT COUNT(*), COALESCE(MAX(id),0),"
-                         " COALESCE(SUM(id*LENGTH(name)),0) FROM accounts"
-                         " WHERE is_active=1").fetchone()
+        # يظهر في نموذج الجوال فور إضافته، لا بعد ساعة. وفيها أرصدة
+        # الصناديق: تُحدَّث مع هدوء الحركة كاللوحات (5.12.122)
         for k, _t, _s in OPS:
-            out.append({"u": base + "/ops/" + k, "r": 600,
-                        "f": f"a{a[0]}.{a[1]}.{a[2]}"})
+            out.append({"u": base + "/ops/" + k, "r": 300, "s": 1,
+                        "f": f"a{px.plain:x}"})
         out.append({"u": base + "/offline/wo", "f": "", "r": 30})
         try:
             recent = [dict(r) for r in conn.execute(
-                "SELECT e.id eid, e.source_table src, e.source_id sid,"
-                " (SELECT MAX(l.id) FROM journal_lines l"
-                "  WHERE l.entry_id=e.id) m FROM journal_entries e"
+                "SELECT e.id eid, e.source_table src, e.source_id sid"
+                " FROM journal_entries e"
                 " WHERE e.is_deleted=0 AND (e.source_table IN"
                 " ('invoices','vouchers','manual') OR e.source_table IS NULL)"
                 " ORDER BY e.id DESC LIMIT ?", (EDIT_OFFLINE,))]
@@ -855,8 +870,7 @@ def offline_list(conn, base, unlocked=False):
                         and not info["reversed"]:
                     out.append({"u": _link(base, "/ops/" + info["kind"],
                                            edit=r["eid"]),
-                                # 5.12.94: «.2» = نموذج التعديل بحساب الذهب
-                                "f": f'{r["m"] or ""}.2', "r": 86400})
+                                "f": px.one("ent", r["eid"]), "r": 3600})
         except Exception:                        # noqa: BLE001
             pass
     # 5.12.4: المبيعات والمشتريات الضريبية — سجلّاهما (مفتوحان دائماً)، وكل
@@ -866,12 +880,12 @@ def offline_list(conn, base, unlocked=False):
         from services import tax_web as _tw
         tax_ops = ok("tax") and ops_enabled(conn)
         for hd in ("taxs", "taxp"):
-            agg(_link(base, "/" + hd, tab="reg"), 600)
+            agg(_link(base, "/" + hd, tab="reg"), 120)
             if tax_ops:
-                agg(base + "/" + hd, 3600)
+                agg(base + "/" + hd, 900)
                 for k, _t, _i in _tw.TABS[hd]:
                     if k != "reg":
-                        agg(_link(base, "/" + hd, tab=k), 3600)
+                        agg(_link(base, "/" + hd, tab=k), 900)
         if tax_ops:
             out.append({"u": base + "/offline/tax", "f": "", "r": 60})
             if not any(x["u"] == base + "/offline/wo" for x in out):
@@ -879,49 +893,27 @@ def offline_list(conn, base, unlocked=False):
     except Exception:                            # noqa: BLE001
         pass
     # 5.11.13: مستند كل عمليةٍ من آخر DOC_OFFLINE (زرّ «الفاتورة/عرض» في
-    # الكشوف) — بالرابط نفسه، وبصمته آخر سطرٍ في قيده (يتغيّر إن عُدّل)
+    # الكشوف) — بالرابط نفسه، وبصمته قيده ومستنده ورصيد طرفه (5.12.122)
     try:
         for r in conn.execute(
-                "SELECT e.id eid, e.source_table src, e.source_id sid,"
-                " (SELECT MAX(l.id) FROM journal_lines l"
-                "  WHERE l.entry_id=e.id) m FROM journal_entries e"
+                "SELECT e.id eid, e.source_table src, e.source_id sid"
+                " FROM journal_entries e"
                 " WHERE e.is_deleted=0 ORDER BY e.id DESC LIMIT ?",
                 (DOC_OFFLINE,)):
             u = _doc_href(base, r["src"], r["sid"], r["eid"])
-            out.append({"u": u, "f": str(r["m"] or ""), "r": 86400})
+            out.append({"u": u, "f": px.doc(r["eid"]), "r": 86400})
     except Exception:                            # noqa: BLE001
         pass
-    # وصفحة كل طقمٍ (حركة الطقم برقمه) — بصمته من حالته وحركاته
+    # وصفحة كل طقمٍ (حركة الطقم برقمه) — بصمته من سطره وصورته وكل مستندٍ
+    # مرّ به (5.12.122)
     if ok("sets"):
-        mv = {}
-        for sql in (
-                "SELECT it.work_order_id w, COUNT(*) n, MAX(it.id) m,"
-                " SUM(i.is_deleted) d FROM invoice_items it JOIN invoices i"
-                " ON i.id=it.invoice_id GROUP BY it.work_order_id",
-                "SELECT work_order_id w, COUNT(*) n, MAX(id) m, 0 d"
-                " FROM wo_batch_lines GROUP BY work_order_id",
-                "SELECT work_order_id w, COUNT(*) n, MAX(id) m, 0 d"
-                " FROM wo_weight_edits GROUP BY work_order_id",
-                "SELECT work_order_id w, COUNT(*) n, MAX(id) m, 0 d"
-                " FROM set_purchase_lines GROUP BY work_order_id",
-                "SELECT work_order_id w, COUNT(*) n, MAX(id) m, 0 d"
-                " FROM tax_sale_lines GROUP BY work_order_id"):
-            try:
-                for r in conn.execute(sql):
-                    mv[r["w"]] = (mv.get(r["w"], "")
-                                  + f'{r["n"]}:{r["m"]}:{r["d"]},')
-            except Exception:                    # noqa: BLE001
-                mv.setdefault("_", "")
         try:
             for r in conn.execute(
-                    "SELECT w.id, w.work_order_no no, w.status st,"
-                    " w.remaining_weight rw, w.registered_weight rg,"
-                    " w.model_no m FROM work_orders w WHERE w.is_deleted=0"
-                    " AND COALESCE(w.is_service,0)=0 ORDER BY w.id DESC"
-                    " LIMIT ?", (SETS_OFFLINE,)):
+                    "SELECT w.id, w.work_order_no no FROM work_orders w"
+                    " WHERE w.is_deleted=0 AND COALESCE(w.is_service,0)=0"
+                    " ORDER BY w.id DESC LIMIT ?", (SETS_OFFLINE,)):
                 out.append({"u": _link(base, "/sets", by="no", q=r["no"]),
-                            "f": f'{r["st"]}.{r["rw"]}.{r["rg"]}.{r["m"]}.'
-                                 f'{mv.get(r["id"], "")}', "r": 86400})
+                            "f": px.one("wo", r["id"]), "r": 86400})
         except Exception:                        # noqa: BLE001
             pass
     # 5.12.5: خطّ المستندات — يُحفظ مرةً (ملفّان ثابتان)
@@ -946,10 +938,12 @@ def offline_list(conn, base, unlocked=False):
         except Exception:                        # noqa: BLE001
             pass
     seen, uniq = set(), []
-    # 5.11.22: بصمة كل صفحةٍ تحمل «إصدار شكل الصفحات» — 5.12.5: لا إصدار
-    # البرنامج نفسه: كل تحديثٍ كان يُعيد تنزيل كل ما على الجوال (آلاف
-    # الصفحات) فلا يكتمل الحفظ أبداً. يُرفع OFFLINE_LAYOUT حين يتغيّر شكلها
-    av = OFFLINE_LAYOUT
+    # 5.12.122: قبل «|» شكلُ الصفحة: إصدار البرنامج وإعداداته وشعاره — كان
+    # رقماً ثابتاً منذ 5.12.5، فكشفُ حسابٍ لم يتحرّك بقي على الجوال بشكله
+    # القديم بعد كل تحديث. وما اختلف شكلُه وحده يُجدَّد **بعد** ما تغيّرت
+    # أرقامه، بلا أن يُحسب في نسبة الحفظ (`doSync`) — والنسخة السابقة تُعرض
+    # حتى تصل الجديدة
+    av = f"{_mw()._version()}.{px.cfg:x}"
     # 5.12.95: وسنةُ القاعدة إن كانت سنةً مستقلة — كشفٌ أو طقمٌ من سنةٍ أخرى
     # قد يحمل البصمة نفسها، فلا يُعرض مكان كشف هذه السنة
     yr = _db_tag(page=False)
@@ -964,18 +958,37 @@ def offline_list(conn, base, unlocked=False):
     return uniq[:OFFLINE_MAX]
 
 
-def offline_wo(conn):
+_WO_KEEP = {}                    # القاعدة ← (مفتاحها، {الباركود: (بصمته، ردّه)})
+
+
+def offline_wo(conn, v=None):
     """ردّ «بيانات الباركود» لكل طقم — للبيع وللمرتجع — كما يردّه الجهاز
     (`wo_info`)، فيُكمل الجوال سطر الطقم والجهاز مطفأ. والحكم الأخير
-    للجهاز عند الإرسال (5.11.8)."""
+    للجهاز عند الإرسال (5.11.8).
+
+    5.12.122: يُعاد حساب الأطقم التي تغيّر فيها شيءٌ وحدها — كان يُحسب كل طقمٍ
+    في الخزنة (ثوانٍ كاملة) مع كل حركة، فيتأخّر وصول غيره إلى الجوال."""
+    import config
     from models import inventory
-    out = {}
-    for r in conn.execute("SELECT work_order_no n FROM work_orders"
+    from services import link_fp
+    px = link_fp.prints(conn, v)
+    key = (_today().isoformat(), px.cfg, px.plain)
+    db_ = str(config.DB_PATH)
+    kept = _WO_KEEP.get(db_)
+    old = kept[1] if kept and kept[0] == key else {}
+    out, new = {}, {}
+    for r in conn.execute("SELECT id, work_order_no n FROM work_orders"
                           " WHERE is_deleted=0"):
-        n = str(r["n"] or "").strip()
-        if n:
-            out[n] = [wo_info(conn, n, "sale"),
-                      wo_info(conn, n, "sale_return")]
+        n, h = str(r["n"] or "").strip(), px.wo.get(r["id"])
+        if not n:
+            continue
+        hit = old.get(n)
+        if hit is None or hit[0] != h:
+            hit = (h, [wo_info(conn, n, "sale"),
+                       wo_info(conn, n, "sale_return")])
+        new[n], out[n] = hit, hit[1]
+    _WO_KEEP.clear()                          # قاعدةٌ واحدة تكفي
+    _WO_KEEP[db_] = (key, new)
     bulk = [n for n in ("0010", "00010") if inventory.is_bulk_no(n)]
     return {"wo": out, "bulk": bulk, "model": inventory.ITALIAN_MODEL}
 
@@ -1533,7 +1546,8 @@ def _real_day():
     return t.isoformat() if t == _real_today() else ""
 
 
-def frame(base, active, title, inner, csrf="", css="", js="", sub=""):
+def frame(base, active, title, inner, csrf="", css="", js="", sub="",
+          live=""):
     """صفحةٌ كاملة بالرأس وشريط التنقل — كل صفحات الهيكل الجديد."""
     from datetime import datetime
     co = _mw()._company().strip()
@@ -1561,12 +1575,12 @@ def frame(base, active, title, inner, csrf="", css="", js="", sub=""):
                 f'title="اضغط لقفل التعديل والحذف في الرابط كله بالرمز">'
                 f'🔓 قفل التعديل والحذف</button>')
     return f"""<!DOCTYPE html>
-<html dir="rtl" lang="ar" data-base="{_e(base)}" data-csrf="{_e(csrf)}" data-ver="{_e(_mw().data_version())}" data-app="{_e(_mw()._version())}" data-today="{_e(_real_day())}"{(' data-yr="' + _e(str(_yv["year"])) + '"') if _yv else ""} data-db="{_e(_db_tag())}"><head>
+<html dir="rtl" lang="ar" data-base="{_e(base)}" data-csrf="{_e(csrf)}" data-ver="{_e(_mw().page_version())}" data-app="{_e(_mw()._version())}" data-today="{_e(_real_day())}"{(' data-yr="' + _e(str(_yv["year"])) + '"') if _yv else ""} data-db="{_e(_db_tag())}"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">{_mw()._install_head(base)}
 <title>{_e(title)}{(" — " + _e(co)) if co else ""}</title>
-<style>{MCSS}{LIVE_CSS}{css}</style></head><body class="mw{" elock" if _locked_now else ""}{" pastyr" if _yv else ""}" data-live="{"0" if active in NO_LIVE else "1"}">
+<style>{MCSS}{LIVE_CSS}{css}</style></head><body class="mw{" elock" if _locked_now else ""}{" pastyr" if _yv else ""}" data-live="{live or _live_mode(active)}">
 <header class="mhead"><div class="in"><div><h1>{_e(co or "رابط المدير")}</h1>
 <div class="sub">{_e(sub or "مباشرةً من الجهاز الرئيسي")}</div></div>
 <span class="sp"></span>{_yr_pill}<span class="live">● مباشر · {now} · الأوزان
@@ -1589,16 +1603,43 @@ def frame(base, active, title, inner, csrf="", css="", js="", sub=""):
 <script>{_BASE_JS}{_LOCK_JS}{js}{LIVE_JS}</script></body></html>"""
 
 
-# صفحاتٌ فيها نماذج إدخال — لا تُعاد وحدها أبداً (يظهر شريط «بيانات جديدة»)
-NO_LIVE = ("ops", "sec", "taxs", "taxp", "tax", "sale", "purchase",
-           "backup")
+# صفحاتٌ لا تُعاد وحدها أبداً (رموزٌ وأقفال · نسخةٌ تُحمَّل)
+NO_LIVE = ("sec", "tax", "sale", "purchase", "backup")
+# 5.12.122: ونماذج التسجيل تتجدّد (أرصدتها وقوائمها) ما لم يلمسها المستخدم —
+# فلا يضيع شيءٌ مما يكتبه. وسجلّ الفواتير الضريبية قائمةٌ لا نموذج: يتجدّد ككل
+# لوحة (كان يبقى كما فُتح)
+FORMS = ("ops", "taxs", "taxp")
+
+
+def _live_mode(active):
+    return "0" if active in NO_LIVE else "2" if active in FORMS else "1"
+
 
 LIVE_CSS = ""
 
 # الصفحة نفسها: تسجّل عامل الخدمة، وتسأل جهاز المصنع (سؤالاً معلّقاً) «هل تغيّر
 # شيء؟» فتتحدّث وحدها حين يسكن المستخدم (لا تقطع قراءته ولا كتابته)،
 # وتحدّث في الخلفية ما حُفظ على الجوال ليبقى آخرَ ما يكون إن انطفأ الجهاز
-LIVE_JS = r"""
+# 5.12.122: المتصفح يفتح ستّ وصلاتٍ لا أكثر مع الجهاز الواحد — وكل صفحةٍ مفتوحة
+# (لوحة · فاتورة في تبويبٍ آخر) كانت تُبقي واحدةً معلّقة تنتظر الجديد: فمع سبع
+# صفحاتٍ يقف الرابط كله، وتبقى إحداها قديمة. الآن **واحدةٌ تنتظر وتُخبر الباقي**
+BUS_JS = r"""
+function mwBus(base){var id=Math.random().toString(36).slice(2),ch=null,L={id:'',t:0,h:false},B={on:null,go:null};
+ try{ch=new BroadcastChannel('mw'+base);}catch(_){}
+ B.say=function(k,j){try{if(ch)ch.postMessage({k:k,id:id,h:document.hidden,j:j});}catch(_){}};
+ // هل تنتظر صفحةٌ أخرى عنّا الآن؟ (والظاهرة لا تعتمد على مخفيّة — قد يجمّدها الجوال)
+ B.busy=function(){return !!L.t&&Date.now()-L.t<45000&&(!L.h||document.hidden);};
+ if(ch)ch.onmessage=function(e){var d=e.data||{};
+  if(d.k==='p')L={id:d.id,t:Date.now(),h:d.h};
+  else if(d.k==='v'){if(B.on)B.on(d.j);}
+  else if(d.k==='bye'&&d.id===L.id){L.t=0;setTimeout(function(){if(B.go&&!B.busy())B.go();},Math.random()*600);}};
+ function bye(){B.say('bye');}
+ window.addEventListener('pagehide',bye);
+ document.addEventListener('visibilitychange',function(){if(document.hidden)bye();});
+ return B;}
+"""
+
+LIVE_JS = BUS_JS + r"""
 (function(){var de=document.documentElement,base=de.getAttribute('data-base');
  if(!base)return;
  // 5.12.2: إصدار البرنامج الذي بُنيت به الصفحة — إن تحدّث الجهاز يُثبَّت الجديد
@@ -1624,22 +1665,43 @@ LIVE_JS = r"""
   try{navigator.serviceWorker.ready.then(function(g){if(!g.periodicSync||!navigator.permissions)return;
    return navigator.permissions.query({name:'periodic-background-sync'}).then(function(st){
     if(st.state==='granted')return g.periodicSync.register('mw-pages',{minInterval:15*60*1000});});}).catch(function(){});}catch(_){}}
- var ver=de.getAttribute('data-ver')||'',live=document.body.getAttribute('data-live')!=='0';
+ var ver=de.getAttribute('data-ver')||'',lm=document.body.getAttribute('data-live'),live=lm!=='0',form=lm==='2';
+ // 5.12.122: بصمة ما تعرضه الصفحة — تسأل بها الجهاز فلا تُعيد نفسها إلا لجديدٍ فيها هي
+ var H=de.getAttribute('data-h')||'',chkp=!!document.getElementById('mwchk');
  var off=!!document.getElementById('mwoff'),last=Date.now(),key='mw_y:'+location.pathname+location.search;
  if(!off){try{sessionStorage.removeItem('mw_wait_n');}catch(_){}}   // 5.11.22: وصلت صفحةٌ حقيقية
  // 5.11.10: صفحةٌ عُرضت من الجوال لبطء الاتصال — تتحدّث فور ردّ الجهاز
  var slowp=!!document.getElementById('mwslow');
  ['scroll','touchstart','keydown','mousedown','wheel','input'].forEach(function(ev){
   window.addEventListener(ev,function(){last=Date.now();},{passive:true,capture:true});});
+ // 5.12.122: «كُتب فيه» = المستخدم كتب أو اختار بيده — لا تمريرٌ ولا ما تضبطه الصفحة
+ var tch=false;['input','change','click'].forEach(function(ev){window.addEventListener(ev,function(e){
+  if(e.isTrusted&&e.target&&e.target.closest&&e.target.closest('input,select,textarea,button,form,.dlg,[data-pick]'))tch=true;},{passive:true,capture:true});});
  try{var y=sessionStorage.getItem(key);if(y!==null){sessionStorage.removeItem(key);
-  if(!document.getElementById('stmtbox'))window.scrollTo(0,+y);}}catch(_){}
- function typing(){return [].some.call(document.querySelectorAll('input,textarea,select'),function(el){
-  if(el.type==='hidden'||el.disabled)return false;
+  setTimeout(function(){loadF();if(!document.getElementById('stmtbox'))window.scrollTo(0,+y);},0);}}catch(_){}
+ function fields(){return [].slice.call(document.querySelectorAll('input,textarea,select'));}
+ function dirty(el){if(el.type==='hidden'||el.disabled)return false;
   if(el.type==='checkbox'||el.type==='radio')return el.checked!==el.defaultChecked;
   if(el.tagName==='SELECT'){return [].some.call(el.options,function(o){return o.selected!==o.defaultSelected;})&&el.selectedIndex>0;}
-  return el.value!==el.defaultValue;});}
+  return el.value!==el.defaultValue;}
+ // 5.12.122: بحثٌ أو فرزٌ في الصفحة لا يوقف تجدّدها — كان الكشف المفروز يبقى
+ // قديماً ما دام مفروزاً: يُعاد كما كتبه بعد التجدّد
+ var FLT='#q,#mq,#mpq,#mop,#lgq,#lgd,#lgs';
+ function kept(el){return el.matches(FLT)||el.matches('[data-auto]')||!!(el.form&&el.name&&el.form.method==='get'&&!/checkbox|radio/.test(el.type));}
+ function typing(){var a=document.activeElement;
+  if(a&&/^(INPUT|TEXTAREA)$/.test(a.tagName)&&Date.now()-last<15000&&dirty(a))return true;
+  return fields().some(function(el){return dirty(el)&&!kept(el);});}
+ function kid(el){return el.id?'#'+el.id:'f'+[].indexOf.call(document.forms,el.form)+':'+el.name;}
+ function saveF(){try{var o={};fields().forEach(function(el){if(dirty(el)&&kept(el)&&!el.matches('[data-auto]'))o[kid(el)]=el.value;});
+  var d=[];[].forEach.call(document.querySelectorAll('details[open]'),function(x){d.push(dk(x));});
+  sessionStorage.setItem(key+'#f',JSON.stringify({f:o,d:d}));}catch(_){}}
+ function dk(x){var c=x.closest('[data-m],[id]');return (c?(c.getAttribute('data-m')||c.id):'')+'|'+[].indexOf.call((c||document).querySelectorAll('details'),x);}
+ function loadF(){try{var s=sessionStorage.getItem(key+'#f');if(!s)return;sessionStorage.removeItem(key+'#f');s=JSON.parse(s);
+  [].forEach.call(document.querySelectorAll('details'),function(x){if(s.d.indexOf(dk(x))>=0)x.open=true;});
+  fields().forEach(function(el){var v=s.f[kid(el)];if(v===undefined||el.value===v)return;el.value=v;
+   if(el.matches(FLT))el.dispatchEvent(new Event(el.tagName==='SELECT'?'change':'input',{bubbles:true}));});}catch(_){}}
  function dlg(){return !!document.querySelector('.dlg.show,.dlg.on,.dlg.open,dialog[open]');}
- function reload(){try{sessionStorage.setItem(key,String(window.scrollY));}catch(_){}location.reload();}
+ function reload(){saveF();try{sessionStorage.setItem(key,String(window.scrollY));}catch(_){}location.reload();}
  function sw(m){try{var c=ok&&navigator.serviceWorker.controller;if(c)c.postMessage(m);}catch(_){}}
  // 5.11.13: الرابط المثبّت على الشاشة: المستندات تُفتح داخله (لا في متصفحٍ
  // آخر بلا النسخة المحفوظة)
@@ -1699,7 +1761,7 @@ LIVE_JS = r"""
   // (تجدّدت له) فلا تُعاد ثانيةً فتقطع ما ضغطه المستخدم
   if(d.mw==='sw-new'){if(live&&!(d.v&&d.v===app)){pend=true;}return;}
   if(d.mw!=='out')return;bar();
-  if(d.flushed&&live&&!typing()&&!dlg())setTimeout(reload,1500);});
+  if(d.flushed&&live&&!form&&!typing()&&!dlg())setTimeout(reload,1500);});
   // 5.11.22: عاملٌ جديد تسلّم الصفحة (بعد تحديث البرنامج أو إعادة التثبيت) — يُكمل
   // الإرسال والحفظ فوراً بلا انتظار
   navigator.serviceWorker.addEventListener('controllerchange',function(){
@@ -1709,10 +1771,25 @@ LIVE_JS = r"""
  // فيصل الجديد خلال ثانية: تُحدَّث النسخة على الجوال، وتتحدّث الصفحة المفتوحة
  // وحدها بعد 3 ثوانٍ من آخر لمسة — ولا تُعاد صفحةٌ فيها ما كتبه بيده
  var cur=ver,fails=0,gen=0,pend=false;
- function tryReload(){if(!pend||document.hidden)return;if(typing()||dlg())return;
-  if(Date.now()-last<((slowp&&last===t0)?0:3000))return;pend=false;reload();}
- var t0=last;setInterval(tryReload,1000);
- function got(v){if(!v)return;cur=v;sw({t:'bg',v:v});if(live&&v!==ver){pend=true;tryReload();}}
+ function tryReload(){if(!pend||document.hidden)return;if(form?tch||dlg():(typing()||dlg()))return;
+  if(Date.now()-last<(((slowp||chkp)&&last===t0)?0:3000))return;pend=false;reload();}
+ // 5.12.122: «أأنا كما أنا؟» — يردّ الجهاز «نعم» بلا نصّ، أو بالصفحة الجديدة
+ // فتُحفظ وتُفتح في لحظتها. فلا تومض صفحةٌ لحركةٍ لا تخصّها، ولا يبقى فيها قديم
+ var ck=false,ckAt=0;
+ function stamp(T){if(!T)return;var m=/(● مباشر|مباشرةً من الجهاز الرئيسي) · \d{4}-\d\d-\d\d \d\d:\d\d/;
+  if(lv){lv0=lv0.replace(m,'$1 · '+T);if(!pAt)lv.textContent=lv0;}
+  var s=document.querySelector('header .sub');if(s&&!s.children.length&&m.test(s.textContent))s.textContent=s.textContent.replace(m,'$1 · '+T);}
+ function check(first){if(ck||off||!live||document.hidden||(form&&tch))return;
+  if(!H){pend=true;tryReload();return;}
+  ck=true;ckAt=Date.now();var v=cur;
+  fetch(location.href.split('#')[0],{cache:'no-store',credentials:'same-origin',headers:{'X-MW-Save':'1','X-MW-H':H,'Accept':'text/html'}})
+  .then(function(r){ck=false;if(r.headers.get('X-MW')!=='1'||r.headers.get('X-MW-From')==='phone'||r.status>=500)return;
+   if(r.headers.get('X-MW-Same')==='1'){ver=r.headers.get('X-MW-V')||v;chkp=slowp=false;stamp(r.headers.get('X-MW-T'));return;}
+   pend=true;tryReload();},function(){ck=false;});}
+ var t0=last;setInterval(function(){tryReload();
+  if(!pend&&live&&cur!==ver&&Date.now()-ckAt>2000)check();},1000);
+ if(chkp&&!off)check();
+ function got(v){if(!v)return;cur=v;sw({t:'bg',v:v});if(live&&v!==ver&&!pend)check();}
  // الجهاز لا يردّ: «● مباشر» يصير «● آخر تحديث» فوراً، وتعود الصفحة حيّةً وحدها حين يعود
  function goOff(){if(off)return;off=true;pend=false;sw({t:'down'});
   try{var i=document.createElement('i');i.id='mwoff';i.hidden=true;document.body.insertBefore(i,document.body.firstChild);}catch(_){}
@@ -1723,35 +1800,48 @@ LIVE_JS = r"""
  // 5.12.31: والرابط مخفيّ (اللابتوب: نافذةٌ مصغّرة أو تبويبٌ آخر) يبقى يسأل —
  // بمهلةٍ أطول — فتُحفظ كل حركةٍ لحظتها ولو لم يكن الرابط أمامه، والصفحة نفسها
  // تتجدّد حين يعود إليها. (الجوال يجمّد المتصفح المخفيّ وحده — لا كلفة عليه)
- function loop(g){if(g!==gen)return;var hid=document.hidden;leaving=false;var to=false;
+ var bus=mwBus(base),asked=0;
+ function loop(g){if(g!==gen)return;var hid=document.hidden;leaving=false;var to=false,led=bus.busy();
+  // صفحةٌ أخرى مفتوحة تنتظر الجديد وتُخبرنا: نسأل مرةً عن حالنا ثم نكتفي بها
+  if(led&&asked===g){setTimeout(function(){loop(g);},4000);return;}
+  asked=g;if(!led)bus.say('p');
   var ac=window.AbortController?new AbortController():null,tm=setTimeout(function(){to=true;if(ac)ac.abort();},40000);
   var ts=Date.now(),w=cur;
-  fetch(base+'/ver?w='+encodeURIComponent(cur),{cache:'no-store',credentials:'same-origin',signal:ac?ac.signal:undefined})
+  fetch(base+'/ver'+(led?'':'?w='+encodeURIComponent(cur)),{cache:'no-store',credentials:'same-origin',signal:ac?ac.signal:undefined})
   .then(function(r){var ct=r.headers.get('Content-Type')||'';
    // الجهاز يطلب رمز الدخول، أو أُوقف الرابط/تغيّر: تُفتح الصفحة منه لا من الجوال
    if(r.headers.get('X-MW')==='1'&&(r.headers.get('X-MW-Gone')==='1'||ct.indexOf('text/html')===0)){sw({t:'auth'});throw 'auth';}
    if(!r.ok||r.headers.get('X-MW')!=='1')throw 0;return r.json();}).then(function(j){
-   clearTimeout(tm);if(g!==gen)return;fails=0;kick();
-   if(j.a&&app&&j.a!==app)newApp(j.a);      // 5.12.2: البرنامج تحدّث على الجهاز
-   if(off){sw({t:'v',v:j.v});location.reload();return;}
-   // ردٌّ سريعٌ بلا جديد (الجهاز مشغولٌ بمنتظرين كثيرين): مهلةٌ قبل السؤال التالي
-   // 5.12.32: والرابط مخفيّ (الشاشة مطفأة · نافذةٌ مصغّرة) يُعاد السؤال المعلّق فوراً
-   // بلا مؤقّت — المتصفح يؤخّر المؤقّتات في الخلفية حتى دقيقة، ولا يؤخّر ما يأتي من
-   // الشبكة. فتصل الحركة خلال ثوانٍ لا نصف دقيقة. والردّ السريع بلا جديد (الجهاز
-   // مشغول) أو الخطأ: مهلةٌ قبل السؤال التالي
-   got(j.v);var quick=j.v===w&&Date.now()-ts<2000;
+   clearTimeout(tm);if(!led)bus.say('v',j);if(g!==gen)return;kick();
+   if(take(j))return;var quick=j.v===w&&Date.now()-ts<2000;
    if(quick)setTimeout(function(){loop(g);},hid?30000:4000);else if(hid)loop(g);
    else setTimeout(function(){loop(g);},150);
   }).catch(function(x){clearTimeout(tm);if(g!==gen||leaving)return;
    if(x&&x.name==='AbortError'&&!to)return;
    if(x==='auth'){reload();return;}
+   if(!led)bus.say('bye');
    fails++;goOff();setTimeout(function(){loop(g);},hid?30000:Math.min(5000,800*fails));});}
+ bus.on=function(j){take(j);};bus.go=function(){if(!off&&!fails)wake();};
+ // ما وصل من الجهاز (سؤالنا أو سؤال صفحةٍ أخرى): true = الصفحة تُعاد الآن
+ function take(j){fails=0;
+   if(j.a&&app&&j.a!==app)newApp(j.a);      // 5.12.2: البرنامج تحدّث على الجهاز
+   // نموذجٌ يُكتب فيه والجهاز عاد: يبقى كما هو (ولا يضيع ما كُتب) ويصير مباشراً
+   if(off&&form&&tch){off=false;sw({t:'v',v:j.v});var oi=document.getElementById('mwoff');if(oi)oi.remove();
+    if(lv){lv0=lv0.replace('● آخر تحديث','● مباشر');lv.textContent=lv0;}}
+   if(off){sw({t:'v',v:j.v});location.reload();return true;}
+   // ردٌّ سريعٌ بلا جديد (الجهاز مشغولٌ بمنتظرين كثيرين): مهلةٌ قبل السؤال التالي
+   // 5.12.32: والرابط مخفيّ (الشاشة مطفأة · نافذةٌ مصغّرة) يُعاد السؤال المعلّق فوراً
+   // بلا مؤقّت — المتصفح يؤخّر المؤقّتات في الخلفية حتى دقيقة، ولا يؤخّر ما يأتي من
+   // الشبكة. فتصل الحركة خلال ثوانٍ لا نصف دقيقة. والردّ السريع بلا جديد (الجهاز
+   // مشغول) أو الخطأ: مهلةٌ قبل السؤال التالي
+   got(j.v);return false;}
  function wake(){gen++;loop(gen);}
  document.addEventListener('visibilitychange',function(){if(!document.hidden)wake();});
  window.addEventListener('online',function(){setTimeout(wake,500);});
  window.addEventListener('pageshow',function(e){if(e.persisted)wake();});
  // كل دقيقتين: تذكير العامل بإكمال الحفظ (لا يعيد ما هو محدَّث)
- setInterval(function(){if(!document.hidden&&!off)sw({t:'bg',v:cur});},120000);
+ // (5.12.122: كل عشر ثوانٍ — سؤالٌ داخل الجوال وحده، لا يصل الجهاز إلا لحاجة)
+ setInterval(function(){if(!off)sw({t:'bg',v:cur});},10000);
  wake();setTimeout(function(){kick();if(!off)sw({t:'bg',v:ver});},300);
  // 5.12.30: يتفعّل وحده بمجرد فتح الرابط (جوالٌ أو كمبيوتر) — بلا سؤالٍ ولا
  // إشعارٍ أبداً: كلما أُغلق الرابط أو انطفأت الشاشة يطلب من المتصفح إكمال الحفظ
@@ -3131,7 +3221,7 @@ def _scrap_section(conn, base, sel, query):
              f'({u})</th><th></th></tr>{trs}<tr class="tot"><td>الإجمالي</td>'
              f'<td class="n">{_m(ta)}</td><td class="n">{_w(te)}</td><td '
              f'class="acts"><a class="btn sm gh" href="'
-             f'{_e(_link(base, "/stmt", code=SCRAP_BOX))}" title="كشف الحساب '
+             f'{_e(_stmt_link(conn, base, SCRAP_BOX))}" title="كشف الحساب '
              f'{_e(SCRAP_BOX)} كاملاً">{icon("stmt", 15)}<span class="lbl">'
              f'كشف الحساب </span>{_e(SCRAP_BOX)}</a></td></tr></table></div>')
     v = _box_view(sel, query)
@@ -3246,13 +3336,13 @@ def boxes_page(conn, base, csrf, query=None):
                 f'{_m(v) if money else _w(v)}</span>')
     from services import ledger_web
     opens = {r["code"]: ledger_web.opens(conn, r["code"]) for r in rows}
+    stm = {r["code"]: _stmt_link(conn, base, r["code"]) for r in rows}
 
     def go(r):
         """5.12.96: حسابٌ تحته حسابات (العملاء · الموردون · الشركاء · جهاتٌ
         أخرى…) يفتح جدولها — وحساب الحركة كشفَه."""
         return (_link(base, "/boxes", b=sel["id"], l=r["code"])
-                if opens.get(r["code"]) else
-                _link(base, "/stmt", code=r["code"]))
+                if opens.get(r["code"]) else stm[r["code"]])
 
     def nm(r):
         return (f'<a class="acn" href="{_e(go(r))}"><b>'
@@ -3270,7 +3360,7 @@ def boxes_page(conn, base, csrf, query=None):
         f'</td><td class="n">{num(r["gold_balance"])}</td><td class="n">'
         f'{num(r["cash_balance"], True)}</td><td class="acts">{led(r)}'
         f'<a class="btn sm'
-        f' gh" href="{_e(_link(base, "/stmt", code=r["code"]))}" title="كشف '
+        f' gh" href="{_e(stm[r["code"]])}" title="كشف '
         f'الحساب">{icon("stmt", 15)}<span class="lbl">كشف</span></a> '
         f'<button class="btn sm red" data-del="'
         f'{_e(r["code"])}" title="إزالة من القسم">✕</button></td></tr>'
@@ -4030,6 +4120,18 @@ def _stmt_table(title, key, trs, hidden, mg_btn="", who="الطرف / البيا
               'none">لا نتائج</div></div>')
 
 
+def _stmt_link(conn, base, code):
+    """رابط كشف الحساب برقمه الداخلي — **رابطٌ واحد** من كل موضع.
+
+    5.12.122: «الصناديق» كانت تفتح الكشف برقم الحساب (`code=`) وغيرُها برقمه
+    الداخلي (`acc=`): رابطان لكشفٍ واحد، والمحفوظ المحدَّث على الجوال هو الثاني
+    — فيُفتح من الصناديق والجهاز مطفأ كشفٌ قديم من آخر زيارة، أو صفحة البحث."""
+    r = conn.execute("SELECT id FROM accounts WHERE code=?",
+                     (code,)).fetchone()
+    return (_link(base, "/stmt", acc=r["id"]) if r else
+            _link(base, "/stmt", code=code))
+
+
 def stmt_page(conn, base, csrf, query):
     from models import journal
     from models.accounts import subtree_ids
@@ -4397,7 +4499,36 @@ DOC_TYPES = ("invoices", "vouchers", "manual", "work_orders", "set_purchases",
 AGES_DOCS = ("stock_aging", "model_profit")
 _DOC_CSP = ("default-src 'none'; img-src 'self' data:; style-src "
             "'unsafe-inline'; font-src 'self' data:; script-src "
-            "'unsafe-inline'; base-uri 'none'; form-action 'none'")
+            "'unsafe-inline'; connect-src 'self'; base-uri 'none';"
+            " form-action 'none'")
+# 5.12.122: والورقة المفتوحة (فاتورة · سند) تتجدّد كذلك: عُدّل مستندها أو تحرّك
+# رصيد عميلها فتظهر الورقة الجديدة وحدها
+DOC_JS = BUS_JS + r"""
+(function(){var de=document.documentElement,B=de.getAttribute('data-base'),H=de.getAttribute('data-h'),
+  ver=de.getAttribute('data-ver')||'',cur=ver,last=0,pend=false,ck=false,at=0,f=0,run=false;
+ if(!B||!H||!window.fetch)return;
+ ['scroll','touchstart','mousedown','wheel','keydown'].forEach(function(e){
+  window.addEventListener(e,function(){last=Date.now();},{passive:true,capture:true});});
+ function go(){if(pend&&!document.hidden&&Date.now()-last>3000){pend=false;location.reload();}}
+ function check(){if(ck||document.hidden)return;ck=true;at=Date.now();var v=cur;
+  fetch(location.href.split('#')[0],{cache:'no-store',credentials:'same-origin',headers:{'X-MW-Save':'1','X-MW-H':H,'Accept':'text/html'}})
+  .then(function(r){ck=false;if(r.headers.get('X-MW')!=='1'||r.headers.get('X-MW-From')==='phone'||r.status>=500)return;
+   if(r.headers.get('X-MW-Same')==='1'){ver=r.headers.get('X-MW-V')||v;return;}pend=true;go();},function(){ck=false;});}
+ var bus=mwBus(B),tm=0,asked=false;
+ function next(ms){clearTimeout(tm);tm=setTimeout(loop,ms);}
+ function take(j){f=0;cur=j.v;if(cur!==ver&&!pend)check();}
+ function loop(){if(document.hidden){run=false;return;}run=true;var led=bus.busy();
+  if(led&&asked){next(4000);return;}
+  asked=true;if(!led)bus.say('p');var w=cur;
+  fetch(B+'/ver'+(led?'':'?w='+encodeURIComponent(cur)),{cache:'no-store',credentials:'same-origin'}).then(function(r){
+   if(!r.ok||r.headers.get('X-MW')!=='1')throw 0;return r.json();}).then(function(j){
+    if(!led)bus.say('v',j);take(j);next(j.v===w?1500:200);},
+   function(){if(!led)bus.say('bye');f++;next(Math.min(30000,2000*f));});}
+ bus.on=take;bus.go=function(){if(run&&!f)next(0);};
+ document.addEventListener('visibilitychange',function(){if(!document.hidden){asked=false;if(!run)loop();}});
+ setInterval(function(){go();if(!pend&&cur!==ver&&Date.now()-at>2000)check();},1000);
+ if(document.getElementById('mwchk'))check();loop();})();
+"""
 
 
 def _an_print_kw(query):
@@ -4499,6 +4630,11 @@ def doc_page(rest, base, query=None):
             html = html.replace(full, _pf.face_css_urls(base + "/font/"))
     except Exception:                            # noqa: BLE001
         pass
+    html = re.sub(r"<html\b", f'<html data-base="{_e(base)}" data-ver="'
+                  f'{_e(_mw().page_version())}"', html, count=1)
+    i = html.rfind("</body>")
+    js = f"<script>{DOC_JS}</script>"
+    html = html[:i] + js + html[i:] if i >= 0 else html + js
     return _resp(200, html, headers={"Content-Security-Policy": _DOC_CSP})
 
 

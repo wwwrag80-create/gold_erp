@@ -174,6 +174,67 @@ while True:
             tmp.write_text(json.dumps({"v": v, "lines": ls, "n": n},
                                       default=str), encoding="utf-8")
             tmp.replace(str(OUT) + ".last")
+        elif what.startswith("fresh "):
+            # 5.12.122: تغييراتٌ لا يغيّر أكثرُها مجموعاً — كلٌّ يجب أن يظهر على
+            # كل صفحةٍ من الرابط. («fresh <نوع> <قيمة>» والردّ في `.last`)
+            from models import coa, doc_delete, entities, inventory, vouchers
+            from models import models_catalog as mc, tax_free
+            _f, kind, val = (what + " ").split(" ", 2)
+            val, res = val.strip(), {}
+            with db(readonly=True) as c:
+                b2 = c.execute("SELECT id, account_id FROM entities ORDER BY id"
+                               " LIMIT 1 OFFSET 1").fetchone()
+                v = c.execute("SELECT * FROM vouchers WHERE is_deleted=0"
+                              " ORDER BY id DESC LIMIT 1").fetchone()
+                wo = c.execute("SELECT id FROM work_orders WHERE"
+                               " work_order_no='8200'").fetchone()
+            res.update(who=b2[0], acc=b2[1], last=v["id"] if v else 0)
+            if kind == "who":
+                pass
+            elif kind == "delete":
+                doc_delete.delete_document(v["entry_id"], "t")
+            elif kind == "photo":
+                im = QtGui.QImage(90, 90, QtGui.QImage.Format_RGB32)
+                im.fill(QtGui.QColor(20, 40, 160))
+                pp = os.path.join(T, "new.png")
+                im.save(pp, "PNG")
+                mc.set_image("OF1", pp)
+            else:
+                with db() as c:
+                    if kind == "receipt":
+                        r = vouchers.create_voucher(
+                            c, "receipt", D.isoformat(), "t", entity_id=b2[0],
+                            rows=[{"kind": "cash", "amount": float(val)}],
+                            notes="بيان أول")
+                        vid = r["id"] if isinstance(r, dict) else r
+                        res.update(voucher=vid)
+                    elif kind in ("note", "date", "split"):
+                        rows = [{"kind": "cash", "amount": v["cash_amount"]}]
+                        if kind == "split":
+                            rows = [{"kind": "cash",
+                                     "amount": v["cash_amount"] - 1},
+                                    {"kind": "cash", "amount": 1}]
+                        vouchers.update_voucher(
+                            c, v["id"], "t", kind="receipt", entity_id=b2[0],
+                            rows=rows, notes=val if kind == "note" else
+                            v["notes"], voucher_date=val if kind == "date"
+                            else v["voucher_date"])
+                    elif kind == "name":
+                        entities.update_entity(c, b2[0], "t", name=val)
+                    elif kind == "box":
+                        coa.rename_account(c, acc_id(c, "1400"), val, "t")
+                    elif kind == "weight":
+                        inventory.edit_supply_item(c, wo[0], float(val), 0, 0,
+                                                   "t")
+                    elif kind == "tax":
+                        tax_free.create_sale(
+                            c, b2[0], [{"wo_no": val, "weight": 3,
+                                        "karat": 18, "wage": 10}],
+                            D.isoformat(), "t", "wage",
+                            subtype="simplified")
+            tmp = pathlib.Path(str(OUT) + ".tmp")
+            tmp.write_text(json.dumps(res), encoding="utf-8")
+            tmp.replace(str(OUT) + ".last")
         elif what == "newlink":
             # 5.12.121: تغيّر الرابط من البرنامج — القديم لا يعمل بعد الآن
             with db() as c:

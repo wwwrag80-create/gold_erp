@@ -175,12 +175,13 @@ for k in ("customer", "supplier", "partner", "other", "employee", "worker"):
           " يفتح جدول حساباته — تقريراً وتفصيلاً",
           f'class="acn" href="{u}"' in H and f'class="acn" href="{u}"' in HD
           and H.count(u) == 2, H.count(u))
-u = f"{BASE}/stmt?code=1400"
+with db(readonly=True) as c:
+    u = f"{BASE}/stmt?acc={acc_id(c, '1400')}"
 check("والصندوق نفسه (بلا حساباتٍ تحته) يفتح كشفه كما كان",
       f'class="acn" href="{u}"' in H and "l=1400" not in H)
 check("وزرّ «كشف» والحذف باقيان لكل حساب", H.count('data-del="') == 8
-      and H.count("/stmt?code=") == 9, (H.count('data-del="'),
-                                        H.count("/stmt?code=")))
+      and H.count("/stmt?acc=") == 9, (H.count('data-del="'),
+                                       H.count("/stmt?acc=")))
 c_, B0 = get("boxes")
 check("واللوحة تفتح بلا اختيارٍ كما كانت", c_ == 200 and "حسابات الجهات" in B0)
 

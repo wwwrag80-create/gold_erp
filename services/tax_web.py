@@ -340,7 +340,7 @@ def page(conn, base, csrf, head, query, has_pin=False, locked=False):
         body = (_sales_register(conn, base, query) if head == "taxs"
                 else _pur_register(conn, base, query))
         return M.frame(base, head, title, top + body, csrf,
-                       css=_CSS + M._ACTS_CSS)
+                       css=_CSS + M._ACTS_CSS, live="1")
     form, data = {
         ("taxs", "inv"): _sale_form, ("taxs", "ret"): _sret_form,
         ("taxp", "inv"): _pur_form, ("taxp", "ret"): _pret_form,
