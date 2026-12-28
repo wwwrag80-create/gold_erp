@@ -19,6 +19,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SIZES = [("1280", "680"), ("1366", "728")]
 PARTS = 2
+TAX = ("المبيعات الضريبية", "المشتريات الضريبية")
 
 
 def run_all():
@@ -170,6 +171,32 @@ def one(W, H, part):
             else:
                 look(n, p)
 
+    def auto_filled(root, n):
+        """5.12.118: «تلقائية» في الشاشتين الضريبيتين — بأسطرٍ وأرقامٍ كبيرة
+        تملأ البطاقات الخمس والأعمدة كلها."""
+        scr = next((x for x in [root] + root.findChildren(QtWidgets.QWidget)
+                    if x.isVisible() and hasattr(
+                        getattr(x, "inv_tab", None), "e_total")), None)
+        if scr is None:
+            return
+        t = scr.inv_tab
+        scr.tabs.setCurrentIndex(0)
+        t.src_mode.set_mode("free")
+        t.pricing.mode.setCurrentIndex(t.pricing.mode.findData("auto"))
+        t.e_gp.setValue(412.75)
+        for no, w in (("LONG-BARCODE-1001", 1234.56), ("1002", 987.65)):
+            t.e_wo.setText(no)
+            t.e_reg.setValue(w)
+            t.add_item()
+        t.e_total.setText("1234567.89")
+        t._total_edited("1234567.89")
+        pump(6)
+        filled.append(n)
+        look(n, "/تلقائية بأسطر")
+        t.clear()
+        t.pricing.mode.setCurrentIndex(0)
+
+    filled = []
     a, b = map(int, part.split("/"))
     todo = names[a - 1::b]
     for n in todo:
@@ -179,6 +206,7 @@ def one(W, H, part):
         win._toggle_nav(True)
         pump(4)
         tabs(win.stack.currentWidget(), n)
+        auto_filled(win.stack.currentWidget(), n)
 
     def check(name, bad):
         print(("  ✘ " if bad else "  ✔ ") + name
@@ -188,8 +216,12 @@ def one(W, H, part):
           drag)
     check("أسماء الأعمدة ظاهرةٌ كاملة", cut)
     check("النافذة لا تتمدد خارج الشاشة", wide)
+    check("«تلقائية» بأسطرٍ في الشاشات الضريبية", [] if len(filled) == len(
+        [n for n in todo if n in TAX]) else [filled, todo])
     check("فُتحت الشاشات كلها", [] if len(todo) > 10 and
           seen[0] >= len(todo) else [(len(todo), seen[0])])
+    if filled:
+        print("  · «تلقائية» بأسطرٍ في:", " · ".join(filled))
     if late:
         print("  · استقرّت بعد لحظة:", late[:4])
     sys.stdout.flush()

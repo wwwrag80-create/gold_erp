@@ -188,7 +188,9 @@ def _prepare_line(conn, i, x, tx, seen, free=False):
     if pieces <= 0:
         raise ValueError(f"الطقم {wo_no}: العدد يكون 1 فأكثر")
     _wg = x.get("wage")
-    wage = round(float(0 if _wg in (None, "") else _wg), 4)
+    # 5.12.118: بمنازل `tx.auto_wage18` كالمبيعات (كانت 4) — أجور السطر
+    # بالهللة كما حُسبت على الشاشة، لا فرق هللاتٍ في الأوزان الكبيرة
+    wage = round(float(0 if _wg in (None, "") else _wg), 8)
     if wage < 0:
         raise ValueError(f"الطقم {wo_no}: الأجر لا يكون سالباً")
     karat = int(x.get("karat") or 0)

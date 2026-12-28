@@ -281,7 +281,7 @@ jobs:
       - name: 4.9367) تعديل السطر · البحث الفوري · لا سحب أفقي · الفتح بلا تأخير (5.12.116)
         run: |
           bad=0
-          for t in row_edit quick_search no_sideways fast_start arabic_buttons full_window split_notice; do
+          for t in row_edit quick_search no_sideways fast_start arabic_buttons full_window split_notice buy_auto; do
             rc=0
             python tools/check_$t.py > out.txt 2>&1 || rc=$?
             cat out.txt

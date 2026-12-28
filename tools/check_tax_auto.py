@@ -6,8 +6,8 @@
 الفاتورة شاملاً الضريبة وسعر جرام الذهب بالعيار المختار فقط — والنظام يستخرج
 الضريبة وقبلها، وقيمة الذهب (الوزن × سعر الجرام)، والوزن من الباركود، والأجور =
 قبل الضريبة − قيمة الذهب، موزّعةً على الأسطر. والإجمالي المرحَّل هو المكتوب
-بالهللة، بكل العيارات، ولو انقسمت الفاتورة (الأطقم والإيطالي). والمشتريات كما
-هي، والفواتير القديمة بطرقها السابقة تُفتح وتُعدَّل.
+بالهللة، بكل العيارات، ولو انقسمت الفاتورة (الأطقم والإيطالي). والفواتير القديمة
+بطرقها السابقة تُفتح وتُعدَّل. (والمشتريات بالطريقتين: `check_buy_auto.py`)
 """
 import datetime
 import os
@@ -126,7 +126,7 @@ def post(t):
 
 
 tab = new_tab()
-print("── 1) القائمة: «حرة» و«تلقائية» فقط — والمشتريات كما هي")
+print("── 1) القائمة: «حرة» و«تلقائية» فقط — وفي المشتريات كذلك (5.12.118)")
 modes = [tab.pricing.mode.itemData(i) for i in range(tab.pricing.mode.count())]
 labels = [tab.pricing.mode.itemText(i) for i in range(tab.pricing.mode.count())]
 check("طرق التسعير في المبيعات طريقتان: حرة · تلقائية", modes == ["wage", "auto"], modes)
@@ -134,8 +134,7 @@ check("بأسمائهما", labels[0].startswith("حرة") and labels[1].startsw
 check("والافتراضي «حرة» (الطريقة الأولى)", tab.pricing.choice() == "wage")
 pt = _ps.PurchaseInvoiceTab(USER)
 pmodes = [pt.pricing.mode.itemData(i) for i in range(pt.pricing.mode.count())]
-check("المشتريات الضريبية بطرقها كما كانت", pmodes[:3] == ["wage", "gram", "piece"] and "wage_incl" in pmodes
-      and "auto" not in pmodes, pmodes)
+check("والمشتريات الضريبية بالطريقتين نفسيهما", pmodes == modes, pmodes)
 w_wage = tab.minimumSizeHint().width()
 
 print("── 2) «حرة» كما كانت: الأجر فقط والذهب بالوزن")

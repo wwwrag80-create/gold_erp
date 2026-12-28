@@ -138,6 +138,7 @@ jobs:
           python tools/check_arabic_buttons.py
           python tools/check_full_window.py
           python tools/check_split_notice.py
+          python tools/check_buy_auto.py
 
       - name: النشر — الحزمة ثم البيان، وتبقى آخر حزمتين، ثم التحقق
         env:

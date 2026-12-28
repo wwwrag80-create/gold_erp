@@ -135,9 +135,10 @@ def own(scr, w):
 
 FIELDS = {
     "sale": ["customer", "w_name", "w_phone", "date", "mode", "acc", "disc",
-             "notes", "e_wo", "e_pieces", "e_reg", "e_karat", "e_gp",
+             "e_total", "notes", "e_wo", "e_pieces", "e_reg", "e_karat", "e_gp",
              "e_rate", "e_net"],
-    "buy": ["supplier", "sup_inv", "date", "mode", "dest", "disc", "notes",
+    "buy": ["supplier", "sup_inv", "date", "mode", "dest", "disc",
+            "e_total", "notes",
             "e_wo", "e_pieces", "e_reg", "e_karat", "e_gp", "e_rate",
             "e_net"]}
 
@@ -188,6 +189,30 @@ def drive(title, screen, party):
         # المورد يُكتب دائماً
         check(f"{kind}: التاريخ المقفل يُتخطّى والمفتوح يُزار",
               ("date" in want) == (kind == "plain" or party == SUP), want)
+    # 5.12.118: «تلقائية» — الإجمالي مكان الخصم، وآخر خانةٍ «الأجر/جم»
+    scr.vat_kind.set_plain(False)
+    scr.pricing.mode.setCurrentIndex(scr.pricing.mode.findData("auto"))
+    app.processEvents()
+    want = names(scr, shown(scr))
+    scr.e_wo.setText("X1")
+    got = names(scr, walk(scr, first, K.Key_Return))
+    check("تلقائية: Enter يمرّ على الإجمالي وسعر الجرام حتى «الأجر/جم»",
+          got == want and "e_total" in got and "disc" not in got
+          and got[-2:] == ["e_gp", "e_rate"], (got, want))
+    scr.e_total.setText("2300")
+    scr._total_edited("2300")
+    scr.e_gp.setValue(150)
+    scr.e_reg.setValue(10)
+    scr.e_rate.setFocus()
+    app.processEvents()
+    press(K.Key_Return)
+    check("تلقائية: Enter في «الأجر/جم» يضيف السطر ويعود إلى الباركود",
+          len(scr.items) == 1 and own(scr, app.focusWidget()) is scr.e_wo
+          and scr.totals.text(scr.totals.c_total) == "2,300.00",
+          (len(scr.items), MSGS[-1:]))
+    scr.clear()
+    scr.pricing.mode.setCurrentIndex(scr.pricing.mode.findData("wage"))
+    app.processEvents()
     # Enter في آخر خانة يضيف السطر ويعود للباركود
     scr.vat_kind.set_plain(False)
     scr.items = []

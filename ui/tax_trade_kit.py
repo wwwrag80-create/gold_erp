@@ -114,10 +114,11 @@ class PricingBox(QtWidgets.QWidget):
     changed = QtCore.pyqtSignal()
 
     def __init__(self, parent=None, with_price=True, gram_incl=False,
-                 sales=False):
+                 sales=False, buy=False):
         super().__init__(parent)
         # 5.12.111 (`sales`): شاشة المبيعات الضريبية بطريقتين فقط — «حرة»
-        # (الأجر فقط كما هو) و«تلقائية» (`tx.AUTO`). والمشتريات كما كانت
+        # (الأجر فقط كما هو) و«تلقائية» (`tx.AUTO`). 5.12.118: والمشتريات
+        # الضريبية كذلك (`buy` لنصّ التوضيح وحده)
         self.sales = bool(sales)
         self._temp = None            # طريقةٌ سابقة لفاتورةٍ قديمة تُعدَّل
         # 5.12.110: «سعر الجرام + الأجر شامل الضريبة» — للمبيعات الضريبية
@@ -136,7 +137,8 @@ class PricingBox(QtWidgets.QWidget):
             self.mode.addItem(label, key)
         if self.sales:
             self.mode.setToolTip(
-                "حرة: الأجر فقط — الذهب يُقيَّد على المشتري وزناً والضريبة"
+                "حرة: الأجر فقط — الذهب يُقيَّد "
+                + ("للمورد" if buy else "على المشتري") + " وزناً والضريبة"
                 " على الأجور\nتلقائية: تكتب إجمالي الفاتورة شاملاً الضريبة "
                 "وسعر الجرام بالعيار المختار،\nوالنظام يحسب الضريبة وقيمة "
                 "الذهب (الوزن × سعر الجرام) والأجور = الفرق.\nوفي السطر "
@@ -499,7 +501,7 @@ class PlainLine:
         t = f"اكتب سعر الجرام (عيار {self._k()})"
         if self._plain():
             t += (" — ولإضافة الذهب بوزنه وحده بلا سعر اختر طريقة التسعير"
-                  " «الأجر فقط — الذهب بالوزن»")
+                  f" «{tx.FREE_LABEL}»")
         return t
 
     def _enter_last(self):
@@ -554,7 +556,10 @@ class PlainLine:
 
 class TotalsRow(QtWidgets.QWidget):
     """بطاقات المستند: العدد · الوزن · قيمة الذهب · المصنعية · الصافي ·
-    الضريبة · الإجمالي — والضريبة على صافي المستند كلّه مرةً واحدة."""
+    الضريبة · الإجمالي — والضريبة على صافي المستند كلّه مرةً واحدة.
+
+    5.12.118: إن ضاق العرض عن العناوين الكاملة (شاشةٌ صغيرة وأرقامٌ كبيرة)
+    قصُرت العناوين — فلا تنسحب الشاشة يميناً ويساراً، والأرقام كاملةٌ دائماً."""
 
     def __init__(self, vat_title="الضريبة", vat_sub=""):
         super().__init__()
@@ -567,18 +572,74 @@ class TotalsRow(QtWidgets.QWidget):
         self.c_vat = Card(f"{vat_title} {config.VAT_RATE * 100:g}%", vat_sub)
         # 5.6.0: الإجمالي شامل الضريبة هو الرقم البارز — لا الضريبة
         self.c_total = Card("الإجمالي شامل الضريبة", "", summary=True)
-        lay = cards(self.c_n, self.c_gv, self.c_net, self.c_vat,
-                    self.c_total)
+        self._cards = (self.c_n, self.c_gv, self.c_net, self.c_vat,
+                       self.c_total)
+        rate = f" {config.VAT_RATE * 100:g}%"
+        self._names = {self.c_n: ("الأصناف", "الأصناف"),
+                       self.c_gv: ("قيمة الذهب", "الذهب"),
+                       self.c_net: ("الصافي الخاضع", "الصافي"),
+                       self.c_vat: (vat_title + rate, "الضريبة" + rate),
+                       self.c_total: ("الإجمالي شامل الضريبة", "الإجمالي")}
+        self._short = False
+        lay = cards(*self._cards)
         lay.setContentsMargins(0, 0, 0, 0)
         self.setLayout(lay)
+
+    # ── العناوين الكاملة إن اتّسع العرض، وإلا القصيرة ──
+    def _need(self, short):
+        """العرض اللازم للبطاقات الظاهرة بعناوينها الكاملة أو القصيرة."""
+        out, n = 0, 0
+        for c in self._cards:
+            if not c.isVisibleTo(self):
+                continue
+            n += 1
+
+            def w_(lbl, text=None):
+                return lbl.fontMetrics().horizontalAdvance(
+                    lbl.text() if text is None else text)
+            head = (w_(c.title_lbl, self._names[c][short]) + 14
+                    + w_(c.value_lbl))
+            sub = w_(c.sub_lbl) if c.sub_lbl.isVisibleTo(c) else 0
+            mg = c.layout().contentsMargins()
+            out += max(head, sub) + mg.left() + mg.right() + 6
+        return out + max(0, n - 1) * max(0, self.layout().spacing())
+
+    def refit(self):
+        """بعد كل رقمٍ أو تغيّر عرض: أيّ العنوانين يتّسع؟"""
+        self._short = self.width() < self._need(False)
+        for c in self._cards:
+            t = self._names[c][self._short]
+            if c.title_lbl.text() != t:
+                c.title_lbl.setText(t)
+        self.updateGeometry()
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self.refit()
+
+    def minimumSizeHint(self):
+        s = super().minimumSizeHint()
+        return QtCore.QSize(min(s.width(), self._need(True)), s.height())
+
+    def sizeHint(self):
+        s = super().sizeHint()
+        return QtCore.QSize(self._need(False), s.height())
+
+    def put(self, vat, total):
+        """بطاقتا الضريبة والإجمالي بقيمتين محسوبتين («تلقائية»)."""
+        self.c_vat.set_value(m(vat))
+        self.c_total.set_value(m(total))
+        self.refit()
 
     def set_plain(self, plain):
         """(5.12.83) الفاتورة العادية: لا لوحة ضريبة، والإجمالي بلا «شامل»."""
         plain = bool(plain)
         self.c_vat.setVisible(not plain)
-        _set_card_title(self.c_net, "الصافي" if plain else "الصافي الخاضع")
-        _set_card_title(self.c_total, "الإجمالي" if plain
-                        else "الإجمالي شامل الضريبة")
+        self._names[self.c_net] = ("الصافي" if plain else "الصافي الخاضع",
+                                   "الصافي")
+        self._names[self.c_total] = ("الإجمالي" if plain
+                                     else "الإجمالي شامل الضريبة", "الإجمالي")
+        self.refit()
 
     def show_totals(self, n, pieces, weight18, gv, wages, riyal,
                     discount=0.0):
@@ -598,6 +659,7 @@ class TotalsRow(QtWidgets.QWidget):
                                        else "قبل الضريبة"))
         self.c_vat.set_value(m(vat))
         self.c_total.set_value(m(base + vat))
+        self.refit()
         return base, vat, round(base + vat, 2)
 
     def text(self, card):
@@ -1303,12 +1365,6 @@ class LinePhotos:
 
 
 # ══ 5.12.83: نوع الفاتورة «ضريبية / عادية» — يبقى محفوظاً حتى يُغيَّر ══
-def _set_card_title(card, text):
-    lbl = getattr(card, "title_lbl", None) or getattr(card, "title", None)
-    if isinstance(lbl, QtWidgets.QLabel):
-        lbl.setText(text)
-
-
 class VatKindBox(QtWidgets.QWidget):
     """«ضريبية» (كما كانت: 15% وترفع للهيئة ولا تُحذف ولا تُعدَّل) أو
     «عادية» (بلا ضريبة ولا رفع — تُحذف وتُعدَّل كفواتير المبيعات

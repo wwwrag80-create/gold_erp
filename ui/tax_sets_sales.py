@@ -28,6 +28,7 @@ from models import entities, inventory
 from models import tax_invoices as tx
 from services import karat_view as kv
 from ui import tax_trade_kit as tk
+from ui.tax_auto import AutoPricing
 from ui.widgets.common import (confirm_post, date_after_edit, date_edit,
                                dstr, enter_chain,
                                err, guard_click, make_table, mspin, num_item,
@@ -58,7 +59,7 @@ def _buyer_label(row):
 
 
 @tk.vat_scoped
-class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
+class SetsInvoiceTab(AutoPricing, tk.LinePhotos, QtWidgets.QWidget):
     """فاتورةٌ ضريبية (أو مبسطة) بالأطقم من الخزنة — أو «عادية» بلا ضريبة
     (5.12.83: تُحذف وتُعدَّل من تبويب «الفواتير العادية»). و`ret=True`
     (5.12.88): مرتجع مبيعاتٍ **عادي** بالإدخال نفسه (الوزن أو الأجور)."""
@@ -86,14 +87,7 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         self._parties = []
         self._plain_state = False
         self._editing = None         # 5.12.83: فاتورةٌ عادية قيد التعديل
-        self._auto_T = 0.0           # 5.12.111: «تلقائية» — الإجمالي المكتوب
-        self._auto_res = None
-        self._gp_ref = None          # (سعر الجرام كما كُتب، عياره)
-        # 5.12.113 «تلقائية»: آخر ما كُتب في السطر — الأجر فيُحسب الوزن، أو
-        # الوزن فيُحسب الأجر؛ والوزن المحسوب بدقّته وراء خانة المنزلتين
-        self._auto_by = ""
-        self._auto_w18 = 0.0
-        self._auto_wage = 0.0        # أجر الجرام المكتوب (مكافئ 18) للفاتورة
+        self._auto_init()            # 5.12.111: «تلقائية»
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(4, 0, 4, 4)
         lay.setSpacing(6)
@@ -390,14 +384,6 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         wl.addWidget(self.w_phone, 1)
         # 5.12.111: طريقتان فقط — «حرة» (الأجر فقط كما كانت) و«تلقائية»
         self.pricing = tk.PricingBox(with_price=False, sales=True)
-        # «تلقائية»: إجمالي الفاتورة شاملاً الضريبة — يُكتب مرةً للفاتورة
-        self.e_total = kit.LineEdit()
-        self.e_total.setPlaceholderText("إجمالي الفاتورة")
-        self.e_total.setToolTip(
-            "اكتب إجمالي الفاتورة شاملاً الضريبة — والنظام يستخرج الضريبة"
-            " وقيمة الذهب (الوزن × سعر الجرام)، والأجور = الفرق")
-        self.e_total.textEdited.connect(self._total_edited)
-        tk.select_on_focus(self.e_total)
         # 5.8.1: الدفع «آجل» أو صندوقٌ/بنكٌ يُبحث عنه من شجرة الحسابات
         self.pay = tk.PayCombo("آجل — على حساب المشتري",
                                username=(self.user or {}).get("username", ""))
@@ -414,7 +400,7 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         self.disc = tk.discount_spin()
         self.disc.valueChanged.connect(lambda *_: self._render())
         # 5.12.116: خاناتٌ تضيق مع النافذة — فلا تنسحب الشاشة يميناً ويساراً
-        for f in (self.notes, self.disc, self.e_total):
+        for f in (self.notes, self.disc):
             f.setMinimumWidth(92)
         types = tk.hbox(self.b_std, self.b_simple, stretch=[0, 1])
         # 5.12.83: «ضريبية / عادية» — يبقى محفوظاً حتى يُغيَّر
@@ -440,8 +426,7 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         # 5.12.111: «الإجمالي شامل الضريبة» مكان الخصم في «تلقائية» — لا
         # خصم مع إجماليٍّ مكتوب، ولا تتّسع الشاشة
         self.disc_field = tk.field("خصم نقدي (ريال)", self.disc)
-        self.total_field = tk.field("الإجمالي شامل الضريبة", self.e_total)
-        self.total_field.setVisible(False)
+        self._build_total()
         r2 = tk.hbox(tk.field("طريقة التسعير", self.pricing),
                      self.mode_field, self.acc_field,
                      self.disc_field, self.total_field,
@@ -688,203 +673,18 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         شامل الضريبة» نعم، وفي «سعر الجرام + الأجر شامل الضريبة» صافٍ."""
         return self._incl() and not self._gram_incl()
 
-    # ══════════ «تلقائية» (5.12.111) ══════════
-    def _auto_on(self):
-        """«تلقائية»: يُكتب إجمالي الفاتورة وسعر الجرام — والباقي محسوب."""
-        return "pricing" in self.__dict__ and self.pricing.auto()
+    # ══════════ «تلقائية» (5.12.111): الحساب في `ui.tax_auto` ══════════
+    def _auto_left(self):
+        return self._avail18
 
-    def _total_edited(self, txt):
-        self._auto_T = round(tk.num_text(txt), 2)
-        self._render()
-        self._auto_fill()
-
-    def _ref_price(self, k):
-        """سعر الجرام بالعيار `k` من السعر المكتوب بعياره (الذهب الخالص
-        نفسه) — فلكل عيارٍ سعره."""
-        gp, rk = self._gp_ref or (self.e_gp.value(), self._k())
-        return round(float(gp) * int(k) / int(rk or k), 4) if gp else 0.0
-
-    def _spread_gp(self):
-        """سعر الجرام المكتوب لكل أسطر الفاتورة — كلٌّ بعياره."""
-        for it in self.items:
-            if not it.get("amount"):
-                it["gold_price"] = self._ref_price(it["karat"])
-
-    def _gp_typed(self, *_):
-        self._gp_ref = (self.e_gp.value(), self._k())
-        if self._auto_on():
-            if self.items:
-                self._spread_gp()
-                self._render()
-            self._auto_fill()
-
-    # ══ 5.12.113: الأجر والوزن في «تلقائية» — يُكتب أحدهما فيظهر الآخر ══
-    def _auto_room(self):
-        """(قبل الضريبة للذهب وأجوره، سعر الجرام 18، أوزان الأسطر المضافة)."""
-        net = tx.incl_doc_net(self._auto_T) if self._auto_T > 0 else 0.0
-        net -= sum(float(it.get("amount") or 0) for it in self.items)
-        gp, k = self._gp_ref or (self.e_gp.value(), self._k())
-        gp18 = float(gp or 0) * 18.0 / int(k or 18)
-        return (max(0.0, net), gp18,
-                sum(float(it["w18"]) for it in self.items))
-
-    def _auto_line(self):
-        """آخر سطرٍ حُسب وزنه من الأجر — هو الذي يتبع الإجمالي؛ وإلا None."""
-        return next((it for it in reversed(self.items)
-                     if it.get("auto_w") and not it.get("amount")), None)
-
-    @staticmethod
-    def _auto_digits(free):
-        """الوزن كما يُرحَّل: اليدوي 4 منازل، والخزنة 3."""
-        return 4 if free else 3
-
-    def _auto_weight_typed(self, *_):
-        if not self._auto_on():
-            return
-        self._auto_by = "weight" if self.e_reg.value() > 0 else ""
-        self._auto_w18 = 0.0
-        self._auto_fill()
-
-    def _auto_fill(self):
-        """سطر الإدخال في «تلقائية»: كُتب الأجر ⇒ الوزن = قبل الضريبة ÷ (سعر
-        الجرام + الأجر) ناقصاً أوزان الأسطر المضافة؛ أو كُتب الوزن (أو جاء من
-        الباركود) ⇒ الأجر = قبل الضريبة ÷ الأوزان − سعر الجرام."""
-        if not self._auto_on():
-            return
-        net, gp18, others = self._auto_room()
-        ready = net > 0 and gp18 > 0
-        if self._auto_by == "wage":
-            a = self._wage18
-            w = (net / (gp18 + a) - others) if ready and a > 0 else 0.0
-            w = round(max(0.0, w), self._auto_digits(self._free()))
-            self._auto_w18 = w
-            self.e_reg.blockSignals(True)
-            self.e_reg.setValue(kv.g(w, self._k()) if w else 0)
-            self.e_reg.blockSignals(False)
-        else:
-            self._auto_w18 = 0.0
-            w = self._w18() if self.e_reg.value() > 0 else 0.0
-            if self._auto_line() is not None:
-                a = self._auto_wage      # أجر الفاتورة كُتب — ووزن سطره يتبع
-            else:
-                a = (net / (others + w) - gp18) if ready and w > 0 else 0.0
-            a = max(0.0, a) if w > 0 else 0.0
-            self._wage18 = round(a, 6)
-            self.e_rate.blockSignals(True)
-            self.e_rate.setValue(kv.rate(a, self._k()) if a else 0)
-            self.e_rate.blockSignals(False)
-        if not self.items:
-            self.hint.setText(self._auto_preview(net, gp18, w, a))
-
-    def _auto_preview(self, net, gp18, w, a):
-        """توضيح السطر قبل إضافته — ما ينقص، أو كيف حُسب."""
-        if self._auto_T <= 0:
-            return "تلقائية: اكتب «" + ("إجمالي الفاتورة" if self._plain() else
-                                        "الإجمالي شامل الضريبة") + \
-                "» وسعر الجرام، ثم الأجر فيظهر الوزن — أو الوزن فيظهر الأجر"
-        if gp18 <= 0:
-            return "تلقائية: اكتب سعر الجرام"
-        if w <= 0:
-            return ("تلقائية: اكتب الأجر/جم فيظهر الوزن — أو الوزن (أو امسح"
-                    " الباركود) فيظهر الأجر")
-        gold = round(w * gp18, 2)
-        if self._auto_by != "wage" and net - gold <= 0:
-            return (f"⚠ الإجمالي {tk.m(self._auto_T)} لا يغطي قيمة الذهب "
-                    f"{tk.m(gold)}" + ("" if self._plain() else " وضريبتها"))
-        k = self._k()
-        return (("الإجمالي " if self._plain() else "قبل الضريبة ")
-                + f"{tk.m(net)} = قيمة الذهب {tk.m(gold)} + الأجور "
-                f"{tk.m(net - gold)} — الوزن {tk.wk(w, k)} عيار {k} والأجر "
-                f"{tk.m(kv.rate(a, k))} للجرام")
-
-    def _auto_groups(self, gold):
-        """الأطقم والإيطالي يصدران فاتورتين (وضع «فصل» 0010 · 00010) —
-        فضريبة كلٍّ تُقرَّب وحدها. None إن كانت فاتورةً واحدة."""
-        if self._plain() or self._free() or \
-                len({bool(it.get("bulk")) for it in gold}) < 2:
-            return None
-        try:
-            from models import stock_home
-            with db(readonly=True) as conn:
-                if stock_home.bulk_general(conn):
-                    return None
-        except Exception:                            # noqa: BLE001
-            return None
-        return ["i" if it.get("bulk") else "s" for it in gold]
-
-    def _apply_auto(self):
-        """الإجمالي المكتوب ← الضريبة وقبلها، وقيمة ذهب كل سطر، والأجور =
-        قبل الضريبة − قيمة الذهب موزّعةً بالأوزان (`tx.auto_split`)."""
-        gold = [it for it in self.items if not it.get("amount")]
-        short = self._auto_follow()
-        fixed = sum(float(it.get("amount") or 0) for it in self.items
-                    if it.get("amount"))
-        lines = []
-        for it in gold:
-            # الوزن كما يُرحَّل (الخزنة 3 منازل · اليدوي 4) — فالحساب نفسه
-            it["w18"] = round(float(it["w18"]), 4 if it.get("free") else 3)
-            lines.append((it["w18"], tx.gold_value(it["w18"], self._line_pricing(
-                it.get("gold_price") or 0, it["karat"]))))
-        res = tx.auto_split(self._auto_T, lines, fixed,
-                            self._auto_groups(gold))
-        if not res["why"] and any(float(it.get("gold_price") or 0) <= 0
-                                  for it in gold):
-            res["why"] = "اكتب سعر الجرام"
-        if short and self._auto_T > 0:
-            res["why"] = short
-        for it, s in zip(gold, res["shares"]):
-            it["wage18"] = tx.auto_wage18(s, it["w18"])
-        self._auto_res = res
-        return res
-
-    def _auto_follow(self):
-        """5.12.113: السطر الذي حُسب وزنه من الأجر المكتوب يتبع الإجمالي
-        وسعر الجرام وأوزان بقية الأسطر — والأجر ثابتٌ كما كُتب. يعيد نصّ
-        الخطأ أو ""."""
-        it = self._auto_line()
-        if it is None:
+    def _auto_over(self, it, w):
+        if it.get("free") or it.get("bulk") or \
+                w <= float(it.get("avail18") or 0) + 0.0005:
             return ""
-        net, gp18, total = self._auto_room()
-        if net <= 0 or gp18 <= 0:
-            return ""
-        others = total - float(it["w18"])
-        w = round(net / (gp18 + self._auto_wage) - others,
-                  self._auto_digits(it.get("free")))
-        if w <= 0:
-            return ("أوزان الأسطر الأخرى تستوعب الإجمالي كله بهذا الأجر — "
-                    f"ارفع الإجمالي أو صحّح وزن أحدها أو احذف {it['wo_no']}")
-        it["w18"] = w
-        if not it.get("free") and not it.get("bulk") and \
-                w > float(it.get("avail18") or 0) + 0.0005:
-            return (f"الوزن المحسوب للطقم {it['wo_no']} "
-                    f"({tk.wk(w, it['karat'])}) أكبر من الباقي في الخزنة "
-                    f"({tk.wk(it['avail18'], it['karat'])}) — ارفع الأجر أو"
-                    " أضف طقماً آخر")
-        return ""
-
-    def _auto_hint(self):
-        r = self._auto_res or {}
-        if not self.items:
-            return ""
-        if r.get("why"):
-            return "⚠ " + r["why"] + (
-                " — في «الإجمالي شامل الضريبة» أعلى الشاشة"
-                if r["why"] == "اكتب إجمالي الفاتورة" else "")
-        plain = self._plain()
-        s = (f"تلقائية: الإجمالي {tk.m(r['total'])}"
-             + ("" if plain else f" = قبل الضريبة {tk.m(r['net'])} + الضريبة"
-                                 f" {tk.m(r['vat'])}")
-             + f" — قيمة الذهب {tk.m(r['gold'])} (الوزن × سعر الجرام)"
-             f" والأجور {tk.m(r['wages'])} = "
-             + ("الإجمالي" if plain else "قبل الضريبة")
-             + " − قيمة الذهب، موزّعةً على الأسطر بأوزانها")
-        if abs(r["total"] - self._auto_T) >= 0.005:
-            s += (f" · {tk.m(self._auto_T)} لا يُبلغ بالهللة لأن الضريبة "
-                  "تُقرَّب مرةً على الفاتورة — فالأقرب إليه")
-        if self._auto_groups([it for it in self.items
-                              if not it.get("amount")]):
-            s += " · تصدر فاتورتين (الأطقم والإيطالي) ومجموعهما الإجمالي"
-        return s
+        return (f"الوزن المحسوب للطقم {it['wo_no']} "
+                f"({tk.wk(w, it['karat'])}) أكبر من الباقي في الخزنة "
+                f"({tk.wk(it['avail18'], it['karat'])}) — ارفع الأجر أو"
+                " أضف طقماً آخر")
 
     def _pricing_changed(self):
         piece, riyal = self.pricing.is_piece(), self.pricing.is_riyal()
@@ -926,21 +726,7 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         self.disc.setEnabled(not incl)
         # 5.12.111 «تلقائية»: الإجمالي مكان الخصم، ولا مبلغ في السطر —
         # يُحسب من الإجمالي. 5.12.113: و«الأجر/جم» ظاهرٌ يُكتب فيظهر الوزن
-        self.disc_field.setVisible(not auto)
-        self.total_field.setVisible(auto)
-        self.total_field.findChild(QtWidgets.QLabel).setText(
-            "إجمالي الفاتورة" if self._plain() else "الإجمالي شامل الضريبة")
-        vat_shown = not auto and not self._plain()
-        for wd, show in ((self.l_net, not auto), (self.e_net, not auto),
-                         (self.l_vat, vat_shown), (self.e_vat, vat_shown)):
-            wd.setVisible(show)
-        for c in (self._vat_col, self._net_col):
-            self._egrid.setColumnStretch(c, 0 if auto else 2)
-        if auto:
-            self.e_net.clear()
-            self.e_vat.clear()
-            if self.e_gp.value() > 0:
-                self._spread_gp()
+        self._auto_show()
         self.e_rate.blockSignals(True)
         self.e_rate.setValue(0 if piece else kv.rate(self._wage18, self._k()))
         self.e_rate.blockSignals(False)
@@ -958,9 +744,7 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         self.tbl.setColumnHidden(self.C_GV, not riyal)
         self._line_changed()
         self._render()
-        if auto:
-            self._auto_by = "weight" if self.e_reg.value() > 0 else ""
-            self._auto_fill()
+        self._auto_begin()
 
     def _line_pricing(self, gold_price=None, karat=None):
         return tk.line_pricing(
@@ -973,11 +757,7 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         old, new = self._k_shown, self._k()
         w18 = self._w18(old)
         self._k_shown = new
-        if self._auto_on() and old != new and self.e_gp.value() > 0:
-            # «تلقائية»: سعر الجرام بالعيار المختار — من السعر المكتوب
-            self.e_gp.blockSignals(True)
-            self.e_gp.setValue(round(self._ref_price(new), 2))
-            self.e_gp.blockSignals(False)
+        self._auto_karat()               # سعر الجرام بالعيار المختار
         self.e_reg.blockSignals(True)
         self.e_reg.setValue(kv.g(w18, new) if w18 else 0)
         self.e_reg.blockSignals(False)
@@ -1087,19 +867,8 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         self._incl_total = None          # الأجر للجرام كُتب — الإجمالي منه
         self._wage_from_incl = False
         self._amount_typed = False
-        if self._auto_on():
-            self._auto_by = "wage" if self.e_rate.value() > 0 else ""
-            if not self._auto_by:
-                self._wage18 = 0.0
-                if self._avail18 or self._auto_w18:
-                    # مُسح الأجر: وزن الطقم من الخزنة، وغيره يُكتب
-                    self.e_reg.blockSignals(True)
-                    self.e_reg.setValue(kv.g(self._avail18, self._k()))
-                    self.e_reg.blockSignals(False)
-                    self._auto_by = "weight" if self._avail18 else ""
-            self._auto_fill()
-            return
-        self._line_changed()
+        if not self._auto_rate_typed():
+            self._line_changed()
 
     def _incl_line(self):
         """إجمالي سطر الإدخال شاملاً الضريبة (5.8.5)."""
@@ -1237,7 +1006,8 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
                 self._render()
                 return True
             if self.e_reg.value() <= 0 and (free or not no):
-                err(self, self._plain_missing())
+                err(self, self._auto_missing() if self._auto_on()
+                    else self._plain_missing())
                 return False
             if not no and not free:
                 err(self, "اكتب رقم الطقم ليخرج من الخزنة — ولإضافة وزن ذهبٍ"
@@ -1261,14 +1031,8 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
             return False
         w18 = self._w18()
         by_wage = self._auto_on() and self._auto_by == "wage"
-        if w18 <= 0 and by_wage:
-            err(self, "اكتب الإجمالي ليُحسب الوزن من الأجر"
-                if self._auto_T <= 0 else self._gp_missing()
-                if self.e_gp.value() <= 0 else
-                "الأسطر المضافة تستوعب الإجمالي كله بهذا الأجر — ارفع "
-                "الإجمالي أو صحّح وزن أحدها")
-            (self.e_total if self._auto_T <= 0 else self.e_gp
-             if self.e_gp.value() <= 0 else self.e_rate).setFocus()
+        if w18 <= 0 and self._auto_on():
+            err(self, self._auto_missing())
             return False
         if w18 <= 0:
             err(self, "اكتب الوزن")
@@ -1315,9 +1079,7 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
             "pieces": self.e_pieces.value(), "w18": w18,
             "avail18": self._avail18, "karat": self._k(),
             "wage18": self._wage18,
-            "gold_price": ((self._ref_price(self._k()) or self.e_gp.value())
-                           if self._auto_on() else self.e_gp.value()
-                           if self.pricing.is_riyal() else 0.0),
+            "gold_price": self._entry_gp(),
             "piece_price": (self.e_rate.value() if self.pricing.is_piece()
                             else 0.0), "wo": self._wo})
         if by_wage:
@@ -1401,18 +1163,10 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
             self.e_gp.blockSignals(True)
             self.e_gp.setValue(it["gold_price"])
             self.e_gp.blockSignals(False)
+            self._auto_karat()
         self._line_changed()
         self._render()
-        if self._auto_on():
-            self._auto_by = "wage" if it.get("auto_w") else "weight"
-            if it.get("auto_w"):
-                self._wage18 = self._auto_wage
-                self.e_rate.blockSignals(True)
-                self.e_rate.setValue(kv.rate(self._auto_wage, self._k()))
-                self.e_rate.blockSignals(False)
-            self._auto_fill()
-        f = self.e_reg if self._auto_on() and self._auto_by != "wage" \
-            else self.e_rate
+        f = self._auto_edit(it) if self._auto_on() else self.e_rate
         f.setFocus()
         f.selectAll()
 
@@ -1420,8 +1174,7 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         t = self.tbl
         if self._incl() and self.items:
             tk.apply_incl(self.items, self.pricing.pricing(), "w18")
-        auto = self._auto_on()
-        if auto:
+        if self._auto_on():
             self._apply_auto()
         # الصفوف تُفرَّغ أولاً فتذهب أزرارها معها — لا تبقى أزرار سطرٍ قديم
         t.setRowCount(0)
@@ -1468,18 +1221,9 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
         tk.fix_rows(t, 10)
         self.totals.show_totals(len(self.items), npcs, tw, tgv, twg, riyal,
                                 self.disc.value())
-        r = self._auto_res if auto else None
-        if r and self.items and not r["why"]:
-            # الفاتورتان (الأطقم والإيطالي): ضريبة كلٍّ وحدها — كما تصدران
-            self.totals.c_vat.set_value(tk.m(r["vat"]))
-            self.totals.c_total.set_value(tk.m(r["total"]))
+        self._auto_totals()
         msgs = bad
-        if auto and not self.items:
-            self._auto_fill()
-            return
-        if auto and self.items:
-            self.hint.setText(self._auto_hint() if not msgs or (r or {}).get(
-                "why") else "⚠ " + " · ".join(msgs))
+        if self._auto_note(bad):
             return
         self.hint.setText("⚠ " + " · ".join(msgs) if msgs else (
             tk.incl_hint(self.items, piece, self._gram_incl())
@@ -1501,9 +1245,7 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
     def clear(self):
         self.items = []
         self.notes.clear()
-        self.e_total.clear()
-        self._auto_T = 0.0
-        self._auto_wage = 0.0
+        self._auto_clear()
         self.disc.blockSignals(True)
         self.disc.setValue(0)
         self.disc.blockSignals(False)
@@ -1532,13 +1274,7 @@ class SetsInvoiceTab(tk.PlainLine, tk.LinePhotos, QtWidgets.QWidget):
                                  "أضف صنفاً واحداً على الأقل")
             if self._incl():
                 tk.apply_incl(self.items, self.pricing.pricing(), "w18")
-            if self._auto_on():
-                why = self._apply_auto()["why"]
-                if why:
-                    self._render()
-                    if why == "اكتب إجمالي الفاتورة":
-                        self.e_total.setFocus()
-                    raise ValueError(why)
+            self._auto_check()
             for it in self.items:
                 t = self._line_pricing(it.get("gold_price") or 0, it["karat"])
                 why = tk.item_calc(it, "w18", t, self._plain())[3]

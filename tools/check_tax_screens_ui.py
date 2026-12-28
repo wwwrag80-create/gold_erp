@@ -140,17 +140,18 @@ inv.post()
 app.processEvents()
 ok("شراء ذهب من «مكتب صيانة» (نوعٌ أنشأه المستخدم)",
    MSGS and not MSGS[-1].startswith("ERR"), MSGS[-1:])
-inv.pricing.mode.setCurrentIndex(inv.pricing.mode.findData("piece_incl"))
+# 5.12.118: المشتريات بطريقتي المبيعات — «حرة» (أعلاه) و«تلقائية»
+inv.pricing.mode.setCurrentIndex(inv.pricing.mode.findData("auto"))
 app.processEvents()
 inv.supplier.setCurrentIndex(inv.supplier.findData(M1))
 inv.sup_inv.setText("M-2")
 inv.e_wo.setText("BC-9")
 inv.e_reg.setValue(5)
-inv.e_gp.setValue(100)       # قيمة الذهب 500 (للفصل)
-inv.e_rate.setValue(1000)       # سعر الطقم شاملاً الضريبة
+inv.e_gp.setValue(100)       # قيمة الذهب 500
 inv.add_item()
+inv._total_edited("1000")    # إجمالي فاتورة المورد شاملاً الضريبة
 app.processEvents()
-ok("شراءٌ بسعر الطقم شاملاً: 1,000 ← صافي 869.56 + ضريبة 130.43 (أقرب هللة)",
+ok("شراءٌ بإجمالي 1,000 شاملاً ← صافي 869.56 + ضريبة 130.43 (أقرب هللة)",
    inv.totals.text(inv.totals.c_net) == "869.56"
    and inv.totals.text(inv.totals.c_total) == "999.99",
    (inv.totals.text(inv.totals.c_net), inv.totals.text(inv.totals.c_total)))
@@ -159,7 +160,9 @@ app.processEvents()
 with db(readonly=True) as c:
     pv = c.execute("SELECT * FROM set_purchases ORDER BY id DESC LIMIT 1"
                    ).fetchone()
-ok("ورُحّل بطريقة «سعر الطقم» بالصافي", pv and pv["pricing"] == "piece"
+ok("ورُحّل بطريقة «سعر الجرام + الأجر»: الذهب 500 والأجور 369.56",
+   pv and pv["pricing"] == "gram" and pv["gold_value"] == 500
+   and pv["wages"] == 369.56
    and abs(float(pv["total"]) - 999.99) < 0.005, dict(pv) if pv else MSGS[-1:])
 inv.pricing.mode.setCurrentIndex(inv.pricing.mode.findData("wage"))
 
@@ -234,9 +237,9 @@ ok("بيعٌ ضريبي لجهةٍ من النوع الجديد", MSGS
 
 print("— 5.12.111: المبيعات بطريقتين — «حرة» و«تلقائية»")
 modes = [si.pricing.mode.itemData(i) for i in range(si.pricing.mode.count())]
-ok("قائمة تسعير المبيعات: حرة · تلقائية — والمشتريات بطرقها (ومنها شامل"
-   " الضريبة)", modes == ["wage", "auto"]
-   and inv.pricing.mode.findData("wage_incl") >= 0, modes)
+ok("قائمة تسعير المبيعات والمشتريات: حرة · تلقائية", modes == ["wage", "auto"]
+   == [inv.pricing.mode.itemData(i)
+       for i in range(inv.pricing.mode.count())], modes)
 si.pricing.mode.setCurrentIndex(si.pricing.mode.findData("auto"))
 app.processEvents()
 ok("«تلقائية»: خانة «الإجمالي شامل الضريبة» مكان الخصم، والأجر ظاهر"

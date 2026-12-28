@@ -254,45 +254,35 @@ for name, tab in (("المبيعات", SetsInvoiceTab(USER)),
     check(f"{name} — «الأجر فقط»: كتابة 1150 شاملاً ← الأجر 100/جم والضريبة 150",
           r == 100.0 and v == "150.00" and a
           and cells == ["1,000.00", "150.00", "1,150.00"], (v, r, a, cells))
-    if isinstance(tab, SetsInvoiceTab):
-        # 5.12.111: المبيعات بطريقتين — «حرة» (أعلاه) و«تلقائية» من إجمالي
-        # الفاتورة (`tools/check_tax_auto.py`) — لا «سعر الجرام + الأجر» بالسطر
-        modes = [tab.pricing.mode.itemData(i)
-                 for i in range(tab.pricing.mode.count())]
-        check(f"{name} — طريقتا التسعير: حرة · تلقائية", modes == ["wage", "auto"],
-              modes)
-        continue
-    v, r, a, cells = type_incl(tab, "gram", 21, 250, "3450")
-    check(f"{name} — «سعر الجرام + الأجر»: 3450 شاملاً ← تُطرح قيمة الذهب "
-          "ويُحسب الأجر، والسطر 3450 بالضبط",
-          a and cells == ["3,000.00", "450.00", "3,450.00"] and 49 < r < 51,
-          (v, r, a, cells))
-    tab.items = []
-    tab._render()
-    tab.pricing.mode.setCurrentIndex(tab.pricing.mode.findData("gram"))
+    # 5.12.111 المبيعات و5.12.118 المشتريات: طريقتان — «حرة» (أعلاه) و«تلقائية»
+    # من إجمالي الفاتورة (`check_tax_auto.py` · `check_buy_auto.py`)
+    modes = [tab.pricing.mode.itemData(i)
+             for i in range(tab.pricing.mode.count())]
+    check(f"{name} — طريقتا التسعير: حرة · تلقائية", modes == ["wage", "auto"],
+          modes)
+    tab.clear()
+    tab.pricing.mode.setCurrentIndex(tab.pricing.mode.findData("auto"))
+    tk.set_karat(tab.e_karat, 21)
     tab.e_wo.setText("Z-2")
     tab.e_reg.setValue(10)
     tab.e_gp.setValue(250)
-    tab.e_net.setFocus()
-    QtTest.QTest.keyClicks(tab.e_net, "100")
+    tab.add_item()
+    tab._total_edited("3450")
     app.processEvents()
-    check(f"{name} — مبلغٌ أقل من قيمة الذهب: تنبيهٌ لا أجرٌ سالب",
-          "أقل من قيمة الذهب" in tab.e_net.toolTip(), tab.e_net.toolTip())
+    cells = [tab.tbl.item(0, c).text() for c in (tab.C_NET, tab.C_VAT,
+                                                  tab.C_INCL)]
+    check(f"{name} — «تلقائية»: 3450 شاملاً ← السطر 3450 بالضبط وضريبته 450",
+          cells == ["3,000.00", "450.00", "3,450.00"], cells)
 for name, tab in (("المبيعات", SetsInvoiceTab(USER)),
                   ("المشتريات", PurchaseInvoiceTab(USER))):
     tab.reload()
     got = {}
-    sales = isinstance(tab, SetsInvoiceTab)
-    for mode in (("wage",) if sales else
-                 ("wage_incl", "piece_incl", "wage", "piece")):
+    for mode in ("wage", "auto"):
         tab.pricing.mode.setCurrentIndex(tab.pricing.mode.findData(mode))
         app.processEvents()
         got[mode] = tab.l_rate.text()
-    check(f"{name} — اسم الخانة «الأجر/جم» و«سعر الطقم» بلا «شامل الضريبة» "
-          "في الطريقتين", got == ({"wage": "الأجر/جم"} if sales else
-                                  {"wage_incl": "الأجر/جم", "wage": "الأجر/جم",
-                                   "piece_incl": "سعر الطقم (ريال)",
-                                   "piece": "سعر الطقم (ريال)"}), got)
+    check(f"{name} — اسم الخانة «الأجر/جم» في الطريقتين (بلا «شامل الضريبة»)",
+          got == {"wage": "الأجر/جم", "auto": "الأجر/جم"}, got)
 check("بلا رسائل خطأ في سطر الإدخال", not ERRS, ERRS)
 from ui.tax_sales_screen import RepTaxPanel  # noqa: E402
 _cn = RepTaxPanel.CN_COLS

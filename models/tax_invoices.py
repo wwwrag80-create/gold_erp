@@ -419,12 +419,13 @@ def auto_wage18(wages, w18):
     if w <= 0:
         return 0.0
     want = round(float(wages or 0), 2)
-    r = round(want / w, 6)
-    for d in (0, 1, -1, 2, -2, 3, -3, 4, -4):
-        c = round(r + d / 1e6, 6)
-        if gold_math.total_wages(c, w) == want:
-            return c
-    return r
+    for p in (6, 8):             # 8 لسطرٍ يزيد على 10 كجم (5.12.118)
+        r = round(want / w, p)
+        for d in (0, 1, -1, 2, -2, 3, -3, 4, -4):
+            c = round(r + d / 10 ** p, p)
+            if gold_math.total_wages(c, w) == want:
+                return c
+    return round(want / w, 6)
 
 
 # ══════════════════════════ الإصدار ══════════════════════════
