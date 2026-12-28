@@ -236,6 +236,35 @@ nochg = [n for n, k in KINDS[-len(STEPS):] if not k
 check("وكل تعديلٍ منها ظهر على صفحةٍ واحدةٍ على الأقل", not nochg, nochg)
 
 
+rd = raw(f"{BASE}/doc/vouchers/{V}")
+check("ورقة السند المحذوف: «حُذف هذا المستند» لا ورقته القديمة",
+      rd["code"] == 404 and "حُذف هذا المستند" in rd["body"], rd["code"])
+
+
+with db() as c:
+    from services.accounting_engine import post_entry  # noqa: E402
+    a_ = one("SELECT account_id FROM entities WHERE id=?", A)
+    b_ = one("SELECT account_id FROM entities WHERE id=?", B)
+    E1 = post_entry(c, D.isoformat(), "يومية", [
+        {"account_id": a_, "cash_debit": 9}, {"account_id": b_,
+                                             "cash_credit": 9}],
+        username="t")
+    E1 = E1["id"] if isinstance(E1, dict) else E1
+    c.execute("UPDATE journal_entries SET is_deleted=1 WHERE id=?", (E1,))
+    E2 = post_entry(c, D.isoformat(), "يومية معدّلة", [
+        {"account_id": a_, "cash_debit": 8}, {"account_id": b_,
+                                             "cash_credit": 8}],
+        username="t")
+    E2 = E2["id"] if isinstance(E2, dict) else E2
+    from models import doc_edits  # noqa: E402
+    doc_edits.record(c, "manual", E1, "t", (0, 9), (0, 8), entry_id=E1,
+                     new_entry_id=E2, kind="repost")
+rd = raw(f"{BASE}/doc/manual/{E1}")
+check("وقيدٌ عُدّل فصار بقيدٍ جديد: رابطه القديم يفتح الجديد",
+      rd["code"] == 302 and rd["headers"].get("Location", "").endswith(
+          f"/doc/manual/{E2}"), (rd["code"], rd["headers"].get("Location")))
+
+
 print("── 3) بصمة القاعدة: لا يفوتها حفظ")
 import sqlite3  # noqa: E402
 

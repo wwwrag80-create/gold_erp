@@ -1100,6 +1100,8 @@ function doSync(){var b=self.registration.scope.replace(/\/$/,''),due=Date.now()
       if(x.s===304)return caches.open(P).then(function(c){return c.match(it.u);}).then(function(hit){
         if(WG!==g0)return;if(!hit||hit.headers.get('X-MW-H')!==it.h)return single(it);
         return same(it.u,hit,new Headers(x.h||{}),it.f).then(function(){step(it);});});
+      // 5.12.122: مستندٌ زاره ثم حُذف في الجهاز: يُزال من الجوال كذلك
+      if(it.sn!==undefined&&x.s>=300&&x.s<500)return caches.open(P).then(function(c){return c['delete'](it.u);}).then(function(){step(it);});
       return save(it,x,pk.v).then(function(){step(it);});});},Promise.resolve()).then(function(){
       if(back.length){q.splice.apply(q,[qi,0].concat(back));}});},
      function(){bad++;q.splice.apply(q,[qi,0].concat(part));})

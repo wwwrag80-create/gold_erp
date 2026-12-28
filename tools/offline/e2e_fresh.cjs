@@ -35,7 +35,8 @@ const truth = u => new Promise(r => http.get(u, { headers: { Accept: 'text/html,
 const shown = pg => pg.evaluate(() => document.documentElement.getAttribute('data-h') || '').catch(() => '');
 async function until(fn, ms) { const t = now(); while (now() - t < ms) { const v = await fn(); if (v) return now() - t || 1; await nap(200); } return 0; }
 // كم ثانيةً حتى تعرض الصفحة ما في الجهاز؟ (0 = لم تفعل)
-const settle = (pg, u, ms) => until(async () => { const a = await shown(pg); return a && a === (await truth(u)).h; }, ms || 15000);
+const settle = (pg, u, ms) => until(async () => { const a = await shown(pg), t = await truth(u);
+  return t.h ? a === t.h : pg.evaluate(() => /حُذف هذا المستند/.test(document.body.textContent)).catch(() => false); }, ms || 15000);
 const inCache = (pg, base) => pg.evaluate(async b => {
   const j = await (await fetch(b + '/offline/list', { cache: 'no-store' })).json(), P = await caches.open('mw-pages-v1'); let miss = 0;
   for (const it of j.pages) { if (it.img) continue; const x = await P.match(new URL(it.u, location.href).href);
@@ -106,7 +107,8 @@ const inCache = (pg, base) => pg.evaluate(async b => {
     await until(async () => (await inCache(page, base)) === 0, 60000);
     const extra = ['/moves?per=week&g=all', '/stmt?acc=' + cfg.acc + '&per=month'].map(x => base + x);   // فتراتٌ زارها بنفسه
     for (const u of extra) await page.goto(u);
-    await page.goto(base);
+    const gone = base + '/doc/vouchers/' + (await change('receipt', '12')).voucher; await page.goto(gone); const had = await shown(page);
+    await page.goto(base); await change('delete');                       // مستندٌ زاره ثم حُذف
     for (const [k, v] of [['receipt', '99'], ['note', 'قبل الانطفاء'], ['name', 'اسمٌ قبل الانطفاء'], ['weight', '6.5'], ['photo', '']]) await change(k, v);
     const L = (await list()).concat(extra), want = {}; for (const u of L) want[u] = (await truth(u)).h;
     // لا يفتح شيئاً: الرابط على صفحته وحدها — والصفحات كلها تُجدَّد وراءه
@@ -114,6 +116,7 @@ const inCache = (pg, base) => pg.evaluate(async b => {
       for (const u of Object.keys(w)) { const x = await c.match(u); if (!x || x.headers.get('X-MW-H') !== w[u]) out.push(u); } return out; }, want).catch(() => ['?']);
     let left = await st(); const t0 = now(); while (left.length && now() - t0 < 110000) { await nap(1000); left = await st(); }
     check(`${L.length} صفحة على الجوال كلها بآخر ما في الجهاز خلال ${Math.round((now() - t0) / 1000)} ث وبلا فتح أيٍّ منها (ومعها الفترات التي زارها)`, !left.length, { n: left.length, left: left.slice(0, 8).map(u => u.slice(base.length)) });
+    check('ومستندٌ حُذف في الجهاز أُزيل من الجوال', !!had && await until(() => page.evaluate(async u => !(await (await caches.open('mw-pages-v1')).match(u)), gone), 30000), { had });
     await stop(srv);
     const wrong = []; for (const u of L.filter((_, i) => i % 5 === 0).concat(extra)) { await page.goto(u); if (await shown(page) !== want[u]) wrong.push(u.slice(base.length)); }
     check('والجهاز مطفأ: ما يُفتح هو آخر ما كان فيه', !wrong.length, wrong);

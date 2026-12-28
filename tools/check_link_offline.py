@@ -82,7 +82,7 @@ with db() as c:
 check("وتتغيّر مع كل حفظ", json.loads(get("ver")[1])["v"] != v1)
 r, h = get("")
 check("والصفحة تحمل بصمتها وسكربت التحديث وعامل الخدمة",
-      'data-ver="' in h and "/ver?w='" in h and "serviceWorker.register" in h
+      'data-ver="' in h and "'?w='+encodeURIComponent(cur)" in h and "serviceWorker.register" in h
       and 'data-live="1"' in h)
 
 print("── 2) علامة الجهاز وما لا يُحفظ")
@@ -299,7 +299,7 @@ check("يُطلب من المتصفح ألا يمسح النسخة حين تضي
 check("التحديث في الخلفية والرابط مغلق (الرابط المثبّت)",
       "periodicSync.register('mw-pages'" in lj)
 check("سؤالٌ معلّق عند الجهاز (يصل الجديد خلال ثانية)، ويُعاد فور عودة الشبكة أو الرجوع للصفحة",
-      "/ver?w='" in lj and "'online'" in lj and "pageshow" in lj and "visibilitychange" in lj)
+      "'?w='+encodeURIComponent(cur)" in lj and "'online'" in lj and "pageshow" in lj and "visibilitychange" in lj)
 check("الحفظ كله في عامل الخدمة (لا ينقطع بالتنقّل) ولا يُعاد ما هو محدَّث",
       "sw({t:'bg',v:v})" in lj and "يحفظ... " in lj and "mw_sync_map" not in lj
       and "if(v&&SY.ok&&SY.v===v&&Date.now()<SY.due)" in sw)

@@ -4572,9 +4572,55 @@ def _an_photo_kw(query):
             "total": str(q.get("t") or "")[:60]}
 
 
+# الورقة ← جدول مستندها (وما ليس فيها قيدٌ برقمه الداخلي: يومية · افتتاحي)
+_DOC_SRC = {"invoice_models": "invoices",
+            "set_purchase_models": "set_purchases"}
+
+
+def _doc_now(kind, doc_id, e=0):
+    """أين ورقة هذا المستند الآن؟ None = كما هي · "" = حُذف · وإلا رابطه الجديد.
+
+    5.12.122: مستندٌ حُذف في البرنامج (أو عُدّل فصار بقيدٍ آخر) كانت ورقته
+    تُفتح من رابطها القديم كأنه قائم — والمفتوحة منها تبقى كما هي."""
+    from database.database import db
+    with db(readonly=True) as conn:
+        if e or kind in ("manual", "opening_entry"):
+            rows = conn.execute("SELECT id, is_deleted d FROM journal_entries"
+                                " WHERE id=?", (e or doc_id,)).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id, is_deleted d FROM journal_entries WHERE"
+                " source_table=? AND source_id=?",
+                (_DOC_SRC.get(kind, kind), doc_id)).fetchall()
+        if not rows or not all(r["d"] for r in rows):
+            return None
+        eid, seen = rows[-1]["id"], set()
+        while eid and eid not in seen:           # تعديلٌ بعد تعديل
+            seen.add(eid)
+            r = conn.execute(
+                "SELECT e.id, e.source_table s, e.source_id i, e.is_deleted d"
+                " FROM doc_edits x JOIN journal_entries e ON"
+                " e.id=x.new_entry_id WHERE x.entry_id=? AND"
+                " x.new_entry_id<>x.entry_id ORDER BY x.id DESC LIMIT 1",
+                (eid,)).fetchone()
+            if r is None:
+                return ""
+            if not r["d"]:
+                return _doc_href("", r["s"], r["i"], r["id"]) or ""
+            eid = r["id"]
+    return ""
+
+
 def doc_page(rest, base, query=None):
     if len(rest) != 2 or rest[0] not in DOC_TYPES or not rest[1].isdigit():
         return _resp(404, _mw()._GONE)
+    _e0 = str((query or {}).get("e") or "")
+    now = _doc_now(rest[0], int(rest[1]), int(_e0) if _e0.isdigit() else 0)
+    if now:
+        return _resp(302, "", headers={"Location": base + now})
+    if now == "":
+        return _resp(404, frame(base, "", "المستند", '<div class="empty">'
+                                'حُذف هذا المستند من البرنامج</div>'))
     from services import browser_print
     from services.print_manager import MODEL_PROFIT_PER
     kw = (_an_print_kw(query or {}) if rest[0] == "customer_analytics"
