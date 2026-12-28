@@ -105,10 +105,10 @@ for path, q, want in (("taxs", {}, "فاتورة ضريبية"),
     check(f"/{path} {q.get('tab', 'inv')} يفتح", code == 200 and want in h,
           (code, h[:200]))
 code, h = call("GET", "taxs")
-check("طرق التسعير كلها ومنها «شامل الضريبة»", all(
-    x in h for x in ("الأجر فقط — الذهب بالوزن", "سعر الجرام + الأجر",
-                     "سعر الطقم — بالريال", "الأجر شامل الضريبة",
-                     "سعر الطقم شامل الضريبة")))
+check("طريقتا البرنامج: «حرة» و«تلقائية» لا غير (5.12.119)", all(
+    x in h for x in ("حرة — الأجر فقط", "تلقائية — من الإجمالي"))
+    and not any(x in h for x in ("سعر الطقم — بالريال", "wage_incl",
+                                 "piece_incl")))
 check("نوع الفاتورة (ضريبية · مبسطة) ومصدر الأصناف وحساب المخزون والدفع",
       all(x in h for x in ("ضريبية (شركة)", "مبسطة (فرد)", "إدخال يدوي حر",
                            "من أطقم الخزنة", "حساب المخزون",
@@ -347,13 +347,14 @@ const {{ chromium }} = require('playwright');
       await p.goto('{base}' + u);
       await p.waitForTimeout(300);
       if (n === 'sale') {{
-        await p.selectOption('#pricing', 'wage_incl');
         await p.fill('#party', 'شركة');
         await p.waitForTimeout(400);
         await p.click('.list [data-i="0"]');
         await p.fill('#eno', 'Z-1'); await p.fill('#ew', '10');
         await p.fill('#enet', '1150'); await p.press('#enet', 'Enter');
         await p.waitForTimeout(200);
+        const g = await p.locator('#tot .kpi.gold .v').innerText();
+        if (g !== '1,150.00') errs.push('sale incl ' + g);
       }}
       if (n === 'sret') {{
         await p.selectOption('#orig', {{ index: 1 }});

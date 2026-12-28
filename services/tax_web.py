@@ -5,8 +5,10 @@
 لوحة تسجيل العمليات (كتسجيل العمليات تماماً):
 
 * **المبيعات الضريبية**: فاتورة ضريبية (ضريبية لمحلٍ أو شركة · مبسطة لفرد أو
-  «عميل نقدي») بإدخالٍ يدوي حرّ أو من أطقم الخزنة، وكل طرق التسعير ومنها
-  «شامل الضريبة» — ومرتجع مبيعات (إشعار دائن) على فاتورته — والسجل.
+  «عميل نقدي») بإدخالٍ يدوي حرّ أو من أطقم الخزنة، بطريقتي تسعير البرنامج
+  (5.12.119): «حرة» (الأجر فقط) و«تلقائية» (إجمالي الفاتورة وسعر الجرام —
+  بحساب `tax_invoices.auto_split` نفسه) — ومرتجع مبيعات (إشعار دائن) على
+  فاتورته — والسجل.
 * **المشتريات الضريبية**: فاتورة مشتريات ذهب، ومرتجعها، والمشتريات النقدية
   (مصروفات وأصول: مشتريات أو مرتجع)، والسجل.
 
@@ -67,21 +69,28 @@ def _acc_opts(rows):
 
 
 def _pricing_opts():
+    """طريقتا شاشتي البرنامج (5.12.119): «حرة» و«تلقائية» — لا غير."""
     from models import tax_invoices as tx
-    return ([{"k": k, "label": lbl} for k, lbl in tx.TAX_PRICING]
-            + [{"k": k, "label": lbl} for k, lbl, _b in tx.INCL_PRICING])
+    return [{"k": k, "label": lbl} for k, lbl in tx.SALES_PRICING]
+
+
+def _split_on(conn):
+    """بيع الأطقم والإيطالي (0010 · 00010) يصدر فاتورتين؟ (وضع «فصل»)."""
+    try:
+        from models import stock_home
+        return not stock_home.bulk_general(conn)
+    except Exception:                                  # noqa: BLE001
+        return False
 
 
 def _base(conn, mode, real=False):
     import config
-    from models import tax_invoices as tx
     from services import karat_view as kv
     return {"mode": mode, "k": int(kv.active()), "unit": M._unit(),
             "today": (M._real_today() if real else M._today()).isoformat(),
             "karats": list(M.KARATS),
             "vat": float(getattr(config, "VAT_RATE", 0.15) or 0),
-            "riyal": list(tx.RIYAL), "incl": dict(tx.INCL_BASE),
-            "pricing": _pricing_opts()}
+            "split": _split_on(conn), "pricing": _pricing_opts()}
 
 
 def search_parties(conn, q, std=False, limit=30):
@@ -294,6 +303,10 @@ padding:8px 12px;margin:0;cursor:pointer;font-weight:700}
 .seg label+label{border-inline-start:1px solid #e0d5c3}
 .tw input.num{max-width:120px}.rk{color:#a4262c}
 .fg label.hide{display:none}
+.fg label.wx{grid-column:span 2}
+@media(max-width:760px){.fg label.wx{grid-column:1/-1}
+.fg .wx .seg{width:100%}.fg .wx .seg>label{flex:1 1 0;justify-content:center;
+padding:8px 6px}}
 """
 
 
@@ -358,21 +371,32 @@ def _lines_panel(title, heads):
             'id="tot" style="margin:12px 0 0"></div></section>')
 
 
+# «تلقائية»: الإجمالي مكان الخصم (لا خصم مع إجماليٍّ مكتوب) — كالبرنامج
+_TOTAL = ('<label id="totw" class="hide">الإجمالي شامل الضريبة<input id="etot"'
+          ' class="num" inputmode="decimal" placeholder="إجمالي الفاتورة">'
+          '</label>')
+_INFO = '</div><div class="note" id="einfo"></div>'
+
+
 def _entry_fields(sale):
     """سطر الإدخال: الرقم · العدد · الوزن · العيار · سعر الجرام · الأجر ·
-    إجمالي السطر — كسطر البرنامج."""
+    شامل الضريبة — كسطر البرنامج."""
+    from services import karat_view as kv
     karats = [(x, f"عيار {x}") for x in M.KARATS]
     return (
         f'<label>رقم الباركود/الصنف<input id="eno" autocomplete="off" '
         f'placeholder="{"اكتب الرقم كما تريده" if sale else "الرقم كما في فاتورة المورد"}"></label>'
         '<label>العدد<input id="epc" class="num" inputmode="numeric" '
         'value="1"></label><label>الوزن<input id="ew" class="num" '
-        f'inputmode="decimal"></label><label>العيار{M._sel("ek", karats)}'
-        '</label><label id="gpw">سعر الجرام<input id="egp" class="num" '
-        'inputmode="decimal"></label><label><span id="lrate">الأجر/جم</span>'
-        '<input id="erate" class="num" inputmode="decimal"></label><label>'
-        '<span id="lnet">صافي السطر</span><input id="enet" class="num" '
-        'inputmode="decimal" readonly></label><label style="justify-content:'
+        f'inputmode="decimal"></label><label>العيار'
+        f'{M._sel("ek", karats, int(kv.active()))}'
+        '</label><label id="gpw" class="hide">سعر الجرام<input id="egp" '
+        'class="num" inputmode="decimal"></label><label>الأجر/جم'
+        '<input id="erate" class="num" inputmode="decimal"></label>'
+        '<label id="netw">'
+        'شامل الضريبة<input id="enet" class="num" inputmode="decimal" '
+        'title="اكتب مبلغ السطر شاملاً الضريبة فيُحسب منه الأجر"></label>'
+        '<label style="justify-content:'
         f'flex-end"><button class="btn gold" id="eadd">{M.icon("plus", 16)}'
         'إضافة سطر</button></label>')
 
@@ -390,7 +414,7 @@ def _sale_form(conn):
                      "wage")
     h1 = (
         '<section class="panel"><h3>① بيانات الفاتورة</h3><div class="fg">'
-        '<label>نوع الفاتورة<span class="seg"><label><input type="radio" '
+        '<label class="wx">نوع الفاتورة<span class="seg"><label><input type="radio" '
         'name="st" value="standard" checked> ضريبية (شركة)</label><label>'
         '<input type="radio" name="st" value="simplified"> مبسطة (فرد)'
         '</label></span></label>'
@@ -407,23 +431,22 @@ def _sale_form(conn):
         'الفاتورة الضريبية هو تاريخ اليوم — الهيئة تمنع تغييره"></label>'
         # 5.12.100: «طريقة الدفع» لا تظهر — كالبرنامج (آجل على الحساب)
         f'<label class="hide">الدفع{_sel("pay", d["pay"])}'
-        f'</label><label class="w2">طريقة التسعير{pricing}</label>'
-        '<label>الأصناف<span class="seg"><label><input type="radio" '
+        f'</label><label class="wx">طريقة التسعير{pricing}</label>'
+        '<label class="wx">الأصناف<span class="seg"><label><input type="radio" '
         'name="src" value="free" checked> إدخال يدوي حر</label><label><input'
         ' type="radio" name="src" value="vault"> من أطقم الخزنة</label>'
         '</span></label>'
         f'<label id="stw">حساب المخزون{_sel("stock", d["stock"], stock_def)}'
         '<small class="note" id="stbal"></small></label>'
         '<label id="discw">خصم نقدي (ريال)<input id="disc" class="num" '
-        'inputmode="decimal"></label><label class="w2">البيان<input id="notes"'
-        ' maxlength="300" placeholder="اختياري"></label></div>'
+        'inputmode="decimal"></label>' + _TOTAL + '<label class="w2">البيان'
+        '<input id="notes" maxlength="300" placeholder="اختياري"></label></div>'
         '<div class="note" id="pinfo"></div></section>')
     h2 = ('<section class="panel"><h3>② إدخال الصنف</h3><div class="fg">'
-          + _entry_fields(True) + '</div><div class="note" id="einfo"></div>'
-          '</section>')
+          + _entry_fields(True) + _INFO + '</section>')
     h3 = _lines_panel("③ أصناف الفاتورة", (
         ("م", 0), ("رقم الباركود/الصنف", 0), ("العدد", 1), ("الوزن", 1),
-        ("العيار", 0), ("سعر الجرام", 1), ("الأجر/جم · السعر", 1),
+        ("العيار", 0), ("سعر الجرام", 1), ("الأجر/جم", 1),
         ("قيمة الذهب", 1), ("الصافي", 1)))
     d["subtype_label"] = dict(tx.SUBTYPES)
     return h1 + h2 + h3 + _post_row("✔ ترحيل الفاتورة الضريبية"), d
@@ -448,22 +471,22 @@ def _pur_form(conn):
         f'<label>التاريخ<input id="date" type="date" value="{d["today"]}" '
         f'max="{d["today"]}"></label><label class="hide">الدفع'
         f'{_sel("pay", d["pay"])}'
-        f'</label><label class="w2">طريقة التسعير{pricing}</label>'
-        '<label>الأصناف<span class="seg"><label><input type="radio" '
+        f'</label><label class="wx">طريقة التسعير{pricing}</label>'
+        '<label class="wx">الأصناف<span class="seg"><label><input type="radio" '
         'name="src" value="free" checked> إدخال يدوي حر</label><label><input'
         ' type="radio" name="src" value="vault"> إلى أطقم الخزنة</label>'
         '</span></label>'
         f'<label id="stw">حساب المخزون{_sel("stock", d["stock"], stock_def)}'
         '<small class="note" id="stbal"></small></label>'
         '<label id="discw">خصم نقدي (ريال)<input id="disc" class="num" '
-        'inputmode="decimal"></label><label class="w2">ملاحظات<input '
-        'id="notes" maxlength="300" placeholder="اختياري"></label></div>'
+        'inputmode="decimal"></label>' + _TOTAL + '<label class="w2">ملاحظات'
+        '<input id="notes" maxlength="300" placeholder="اختياري"></label></div>'
         '<div class="note" id="pinfo"></div></section>')
     h2 = ('<section class="panel"><h3>② إدخال الصنف كما في فاتورة المورد</h3>'
-          '<div class="fg">' + _entry_fields(False) + '</div></section>')
+          '<div class="fg">' + _entry_fields(False) + _INFO + '</section>')
     h3 = _lines_panel("③ أصناف الفاتورة", (
         ("م", 0), ("رقم الباركود/الصنف", 0), ("العدد", 1), ("الوزن", 1),
-        ("العيار", 0), ("سعر الجرام", 1), ("الأجر/جم · السعر", 1),
+        ("العيار", 0), ("سعر الجرام", 1), ("الأجر/جم", 1),
         ("قيمة الذهب", 1), ("الصافي", 1)))
     return h1 + h2 + h3 + _post_row("✔ ترحيل فاتورة المشتريات الضريبية"), d
 
@@ -714,9 +737,13 @@ def _pur_register(conn, base, query):
 
 # ══════════════════════════ الترحيل ══════════════════════════
 def _pricing(v):
-    """(طريقة القيد، شامل الضريبة؟) من اختيار النموذج."""
+    """(طريقة القيد، شامل الضريبة؟) من اختيار النموذج. و«تلقائية» تُرحَّل
+    «سعر الجرام + الأجر» كالبرنامج. والطرق السابقة تُقبل لعمليةٍ كُتبت على
+    جوالٍ والجهاز مطفأ قبل هذا الإصدار."""
     from models import tax_invoices as tx
     v = str(v or "wage")
+    if v == tx.AUTO[0]:
+        return tx.AUTO[2], False
     if v in tx.INCL_BASE:
         return tx.INCL_BASE[v], True
     if v not in tx.PRICING_LABEL:
@@ -735,20 +762,73 @@ def _pay(conn, v):
     return "cash", aid
 
 
+def _auto(data):
+    from models import tax_invoices as tx
+    return data.get("pricing") == tx.AUTO[0]
+
+
+def _apply_auto(data, items, wkey, digits, keys=None):
+    """«تلقائية» (5.12.119) — حساب شاشة البرنامج نفسه (`ui/tax_auto.py`):
+    الإجمالي شاملاً الضريبة وسعر الجرام ← قيمة ذهب كل سطرٍ بعياره، والأجور =
+    قبل الضريبة − الذهب موزّعةً بالأوزان. والسطر الذي كُتب أجره (`aw`) وزنُه
+    من الإجمالي. `digits`: منازل الوزن كما يُرحَّل، و`keys`: فاتورة كل سطرٍ
+    إن انقسمت (الأطقم والإيطالي)."""
+    from models import tax_invoices as tx
+    from services import karat_view as kv
+    total = round(M._f(data.get("total"), "الإجمالي", 0.0, 1e10), 2)
+    gp, gk = M._f(data.get("gp"), "سعر الجرام", 0.0, 1e6), \
+        M._karat(data.get("gk"))
+    if total <= 0:
+        raise ValueError("اكتب الإجمالي شامل الضريبة")
+    if gp <= 0:
+        raise ValueError("اكتب سعر الجرام")
+    for it in items:
+        it["gold_price"] = round(gp * it["karat"] / gk, 4)
+        it[wkey] = round(it[wkey], digits)
+    last = next((it for it in reversed(items) if it.get("aw")), None)
+    if last is not None:
+        others = sum(it[wkey] for it in items if it is not last)
+        last[wkey] = round(tx.incl_doc_net(total)
+                           / (gp * 18.0 / gk + last["wage18"]) - others,
+                           digits)
+        if last[wkey] <= 0:
+            raise ValueError("أوزان الأسطر الأخرى تستوعب الإجمالي كله بهذا "
+                             "الأجر — ارفع الإجمالي أو صحّح وزن أحدها أو "
+                             f"احذف {last['no']}")
+        if last.get("avail18") and last[wkey] > last["avail18"] + 0.0005:
+            k = last["karat"]
+            raise ValueError(
+                f"الوزن المحسوب للطقم {last['no']} "
+                f"({_m(kv.g(last[wkey], k))}) أكبر من الباقي في الخزنة "
+                f"({_m(kv.g(last['avail18'], k))}) — ارفع الأجر أو أضف "
+                "طقماً آخر")
+    res = tx.auto_split(total, [
+        (it[wkey], tx.gold_value(it[wkey], {
+            "pricing": tx.AUTO[2], "gold_price": it["gold_price"],
+            "price_karat": it["karat"]})) for it in items], groups=keys)
+    if res["why"]:
+        raise ValueError(res["why"])
+    for it, share in zip(items, res["shares"]):
+        it["wage18"] = tx.auto_wage18(share, it[wkey])
+
+
 def _gold_lines(data, pricing, incl, wkey):
     """أسطر الذهب من النموذج ← بمكافئ 18 وصافي كل سطر (والشامل يُفصل)."""
     from models import tax_invoices as tx
     from services import karat_view as kv
-    out = []
+    out, auto = [], _auto(data)
     for li in M._lines_of(data):
         k = M._karat(li.get("karat"))
         no = " ".join(M._txt(li.get("no"), 40).split())
         if not no:
             raise ValueError("اكتب رقم الباركود/الصنف لكل سطر")
         w = M._f(li.get("weight"), "الوزن", 0.0, 1e6)
+        w18 = kv.store(w, k)
+        if li.get("w18") is not None:    # 5.12.119: بدقّته لا بمنزلتي العرض
+            w18 = w = round(M._f(li.get("w18"), "الوزن", 0.0, 1e6), 4)
         if w <= 0:
             raise ValueError(f"اكتب وزن {no}")
-        it = {"no": no, "karat": k, wkey: kv.store(w, k),
+        it = {"no": no, "karat": k, wkey: w18,
               "pieces": int(M._f(li.get("pieces"), "العدد", 0, 9999)) or 1,
               "gold_price": (round(M._f(li.get("gp"), "سعر الجرام", 0, 1e6), 4)
                              if pricing in tx.RIYAL else 0.0),
@@ -761,9 +841,13 @@ def _gold_lines(data, pricing, incl, wkey):
                 raise ValueError(f"اكتب المبلغ شاملاً الضريبة لـ{no}")
         elif pricing == "piece":
             it["piece_price"] = round(rate, 2)
+        elif li.get("wage18") is not None:
+            it["wage18"] = round(M._f(li.get("wage18"), "الأجر", 0.0, 1e9), 6)
         else:
             it["wage18"] = kv.rate_store(rate, k)
-        if pricing in tx.RIYAL and it["gold_price"] <= 0:
+        if auto:
+            it["aw"] = bool(li.get("aw")) and it["wage18"] > 0
+        if not auto and pricing in tx.RIYAL and it["gold_price"] <= 0:
             raise ValueError(f"اكتب سعر الجرام لـ{no}")
         out.append(it)
     if incl:
@@ -783,9 +867,29 @@ def _head_price(items, pricing):
     return 0.0, 0
 
 
+def _from_vault(conn, items):
+    """أسطر البيع من الخزنة: بطاقة كل رقم — والوزن الباقي كما خُزِّن إن لم
+    يُغيَّر (العرض بمنزلتين)."""
+    from models import inventory
+    from models import wo_moves as wm
+    from services import karat_view as kv
+    for x in items:
+        wo = inventory.get_wo_by_no(conn, x["no"])
+        if wo is None:
+            raise ValueError(f"الرقم {x['no']} غير موجود في خزنتك")
+        x["wo_id"], x["bulk"] = wo["id"], bool(wo["is_bulk"])
+        if x["bulk"]:
+            continue
+        avail = float(wm.default_weight(conn, wo, wm.SALE))
+        x["avail18"] = avail
+        if avail and not x.get("aw") and \
+                abs(kv.g(avail, x["karat"])
+                    - kv.g(x["w18"], x["karat"])) <= 0.0051:
+            x["w18"] = avail
+
+
 def _post_sale(conn, data):
     from models import tax_free, tax_invoices as tx
-    from services import karat_view as kv
     pricing, incl = _pricing(data.get("pricing"))
     subtype = str(data.get("subtype") or "standard")
     if subtype not in dict(tx.SUBTYPES):
@@ -801,13 +905,22 @@ def _post_sale(conn, data):
     pay, pay_acc = _pay(conn, data.get("pay"))
     if walk and pay == CREDIT:
         pay, pay_acc = "cash", None      # العميل النقدي: الصندوق الرئيسي ضمناً
-    disc = 0.0 if incl else round(M._f(data.get("disc"), "الخصم", 0, 1e9), 2)
+    disc = 0.0 if incl or _auto(data) else round(
+        M._f(data.get("disc"), "الخصم", 0, 1e9), 2)
     date = _tax_date(data)
     notes = M._txt(data.get("notes"), 300)
     bname = M._txt(data.get("wname"), 120) if walk else ""
     bphone = M._txt(data.get("wphone"), 30) if walk else ""
     free = data.get("src") != "vault"
     items = _gold_lines(data, pricing, incl, "w18")
+    if not free:
+        _from_vault(conn, items)
+    if _auto(data):
+        keys = None
+        if not free and _split_on(conn) and \
+                len({x["bulk"] for x in items}) > 1:
+            keys = ["i" if x["bulk"] else "s" for x in items]
+        _apply_auto(data, items, "w18", 4 if free else 3, keys)
     gp, pk = _head_price(items, pricing)
     if free:
         acc = M._id(data.get("stock"), "حساب المخزون")
@@ -821,24 +934,11 @@ def _post_sale(conn, data):
             buyer_name=bname, buyer_phone=bphone, pay_mode=pay,
             account_id=acc, discount=disc, pay_account_id=pay_acc)
     else:
-        from models import inventory
-        cart = []
-        for x in items:
-            wo = inventory.get_wo_by_no(conn, x["no"])
-            if wo is None:
-                raise ValueError(f"الرقم {x['no']} غير موجود في خزنتك")
-            w18 = x["w18"]
-            if not wo["is_bulk"]:
-                from models import wo_moves as wm
-                avail = float(wm.default_weight(conn, wo, wm.SALE))
-                if avail and abs(kv.g(avail, x["karat"])
-                                 - kv.g(w18, x["karat"])) <= 0.0051:
-                    w18 = avail
-            cart.append({"work_order_id": wo["id"], "weight": w18,
-                         "wage_override": x["wage18"],
-                         "piece_price": x["piece_price"],
-                         "pieces": x["pieces"], "karat": x["karat"],
-                         "gold_price": x["gold_price"]})
+        cart = [{"work_order_id": x["wo_id"], "weight": x["w18"],
+                 "wage_override": x["wage18"],
+                 "piece_price": x["piece_price"], "pieces": x["pieces"],
+                 "karat": x["karat"], "gold_price": x["gold_price"]}
+                for x in items]
         res = tx.create_invoice(
             conn, cid, cart, date, M.WEB_USER, pricing, gp, pk, notes,
             subtype=subtype, buyer_name=bname, buyer_phone=bphone,
@@ -849,7 +949,7 @@ def _post_sale(conn, data):
             "links": [(f"📄 الفاتورة {x['invoice_no']}",
                        f"/doc/invoices/{x['id']}") for x in docs],
             "msg": (f"رُحّلت {tx.SUBTYPE_LABEL[subtype]} {nos} — الإجمالي "
-                    f"{_m(res['grand_total'])} ريال")}
+                    f"{_m(sum(float(x['grand_total']) for x in docs))} ريال")}
 
 
 def _post_sale_ret(conn, data):
@@ -894,9 +994,12 @@ def _post_pur(conn, data):
     if not sup_inv:
         raise ValueError("اكتب رقم فاتورة المورد — بها تُخصم ضريبة المدخلات")
     pay, pay_acc = _pay(conn, data.get("pay"))
-    disc = 0.0 if incl else round(M._f(data.get("disc"), "الخصم", 0, 1e9), 2)
+    disc = 0.0 if incl or _auto(data) else round(
+        M._f(data.get("disc"), "الخصم", 0, 1e9), 2)
     mode = "vault" if data.get("src") == "vault" else "free"
     items = _gold_lines(data, pricing, incl, "reg18")
+    if _auto(data):
+        _apply_auto(data, items, "reg18", 3)
     gp, pk = _head_price(items, pricing)
     res = sp.create_purchase(
         conn, sid, M._post_date(data.get("date")), sup_inv,
@@ -1024,8 +1127,13 @@ _TAX_JS = r"""
  var D=JSON.parse(document.getElementById('txdata').textContent),MODE=D.mode;
  function $(i){return document.getElementById(i);}
  function nn(){return Date.now().toString(36)+Math.random().toString(36).slice(2,10);}
- function R2(x){return Math.round((+x||0)*100+1e-9)/100;}
- function vatOf(n){return R2(n*D.vat);}
+ // تقريب بايثون نفسه (نصف الهللة الصحيح ← الزوجي) كي لا يخالف العرضُ الترحيلَ
+ function rd(x,p){x=+x||0;var f=Math.pow(10,p),t=x*Math.pow(2,p+1);
+  if(t===Math.floor(t)&&Math.abs(t%2)===1){var y=Math.floor(x*f);return (y%2?y+1:y)/f;}
+  return +x.toFixed(p);}
+ function R2(x){return rd(x,2);}
+ // ضريبة المستند: على هللات صافيه، والنصف إلى أعلى (tax_invoices.doc_vat)
+ function vatOf(n){return Math.floor(Math.round((+n||0)*100)*Math.round(D.vat*1e4)/1e4+0.5)/100;}
  var NONCE=nn(),lines=[],party=null,X='<button class="btn sm red" data-x="1">✕</button>';
  var w18=function(w,k){return w*k/18;},wk=function(v18,k){return v18*18/k;};
  function kpis(a){$('tot').innerHTML=a.map(function(x){return '<div class="kpi'+
@@ -1041,50 +1149,104 @@ _TAX_JS = r"""
    var diff=R2(n+vatOf(n)-t),key=[Math.abs(diff),diff>0?1:0];
    if(!best||key[0]<best[0][0]-1e-9||(Math.abs(key[0]-best[0][0])<1e-9&&key[1]<best[0][1]))
     best=[key,n];});return best[1];}
- function inclNets(xs){var nets=xs.map(function(x){return R2(x/(1+D.vat));});
-  if(!nets.length)return nets;var s=nets.reduce(function(a,b){return a+b;},0);
-  var diff=R2(docNet(xs.reduce(function(a,b){return a+b;},0))-s);
-  if(diff){var i=0;nets.forEach(function(v,j){if(v>nets[i])i=j;});nets[i]=R2(nets[i]+diff);}
-  return nets;}
  if($('party')){var std=function(){return MODE==='sinv'&&radio('st')==='standard';};
   MW.ac($('party'),'/tax/api/party',function(r){party=r;
    if($('pinfo'))$('pinfo').textContent=r?(r.sub||''):'';},
    function(){return std()?{std:1}:{};});}
- // ═══ فاتورة البيع والشراء (الذهب) ═══
+ // ═══ فاتورة البيع والشراء (الذهب) — بطريقتي البرنامج (5.12.119): «حرة»
+ // (الأجر فقط، الذهب بالوزن) و«تلقائية» (من الإجمالي وسعر الجرام) ═══
  if(MODE==='sinv'||MODE==='pinv'){
-  var sale=MODE==='sinv',curK=D.k,cur=null,typedTot=null;
-  function pricing(){return $('pricing').value;}
-  function incl(){return !!D.incl[pricing()];}
-  function base(){return D.incl[pricing()]||pricing();}
-  function riyal(){return D.riyal.indexOf(base())>=0;}
-  function piece(){return base()==='piece';}
+  var sale=MODE==='sinv',curK=+$('ek').value,cur=null,wage=0,
+   by='',aw=0,aWage=0,gpRef=null,T=0,res=null,acc={};
+  function auto(){return $('pricing').value==='auto';}
   function free(){return radio('src')!=='vault';}
-  function lineNet(l){var w=l.weight,gv=riyal()?R2(w*l.gp):0;
-   if(piece())return {gv:gv,net:R2(l.price),bad:l.price<gv-0.005?'سعر الطقم أقل من قيمة ذهبه':''};
-   return {gv:gv,net:R2(gv+w*l.wage),bad:''};}
-  function applyIncl(){if(!incl())return;var nets=inclNets(lines.map(function(l){return l.incl;}));
-   lines.forEach(function(l,i){if(piece())l.price=nets[i];else l.wage=l.weight>0?nets[i]/l.weight:0;});}
-  function setLabels(){var p=piece(),inc=incl();
-   $('lrate').textContent=p?'سعر الطقم (ريال)':'الأجر/جم';
-   $('lnet').textContent=inc&&!p?'إجمالي السطر شامل الضريبة':(inc?'شامل الضريبة':'صافي السطر');
-   $('enet').readOnly=!(inc&&!p);$('gpw').style.display=riyal()?'':'none';
-   if($('discw')){$('disc').disabled=inc;if(inc)$('disc').value='';}
-   typedTot=null;lineNow();}
-  function lineNow(){var w=MW.num($('ew')),r=MW.num($('erate')),gp=MW.num($('egp'));
-   if(document.activeElement===$('enet')&&incl()&&!piece())return;
-   if(!w&&!piece()){$('enet').value='';return;}
-   if(incl()){$('enet').value=(piece()?r:(typedTot!=null?typedTot:R2(w*r))).toFixed(2);return;}
-   var gv=riyal()?R2(w*gp):0;$('enet').value=(piece()?R2(r):R2(gv+w*r)).toFixed(2);}
-  ['ew','erate','egp'].forEach(function(i){$(i).addEventListener('input',function(){
-   if(i==='erate')typedTot=null;lineNow();});});
-  $('enet').addEventListener('input',function(){if(!incl()||piece())return;
-   var t=MW.num($('enet')),w=MW.num($('ew'));typedTot=R2(t);
-   if(w>0)$('erate').value=(t/w).toFixed(2);});
-  $('pricing').onchange=function(){if(lines.length&&!confirm('تغيير طريقة التسعير يفرّغ الأسطر — متابعة؟')){
-    return;}lines=[];render();setLabels();};
+  function K(){return +$('ek').value;}
+  function sum(a){return a.reduce(function(x,y){return x+y;},0);}
+  function rk(v18,k){return v18*k/18;}                    // أجر 18 ← بعيار السطر
+  // وزن سطر الإدخال بمكافئ 18 — المحسوب والباقي في الخزنة بدقّتهما
+  function ew18(){var v=MW.num($('ew')),k=K();
+   if(aw&&auto()&&Math.abs(v-wk(aw,k))<=0.0051)return aw;
+   if(cur&&!cur.bulk&&cur.avail18&&Math.abs(v-wk(cur.avail18,k))<=0.0051)return cur.avail18;
+   return rd(w18(v,k),3);}
+  function setNet(){var n=R2(ew18()*wage);$('enet').value=n>0?R2(n+vatOf(n)).toFixed(2):'';}
+  function setRate(){$('erate').value=wage>0?rk(wage,K()).toFixed(2):'';}
+  // ── «تلقائية»: حساب البرنامج نفسه (ui/tax_auto.py · tax_invoices.auto_split) ──
+  function dg(){return sale&&free()?4:3;}
+  function gref(){return gpRef||[MW.num($('egp')),K()];}
+  function gpAt(k){var g=gref();return g[0]?rd(g[0]*k/g[1],4):0;}
+  function room(){var g=gref();return [T>0?docNet(T):0,g[0]*18/g[1],
+   sum(lines.map(function(l){return l.w18;}))];}
+  function follower(){for(var i=lines.length-1;i>=0;i--)if(lines[i].aw)return lines[i];return null;}
+  function fill(){if(!auto())return;var m=room(),net=m[0],g=m[1],o=m[2],ok=net>0&&g>0,w,a;
+   if(by==='wage'){a=wage;w=ok&&a>0?net/(g+a)-o:0;w=aw=rd(Math.max(0,w),dg());
+    $('ew').value=w?wk(w,K()).toFixed(2):'';}
+   else{aw=0;w=MW.num($('ew'))>0?ew18():0;
+    a=follower()?aWage:(ok&&w>0?net/(o+w)-g:0);wage=rd(w>0?Math.max(0,a):0,6);setRate();a=wage;}
+   if(!lines.length)$('einfo').textContent=note(net,g,w,a);else $('einfo').textContent='';}
+  function note(net,g,w,a){
+   if(T<=0)return 'اكتب «الإجمالي شامل الضريبة» وسعر الجرام، ثم الأجر فيظهر الوزن — أو الوزن فيظهر الأجر';
+   if(g<=0)return 'اكتب سعر الجرام';
+   if(w<=0)return 'اكتب الأجر/جم فيظهر الوزن — أو الوزن فيظهر الأجر';
+   var gold=R2(w*g);if(by!=='wage'&&net-gold<=0)
+    return '⚠ الإجمالي '+MW.fmt(T)+' لا يغطي قيمة الذهب '+MW.fmt(gold)+' وضريبتها';
+   return 'قبل الضريبة '+MW.fmt(net)+' = قيمة الذهب '+MW.fmt(gold)+' + الأجور '+MW.fmt(net-gold)+
+    ' — الوزن '+MW.fmt(wk(w,K()))+' عيار '+K()+' والأجر '+MW.fmt(rk(a,K()))+' للجرام';}
+  function missing(){
+   if(by!=='wage'){$('ew').focus();return 'اكتب الوزن فيظهر الأجر — أو اكتب الأجر/جم فيظهر الوزن';}
+   if(T<=0){$('etot').focus();return 'اكتب الإجمالي ليُحسب الوزن من الأجر';}
+   if(gref()[0]<=0){$('egp').focus();return 'اكتب سعر الجرام (عيار '+K()+')';}
+   $('erate').focus();return 'الأسطر المضافة تستوعب الإجمالي كله بهذا الأجر — ارفع الإجمالي أو صحّح وزن أحدها';}
+  function spread(c,ws){var tw=sum(ws),raw=ws.map(function(w){return tw>0?c*w/tw:c/ws.length;}),
+   b=raw.map(Math.floor),rest=c-sum(b);
+   raw.map(function(_,i){return i;}).sort(function(i,j){return (raw[j]-b[j])-(raw[i]-b[i])||ws[j]-ws[i]||i-j;})
+    .slice(0,Math.max(0,rest)).forEach(function(i){b[i]++;});return b;}
+  function split(gvs,ws,ks){var gold=R2(sum(gvs)),n0=docNet(T),best=null;
+   if(T<=0)return {gold:gold,net:0,vat:0,total:0,why:'اكتب الإجمالي شامل الضريبة'};
+   [0,-1,1,-2,2,-3,3].forEach(function(d){var net=R2(n0+d/100),wg=R2(net-gold);if(!(wg>0))return;
+    var sh=spread(Math.round(wg*100),ws).map(function(c){return c/100;}),per={};
+    ks.forEach(function(k,i){per[k]=R2((per[k]||0)+gvs[i]+sh[i]);});
+    var v=R2(sum(Object.keys(per).map(function(k){return vatOf(per[k]);}))),t=R2(net+v),
+     off=Math.abs(Math.round((t-T)*100)),up=t>T+1e-6?1:0;
+    if(!best||off<best.off||(off===best.off&&up<best.up))
+     best={off:off,up:up,gold:gold,net:net,vat:v,total:t,wages:wg,sh:sh,why:''};});
+   return best||{gold:gold,net:n0,vat:R2(T-n0),total:T,why:'الإجمالي '+MW.fmt(T)+' لا يغطي قيمة الذهب '+
+    MW.fmt(gold)+' وضريبتها — ارفع الإجمالي أو راجع سعر الجرام'};}
+  function two(){return sale&&!free()&&D.split&&lines.some(function(l){return l.bulk;})&&
+   lines.some(function(l){return !l.bulk;});}
+  function apply(){var f=follower(),short='';
+   if(f){var m=room();if(m[0]>0&&m[1]>0){var w=rd(m[0]/(m[1]+aWage)-(m[2]-f.w18),dg());
+     if(w<=0)short='أوزان الأسطر الأخرى تستوعب الإجمالي كله بهذا الأجر — ارفع الإجمالي أو احذف '+f.no;
+     else{f.w18=w;if(f.avail&&w>f.avail+0.0005)short='الوزن المحسوب للطقم '+f.no+' ('+MW.fmt(wk(w,f.karat))+
+      ') أكبر من الباقي في الخزنة ('+MW.fmt(wk(f.avail,f.karat))+') — ارفع الأجر أو أضف طقماً آخر';}}}
+   var g2=two();
+   lines.forEach(function(l){l.w18=rd(l.w18,dg());l.gp=gpAt(l.karat);l.gv=R2(wk(l.w18,l.karat)*l.gp);});
+   res=split(lines.map(function(l){return l.gv;}),lines.map(function(l){return l.w18;}),
+    lines.map(function(l){return g2&&l.bulk?'i':'s';}));
+   if(!res.why&&lines.some(function(l){return !(l.gp>0);}))res.why='اكتب سعر الجرام';
+   if(short&&T>0)res.why=short;
+   lines.forEach(function(l,i){l.net=R2(l.gv+(res.sh?res.sh[i]:0));l.wage=res.sh&&l.w18>0?res.sh[i]/l.w18:0;});}
+  // ── خانات الطريقة المختارة ──
+  function setLabels(){var a=auto();$('gpw').classList.toggle('hide',!a);
+   $('netw').classList.toggle('hide',a);$('totw').classList.toggle('hide',!a);
+   $('discw').classList.toggle('hide',a);if(a)$('disc').value='';
+   $('einfo').textContent='';by=a&&MW.num($('ew'))>0?'weight':'';aw=0;
+   if(a){if(gpRef)$('egp').value=gpAt(K()).toFixed(2);fill();}else setNet();}
+  $('ew').addEventListener('input',function(){if(auto()){by=MW.num($('ew'))>0?'weight':'';aw=0;fill();}
+   else setNet();});
+  $('erate').addEventListener('input',function(){wage=rd(MW.num($('erate'))*18/K(),6);
+   if(!auto()){setNet();return;}
+   by=wage>0?'wage':'';if(!by){var l=cur&&!cur.bulk?cur.avail18:0;
+    if(l||aw)$('ew').value=l?wk(l,K()).toFixed(2):'';aw=0;by=l?'weight':'';}fill();});
+  $('egp').addEventListener('input',function(){gpRef=[MW.num($('egp')),K()];render();fill();});
+  $('etot').addEventListener('input',function(){T=R2(MW.num($('etot')));render();fill();});
+  // «شامل الضريبة» مكتوباً ← الأجر: (المبلغ ÷ 1.15) ÷ الوزن
+  $('enet').addEventListener('input',function(){var w=ew18(),x=MW.num($('enet'));
+   if(w>0){wage=rd(docNet(x)/w,6);setRate();}});
+  $('pricing').onchange=function(){lines.forEach(function(l){l.aw=false;});setLabels();render();};
   function srcMode(){var f=free();
    if($('stw'))$('stw').style.display=sale?(f?'':'none'):'';
-   if(!sale){var s=$('stock'),opts=f?D.stock:D.dest,keep=s.value;
+   // ولكل مصدرٍ حساب مخزونه الذي اختير له (كالبرنامج) — لا يُحمل بينهما
+   if(!sale){var s=$('stock'),opts=f?D.stock:D.dest,keep=acc[f?1:0]||'';
     s.innerHTML=opts.map(function(o){return '<option value="'+o.id+'">'+MW.esc(o.label)+'</option>';}).join('');
     var want=opts.filter(function(o){return o.code===(f?'1230':'1200');})[0];
     s.value=opts.some(function(o){return String(o.id)===keep;})?keep:(want?want.id:(opts[0]||{}).id);}
@@ -1093,11 +1255,11 @@ _TAX_JS = r"""
   document.querySelectorAll('input[name="src"]').forEach(function(r){r.onchange=function(){
    if(lines.length&&!confirm('تغيير مصدر الأصناف يفرّغ الأسطر — متابعة؟')){
     document.querySelector('input[name="src"][value="'+(free()?'vault':'free')+'"]').checked=true;return;}
-   lines=[];render();srcMode();};});
+   lines=[];cur=null;render();srcMode();fill();};});
   function bal(){if(!$('stbal'))return;var s=$('stock');$('stbal').textContent='';
    if(!free()&&sale)return;MW.get('/tax/api/bal',{id:s.value}).then(function(r){
     $('stbal').textContent=r&&r.ok?r.text:'';});}
-  if($('stock'))$('stock').onchange=bal;
+  if($('stock'))$('stock').onchange=function(){acc[free()?1:0]=$('stock').value;bal();};
   if(sale){var stdNow=function(){var st=radio('st')==='standard';
     $('pcap').textContent=st?'الحساب — ذو الرقم الضريبي':'الحساب — أو «عميل نقدي»';
     var w=party&&party.id===D.walkin;['wnw','wpw'].forEach(function(i){$(i).classList.toggle('hide',!w);});
@@ -1117,79 +1279,95 @@ _TAX_JS = r"""
    if(!no)return Promise.resolve(false);if(cur&&cur.no===no)return Promise.resolve(true);
    return MW.get('/tax/api/wo',{no:no,d:$('date').value}).then(function(r){
     if(!r.ok){MW.toast(r.error,false);$('eno').select();cur=null;return false;}
-    cur=r;$('ek').value=r.karat;curK=r.karat;$('ew').value=r.bulk?'':r.avail.toFixed(2);
-    if(!piece())$('erate').value=(r.wage*(incl()?1+D.vat:1)).toFixed(2);
-    $('einfo').textContent=(r.bulk?'رقمٌ تجميعي — اكتب الوزن':'الباقي في الخزنة '+
-     r.avail.toFixed(2)+' عيار '+r.karat);lineNow();$('erate').focus();return true;});}
+    var mine=auto()&&by==='wage'?rk(wage,K()):0;     // أجرٌ كُتب قبل الرقم (0010)
+    cur=r;$('ek').value=r.karat;curK=r.karat;$('ew').value=r.bulk?'':wk(r.avail18,curK).toFixed(2);
+    if(auto()){if(gpRef)$('egp').value=gpAt(curK).toFixed(2);aw=0;by=r.bulk?(mine?'wage':''):'weight';
+     if(r.bulk)wage=rd(mine*18/curK,6);fill();}
+    else{wage=r.wage18;setRate();setNet();}
+    if(!auto()||lines.length)$('einfo').textContent=r.bulk?'رقمٌ تجميعي — اكتب الوزن':'الباقي في الخزنة '+
+     wk(r.avail18,r.karat).toFixed(2)+' عيار '+r.karat;$('erate').focus();return true;});}
   $('eno').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();
-   look().then(function(ok){if(ok)(free()?$('ew'):$('erate')).focus();});}});
-  $('ek').onchange=function(){var nk=+$('ek').value,w=MW.num($('ew')),g=MW.num($('erate'));
-   if(w)$('ew').value=wk(w18(w,curK),nk).toFixed(2);
-   if(g&&!piece())$('erate').value=(g*curK/nk).toFixed(2);curK=nk;lineNow();};
+   look().then(function(ok){if(ok)(free()||!sale?$('ew'):$('erate')).focus();});}});
+  // العيار: البيع يحوّل الوزن والأجر (الذهب نفسه)؛ وفي الشراء يبقى ما كُتب من
+  // فاتورة المورد بالعيار الجديد — و«تلقائية» تحوّل سعر الجرام إليه (كالبرنامج)
+  $('ek').onchange=function(){var nk=K(),v=sale?(aw||(MW.num($('ew'))?
+    (cur&&cur.avail18&&Math.abs(MW.num($('ew'))-wk(cur.avail18,curK))<=0.0051?cur.avail18:
+     rd(w18(MW.num($('ew')),curK),3)):0)):0;
+   curK=nk;if(sale){$('ew').value=v?wk(v,nk).toFixed(2):'';setRate();}
+   else if(!auto()||by==='wage')wage=rd(MW.num($('erate'))*18/nk,6);
+   if(!auto()){setNet();return;}
+   if(gpRef)$('egp').value=gpRef[0]?gpAt(nk).toFixed(2):'';fill();};
   // 5.12.94: صنفٌ كُتب ولم يُضَف — يُضاف أولاً، وإن نقصه شيءٌ يقف الترحيل
   pend=function(){return !!($('eno').value.trim()||MW.num($('ew'))>0);};
   take=function(){if($('eno').value.trim())return add();
    MW.toast('اكتب رقم الباركود/الصنف لما كتبته، أو امسحه',false);$('eno').focus();};
   function add(){return look().then(function(ok){if(!ok)return;
-   var no=(!free()&&cur?cur.no:$('eno').value).trim().replace(/\s+/g,' '),w=MW.num($('ew')),k=+$('ek').value,
-    r=MW.num($('erate')),gp=MW.num($('egp'));
+   var no=(sale&&!free()&&cur?cur.no:$('eno').value).trim().replace(/\s+/g,' '),k=K(),
+    w=MW.num($('ew'))>0?ew18():0;
    if(!no){MW.toast('اكتب رقم الباركود/الصنف',false);$('eno').focus();return;}
-   if(w<=0){MW.toast('اكتب الوزن',false);$('ew').focus();return;}
-   if(!free()&&sale&&cur&&!cur.bulk&&w18(w,k)>cur.avail18+0.006){
-    MW.toast('الوزن أكبر من الباقي في الخزنة ('+cur.avail.toFixed(2)+')',false);return;}
-   if(lines.some(function(l){return l.no===no;})&&!free()){MW.toast('الرقم مضافٌ من قبل',false);return;}
-   if(riyal()&&gp<=0){MW.toast('اكتب سعر الجرام (عيار '+k+')',false);$('egp').focus();return;}
-   var l={no:no,pieces:Math.max(1,Math.round(MW.num($('epc'))||1)),weight:w,karat:k,gp:riyal()?gp:0,
-    wage:piece()?0:r,price:piece()?r:0};
-   if(incl()){l.incl=piece()?R2(r):(typedTot!=null?typedTot:R2(w*r));
-    if(!(l.incl>0)){MW.toast('اكتب المبلغ شاملاً الضريبة',false);$('erate').focus();return;}}
-   else if(piece()&&r<=0){MW.toast('اكتب سعر الطقم',false);$('erate').focus();return;}
-   lines.push(l);cur=null;typedTot=null;['eno','ew','erate','enet'].forEach(function(i){$(i).value='';});
-   $('epc').value='1';$('einfo')&&($('einfo').textContent='');render();$('eno').focus();});}
+   if(w<=0){if(!auto())$('ew').focus();MW.toast(auto()?missing():'اكتب الوزن',false);return;}
+   if(!free()&&sale&&cur&&!cur.bulk&&w>cur.avail18+0.0005){
+    MW.toast('الوزن أكبر من الباقي في الخزنة ('+wk(cur.avail18,k).toFixed(2)+' عيار '+k+')',false);return;}
+   if(lines.some(function(l){return l.no===no&&!l.bulk;})&&!free()){MW.toast('الرقم مضافٌ من قبل',false);return;}
+   if(auto()&&gref()[0]<=0){MW.toast('اكتب سعر الجرام (عيار '+k+')',false);$('egp').focus();return;}
+   var l={no:no,pieces:Math.max(1,Math.round(MW.num($('epc'))||1)),w18:w,karat:k,gp:0,wage:wage,
+    bulk:!!(sale&&!free()&&cur&&cur.bulk),avail:sale&&!free()&&cur&&!cur.bulk?cur.avail18:0,
+    aw:auto()&&by==='wage'};
+   if(l.aw)aWage=wage;
+   lines.push(l);cur=null;by='';aw=0;wage=0;
+   ['eno','ew','erate','enet'].forEach(function(i){$(i).value='';});
+   $('epc').value='1';$('einfo').textContent='';render();fill();$('eno').focus();});}
   $('eadd').onclick=add;
   ['ew','egp','erate','enet'].forEach(function(i){$(i).addEventListener('keydown',function(e){
    if(e.key==='Enter'){e.preventDefault();add();}});});
-  render=function(){applyIncl();var t=$('lines');while(t.rows.length>1)t.deleteRow(1);
-   var tw=0,tgv=0,tnet=0,pcs=0,bad=[];
-   lines.forEach(function(l,i){var c=lineNet(l);tw+=w18(l.weight,l.karat);tgv+=c.gv;
-    tnet+=c.net;pcs+=l.pieces;if(c.bad)bad.push(l.no+': '+c.bad);
-    var r=t.insertRow(-1);r.innerHTML='<td>'+(i+1)+'</td><td class="n">'+MW.esc(l.no)+
-     '</td><td class="n">'+l.pieces+'</td><td class="n">'+MW.fmt(l.weight)+'</td><td>'+l.karat+
-     '</td><td class="n">'+(riyal()?MW.fmt(l.gp):'—')+'</td><td class="n">'+
-     (piece()?MW.fmt(l.price):MW.fmt(l.wage))+'</td><td class="n">'+(riyal()?MW.fmt(c.gv):'—')+
-     '</td><td class="n">'+MW.fmt(c.net)+'</td><td class="acts">'+X+'</td>';
-    r.querySelector('[data-x]').onclick=function(){lines.splice(i,1);render();};});
-   var disc=incl()?0:Math.min(MW.num($('disc')),tnet),b=R2(tnet-disc),v=vatOf(b);
+  $('etot').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();
+   $(MW.num($('egp'))>0?'eno':'egp').focus();}});
+  render=function(){var a=auto(),t=$('lines');while(t.rows.length>1)t.deleteRow(1);
+   if(a)apply();else lines.forEach(function(l){l.gv=0;l.net=R2(l.w18*l.wage);});
+   lines.forEach(function(l,i){var r=t.insertRow(-1);r.innerHTML='<td>'+(i+1)+'</td><td class="n">'+
+     MW.esc(l.no)+'</td><td class="n">'+l.pieces+'</td><td class="n">'+MW.fmt(wk(l.w18,l.karat))+
+     '</td><td>'+l.karat+'</td><td class="n">'+(a?MW.fmt(l.gp):'—')+'</td><td class="n">'+
+     MW.fmt(rk(l.wage,l.karat))+'</td><td class="n">'+(a?MW.fmt(l.gv):'—')+
+     '</td><td class="n">'+MW.fmt(l.net)+'</td><td class="acts">'+X+'</td>';
+    r.querySelector('[data-x]').onclick=function(){lines.splice(i,1);render();fill();};});
+   var tw=sum(lines.map(function(l){return l.w18;})),pcs=sum(lines.map(function(l){return l.pieces;})),
+    net=R2(sum(lines.map(function(l){return l.net;}))),disc=a?0:Math.min(MW.num($('disc')),net),
+    b=R2(net-disc),v=vatOf(b),tot,ok=a&&lines.length&&!res.why;
+   // فاتورتان (الأطقم والإيطالي): ضريبة كلٍّ تُقرَّب وحدها كما ستصدران
+   if(!a&&!disc&&two())v=R2(sum([true,false].map(function(i){return vatOf(R2(sum(
+    lines.filter(function(l){return !!l.bulk===i;}).map(function(l){return l.net;}))));})));
+   tot=R2(b+v);
+   if(ok){b=res.net;v=res.vat;tot=res.total;}
    kpis([['الأصناف',lines.length,0,MW.fmt(wk(tw,D.k))+' '+D.unit+(pcs?' · '+pcs+' قطعة':'')],
-    ['قيمة الذهب',riyal()?MW.fmt(tgv):'—',0,riyal()?'بالريال':'ذهبٌ بالوزن'],
+    ['قيمة الذهب',a?MW.fmt(lines.length?res.gold:0):'—',0,a?'بالريال':'ذهبٌ بالوزن'],
     ['الصافي الخاضع',MW.fmt(b),0,disc?('بعد خصم '+MW.fmt(disc)):'قبل الضريبة'],
     [(sale?'ضريبة المخرجات ':'ضريبة المدخلات ')+Math.round(D.vat*100)+'%',MW.fmt(v)],
-    ['الإجمالي شامل الضريبة',MW.fmt(b+v),1]]);
-   var tot=lines.reduce(function(a,l){return a+(l.incl||0);},0);
-   $('hint').textContent=bad.length?'⚠ '+bad.join(' · '):(incl()&&lines.length?
-    ((piece()?'سعر الطقم':'الأجور')+' مكتوبةٌ شاملةً الضريبة ('+MW.fmt(tot)+
-     ' ريال) — والنظام فصلها: الصافي = المبلغ ÷ '+(1+D.vat)+' والباقي ضريبة'):
-    (!riyal()?(sale?'الذهب يُقيَّد على المشتري وزناً، والضريبة على الأجور وحدها':
-     'الذهب يُقيَّد للمورد وزناً، والضريبة على الأجور وحدها'):
-     (piece()?'الفاتورة كلها بالريال: الصافي سعر الطقم — والضريبة عليه كله':
-      'الفاتورة كلها بالريال: الصافي = الوزن × (سعر الجرام + الأجر) — والضريبة عليه كله')));};
-  if($('disc'))$('disc').addEventListener('input',function(){render();});
+    ['الإجمالي شامل الضريبة',MW.fmt(tot),1]]);
+   $('hint').textContent=!a?(sale?'الذهب يُقيَّد على المشتري وزناً، والضريبة على الأجور وحدها':
+     'الذهب يُقيَّد للمورد وزناً، والضريبة على الأجور وحدها'):!lines.length?'':
+    res.why?'⚠ '+res.why:'الإجمالي '+MW.fmt(tot)+' = قبل الضريبة '+MW.fmt(b)+' + الضريبة '+MW.fmt(v)+
+     ' — قيمة الذهب '+MW.fmt(res.gold)+' والأجور '+MW.fmt(res.wages)+' موزّعةً على الأسطر بأوزانها'+
+     (Math.abs(tot-T)>=0.005?' · '+MW.fmt(T)+' لا يُبلغ بالهللة لأن الضريبة تُقرَّب مرةً على الفاتورة — فالأقرب إليه':'')+
+     (two()?' · تصدر فاتورتين (الأطقم والإيطالي) ومجموعهما الإجمالي':'');};
+  $('disc').addEventListener('input',function(){render();});
   build=function(){if(!party){MW.toast('اختر الحساب من الاقتراحات',false);$('party').focus();return null;}
    if(!lines.length){MW.toast('أضف صنفاً واحداً على الأقل',false);return null;}
    if(!sale&&!$('supinv').value.trim()){MW.toast('اكتب رقم فاتورة المورد',false);$('supinv').focus();return null;}
-   var walk=sale&&party.id===D.walkin;
+   if(auto()&&res.why){MW.toast(res.why,false);if(T<=0)$('etot').focus();return null;}
+   var walk=sale&&party.id===D.walkin,g=gref();
    return {party:party.id,subtype:sale?radio('st'):'',date:$('date').value,pay:$('pay').value,
-    pricing:pricing(),src:radio('src'),stock:$('stock')?$('stock').value:'',
-    disc:$('disc')?MW.num($('disc')):0,notes:$('notes').value,supinv:sale?'':$('supinv').value,
+    pricing:$('pricing').value,src:radio('src'),stock:$('stock')?$('stock').value:'',
+    total:auto()?T:0,gp:auto()?g[0]:0,gk:g[1],
+    disc:auto()?0:MW.num($('disc')),notes:$('notes').value,supinv:sale?'':$('supinv').value,
     wname:sale?$('wname').value:'',wphone:sale?$('wphone').value:'',
-    lines:lines.map(function(l){return {no:l.no,pieces:l.pieces,weight:l.weight,karat:l.karat,
-     gp:l.gp,rate:piece()?l.price:l.wage,incl:l.incl||0};})};};
+    lines:lines.map(function(l){return {no:l.no,pieces:l.pieces,karat:l.karat,w18:l.w18,
+     wage18:l.aw?aWage:rd(l.wage,6),aw:l.aw?1:0};})};};
   summary=function(){var tt=$('tot').querySelector('.kpi.gold .v');
    return (sale?(radio('st')==='standard'?'فاتورة ضريبية':'فاتورة مبسطة'):'فاتورة مشتريات ضريبية')+
     ' — «'+party.label+'»\n'+$('pricing').selectedOptions[0].text+
     '\n'+lines.length+' صنف — الإجمالي '+(tt?tt.textContent:'')+' ريال';};
-  reset=function(){lines=[];render();$('notes').value='';if($('disc'))$('disc').value='';
-   if(!sale)$('supinv').value='';};
+  reset=function(){lines=[];$('etot').value='';T=0;aWage=0;$('notes').value='';$('disc').value='';
+   if(!sale)$('supinv').value='';render();fill();};
   URL=sale?'/tax/post/tax_sale':'/tax/post/tax_pur';
   setLabels();srcMode();render();}
  // ═══ المرتجعان ═══

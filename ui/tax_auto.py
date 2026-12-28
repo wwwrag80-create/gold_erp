@@ -378,9 +378,21 @@ class AutoPricing(tk.PlainLine):
     def _auto_totals(self):
         """بطاقتا الضريبة والإجمالي كما ستصدر الفاتورة (أو الفاتورتان:
         ضريبة كلٍّ وحدها)."""
-        r = self._auto_res if self._auto_on() else None
-        if r and self.items and not r["why"]:
-            self.totals.put(r["vat"], r["total"])
+        if self._auto_on():
+            r = self._auto_res
+            if r and self.items and not r["why"]:
+                self.totals.put(r["vat"], r["total"])
+            return
+        # 5.12.119: وفي «حرة» كذلك — المعروض هو ما سيُرحَّل بالهللة
+        keys = None if self.disc.value() else self._auto_groups(self.items)
+        if keys:
+            nets = {}
+            for k, it in zip(keys, self.items):
+                net = tk.item_calc(it, self.W18, self._line_pricing(
+                    it.get("gold_price") or 0, it["karat"]), False)[2]
+                nets[k] = round(nets.get(k, 0) + net, 2)
+            vat = round(sum(tx.doc_vat(n) for n in nets.values()), 2)
+            self.totals.put(vat, round(sum(nets.values()) + vat, 2))
 
     def _auto_note(self, bad):
         """سطر التوضيح في «تلقائية». True = كُتب هنا."""
