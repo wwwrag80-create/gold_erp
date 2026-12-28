@@ -226,6 +226,20 @@ while True:
                     elif kind == "weight":
                         inventory.edit_supply_item(c, wo[0], float(val), 0, 0,
                                                    "t")
+                    elif kind == "pin":      # حسابٌ يضيفه المدير لقسم «الصناديق»
+                        from services import manager_web as _mweb
+                        bx = _mweb.load_boxes(c)
+                        bx[0]["codes"].append(val)
+                        _mweb._set(c, _mweb.K_BOXES, json.dumps(
+                            [b for b in bx if b.get("kind") != "scrap"],
+                            ensure_ascii=False))
+                    elif kind == "sale":     # طقمٌ يخرج من «الذهب المشغول»
+                        w = c.execute("SELECT id FROM work_orders WHERE"
+                                      " work_order_no=?", (val,)).fetchone()
+                        r = invoices.create_sale(
+                            c, b2[0], [{"work_order_id": w[0]}],
+                            D.isoformat(), "t", apply_vat=False)
+                        res.update(sale=r if isinstance(r, int) else 0)
                     elif kind == "tax":
                         tax_free.create_sale(
                             c, b2[0], [{"wo_no": val, "weight": 3,

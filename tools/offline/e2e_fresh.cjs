@@ -1,5 +1,5 @@
 // «كل صفحةٍ في الرابط بآخر ما في الجهاز» (5.12.122): خادم البرنامج الحقيقي + Chromium
-//   node tools/offline/e2e_fresh.cjs [live|sweep|off|upgrade <مجلد-النسخة-القديمة>]
+//   node tools/offline/e2e_fresh.cjs [live|sweep|off|gold|upgrade <مجلد-النسخة-القديمة>]
 // الحَكَم واحدٌ لكل صفحة: بصمة ما تعرضه (data-h) = بصمة ما يرسمه الجهاز الآن
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
@@ -13,6 +13,7 @@ function check(name, cond, info) {
   else { bad++; console.log('  ✘ ' + name + (info !== undefined ? '  [' + JSON.stringify(info).slice(0, 900) + ']' : '')); }
 }
 const now = () => performance.now();
+const day0 = () => { const d = new Date(), z = x => (x < 10 ? '0' : '') + x; return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()); };
 const nap = ms => new Promise(r => setTimeout(r, ms));
 function start(port, root) {
   return new Promise((res, rej) => {
@@ -122,6 +123,23 @@ const inCache = (pg, base) => pg.evaluate(async b => {
     check('والجهاز مطفأ: ما يُفتح هو آخر ما كان فيه', !wrong.length, wrong);
     const no = base + '/stmt?acc=999999'; await page.goto(no);
     check('وصفحةٌ ليست محفوظة لا تُعرض مكانها صفحةُ حسابٍ آخر', !(await page.locator('#stmtbox').count()), page.url());
+  }
+  if (PART === 'gold') {
+    console.log('── «الذهب المشغول» من لوحة الصناديق (بلاغ المستخدم: آخر حركةٍ فيه قديمة)');
+    // كما يفتحه المدير: الصناديق ← قسمه ← ينقر اسم الحساب
+    const tap = async () => { await page.goto(base + '/boxes'); const at = () => page.evaluate(() => { const a = [].find.call(document.querySelectorAll('a[href*="/stmt?"]'), x => /الذهب المشغول/.test((x.closest('tr') || x).textContent)); return a ? a.href : ''; });
+      let h = await at(); if (!h) for (const t of await page.evaluate(() => [].map.call(document.querySelectorAll('.btiles a[href]'), x => x.href))) { await page.goto(t); h = await at(); if (h) break; }
+      if (!h) return { h: '' }; await page.goto(h); await nap(400);
+      return page.evaluate(h => { const r = [].slice.call(document.querySelectorAll('#stmtbox tr[data-s]')).pop(); return { h: h.replace(/.*\/stmt/, '/stmt'), n: document.querySelectorAll('#stmtbox tr[data-s]').length,
+        date: r ? r.cells[0].textContent.trim() : '', op: r ? r.cells[1].textContent.trim() : '', live: (document.querySelector('.live') || {}).textContent.trim().slice(0, 32) }; }, h); };
+    await change('pin', '1200'); await page.goto(base);
+    await until(async () => (await inCache(page, base)) === 0, 45000);
+    const a = await tap(); await page.goto(base);
+    await change('sale', '8103');                                       // بيعُ طقمٍ في البرنامج اليوم
+    await nap(1500); const want = ((await truth(base + a.h)).b.match(/<tr data-s=/g) || []).length || 0;
+    await nap(32000); await stop(srv);                                  // ثم أُطفئ الجهاز
+    const b = await tap(), today = day0();
+    check(`الكشف قبل البيع ${a.n} حركات آخرها ${a.date}، وبعده ${b.n} آخرها ${b.date}`, a.n > 0 && b.n === a.n + 1 && b.date === today, { a, b, want });
   }
   await browser.close(); try { srv.kill('SIGKILL'); } catch (_) {}
   console.log(`\n${ok} ✔ · ${bad} ✘`); process.exit(bad ? 1 : 0);
