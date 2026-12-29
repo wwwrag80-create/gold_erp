@@ -1,6 +1,10 @@
 """زاحف الشاشات (5.12.115): يفتح **كل شاشة** ويضغط **كل زرٍّ وتبويبٍ وقائمة** فيها.
 
     python3 tools/check_crawl_ui.py [--part 1/4] [--yes] [--seed N]
+                                    [--new factory|shop|customer]
+
+`--new`: **حسابٌ جديد** أول دخوله — دفترٌ فارغ وصلاحيات نوعه وشاشاته هو (لا
+المدير العام ولا دفترٌ مليء): ما يراه العميل الجديد أول يوم.
 
 النافذة الرئيسية الحقيقية على دفترٍ فيه كل نوعٍ من العمليات. في كل شاشة:
 التبويبات كلها، وكل قائمةٍ بخياراتها، وكل خانة اختيار، وكل زرّ (والنوافذ
@@ -26,6 +30,8 @@ ap.add_argument("--part", default="")
 ap.add_argument("--yes", action="store_true")
 ap.add_argument("--seed", type=int, default=1)
 ap.add_argument("--only", default="")
+ap.add_argument("--new", default="", choices=("", "factory", "shop",
+                                              "customer"))
 ap.add_argument("--budget", type=float, default=0, help="ثوانٍ لكل شاشة")
 A = ap.parse_args()
 
@@ -37,6 +43,7 @@ if not A.part:                       # أربعة أجزاءٍ معاً، ونت
         [sys.executable, __file__, "--part", f"{i + 1}/{n}", "--seed",
          str(A.seed)] + (["--yes"] if A.yes else [])
         + (["--only", A.only] if A.only else [])
+        + (["--new", A.new] if A.new else [])
         + ["--budget", str(A.budget or 12)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         encoding="utf-8", errors="replace") for i in range(n)]
@@ -159,8 +166,19 @@ import faulthandler  # noqa: E402
 
 faulthandler.enable()
 
-with db() as c:
-    SEED = full_seed.seed(c)
+USER = {"id": 1, "username": "admin", "full_name": "المدير",
+        "role": "admin", "role_local": "accountant", "is_super": True}
+SEED = {"skipped": []}
+if A.new:
+    from services import plan
+    plan.set_current({"type": A.new, "screens": plan.pack_screens(
+        plan.PRESETS[A.new], plan.preset_subs(A.new))})
+    USER = {"id": 1, "username": "newuser", "full_name": "حسابٌ جديد",
+            "role": "factory", "role_local": "accountant",
+            "is_super": False}
+else:
+    with db() as c:
+        SEED = full_seed.seed(c)
 if SEED["skipped"]:
     print("  ✘ الدفتر التجريبي:", SEED["skipped"])
 
@@ -491,9 +509,7 @@ def crawl(root, tabs=True):
 import ui.main_window as mw  # noqa: E402
 
 t0 = time.time()
-win = mw.MainWindow({"id": 1, "username": "admin", "full_name": "المدير",
-                     "role": "admin", "role_local": "accountant",
-                     "is_super": True})
+win = mw.MainWindow(USER)
 win.close = lambda *a: True
 win.resize(1366, 768)
 win.show()

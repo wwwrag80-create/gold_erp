@@ -243,7 +243,9 @@ sas.err = lambda p, e, *a, **k: MSG.append(("err", str(e)))
 sas.info = lambda p, m, *a, **k: MSG.append(("info", str(m)))
 sas.ask = lambda *a, **k: True
 sas.RETRY_WAIT = 0.01
-plan_dialog.PlanDialog.exec_ = lambda self: QtWidgets.QDialog.Accepted
+ASKED = []                                  # نوافذ الخطة التي فُتحت
+plan_dialog.PlanDialog.exec_ = lambda self: (
+    ASKED.append(self.windowTitle()) or QtWidgets.QDialog.Accepted)
 from ui import account_link_dialog as ald  # noqa: E402
 
 LINKS = []                                 # نوافذ «رابط المدير» التي فُتحت
@@ -391,13 +393,174 @@ scr.delete_user()
 check("حذف حساب", row_of("amal2") < 0 and not [m for m in MSG
                                               if m[0] == "err"], MSG[-2:])
 
-print("── 2ب) رابط المدير لكل حساب (5.12.108)")
+print("── 2أ) كل حسابٍ أُنشئ يدخل أول مرةٍ على جهازه ويعمل (5.12.128)")
 from database.database import db  # noqa: E402
-from services import models_web as mw, plan as _plan, tenant_db  # noqa: E402
+from services import login_flow, plan as _pl, storage, tenant_db  # noqa: E402
+from ui.main_window import MainWindow  # noqa: E402
+
+storage.start_backup_worker = lambda *a, **k: None
+_gm_dev, _one_db = _pl.device_id, config.DB_PATH
+config.DB_PATH = _BY_TENANT
+MainWindow.close = lambda self, *a: True
+
+
+def new_user(usr, fac, kind, values=None, pw="Pass#1234"):
+    """المدير العام ينشئ حساباً من شاشته — بخطةٍ يختارها إن شاء."""
+    keep = plan_dialog.PlanDialog.values
+    if values:
+        plan_dialog.PlanDialog.values = lambda self: dict(keep(self), **values)
+    try:
+        MSG.clear()
+        scr.nu_factory.setText(fac)
+        scr.nu_user.setText(usr)
+        scr.nu_pass.setText(pw)
+        scr.nu_kind.setCurrentIndex(scr.nu_kind.findData(kind))
+        scr.nu_is_admin.setChecked(False)
+        scr.create_factory_user()
+    finally:
+        plan_dialog.PlanDialog.values = keep
+    return [m for m in MSG if m[0] == "err"]
+
+
+FEW = ["مبيعات/مرتجعات", "كشف حساب"]
+errs = new_user("few", "محل المختار", "shop", {
+    "screens": _pl.pack_screens(FEW, (), no_delete=True), "no_delete": True,
+    "max_devices": 1, "expires_at": "2099-01-01"})
+errs += new_user("late", "حساب منتهٍ", "customer",
+                 {"expires_at": "2020-01-01"})
+check("حسابٌ بشاشتين وبلا حذفٍ ولجهازٍ واحد، وآخر منتهٍ: يُنشآن بلا خطأ",
+      not errs, errs)
+cloud_auth.login("few", "Pass#1234")         # جرّبه المدير على جهازه هو
+cloud_auth.login("owner", "Owner#2026")
+check("تجربة المدير للحساب على جهازه لا تأخذ مكان جهاز العميل",
+      cloud_auth.owner_device() and not any(
+          p["devices_used"] for p in cloud_auth.list_plans().values()),
+      cloud_auth.list_plans())
+for usr, pw, say in (("AMAL", "Pass#1234", "مستخدمٌ لحساب"),
+                     ("fresh", "123", "قصيرة")):
+    ASKED.clear()
+    errs = new_user(usr, "محل آخر", "shop", pw=pw)
+    check(f"«{usr}» يُرفض قبل اختيار شاشاته ({say})", len(errs) == 1
+          and say in str(errs[0]) and not ASKED, (errs, ASKED))
+_gm_here = cloud_auth.owner_device           # وما يلي على أجهزة الحسابات
+cloud_auth.owner_device = lambda: False
+FIRST = {"amal": _pl.PRESETS["factory"], "noor": _pl.PRESETS["shop"],
+         "wafa": _pl.PRESETS["customer"], "few": FEW, "boss2": None,
+         "owner": None}
+DBS = {}
+for usr, want in FIRST.items():
+    _pl.device_id = lambda u=usr: f"new-device-{u}"      # جهازه هو
+    tenant_db.clear_active_tenant()
+    pw = {"owner": "Owner#2026", "boss2": "Boss#2026"}.get(usr, "Pass#1234")
+    try:
+        ses = login_flow.sign_in(usr, pw)
+        W = MainWindow(ses)
+        W.resize(1366, 768)
+        W.show()
+        app.processEvents()
+        def shown(it):                  # في القائمة، ظاهرٌ هو ومجموعته
+            if it.treeWidget() is None:
+                return False
+            while it is not None:
+                if it.isHidden():
+                    return False
+                it = it.parent()
+            return True
+
+        menu = {it.text(0).strip() for it in W._items.values()
+                if it is not None and shown(it)}
+        seen = {n for n in _pl.ALL_SCREENS if n in menu}
+        bad = []
+        for i in range(len(W.screens)):            # كل شاشةٍ له تُفتح
+            it = W._items.get(W.screens[i])
+            if it is None or not shown(it):
+                continue
+            if not W._plan_allows(i):
+                bad.append("تظهر ولا تُفتح: " + it.text(0))
+                continue
+            W.switch(i)
+            app.processEvents()
+            real = getattr(W.screens[i], "_real", W.screens[i])
+            if isinstance(real, QtWidgets.QLabel):
+                bad.append(real.text()[:200])
+        with db() as c:                             # ويسجّل أول حركةٍ له
+            from models import entities, vouchers
+            e = entities.add_entity(c, f"أول عميل {usr}", "customer",
+                                    username=usr)
+            vouchers.create_voucher(c, "receipt", "2026-12-01", usr,
+                                    entity_id=e, rows=[
+                                        {"kind": "cash", "amount": 100,
+                                         "weight": 0, "karat": 0}])
+            mine = [r[0] for r in c.execute(
+                "SELECT name FROM entities WHERE entity_type='customer'")]
+        DBS[usr] = str(config.DB_PATH)
+        W.hide()
+        why = ""
+    except Exception as ex:                         # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        seen, bad, mine, menu, why = set(), [], [], set(), str(ex)
+    right = (seen == set(want)) if want is not None else (
+        seen == set(_pl.ALL_SCREENS) and "الحسابات والإيقاف" in menu)
+    check(f"«{usr}» يدخل على جهازه: شاشاته هو كلها تُفتح، ويسجّل أول حركة",
+          not why and right and not bad and mine == [f"أول عميل {usr}"],
+          (why, bad, mine, sorted(set(want or ()) ^ seen)))
+check("ولكلٍّ قاعدته المستقلة", len(set(DBS.values())) == len(FIRST), DBS)
+tenant_db.clear_active_tenant()
+
+
+def deny(usr, pw="Pass#1234", dev="second-device"):
+    _pl.device_id = lambda: dev
+    try:
+        login_flow.sign_in(usr, pw)
+        return ""
+    except login_flow.LoginError as ex:
+        return str(ex)
+
+
+check("المنتهي لا يدخل وتُقال له علّته", "انتهى الاشتراك" in deny("late"))
+check("وجهازٌ ثانٍ فوق العدد المسموح لا يدخل", "الأجهزة" in deny("few"))
+check("وكلمة مرورٍ خطأ لا تدخل", bool(deny("amal", "Wrong#1234")))
+_pl.device_id = lambda: "new-device-few"
+ses = login_flow.sign_in("FEW", "Pass#1234")   # بحروفٍ كبيرة — وهو few
+again = login_flow.sign_in("Few", "Pass#1234")  # ومن ذاكرة الجهاز كذلك
+check("ومن كتب اسمه بحروفٍ كبيرة يدخل بحسابه هو",
+      (ses["username"], again["username"]) == ("few", "few")
+      and str(config.DB_PATH) == DBS["few"]
+      and bool(deny("FEW", "Wrong#1234", "new-device-few")), (ses, again))
+_pl.device_id = lambda: "new-device-few"
+tenant_db.clear_active_tenant()
+DOWN["on"] = True
+ses = {}
+try:
+    ses = login_flow.sign_in("Few", "Pass#1234")
+except login_flow.LoginError as ex:
+    ses = {"why": str(ex)}
+DOWN["on"] = False
+check("ومن دخل مرةً يدخل على جهازه والخادم لا يردّ — بشاشاته وقيوده",
+      ses.get("username") == "few" and not _pl.allowed("سندات قبض/صرف")
+      and _pl.allowed("كشف حساب") and str(config.DB_PATH) == DBS["few"], ses)
+tenant_db.clear_active_tenant()
+_pl.set_current(None)
+_pl.device_id = _gm_dev
+cloud_auth.owner_device = _gm_here
+config.DB_PATH = _one_db
+me = cloud_auth.login("owner", "Owner#2026")
+for usr in ("few", "late"):
+    scr.load_users()
+    select(usr)
+    scr.delete_user()
+scr.load_users()
+MSG.clear()
+LINKS.clear()
+
+print("── 2ب) رابط المدير لكل حساب (5.12.108)")
+from services import models_web as mw, plan as _plan  # noqa: E402
 
 DEV_GM = _plan.device_id()
 _plan.device_id = lambda: "dev-amal-0001"      # جهاز الحساب لا جهاز المدير
 _plan.device_name = lambda: "AMAL-PC"
+cloud_auth.owner_device = lambda: False
 cloud_auth.reset_devices(amal_t)
 cloud_auth.login("amal", "Pass#1234")          # يُسجَّل جهازه
 config.DB_PATH = _BY_TENANT                    # لكل حسابٍ قاعدته

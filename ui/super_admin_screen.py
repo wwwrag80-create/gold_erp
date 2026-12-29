@@ -464,6 +464,9 @@ class SuperAdminScreen(QtWidgets.QWidget):
                 self.nu_is_admin.setChecked(False)
                 self.load_users()
                 return
+            # الاسم المستخدَم وكلمة المرور القصيرة يُقالان الآن — لا بعد
+            # اختيار الشاشات والاشتراك (5.12.128)
+            cloud_auth.check_new_user(usr, pwd, getattr(self, "users", None))
             # الخطة تُختار قبل الإنشاء — فلا يُنشأ حسابٌ ثم يُنسى ضبطه
             from ui.plan_dialog import PlanDialog
             dlg = PlanDialog(self, f"الحساب الجديد «{fac}» — الشاشات "

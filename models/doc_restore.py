@@ -320,6 +320,9 @@ def _restore(conn, entry_id, username):
                  " deleted_at=NULL WHERE id=?", (eid,))
     conn.execute("UPDATE scrap_moves SET is_deleted=0"
                  " WHERE ref_table='journal_entries' AND ref_id=?", (eid,))
+    # 5.12.128: وصاحبُه إن حُذف بعده يعود معه بحسابه — لا رصيدٌ بلا صاحب
+    from models.entities import revive_for_entry
+    revive_for_entry(conn, eid)
     no = _take_number(conn, table, _TABLES.get(table), rec_id, eid,
                       e["doc_no"])
     label = KINDS.get(kind, "المستند")

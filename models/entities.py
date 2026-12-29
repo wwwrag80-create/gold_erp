@@ -546,9 +546,76 @@ def _next_child_code(conn, parent_code):
     raise ValueError("تعذّر إيجاد كود حساب متاح — راجع شجرة الحسابات")
 
 
+def _former_account(conn, parent_id, name):
+    """5.12.128: حسابُ جهةٍ حُذفت بالاسم نفسه في المكان نفسه — تعود إليه من
+    تُنشأ من جديد بدل حسابٍ ثانٍ بجواره بالاسم نفسه. ولا يُؤخذ إلا حسابٌ لا
+    حركة سارية عليه ولا فروع ولا وسم، وليس لجهةٍ قائمة. يعيد معرّفه أو None."""
+    r = conn.execute(
+        "SELECT a.id FROM accounts a WHERE a.parent_id=? AND a.name=?"
+        " AND COALESCE(a.system_tag,'')=''"
+        " AND NOT EXISTS (SELECT 1 FROM accounts k WHERE k.parent_id=a.id)"
+        " AND NOT EXISTS (SELECT 1 FROM entities x WHERE x.is_deleted=0"
+        "  AND (x.account_id=a.id OR x.capital_account_id=a.id))"
+        " AND NOT EXISTS (SELECT 1 FROM journal_lines l JOIN journal_entries"
+        "  j ON j.id=l.entry_id WHERE l.account_id=a.id AND j.is_deleted=0)"
+        " ORDER BY a.id LIMIT 1", (parent_id, name)).fetchone()
+    if not r:
+        return None
+    conn.execute("UPDATE accounts SET is_active=1, is_postable=1,"
+                 " balance_type='both' WHERE id=?", (r["id"],))
+    return r["id"]
+
+
+def _retire_accounts(conn, e):
+    """حسابُ الجهة المحذوفة (وحسابها الثاني) يُجمَّد معها: يختفي من دليل
+    الحسابات ومن قوائم السندات والبحث. كان يبقى باسمها فيُقبض ويُصرف على
+    جهةٍ حُذفت، وإن أُنشئت من جديد ظهر لها حسابان (5.12.128)."""
+    from models import coa
+    ids = [i for i in (e["account_id"], e["capital_account_id"]) if i]
+    kept = coa.system_kept(conn, ids)
+    for i in ids:
+        if i in kept or coa.has_movement(conn, i) \
+                or coa.child_count(conn, i):
+            continue
+        if conn.execute("SELECT 1 FROM entities WHERE is_deleted=0 AND"
+                        " (account_id=? OR capital_account_id=?) LIMIT 1",
+                        (i, i)).fetchone():
+            continue
+        conn.execute("UPDATE accounts SET is_active=0 WHERE id=?", (i,))
+
+
+def revive_for_entry(conn, entry_id):
+    """مستندٌ محذوف استُعيد: صاحبُه إن كان حُذف بعده يعود معه، وحسابُه
+    المجمَّد يعود نشطاً — فلا رصيدٌ على حسابٍ مخفيّ بلا جهة (5.12.128)."""
+    for a in conn.execute(
+            "SELECT DISTINCT a.id FROM journal_lines l JOIN accounts a ON"
+            " a.id=l.account_id WHERE l.entry_id=? AND a.is_active=0",
+            (entry_id,)).fetchall():
+        conn.execute("UPDATE accounts SET is_active=1 WHERE id=?", (a["id"],))
+        e = conn.execute(
+            "SELECT * FROM entities WHERE is_deleted=1 AND (account_id=? OR"
+            " capital_account_id=?) ORDER BY id DESC LIMIT 1",
+            (a["id"], a["id"])).fetchone()
+        if not e or name_exists(conn, e["name"], e["entity_type"]) \
+                or conn.execute("SELECT 1 FROM entities WHERE is_deleted=0"
+                                " AND (account_id=? OR capital_account_id=?)",
+                                (a["id"], a["id"])).fetchone():
+            continue
+        conn.execute("UPDATE entities SET is_deleted=0 WHERE id=?",
+                     (e["id"],))
+        conn.execute("UPDATE accounts SET is_active=1 WHERE id IN (?,?)",
+                     (e["account_id"], e["capital_account_id"]))
+        if e["employee_id"]:
+            conn.execute("UPDATE employees SET is_deleted=0 WHERE id=?",
+                         (e["employee_id"],))
+
+
 def _create_sub_account(conn, parent_code, name, acc_type):
     """حساب الجهة تحت مجموعتها — يقبل الذهب والنقد كغيره (5.12.106)."""
     code, parent_id = _next_child_code(conn, parent_code)
+    back = _former_account(conn, parent_id, name)
+    if back:
+        return back
     nature = "credit" if acc_type in ("liability", "equity", "revenue") else "debit"
     cur = conn.execute(
         "INSERT INTO accounts(code,name,type,parent_id,is_postable,nature,"
@@ -653,7 +720,8 @@ def add_entity(conn, name, entity_type, phone="", vat_number="", username=None,
         if not par:
             raise ValueError(f"حساب النوع «{custom['plural']}» غير موجود"
                              " في الشجرة")
-        account_id = conn.execute(
+        account_id = _former_account(
+            conn, par["id"], custom["prefix"] + name) or conn.execute(
             "INSERT INTO accounts(code,name,type,parent_id,is_postable,"
             "nature,balance_type,account_level) VALUES(?,?,?,?,1,?,'both',?)",
             (coa.next_child_code(conn, par["id"]), custom["prefix"] + name,
@@ -669,7 +737,8 @@ def add_entity(conn, name, entity_type, phone="", vat_number="", username=None,
             gid = party_groups._check_group(conn, group_id, entity_type)
             atype = ACC_TYPE[entity_type]
             lvl = (coa.get_account(conn, gid)["account_level"] or 1) + 1
-            account_id = conn.execute(
+            account_id = _former_account(
+                conn, gid, PREFIX[entity_type] + name) or conn.execute(
                 "INSERT INTO accounts(code,name,type,parent_id,is_postable,"
                 "nature,balance_type,account_level) VALUES(?,?,?,?,1,?,'both',?)",
                 (coa.next_child_code(conn, gid), PREFIX[entity_type] + name,
@@ -927,6 +996,7 @@ def delete_entity(conn, entity_id, username) -> None:
         conn.execute("UPDATE employees SET is_deleted=1 WHERE id=?",
                      (e["employee_id"],))
     conn.execute("UPDATE entities SET is_deleted=1 WHERE id=?", (entity_id,))
+    _retire_accounts(conn, e)
     log_action(conn, username, "soft_delete", "entities", entity_id, "")
 
 

@@ -221,14 +221,14 @@ class CoaScreen(QtWidgets.QWidget):
         """
         with db() as conn:
             rows = coa.tree_rows(conn, include_inactive=self.show_frozen.isChecked())
-            sig = conn.execute(
-                "SELECT COUNT(*) n, COALESCE(MAX(id),0) m,"
-                " COALESCE(SUM(is_active),0) a FROM accounts").fetchone()
-            fingerprint = (sig["n"], sig["m"], sig["a"],
+            # 5.12.128: البصمة من المحتوى نفسه — كانت من العدد وحده فيبقى
+            # اسمُ جهةٍ عُدِّل أو كودُ حسابٍ نُقل قديماً في الدليل
+            fingerprint = (hash(tuple(map(tuple, rows))),
                            self.show_frozen.isChecked())
             counts = conn.execute(
                 "SELECT COUNT(*) t, SUM(is_postable=1 AND is_active=1) p,"
-                " SUM(is_active=0) f FROM accounts").fetchone()
+                " SUM(is_active=0) f FROM accounts WHERE NOT "
+                + coa.GONE_SQL).fetchone()
         if not force and fingerprint == getattr(self, "_fp", None):
             return                    # لا تغيير — الشجرة المعروضة صالحة
         self._fp = fingerprint

@@ -64,6 +64,8 @@ def _cache_put(username, row):
     data = _cache_read()
     old = data.setdefault("users", {}).get(username.lower()) or {}
     data["users"][username.lower()] = {
+        # 5.12.128: الاسم كما أُنشئ — المفتاح هنا بحروفٍ صغيرة
+        "username": row.get("username") or old.get("username") or username,
         "tenant_id": row.get("tenant_id", ""),
         # 3.0.0: حالة الحساب (حارس الإيقاف) تصل بلا بصمة — فتبقى المحفوظة
         "password_hash": (row.get("password_hash")
@@ -515,15 +517,30 @@ def _apply_profile(prof, username):
         return []
 
 
+def owner_device():
+    """هل هذا جهاز المدير العام؟ — رمزه الإداري عليه ودخل منه حديثاً.
+
+    (جهاز عميلٍ دخله المدير مرةً ليضبطه يعود جهازَ عميلٍ بعد المهلة.)"""
+    if not admin_token():
+        return False
+    old = time.time() - OFFLINE_GRACE_DAYS * 86400
+    return any(u.get("role") == ROLE_SUPER and u.get("cached_at", 0) >= old
+               for u in _cache_read().get("users", {}).values())
+
+
 def fetch_plan(username, proof, timeout=15):
     """خطة الحساب (3.1.0) — ويُسجَّل هذا الجهاز ضمن أجهزته.
 
-    None إن لم تكن دوال 3.1.0 على الخادم بعد (فلا قيود)."""
+    None إن لم تكن دوال 3.1.0 على الخادم بعد (فلا قيود).
+
+    5.12.128: من أنشأ حساباً وجرّبه على جهازه هو أخذ مكانَ جهاز العميل
+    («اكتمل عدد الأجهزة المسموح») فلا يدخل العميل. جهاز المدير العام لا
+    يُسجَّل ضمن أجهزة الحساب ولا يُرفض."""
     from services import plan
     try:
         row = _first(_rpc("auth_plan", {
             "p_username": username, "p_proof": proof,
-            "p_device": plan.device_id(),
+            "p_device": "" if owner_device() else plan.device_id(),
             "p_device_name": plan.device_name()}, timeout=timeout))
     except ValueError as e:
         if _missing_fn(e) or "auth_plan" in str(e):
@@ -616,6 +633,8 @@ def login(username, password):
     unset = False
     find_settings()
     known = _known_proof(username, password)
+    if known:                      # كتبه بحروفٍ كبيرة؟ يُعرف باسمه المحفوظ
+        username = known[0].get("username") or username
     if known:                      # 5.12.116: الطلبات معاً لا متتابعة
         try:
             fast = _fast_login(username, known)
@@ -654,6 +673,12 @@ def login(username, password):
                 _retry_pause(LOGIN_RETRY_WAIT)
 
     if online:
+        if not secure and not row:
+            # 5.12.128: «Amal» و«amal» اسمٌ واحد لمن يكتبه — الخادم يفرّق
+            # بين الحروف الكبيرة والصغيرة فكان يرفض حساباً صحيحاً
+            real = _name_as_saved(username)
+            if real:
+                return login(real, password)
         if secure is not None:
             if not secure:
                 raise ValueError("اسم المستخدم أو كلمة المرور غير صحيحة")
@@ -848,15 +873,52 @@ def create_admin(username, password, full_name="المدير العام"):
     return {"username": username, "tenant_id": tid, "role": ROLE_SUPER}
 
 
-def create_user(username, password, role=ROLE_FACTORY, tenant_id=None,
-                full_name="", factory_name=""):
-    """ينشئ حساب مصنع. الخادم ينشئ سجل المصنع والمستخدم معاً."""
+def check_new_user(username, password, users=()):
+    """يرفض ما لا يصلح لحسابٍ جديد — قبل أن تُختار شاشاته (5.12.128).
+
+    «Amal» و«amal» اسمٌ واحد: حسابان بهما يختلطان على الجهاز الواحد."""
     username = (username or "").strip()
     if not username:
         raise ValueError("أدخل اسم المستخدم")
     if len(password or "") < 4:
         raise ValueError("كلمة المرور قصيرة — 4 أحرف على الأقل")
+    for u in users or ():
+        if (u.get("username") or "").lower() == username.lower():
+            raise ValueError(
+                f"اسم المستخدم «{u['username']}» مستخدمٌ لحساب "
+                f"«{u.get('full_name') or u.get('tenant_id')}» — اختر غيره")
+
+
+def _name_as_saved(username):
+    """الاسم كما أُنشئ على الخادم إن اختلف عن المكتوب في حالة الأحرف
+    وحدها — وإلا None (ولا طلب لاسمٍ عربي: لا حالة لأحرفه)."""
+    seen = {username}
+    try:
+        if username.lower() == username.upper() or fetch_user(username):
+            return None                          # الاسم صحيح — فالخطأ غيره
+    except Exception:                            # noqa: BLE001
+        return None
+    for name in (username.lower(), username.capitalize(), username.title(),
+                 username.upper()):
+        if name in seen:
+            continue
+        seen.add(name)
+        try:
+            row = fetch_user(name)
+        except Exception:                        # noqa: BLE001
+            return None
+        if row:
+            return row.get("username") or name
+    return None
+
+
+def create_user(username, password, role=ROLE_FACTORY, tenant_id=None,
+                full_name="", factory_name=""):
+    """ينشئ حساب مصنع. الخادم ينشئ سجل المصنع والمستخدم معاً."""
+    username = (username or "").strip()
+    check_new_user(username, password)
     _require_current_rpc()
+    check_new_user(username, password, list_users())
     tid = tenant_id or _new_tenant_id()
     _admin_call("admin_create_user", {
         "p_token": _need_token(), "p_username": username,

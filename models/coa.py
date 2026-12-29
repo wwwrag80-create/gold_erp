@@ -20,6 +20,8 @@
 * **الوسم النظامي**: العمليات الآلية تصل إلى حساباتها عبر وسم ثابت
   (VAT_PAYABLE، GOLD_LOSS...) لا عبر رقم حساب مكتوب في الكود.
 """
+import sqlite3
+
 from services.audit import log_action
 
 TYPE_LABELS = {"asset": "أصول", "liability": "خصوم", "equity": "حقوق ملكية",
@@ -58,13 +60,25 @@ def set_tag(conn, account_id, tag, username="system"):
                f"system_tag={tag}")
 
 
+# 5.12.128: حسابُ جهةٍ حُذفت: مجمَّدٌ بلا حركةٍ سارية ولا جهةٍ قائمة — باقٍ في
+# القاعدة لأن السجل يشير إليه، ولا يُعرض في الدليل
+GONE_SQL = (
+    "(accounts.is_active=0 AND EXISTS (SELECT 1 FROM entities x WHERE"
+    " x.is_deleted=1 AND (x.account_id=accounts.id OR"
+    " x.capital_account_id=accounts.id)) AND NOT EXISTS (SELECT 1 FROM"
+    " entities x WHERE x.is_deleted=0 AND (x.account_id=accounts.id OR"
+    " x.capital_account_id=accounts.id)) AND NOT EXISTS (SELECT 1 FROM"
+    " journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE"
+    " l.account_id=accounts.id AND e.is_deleted=0))")
+
+
 def tree_rows(conn, include_inactive=True):
-    """كل الحسابات مرتبة هرمياً للعرض في QTreeView."""
+    """كل الحسابات مرتبة هرمياً للعرض في QTreeView (بلا حسابات من حُذف)."""
     q = ("SELECT id, code, name, parent_id, type, nature, is_postable,"
          " account_level, balance_type, is_active, system_tag"
-         " FROM accounts")
+         " FROM accounts WHERE NOT " + GONE_SQL)
     if not include_inactive:
-        q += " WHERE is_active=1"
+        q += " AND is_active=1"
     return conn.execute(q + " ORDER BY code").fetchall()
 
 
@@ -134,8 +148,18 @@ def add_sub_account(conn, parent_id, name, username, measurement=None):
     if not parent["is_active"]:
         raise ValueError("لا يمكن الإضافة تحت حساب مجمَّد — نشِّطه أولاً")
     dup = conn.execute(
-        "SELECT 1 FROM accounts WHERE parent_id=? AND name=?",
+        "SELECT id, code, account_level, " + GONE_SQL + " gone FROM accounts"
+        " WHERE parent_id=? AND name=? ORDER BY gone",
         (parent_id, name)).fetchone()
+    if dup and dup["gone"]:
+        # 5.12.128: حسابُ من حُذف لا يُرى في الدليل — يعود هو نفسه
+        conn.execute("UPDATE accounts SET is_active=1, is_postable=1"
+                     " WHERE id=?", (dup["id"],))
+        log_action(conn, username, "create", "accounts", dup["id"],
+                   f"{dup['code']} — {name} تحت {parent['code']}")
+        return {"id": dup["id"], "code": dup["code"], "name": name,
+                "level": dup["account_level"], "type": parent["type"],
+                "nature": parent["nature"], "measurement": "both"}
     if dup:
         raise ValueError(f"يوجد حساب فرعي بنفس الاسم تحت «{parent['name']}»")
     code = next_child_code(conn, parent_id)
@@ -180,7 +204,10 @@ def rename_account(conn, account_id, new_name, username):
     # فاسمها يجب أن يبقى متسقاً مع حسابها.
     ent = conn.execute(
         "SELECT id, name, entity_type FROM entities"
-        " WHERE account_id=? OR capital_account_id=?",
+        " WHERE account_id=? OR capital_account_id=?"
+        # 5.12.128: القائمة قبل المحذوفة — الحساب الواحد قد يعود لمن
+        # حُذف ثم أُنشئ من جديد
+        " ORDER BY is_deleted, id DESC LIMIT 1",
         (account_id, account_id)).fetchone()
     if ent:
         # البادئة الوصفية («عميل: » مثلاً) تُزال من اسم الجهة
@@ -245,6 +272,38 @@ def delete_account(conn, account_id, username):
             f"لا يمكن حذف الحساب «{acc['name']}» — توجد حركات محاسبية "
             "سارية مرتبطة به.\nجمِّد الحساب بدلاً من حذفه للحفاظ على "
             "توازن الدفاتر وسلامة القيود التاريخية.")
+    if child_count(conn, account_id):
+        raise ValueError("لا يمكن حذف حساب له حسابات فرعية — احذف الفروع أولاً")
+    if acc["system_tag"]:
+        raise ValueError(
+            f"الحساب موسوم نظامياً ({acc['system_tag']}) وتعتمد عليه عمليات "
+            "آلية — جمِّده بدلاً من حذفه")
+    linked = conn.execute(
+        "SELECT 1 FROM entities WHERE (account_id=? OR capital_account_id=?)"
+        " AND is_deleted=0 LIMIT 1", (account_id, account_id)).fetchone()
+    if linked:
+        raise ValueError("الحساب مرتبط بجهة تعامل مُكوَّدة — لا يمكن حذفه")
+    # 5.12.128: ما بقي له مرجعٌ في السجل (حسابُ جهةٍ حُذفت، أو مستندٌ محذوف)
+    # يُجمَّد فيختفي من الدليل والقوائم — كان الحذف يفشل برسالةٍ أعجمية
+    # «FOREIGN KEY constraint failed»
+    conn.execute("SAVEPOINT del_one")
+    try:
+        _erase_account(conn, account_id)
+        conn.execute("RELEASE del_one")
+        how = "delete"
+    except sqlite3.IntegrityError:
+        conn.execute("ROLLBACK TO del_one")
+        conn.execute("RELEASE del_one")
+        conn.execute("UPDATE accounts SET is_active=0 WHERE id=?",
+                     (account_id,))
+        how = "freeze"
+    log_action(conn, username, how, "accounts", account_id,
+               f"{acc['code']} — {acc['name']}")
+    return True
+
+
+def _erase_account(conn, account_id):
+    """يمحو صفّ الحساب وما بقي له من قيودٍ محذوفة منطقياً."""
     # ══ تنظيف القيود المحذوفة منطقياً ══
     # نحذف **القيد كاملاً بكل أطرافه** لا سطر الحساب وحده — حذف طرف
     # واحد يترك الطرف المقابل وحيداً فيختل ميزان القيود كلها.
@@ -267,21 +326,7 @@ def delete_account(conn, account_id, username):
                      dead)
         conn.execute(f"DELETE FROM journal_entries WHERE id IN ({qs})",
                      dead)
-    if child_count(conn, account_id):
-        raise ValueError("لا يمكن حذف حساب له حسابات فرعية — احذف الفروع أولاً")
-    if acc["system_tag"]:
-        raise ValueError(
-            f"الحساب موسوم نظامياً ({acc['system_tag']}) وتعتمد عليه عمليات "
-            "آلية — جمِّده بدلاً من حذفه")
-    linked = conn.execute(
-        "SELECT 1 FROM entities WHERE (account_id=? OR capital_account_id=?)"
-        " AND is_deleted=0 LIMIT 1", (account_id, account_id)).fetchone()
-    if linked:
-        raise ValueError("الحساب مرتبط بجهة تعامل مُكوَّدة — لا يمكن حذفه")
     conn.execute("DELETE FROM accounts WHERE id=?", (account_id,))
-    log_action(conn, username, "delete", "accounts", account_id,
-               f"{acc['code']} — {acc['name']}")
-    return True
 
 
 def transactional_accounts(conn):
