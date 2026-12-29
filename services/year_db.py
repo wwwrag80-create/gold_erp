@@ -387,6 +387,7 @@ def _carry_link(src, dst):
     رمز الرابط وأقفاله وصناديقه وجوالاته في قاعدة كل سنة. فمن غيّر الرمز في
     2027 ثم فتح 2026 لمراجعةٍ وجد جوالُ المدير فيها رمزاً غير رمزه فيقول
     «أُلغي الرابط» ويمسح نسخته. إعدادٌ واحد يتبع الرابط حيث كان."""
+    from database.database import wal_setup
     a, b = (year_db_path(y) if y else main_db_path() for y in (src, dst))
     like = " OR ".join("substr(key,1,%d)='%s'" % (len(k), k)
                        for k in LINK_KEYS)
@@ -400,7 +401,7 @@ def _carry_link(src, dst):
         # مصدرٌ بلا رابط (لم يُفعَّل يوماً) لا يمحو رابط السنة الأخرى
         if not str(new.get("models_web_token") or "").strip():
             return
-        c = sqlite3.connect(str(b), timeout=5)
+        c = wal_setup(sqlite3.connect(str(b), timeout=5))
         try:
             old = {r[0]: r[1] for r in c.execute(sql)}
             diff = [(k, v) for k, v in new.items() if old.get(k) != v]

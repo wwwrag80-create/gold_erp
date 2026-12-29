@@ -246,11 +246,13 @@ check("ملخص الجدول", summary({"plan_type": "customer", "expires_at": "
 from ui.super_admin_screen import SuperAdminScreen  # noqa: E402
 sa = SuperAdminScreen({"username": "admin", "is_super": True})
 sa.users = [{"username": "c1", "full_name": "محل", "tenant_id": "F-T1", "role": "factory", "is_active": True}]
-sa.plans = {"F-T1": plan.normalize({"plan_type": "customer", "expires_at": "2027-01-01", "max_devices": 2,
+sa.plans = {"F-T1": plan.normalize({"plan_type": "customer", "max_devices": 2,
+                                    # تاريخٌ ثابت هنا يجعل الفحص يفشل وحده متى مضى
+                                    "expires_at": str(datetime.date.today() + datetime.timedelta(60)),
                                     "devices_used": 1})}
 sa._fill_users()
 check("جدول الحسابات يعرض النوع والاشتراك والأجهزة",
-      sa.users_table.item(0, 4).text() == "عميل" and sa.users_table.item(0, 5).text() == "2027-01-01"
+      sa.users_table.item(0, 4).text() == "عميل" and sa.users_table.item(0, 5).text() == str(datetime.date.today() + datetime.timedelta(60))
       and sa.users_table.item(0, 6).text() == "1 / 2")
 # 5.12.53: الشاشة لا تتمدّد خلف النافذة — كانت أعرض من ١٣٨٠ بكسلاً بصفّين
 # أفقيين من الخانات والأزرار؛ الآن بطاقة «حساب جديد» وعمود أوامر بجوار الجدول

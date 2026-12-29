@@ -60,6 +60,8 @@ app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 Y = datetime.date.today().year
 NEW = Y + 1
 TODAY = datetime.date.today().isoformat()
+# بيانات أول يناير — ولا تُؤرَّخ في الغد حين يُشغَّل الفحص في أوله
+E2, E3, E4 = (min(f"{Y}-01-0{k}", TODAY) for k in (2, 3, 4))
 D1 = f"{NEW}-01-01"
 USER = {"id": 1, "username": "t", "role": "admin", "full_name": "م",
         "role_local": "accountant"}
@@ -87,14 +89,14 @@ with db() as c:
     A_ACC, A_CODE = acc_of(c, A)
     inv.create_work_orders_batch(
         c, [set_row(str(700 + i), f"LY{1 + i % 2}", 10 + i) for i in range(6)],
-        f"{Y}-01-02", "t")
+        E2, "t")
     W = {r[1]: r[0] for r in c.execute(
         "SELECT id, work_order_no FROM work_orders")}
-    invoices.create_sale(c, A, [{"work_order_id": W["700"]}], f"{Y}-01-03",
+    invoices.create_sale(c, A, [{"work_order_id": W["700"]}], E3,
                          "t", apply_vat=False)
-    invoices.create_sale(c, B, [{"work_order_id": W["701"]}], f"{Y}-01-03",
+    invoices.create_sale(c, B, [{"work_order_id": W["701"]}], E3,
                          "t", apply_vat=False)
-    vouchers.create_voucher(c, "receipt", f"{Y}-01-04", "t", entity_id=A,
+    vouchers.create_voucher(c, "receipt", E4, "t", entity_id=A,
                             rows=[{"kind": "cash", "amount": 1111}])
     TOK = mw.ensure_token(c)
     mw.set_enabled(c, True)

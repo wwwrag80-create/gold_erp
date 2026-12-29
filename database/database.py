@@ -3,6 +3,7 @@
 import os
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 
 import config
@@ -484,6 +485,83 @@ CREATE TABLE IF NOT EXISTS audit_log(
 """
 
 
+# ══════════════════════════════════════════════════════════════════
+#  5.12.131: خلل محرّك SQLite القديم في دمج ملف WAL
+# ══════════════════════════════════════════════════════════════════
+#  من 3.7.0 إلى 3.51.2: اتصالان، أحدهما يدمج WAL والآخر يكتب في اللحظة
+#  نفسها، قد يضيع بعض الصفحات فتتلف القاعدة — نادرٌ جداً وتوقيته ضيّق،
+#  لكنه حال هذا البرنامج تماماً (كتابةٌ من الشاشة ومن الرابط، ودمجٌ من
+#  الصيانة). أُصلح في 3.51.3 (وفي 3.50.7 و3.44.6). ومن كان محرّكه أقدم
+#  لا يدمج إلا وقفل الكتابة بيده: لا كاتب أثناء الدمج، فلا لحظة مشتركة.
+
+def _wal_fixed(v):
+    return v >= (3, 51, 3) or (3, 50, 7) <= v < (3, 51) \
+        or (3, 44, 6) <= v < (3, 45)
+
+
+WAL_FIXED = _wal_fixed(sqlite3.sqlite_version_info) \
+    and not os.environ.get("JADEITE_WAL_GUARD")
+WAL_MERGE = 4 << 20              # يُدمج متى بلغ WAL هذا الحجم (كالافتراضي)
+WAL_KEEP = 1 << 20               # وما زاد يُقصّ عن القرص بعد الدمج
+_merge_at = {}                   # المسار ← متى جُرّب آخر دمج
+
+
+def wal_setup(conn):
+    """اتصالٌ يكتب في قاعدة البيانات الحيّة: لا يدمج WAL من نفسه."""
+    if not WAL_FIXED:
+        conn.execute("PRAGMA wal_autocheckpoint = 0")
+        conn.execute(f"PRAGMA journal_size_limit = {WAL_KEEP}")
+    return conn
+
+
+def merge_wal(path=None, wait=0.0):
+    """يدمج WAL في القاعدة وقفل الكتابة بيده — (صفحاته، المدموج) أو None.
+
+    القفل على اتصالٍ والدمج على آخر (لا يُدمج داخل معاملة). ومن كان يحفظ
+    الآن فالقفل عنده: يُترك لمرةٍ قادمة ولا يُوقف أحداً."""
+    path = str(path or config.DB_PATH)
+    hold = sqlite3.connect(path, timeout=wait, isolation_level=None)
+    try:
+        wal_setup(hold)
+        hold.execute("BEGIN IMMEDIATE")
+        try:
+            c = sqlite3.connect(path, timeout=0, isolation_level=None)
+            try:
+                wal_setup(c)
+                end = time.monotonic() + 0.4
+                while True:
+                    r = c.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+                    # قارئٌ قديم يُبقي بعضه: كبر الملف كثيراً؟ يُنتظر لحظةً
+                    # حتى يفرغ — فيُدمج كله ويبدأ من أوله
+                    if not r or r[0] or r[1] == r[2] or r[1] < 8192 \
+                            or time.monotonic() > end:
+                        break
+                    time.sleep(0.004)
+            finally:
+                c.close()
+        finally:
+            hold.execute("ROLLBACK")
+        return (r[1], r[2]) if r and not r[0] else None
+    except sqlite3.Error:
+        return None
+    finally:
+        hold.close()
+
+
+def _merge_if_big(path):
+    """بعد حفظٍ: كبر WAL؟ يُدمج — أربع مراتٍ في الثانية على الأكثر."""
+    try:
+        if os.stat(path + "-wal").st_size < WAL_MERGE:
+            return
+    except OSError:
+        return
+    now = time.monotonic()
+    if now - _merge_at.get(path, -9.0) < 0.25:
+        return
+    _merge_at[path] = now
+    merge_wal(path, wait=0.05)
+
+
 def get_connection() -> sqlite3.Connection:
     """اتصال بمعاملات صريحة بالكامل.
 
@@ -498,6 +576,7 @@ def get_connection() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.execute("PRAGMA journal_mode = WAL;")     # قراءة أثناء الكتابة
+    wal_setup(conn)
     conn.execute("PRAGMA synchronous = FULL;")     # لا فقد عند انقطاع
     conn.execute("PRAGMA busy_timeout = 30000;")   # انتظار القفل بدل الفشل
     # ذاكرة مؤقتة أكبر وجداول مؤقتة في الذاكرة: التقارير الكبيرة
@@ -687,9 +766,11 @@ def db(readonly: bool = False):
             except Exception:
                 pass
         conn.execute("COMMIT")
-        if not readonly and conn.total_changes != _changes0 \
-                and not getattr(_quiet, "on", False):
+        wrote = not readonly and conn.total_changes != _changes0
+        if wrote and not getattr(_quiet, "on", False):
             _WRITES[0] += 1
+        if wrote and not WAL_FIXED:
+            _merge_if_big(st["path"])
     except BaseException:
         try:
             conn.execute("ROLLBACK")

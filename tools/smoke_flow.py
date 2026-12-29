@@ -6649,9 +6649,11 @@ def main():
     check("الخسائر الائتمانية بمصفوفة الأعمار · لا تكرار للقيد",
           _c1["required"] >= 0 and _c2["entry_id"] is None
           and abs(_c2["current"] - _c1["required"]) < 0.01)
+    # السنة من 2 يوليو إلى 1 يوليو: 366 يوماً إن كانت التالية كبيسة
+    _dy71 = (_dt71.date(_y69 + 1, 7, 2) - _dt71.date(_y69, 7, 2)).days
     check("المصروف المقدّم يُطفأ يوماً بيوم مرةً واحدة",
           len(_am1) == 1 and not _am2
-          and abs(_am1[0][1] - round(3650 * 183 / 365, 2)) < 0.02,
+          and abs(_am1[0][1] - round(3650 * 183 / _dy71, 2)) < 0.02,
           str(_am1))
     with db(readonly=True) as conn:
         _ra = conn.execute(
@@ -6680,13 +6682,15 @@ def main():
                   - _fp71["cash"]["values"]["profit"]) < 0.02)
     check("المركز المالي: مخصص الزكاة متداول · نهاية الخدمة غير متداول ·"
           " الخسائر الائتمانية تُطرح من الذمم",
-          _v71["zakat"] > 0 and _v71["eosb"] > 0 and _v71["ecl"] <= 0
+          # أول يناير لا ربح للسنة بعد: وعاءٌ سالب لا زكاة عليه
+          (_v71["zakat"] > 0) == (_z1["base"] > 0)
+          and _v71["eosb"] > 0 and _v71["ecl"] <= 0
           and _v71["prepaid"] > 0 and _v71["accrued"] >= 700 - 0.01)
     _t71 = _is71["cash"]["totals"]
     check("قائمة الدخل: الربح قبل الزكاة ثم الزكاة ثم صافي الربح",
           abs(_t71["before_zakat"] + _is71["cash"]["values"]["zakat"]
               - _t71["net"]) < 0.02
-          and _is71["cash"]["values"]["zakat"] < 0)
+          and (_is71["cash"]["values"]["zakat"] < 0) == (_z1["base"] > 0))
     check("الإيضاحات: 17 إيضاحاً بأرقام ثابتة وجداول من الدفاتر",
           [n["no"] for n in _nb71["notes"]] == list(range(1, 18))
           and _nb71["notes"][10]["moves"] and _nb71["notes"][11]["moves"])

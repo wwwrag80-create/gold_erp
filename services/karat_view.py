@@ -94,6 +94,7 @@ def _spread(k, username=None):
     مساسٍ برقمٍ واحد — العيار وحدة عرضٍ وإدخال لا غير)."""
     import sqlite3
     from pathlib import Path
+    from database.database import wal_setup
     try:
         from services import year_db
         paths = {str(year_db.main_db_path())}
@@ -104,7 +105,7 @@ def _spread(k, username=None):
         if not Path(p).exists():
             continue
         try:
-            c = sqlite3.connect(p, timeout=5)
+            c = wal_setup(sqlite3.connect(p, timeout=5))
             try:
                 with c:
                     c.execute(

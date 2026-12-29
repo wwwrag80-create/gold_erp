@@ -19,6 +19,7 @@
 import datetime as _dt
 import threading
 
+from database import database
 from database.database import db, get_connection
 
 LAST_KEY = "last_maintenance"
@@ -50,6 +51,9 @@ def checkpoint(truncate=True):
     `PASSIVE` لا ينتظر أحداً؛ نستعمل TRUNCATE لأنه يُصفّر الملف بعد
     الدمج فلا يظل بحجمه الأكبر.
     """
+    if not database.WAL_FIXED:           # محرّكٌ قديم: وقفل الكتابة بيدنا
+        r = database.merge_wal(wait=1.0)
+        return (0,) + r if r else None
     c = get_connection()
     try:
         # 5.3.6: PASSIVE أولاً — لا ينتظر أحداً ولا يمنع أحداً. ثم TRUNCATE

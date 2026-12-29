@@ -485,6 +485,7 @@ def _spread_setting(key, value, username=None, skip=None):
     import os
     import sqlite3
     from pathlib import Path
+    from database.database import wal_setup
     mine = ""
     if skip is not None:
         try:
@@ -504,7 +505,7 @@ def _spread_setting(key, value, username=None, skip=None):
         if mine and os.path.realpath(p) == os.path.realpath(mine):
             continue
         try:
-            c = sqlite3.connect(p, timeout=5)
+            c = wal_setup(sqlite3.connect(p, timeout=5))
             try:
                 with c:
                     c.execute(
@@ -1300,11 +1301,12 @@ def orphan_images(conn):
 
 def _forget_in_other_years(conn, shas):
     import sqlite3
+    from database.database import wal_setup
     from services import year_db
     qs = ",".join("?" * len(shas))
     for p in year_db.other_year_dbs(conn):
         try:
-            o = sqlite3.connect(p, timeout=5)
+            o = wal_setup(sqlite3.connect(p, timeout=5))
         except Exception:
             continue
         try:

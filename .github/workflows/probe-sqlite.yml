@@ -1,0 +1,32 @@
+name: probe sqlite engine
+on:
+  push:
+    paths: [".github/workflows/probe-sqlite.yml"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@v5
+        id: a
+        with: { python-version: "3.14", check-latest: true, update-environment: false }
+      - uses: actions/setup-python@v5
+        id: b
+        with: { python-version: "3.13", check-latest: true, update-environment: false }
+      - uses: actions/setup-python@v5
+        id: c
+        with: { python-version: "3.14", check-latest: true, architecture: x86, update-environment: false }
+      - shell: pwsh
+        run: |
+          foreach ($p in "${{ steps.a.outputs.python-path }}", "${{ steps.b.outputs.python-path }}", "${{ steps.c.outputs.python-path }}") {
+            $d = Join-Path (Split-Path $p) "DLLs\sqlite3.dll"
+            $v = & $p -c "import sqlite3,sys;print(sys.version.split()[0], sqlite3.sqlite_version)"
+            $s = Get-AuthenticodeSignature $d
+            $m = "$v | $($s.Status) $($s.SignerCertificate.Subject) | $((Get-FileHash $d -Algorithm SHA256).Hash)"
+            Write-Host "::notice title=py::$m"
+          }
+          try { $r = Invoke-WebRequest "https://www.sqlite.org/download.html" -UseBasicParsing
+            $t = ($r.Content -split "`n" | Where-Object { $_ -match "^PRODUCT," }) -join "%0A"
+            Write-Host "::notice title=sqlite::$t" } catch { Write-Host "::notice title=sqlite::$_" }

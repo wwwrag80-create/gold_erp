@@ -812,7 +812,8 @@ def restore(backup_path, target=None, staged=False):
     if db_state(dst) == "bad":
         _aside(dst)                      # لا يُكتب داخل ملفٍ تالف
     s_con = _open_backup(src)
-    d_con = sqlite3.connect(str(dst), timeout=1)
+    from database.database import wal_setup
+    d_con = wal_setup(sqlite3.connect(str(dst), timeout=1))
     try:
         _copy_pages(s_con, d_con, pages=256)
         d_con.commit()

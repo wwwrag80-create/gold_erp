@@ -174,7 +174,9 @@ def pick(eid, wait=0):
     gl.refresh()
     # رصيد الجهة الافتتاحي مؤرَّخ 2000، والإهلاك بآخر الشهر
     gl.d_from.setDate(QtCore.QDate(1999, 1, 1))
-    gl.d_to.setDate(QtCore.QDate.currentDate().addMonths(2))
+    # حتى بعد نهاية السنة التالية: افتتاحها مؤرَّخ أول يناير منها، أيّاً
+    # كان اليوم (في يناير كان الفحص يفشل وحده)
+    gl.d_to.setDate(QtCore.QDate.currentDate().addMonths(14))
     gl.open_for_code(entry_code(eid))
     pump(wait)
     for i, r in enumerate(gl.rows):
