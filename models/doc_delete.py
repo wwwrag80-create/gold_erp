@@ -235,7 +235,9 @@ def delete(conn, entry_id, username, reason="", for_edit=False):
         # 5.12.53: أسطر الذهب بالوزن (بلا باركود) لا يبقى لبطاقاتها
         # المخفية ذهبٌ في الخزنة بعد حذف فاتورتها
         from models import inventory as _inv
-        _inv.retire_weight_stubs(conn, wos, username)
+        # 5.12.133: وبطاقة الطقم الجديد كذلك — إلا في تعديلٍ يحذف ليُعيد
+        # (`editing.repost_plain`): أطقمه تُرحَّل ثانيةً في المعاملة نفسها
+        _inv.retire_weight_stubs(conn, wos, username, cards=not for_edit)
     no = retire(conn, d, username)
     label = label_of(d)
     if pair:

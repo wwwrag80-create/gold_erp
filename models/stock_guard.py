@@ -728,8 +728,9 @@ def _problems(conn, rows):
         if w is not None:
             base = float(_get(conn, "worked_diff") or 0.0)
             if abs(w["diff"] - base) > TOL and not numeric:
-                problems.append(_worked_msg(w, base,
-                                            _clashes(conn, wos, invs)))
+                problems.append(_worked_msg(
+                    w, base, _clashes(conn, wos, invs),
+                    _later(conn, wos, invs) if invs else ()))
             elif abs(w["diff"] - base) > 0.0005:
                 _set(conn, "worked_diff", w["diff"])
     if jes or wos or (ita and ita in accs):
@@ -808,7 +809,15 @@ def _clashes(conn, wos, invs):
         return []
 
 
-def _worked_msg(w, base, clashes=()):
+def _later(conn, wos, invs):
+    try:
+        from models import wo_moves
+        return wo_moves.later_clashes(conn, wos, invs)
+    except Exception:                            # noqa: BLE001
+        return []
+
+
+def _worked_msg(w, base, clashes=(), later=()):
     delta = round(w["diff"] - base, 3)
     if clashes:
         # 5.12.115: السبب بعينه — وزنٌ مكتوبٌ غير وزن الطقم — لا الحساب
@@ -829,7 +838,15 @@ def _worked_msg(w, base, clashes=()):
             for no, kind, inv_no, have, wrote in list(clashes)[:8])
         return ("• وزن الطقم في الفاتورة غير وزنه الموجود:\n" + rows
                 + "\n  اكتب وزنه الموجود — وإن كان وزنه نفسه خطأً فصحّحه"
-                  " أولاً من «الوارد من التصنيع» ثم أعد العملية.")
+                  " أولاً في المستند الذي أدخله («الوارد من التصنيع» أو"
+                  " فاتورة المشتريات) ثم أعد العملية.")
+    if later:
+        # 5.12.133: المستند الذي يمنع — لا كلامٌ عن رصيد الحساب
+        return ("• للطقم حركةٌ أخرى قائمة لا تصحّ مع هذه العملية:\n"
+                + "\n".join(f"   - {t}\n     المكتوب فيها {_g(wrote)} جم،"
+                            f" والموجود من الطقم حينها {_g(have)} جم"
+                            for t, have, wrote in list(later)[:4])
+                + "\n  احذف تلك الحركة أو صحّح وزنها أولاً، ثم أعد العملية.")
     more = "أكثر" if delta > 0 else "أقل"
     return (f"• الذهب المشغول (1200): كانت العملية ستجعل رصيد الحساب "
             f"{more} من أوزان الأطقم الموجودة فعلاً في الخزنة بـ "

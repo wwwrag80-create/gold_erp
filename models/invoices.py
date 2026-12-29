@@ -286,7 +286,25 @@ def chain_checked_at_end(wo_ids):
         _CHAIN_RELAX.difference_update(ids)
 
 
-def _fetch_cart_lines(conn, cart, kind, skip_ids=None, invoice_date=None):
+def _back_card(conn, wo_id):
+    """5.12.133: الباركود الجديد كُتب في نافذتين (أو جهازين) معاً ثم أُزيل
+    من إحداهما فطُويت بطاقته — والأخرى ترحّله الآن: تعود، أو تُؤخذ بطاقته
+    القائمة إن أُدخل من جديد. كان الترحيل يُرفض «طقم غير موجود»."""
+    from models import inventory as _inv
+    wo = conn.execute("SELECT * FROM work_orders WHERE id=?",
+                      (wo_id,)).fetchone()
+    if not wo or not _inv.is_retired(wo):
+        return None
+    live = _inv.get_wo_by_no(conn, wo["work_order_no"])
+    if live:
+        return live
+    _inv.revive_weight_stubs(conn, [wo_id], "system")
+    return conn.execute("SELECT * FROM work_orders WHERE id=?",
+                        (wo_id,)).fetchone()
+
+
+def _fetch_cart_lines(conn, cart, kind, skip_ids=None, invoice_date=None,
+                      trade=SALE):
     """يحلّ كل سطر من السلة إلى (صف الطقم، الوزن المطبَّق، أجر الجرام).
     cart: [{"work_order_id", "weight": None أو رقم للتجميعي (00010 · 0010),
             "wage_override": None أو رقم}]"""
@@ -316,6 +334,8 @@ def _fetch_cart_lines(conn, cart, kind, skip_ids=None, invoice_date=None):
                 "SELECT w.* FROM work_orders w JOIN invoice_items it"
                 " ON it.work_order_id=w.id WHERE w.id=? AND it.id=?",
                 (c["work_order_id"], c["item_id"])).fetchone()
+        if not wo:
+            wo = _back_card(conn, c["work_order_id"])
         if not wo:
             raise ValueError("طقم غير موجود")
         # الأجر صفر قيمة صحيحة — `or` كان يستبدله بأجر الطقم الأصلي
@@ -347,7 +367,10 @@ def _fetch_cart_lines(conn, cart, kind, skip_ids=None, invoice_date=None):
                    or wo["id"] in _CHAIN_RELAX
                    else _wm.refusal(conn, wo, kind, invoice_date, weight))
             if why:
-                need = "بالمخزون" if need_status == "in_stock" else "مباعاً"
+                need = ("ليس بالمخزون" if need_status == "in_stock" else
+                        # 5.12.133: المشتريات تُدخل ما ليس في الخزنة
+                        "في الخزنة أصلاً — لا يُشترى ما هو فيها"
+                        if trade == PURCHASE else "ليس مباعاً")
                 if why != "none-left":
                     # فيه وزنٌ لكن المكتوب أكبر منه، أو التاريخ يسبق
                     # حركةً قائمة — السبب بعينه (4.85)
@@ -356,7 +379,7 @@ def _fetch_cart_lines(conn, cart, kind, skip_ids=None, invoice_date=None):
                 # يبحث. فيُدلّ على **أين ذهب** ليقرّر — يحذفه من تلك
                 # الفاتورة أو يرتجعه أو يتركه.
                 raise ValueError(
-                    f"الطقم {wo['work_order_no']} ليس {need}"
+                    f"الطقم {wo['work_order_no']} {need}"
                     + _where_is(conn, wo["id"]))
         # ══ الطقم المفرد لا يتكرّر في فاتورة ══
         # قطعةٌ واحدة تخرج مرة: سطران لها في فاتورةٍ واحدة يعني أن
@@ -807,6 +830,30 @@ def _numeric_keep_weight(conn, wo, weight, username, trade=SALE,
                            else "وزن المرتجع", parts=parts)
 
 
+def _born_weight(conn, wo_id, invoice_id, li, username, trade=SALE):
+    """5.12.133 — طقمٌ جديد وُلدت بطاقته من سطر هذه الفاتورة: وزنه ومكوّناته
+    ما رُحّل به لا ما كُتب أول مرة ثم صُحّح (`wo_moves.opens_with`)."""
+    from models import wo_moves as _wm
+    wo = conn.execute("SELECT * FROM work_orders WHERE id=?",
+                      (wo_id,)).fetchone()
+    w = round(float(li["weight"] or 0), 3)
+    if not wo or w <= _wm.EPS or not _wm.opens_with(conn, wo, invoice_id):
+        return False
+    p = li.get("parts") or None
+    same = abs(w - float(wo["registered_weight"] or 0)) < 0.0005
+    if same and (not p or all(
+            abs(float(p.get(k) or 0) - float(wo[c] or 0)) < 0.0005
+            for k, c in (("gold", "gold_weight"), ("small", "small_stones"),
+                         ("big", "big_stones")))):
+        return False
+    if same and abs(float(p.get("gold") or 0) + float(p.get("small") or 0)
+                    + float(p.get("after") or 0) - w) >= 0.011:
+        return False                 # مكوّناتٌ لا تساوي الوزن: لا تُكتب
+    return _sync_wo_weight(conn, wo, w, username,
+                           "وزن الشراء" if trade == PURCHASE
+                           else "وزن المرتجع", parts=p)
+
+
 def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
          description="", qr_enabled=False, source_account_id=None,
          scrap_karat=None, tax=None, discount=None, trade=SALE):
@@ -821,10 +868,10 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
         raise ValueError("اختر الطرف المقابل")
     if not cart:
         raise ValueError("أضف طقماً واحداً على الأقل")
-    lines_info = _fetch_cart_lines(conn, cart, kind,
-                                   invoice_date=invoice_date)
-    internal = ent["entity_type"] == "internal"
     trade = PURCHASE if trade == PURCHASE else SALE
+    lines_info = _fetch_cart_lines(conn, cart, kind,
+                                   invoice_date=invoice_date, trade=trade)
+    internal = ent["entity_type"] == "internal"
     buy = trade == PURCHASE
     if buy:
         # 5.12.74: المشتريات من مورّدٍ أو أي جهة — لا تحويلٌ داخلي ولا
@@ -1013,6 +1060,7 @@ def _save(conn, kind, entity_id, cart, invoice_date, username, apply_vat,
             if kind == "sale_return":
                 _numeric_keep_weight(conn, wo, li["weight"], username, trade,
                                      li.get("parts"))
+                _born_weight(conn, wo["id"], inv_id, li, username, trade)
 
     # صورة QR **خارج** المعاملة: بناؤها استيراد مكتبة وكتابة ملف،
     # وفعلهما داخل المعاملة يحبس قفل الكتابة ويجمّد الواجهة. النص
@@ -1507,6 +1555,14 @@ def _chain_guard(conn, invoice_id, wo_before, bad_before):
             "هذا التعديل يجعل حركة الطقم غير منتظمة (بيعان أو مرتجعان "
             "متتاليان): " + "، ".join(names or ["—"])
             + "\nراجع تاريخ الفاتورة أو حركات الطقم في «حركة الطقم».")
+    # 5.12.133: أو كسر حركةً **بعدها** — شراءُ طقمٍ بِيع يُحذف سطره أو يُنقص
+    # وزنه عمّا بِيع: السبب بمستنده، لا «رصيد الحساب أقل من أوزان الأطقم»
+    later = wo_moves.broken_by(conn, ids - _CHAIN_RELAX, bad_before)
+    if later:
+        raise ValueError(
+            "لا يُحفظ هذا التعديل — للطقم حركةٌ بعد هذه الفاتورة لا تصحّ"
+            " معه:\n" + "\n".join(f"   - {t}" for _i, t in later[:8])
+            + "\nاحذف تلك الحركة أو صحّح وزنها أولاً، ثم أعد التعديل.")
 
 
 def _invoice_wos(conn, invoice_id):
@@ -1813,12 +1869,14 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
     new_lines = _fetch_cart_lines(
         conn, cart, kind,
         skip_ids={r["work_order_id"] for r in old},
-        invoice_date=(invoice_date or inv["invoice_date"]))
+        invoice_date=(invoice_date or inv["invoice_date"]),
+        trade=trade_of(inv))
     # حالة الطقم بعد هذه الفاتورة وقبلها
     out_status = "sold" if kind == "sale" else "in_stock"
     back_status = "in_stock" if kind == "sale" else "sold"
 
     added, updated, removed, touched = [], [], [], []
+    stale = []        # 5.12.133: أطقمٌ لها حركةٌ أحدث، فلا تُمسّ حالتها
     dw = 0.0          # صافي فرق الوزن
     dg = 0.0          # صافي فرق الأجور
 
@@ -1902,6 +1960,8 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
                     "UPDATE work_orders SET status=? WHERE id=?",
                     (out_status, wid))
                 touched.append(wo["work_order_no"])
+            else:
+                stale.append(wo["work_order_no"])
             dw += w
             dg += wages
             added.append(wo["work_order_no"])
@@ -1925,6 +1985,9 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
                 conn, d if kind == "sale_return" else -d, username,
                 wo_id=wid)
             touched.append(wo["work_order_no"])
+        elif not _svc and abs(w - ow) >= 0.001:
+            (touched if is_last_movement(conn, wid, invoice_id)
+             else stale).append(wo["work_order_no"])
         dw += (w - ow)
         dg += (wages - og)
         updated.append(wo["work_order_no"])
@@ -1948,6 +2011,8 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
             conn.execute("UPDATE work_orders SET status=? WHERE id=?",
                          (back_status, wid))
             touched.append(prev["wno"])
+        else:
+            stale.append(prev["wno"])
         conn.execute("DELETE FROM invoice_items WHERE id=?",
                      (prev["id"],))
         dw -= ow
@@ -2001,9 +2066,18 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
         _chain_guard(conn, invoice_id, _wos_before, _bad_before)
         _resync_wos(conn, _wos_before + _invoice_wos(conn, invoice_id),
                     username)
+        # 5.12.133: والإجماليات كما هي الآن — كانت الشاشة تقول «الوزن 0.00»
+        _now = conn.execute("SELECT * FROM invoices WHERE id=?",
+                            (invoice_id,)).fetchone()
         return {"id": invoice_id, "invoice_no": inv["invoice_no"],
                 "added": [], "updated": [], "removed": [],
-                "stock_touched": [], "moved_date": _moved,
+                "stock_touched": [], "stock_stale": [], "notes": _notes,
+                "total_weight": float(_now["total_weight"] or 0),
+                "total_wages": float(_now["total_wages"] or 0),
+                "vat": float(_now["vat_amount"] or 0),
+                "grand_total": float(_now["grand_total"] or 0),
+                "vat_applied": bool(_now["vat_applied"]),
+                "customer_name": ent["name"], "moved_date": _moved,
                 "moved_source": _moved_src, "moved_customer": _moved_cust,
                 "delta_weight": 0.0, "delta_wages": 0.0,
                 "entry_id": inv["entry_id"],
@@ -2059,6 +2133,14 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
     except Exception:
         pass
 
+    _notes = ([f"الطرف {_moved_cust[0]} ← {_moved_cust[1]}"]
+              if _moved_cust else [])
+    if _desc_moved:
+        _notes.append("البيان")
+    if _disc_moved:
+        _notes.append("الخصم")
+    if _vat_moved:
+        _notes.append(_VAT_NOTE[vat])
     _mv = f" · التاريخ {_moved[0]} ← {_moved[1]}" if _moved else ""
     if _vat_moved:
         _mv += f" · {_VAT_NOTE[vat]}"
@@ -2085,6 +2167,9 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
                     conn, li["wo"]["id"], invoice_id):
                 _numeric_keep_weight(conn, li["wo"], li["weight"], username,
                                      trade_of(inv), li.get("parts"))
+            if not li.get("wage_only"):
+                _born_weight(conn, li["wo"]["id"], invoice_id, li, username,
+                             trade_of(inv))
     _resync_wos(conn, _wos_before + _invoice_wos(conn, invoice_id),
                 username)
     return {"id": invoice_id, "invoice_no": inv["invoice_no"],
@@ -2093,6 +2178,8 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
             "source_account_id": _src, "scrap_karat": _karat,
             "added": added, "updated": updated, "removed": removed,
             "stock_touched": sorted(set(touched)),
+            "stock_stale": sorted(set(stale) - set(touched)),
+            "notes": _notes,
             "delta_weight": dw, "delta_wages": dg,
             "total_weight": tw, "total_wages": tg, "vat": tvat,
             "grand_total": tgrand, "entry_id": inv["entry_id"],

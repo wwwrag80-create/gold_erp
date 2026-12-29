@@ -70,6 +70,12 @@ class PurchaseInvoicesScreen(SalesScreen):
             return op_tone.OUT, "مرتجع مشتريات"
         return op_tone.IN, "فاتورة مشتريات"
 
+    def _held_note(self, wo):
+        """«كم جلس الطقم عند من بِيع له» سؤالُ المرتجع من العميل — لا شأن
+        للشراء من المورد به (5.12.133)."""
+        self._clear_held()
+        return None
+
     def _parties(self, rows):
         # الجهة الداخلية (خزينة التصنيع) تحويلٌ لا شراء — مكانها المبيعات
         return [r for r in rows if not r["is_internal"]]

@@ -200,11 +200,12 @@ class _WageDelegate(QtWidgets.QStyledItemDelegate):
 class NewReturnItemDialog(QtWidgets.QDialog):
     """إدخال طقم غير مسجّل عائد بمرتجع — بوزنه ومكوّناته."""
 
-    def __init__(self, parent, wo_no, sale=False, karat=None):
+    def __init__(self, parent, wo_no, sale=False, karat=None, buy=False):
         super().__init__(parent)
         # الأوزان والأجر بعيار السطر — وبه تُحفظ (5.12.106)
         u = self._unit = kv.unit(karat)
-        self.setWindowTitle(f"طقم غير مسجّل: {wo_no}")
+        self.setWindowTitle(f"طقم جديد: {wo_no}" if buy
+                            else f"طقم غير مسجّل: {wo_no}")
         self.setMinimumWidth(420)
         self.gold = wspin()
         self.small = wspin()
@@ -219,7 +220,8 @@ class NewReturnItemDialog(QtWidgets.QDialog):
 
         note = QtWidgets.QLabel(
             f"الباركود {wo_no} غير مسجّل في النظام.\n"
-            + ("أدخل وزنه ومكوّناته — يُسجَّل في مخزونك ثم يُباع بهذه "
+            + ("أدخل وزنه ومكوّناته — يدخل الخزنة بهذه الفاتورة." if buy else
+               "أدخل وزنه ومكوّناته — يُسجَّل في مخزونك ثم يُباع بهذه "
                "الفاتورة مباشرةً (بلا شاشة الوارد)." if sale else
                "أدخل وزنه ومكوّناته لتسجيله وإرجاعه للمخزون."))
         note.setWordWrap(True)
@@ -261,7 +263,8 @@ class NewReturnItemDialog(QtWidgets.QDialog):
 class BulkWeightDialog(QtWidgets.QDialog):
     """نافذة إدخال الوزن المطلوب من رقمٍ تجميعي (00010 أو 0010)."""
 
-    def __init__(self, parent, available, is_sale, wo_no="", karat=None):
+    def __init__(self, parent, available, is_sale, wo_no="", karat=None,
+                 buy=False):
         super().__init__(parent)
         u = kv.unit(karat)           # المتاح والمطلوب بعيار السطر
         self.setWindowTitle(f"الرقم التجميعي {wo_no}".strip())
@@ -271,7 +274,7 @@ class BulkWeightDialog(QtWidgets.QDialog):
             f"الرصيد التجميعي المتاح حالياً: {_nf.f2(available)} {u}"
             if is_sale else
             f"الرصيد التجميعي الحالي: {_nf.f2(available)} {u} "
-            "(المرتجع يزيده)"))
+            + ("(الشراء يزيده)" if buy else "(المرتجع يزيده)")))
         form.addRow(f"الوزن المطلوب ({u}):", self.w)
         box = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
@@ -1419,8 +1422,11 @@ class SalesScreen(QtWidgets.QWidget):
                              "\nلا قيد لها فلا يتأثر شيء في الحسابات."):
                 return
             with db() as conn:
+                gone = [i.get("wo_id") for i in (pending.get_held(
+                    conn, r["id"]).get("items") or [])]
                 pending.drop_held(conn, r["id"], self.user["username"],
                                   "أُلغيت")
+            self._forget_cards(gone)
             if self._held_id == r["id"]:
                 self._held_id = None
             self.load_held()
@@ -2417,7 +2423,9 @@ class SalesScreen(QtWidgets.QWidget):
         """يُفرغ السلة — إلا أثناء تحميل فاتورة للتعديل."""
         if getattr(self, "_loading_doc", False):
             return
-        return self._clear_items_now()
+        gone = self._card_ids(self.items)
+        self._clear_items_now()
+        self._forget_cards(gone)
 
     def _clear_items_now(self):
         self.items = []
@@ -2665,7 +2673,7 @@ class SalesScreen(QtWidgets.QWidget):
                                  old["wage_per_gram"] or 0), k)}
                 if d["gold"] <= 0 and reg_view <= 0:
                     dlg = NewReturnItemDialog(self, no, sale=direct_sale,
-                                              karat=k)
+                                              karat=k, buy=self._is_buy())
                     if dlg.exec_() != QtWidgets.QDialog.Accepted:
                         return
                     d = dlg.values()
@@ -2696,7 +2704,7 @@ class SalesScreen(QtWidgets.QWidget):
                             conn, no, kv.store(d["gold"], k),
                             kv.store(d["small"], k), kv.store(d["big"], k),
                             d["rate"], kv.rate_store(d["wage"] or 0, k),
-                            self.user["username"])
+                            self.user["username"], **self._stub_note())
                 self._wo = wo
             if not wo:
                 old = self._old_year_row(no) if is_sale else None
@@ -2707,7 +2715,9 @@ class SalesScreen(QtWidgets.QWidget):
                         " الافتتاحية» برقمه (تظهر بياناته وحدها) ثم بِعه.")
                 raise ValueError(
                     f"لا يوجد طقم بالباركود {no}"
-                    + (" — تحقق من الرقم أو أدخله من شاشة التوريد"
+                    + (" — تحقق من الرقم: لا يُرجع للمورد إلا ما هو في"
+                       " الخزنة" if is_sale and self.TRADE == "purchase" else
+                       " — تحقق من الرقم أو أدخله من شاشة التوريد"
                        if is_sale else ""))
 
             if wo["is_bulk"]:
@@ -2717,7 +2727,8 @@ class SalesScreen(QtWidgets.QWidget):
                 weight = reg_view
                 if weight <= 0:
                     dlg = BulkWeightDialog(self, avail, is_sale,
-                                           wo["work_order_no"], karat=k)
+                                           wo["work_order_no"], karat=k,
+                                           buy=self._is_buy())
                     if dlg.exec_() != QtWidgets.QDialog.Accepted:
                         return
                     weight = dlg.value()
@@ -2753,10 +2764,7 @@ class SalesScreen(QtWidgets.QWidget):
                 if self.editing_id is None and part <= _wm.EPS \
                         and not _wm.numeric():
                     raise ValueError(
-                        f"الطقم {no} حالته لا تسمح: "
-                        + ("خرج بوزنه كله — لا باقي منه في الخزنة يُباع"
-                           if is_sale else
-                           "لا شيء منه خارجٌ عند الجهات يُرتجع"))
+                        f"الطقم {no} " + self._state_refusal(is_sale))
                 if any(i["wo"]["id"] == wo["id"] for i in self.items):
                     raise ValueError("الطقم مضاف مسبقاً للفاتورة")
                 weight = reg_view if reg_view > 0 else kv.g(
@@ -2807,6 +2815,55 @@ class SalesScreen(QtWidgets.QWidget):
         except Exception as e:
             err(self, e)
             return False
+
+    # ══ 5.12.133: كلام المشتريات غير كلام المبيعات ══
+    def _is_buy(self):
+        """فاتورة مشتريات: طقمٌ يدخل من مورد — لا مرتجعٌ يعود."""
+        return self.TRADE == "purchase" and self._is_return()
+
+    def _stub_note(self):
+        return {"notes": inventory.PURCHASE_NOTE} if self._is_buy() else {}
+
+    def _state_refusal(self, is_sale):
+        if self.TRADE == "purchase":
+            return ("ليس في الخزنة — لا يُرجع للمورد إلا ما هو فيها"
+                    if is_sale else
+                    "في الخزنة أصلاً — لا يُشترى ما هو فيها")
+        return "حالته لا تسمح: " + (
+            "خرج بوزنه كله — لا باقي منه في الخزنة يُباع" if is_sale else
+            "لا شيء منه خارجٌ عند الجهات يُرتجع")
+
+    @staticmethod
+    def _disc_done_line(res):
+        """الخصم في رسالة الترحيل: الصافي هو ما على الطرف (أو له) فعلاً."""
+        dc, dg = res.get("disc_cash") or 0, res.get("disc_gold") or 0
+        out = ""
+        if dc:
+            out += (f"بعد الخصم {_nf.f2(dc)}: "
+                    f"{_nf.f2(res['grand_total'] - dc)} ريال\n")
+        if dg:
+            out += f"خصم وزني: {_nf.f2(kv.g(dg))} {kv.unit()}\n"
+        return out
+
+    def _forget_cards(self, wids):
+        """بطاقة طقمٍ جديد أنشأها سطرٌ حُذف قبل ترحيله تُطوى كأنها لم تكن —
+        فلا يبقى «طقمٌ خارج الخزنة» لم يوجد، ويُعاد إدخال الباركود بوزنه
+        الصحيح. وما له فاتورةٌ أو معلّقةٌ لا يُمسّ."""
+        keep = {i["wo"]["id"] for i in self.items if i.get("wo")}
+        wids = [w for w in wids if w and w not in keep]
+        if not wids:
+            return
+        try:
+            with db() as conn:
+                inventory.retire_weight_stubs(conn, wids,
+                                              self.user["username"])
+        except Exception:                          # noqa: BLE001
+            pass          # تنظيفٌ لا يعطّل الحذف
+
+    @staticmethod
+    def _card_ids(items):
+        return [i["wo"]["id"] for i in items
+                if i.get("wo") and not i.get("wage_only")]
 
     def _order_notice(self):
         """السطر المضاف الآن موديلٌ طلبه عميل؟ شريطٌ أصفر بأسماء من طلبه
@@ -2933,7 +2990,8 @@ class SalesScreen(QtWidgets.QWidget):
             else:
                 wo = inventory.create_return_stub(
                     conn, no, gold, small, big, rate,
-                    self._wage_store(it), self.user["username"])
+                    self._wage_store(it), self.user["username"],
+                    **self._stub_note())
             model = (it["wo"].get("model_no") or "").strip()
             if model:
                 from models import models_catalog as mc
@@ -3099,6 +3157,7 @@ class SalesScreen(QtWidgets.QWidget):
                 self._reload_models()
         except Exception:
             pass          # الموديل وصفي: فشله لا يعطّل الحذف
+        self._forget_cards(self._card_ids([it]))
         self.render_items()
 
     def edit_item(self, row=None):
@@ -3252,11 +3311,32 @@ class SalesScreen(QtWidgets.QWidget):
                 avail = (_st["rem"] if self.kind.currentData() == "sale"
                          else _st["out"]) or _st["full"]
                 if self.editing_id is not None:
+                    # 5.12.133: وما في هذه الفاتورة نفسها منه يعود قبل أن
+                    # يُحسب — كان «المتاح» ينقصه فيُسأل عن وزنٍ موجود
+                    with db(readonly=True) as conn:
+                        own = float(conn.execute(
+                            "SELECT COALESCE(SUM(registered_weight),0) FROM"
+                            " invoice_items WHERE invoice_id=? AND"
+                            " work_order_id=?", (self.editing_id, wo["id"])
+                            ).fetchone()[0] or 0)
+                        if own and _wm.is_last(conn, wo["id"],
+                                               self.editing_id):
+                            avail = own + (_st["rem"] if self.kind.currentData()
+                                           == "sale" else _st["out"])
                     avail = max(avail, float(it.get("weight_store") or 0),
                                 kv.store(float(it.get("weight") or 0), k0))
             except Exception:
                 avail = float(wo["registered_weight"] or 0)
             new18 = kv.store(reg, k)
+            if self.kind.currentData() == "sale_return":
+                # 5.12.133: طقمٌ جديد بدأ بهذه الفاتورة — وزنه ما يُكتب هنا،
+                # فلا «متاح» يُقاس عليه ولا باقٍ عند أحد
+                try:
+                    with db(readonly=True) as conn:
+                        if _wmn.opens_with(conn, wo, self.editing_id):
+                            avail = new18
+                except Exception:                  # noqa: BLE001
+                    pass
             # 5.12.100: الخزنة بالأرقام («محلات»/«عميل») — يُباع بالوزن
             # المكتوب كما هو بلا سؤالٍ عن المتاح
             if _rem is not None and _num:
@@ -3268,8 +3348,10 @@ class SalesScreen(QtWidgets.QWidget):
                            f" {_nf.f2(reg)}.\n\nالمتابعة على أي حال؟"):
                     return
             elif new18 < avail - 0.001:
-                where = ("في الخزنة ويُباع لاحقاً"
+                where = (("في الخزنة" if self.TRADE == "purchase" else
+                          "في الخزنة ويُباع لاحقاً")
                          if self.kind.currentData() == "sale"
+                         else "خارج الخزنة" if self.TRADE == "purchase"
                          else "عند الجهة")
                 info(self, f"يبقى من الطقم {wo['work_order_no']}"
                            f" {_nf.f2(kv.g(avail - new18, k))} {kv.unit(k)}"
@@ -4119,20 +4201,31 @@ class SalesScreen(QtWidgets.QWidget):
 
             if res.get("added") is not None and self.editing_id is not None:
                 parts = []
-                if res.get("added"):
-                    parts.append(f"أُضيف {len(res['added'])} طقم")
-                if res.get("updated"):
-                    parts.append(f"عُدّل {len(res['updated'])}")
-                if res.get("removed"):
-                    parts.append(f"حُذف {len(res['removed'])}")
+                # 5.12.133: سطرُ وزنٍ عُدّل يُحفظ بطاقةً جديدة مكان القديمة —
+                # يُقال «عُدّل» لا «أُضيف وحُذف»
+                _wn = [sum(1 for x in res.get(key) or []
+                           if inventory.is_weight_no(x))
+                       for key in ("added", "removed")]
+                _same = min(_wn)
+                for word, n in (
+                        ("أُضيف {} سطر", len(res.get("added") or []) - _same),
+                        ("عُدّل {}", len(res.get("updated") or []) + _same),
+                        ("حُذف {}", len(res.get("removed") or []) - _same)):
+                    if n > 0:
+                        parts.append(word.format(n))
+                # 5.12.133: ما تغيّر غير الأطقم يُقال بعينه (الطرف · الضريبة
+                # · الخصم · البيان) — كانت تقول «لا تغيير» وقد نُقلت الذمّة
+                parts += res.get("notes") or []
                 touched = res.get("stock_touched") or []
+                stale = res.get("stock_stale") or []
                 stock = ("\n\nتأثّر المخزون: "
-                         + " · ".join(touched)
+                         + " · ".join(dict.fromkeys(
+                             inventory.shown_no(x) for x in touched))
                          + "\n(هذه الفاتورة آخر حركة لها)"
                          if touched else
                          "\n\nلم يتأثر المخزون: للأطقم حركات أحدث "
                          "من هذه الفاتورة، فحالتها اليوم تتبع آخر "
-                         "حركة لا هذه.")
+                         "حركة لا هذه." if stale else "")
                 if not parts and res.get("moved_date"):
                     parts.append("نُقل تاريخها")
                 if not parts and res.get("moved_source"):
@@ -4144,6 +4237,9 @@ class SalesScreen(QtWidgets.QWidget):
                        f"{_nf.f2(kv.g(res.get('total_weight', 0)))} "
                        f"{kv.unit()}"
                        f"   ·   الأجور: {_nf.f2(res.get('total_wages', 0))} ريال"
+                     + (f"\nالإجمالي مع الضريبة: "
+                        f"{_nf.f2(res.get('grand_total', 0))} ريال"
+                        if res.get("vat_applied") else "")
                      + stock
                      + ("\n\nرقم الفاتورة ثابت، وتاريخها نُقل من "
                         f"{res['moved_date'][0]} إلى "
@@ -4162,10 +4258,19 @@ class SalesScreen(QtWidgets.QWidget):
             elif res["vat_applied"] and self.TRADE == "sale":
                 QRDialog(self, res).exec_()
             else:
+                # 5.12.133: فاتورة المورد قد تكون ضريبية — كانت تقول «غير
+                # ضريبية» عنها، و«من حساب» والذهب داخلٌ إليه
                 posted(self, f"تم ترحيل الفاتورة {res['invoice_no']} "
-                             f"(غير ضريبية) — الإجمالي "
-                             f"{_nf.f2(res['grand_total'])} ريال\n"
-                             f"من حساب: {res.get('source_name', '—')}",
+                             + (f"(ضريبية) — الإجمالي "
+                                f"{_nf.f2(res['grand_total'])} ريال، منه "
+                                f"الضريبة {_nf.f2(res['vat'])}\n"
+                                if res["vat_applied"] else
+                                f"(غير ضريبية) — الإجمالي "
+                                f"{_nf.f2(res['grand_total'])} ريال\n")
+                             + self._disc_done_line(res)
+                             + ("إلى حساب: " if self._is_return()
+                                else "من حساب: ")
+                             + f"{res.get('source_name', '—')}",
                        "invoices", res["id"])
             # 5.2.0: الإيطاليات (0010 · 00010) فُصلت في فاتورةٍ مستقلة على
             # حساب «ايطالي / نواعم» — تُعرض وتُنشر كالأولى
@@ -4201,7 +4306,7 @@ class SalesScreen(QtWidgets.QWidget):
                 self._held_id = None
                 self.load_held()
             self.description.clear()
-            self.clear_items()
+            self._clear_items_now()      # رُحّلت أسطرها: لا بطاقة تُطوى
             self._clear_entry()
             self._update_mode()
             # المسوّدة تُمحى فور الترحيل — بديلٌ عن الذاكرة لا عن

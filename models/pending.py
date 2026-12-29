@@ -163,6 +163,19 @@ def get_held(conn, held_id):
     return json.loads(r["payload"])
 
 
+def held_wo_ids(conn):
+    """الأطقم المذكورة في المعلّقات — بطاقاتها تبقى ولو لم تُرحَّل بعد."""
+    ensure_schema(conn)
+    out = set()
+    for (p,) in conn.execute("SELECT payload FROM held_invoices"):
+        try:
+            out |= {int(i["wo_id"]) for i in json.loads(p).get("items") or []
+                    if i.get("wo_id")}
+        except (ValueError, TypeError, AttributeError):
+            continue
+    return out
+
+
 def drop_held(conn, held_id, username=None, reason="أُثبتت"):
     """يحذف المعلّقة — بعد ترحيلها أو بإلغائها."""
     ensure_schema(conn)

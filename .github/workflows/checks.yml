@@ -215,6 +215,8 @@ jobs:
           python tools/check_smooth_ui.py
           python tools/check_wal_guard.py
           python tools/check_doc_weight.py
+          python tools/check_purchase_screen.py
+          python tools/check_purchase_screen.py numeric
 
       - name: 4.93) أي جهاز وأي شاشة — المقاس والتكبير والنوافذ واللمس ومكان البيانات (5.12.97)
         run: |

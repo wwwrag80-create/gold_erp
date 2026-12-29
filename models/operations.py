@@ -97,9 +97,16 @@ def _one_move(conn, wo_ids, username):
         names = [r[0] for r in conn.execute(
             "SELECT work_order_no FROM work_orders WHERE id IN"
             f" ({','.join('?' * len(broken))})", broken)]
+        # 5.12.133: وبأي مستندٍ — كي يُعرف ما يُحذف أو يُصحَّح أولاً
+        why = wo_moves.broken_by(conn, broken, set().union(
+            *(before[w] for w in broken)))
         raise ValueError(
             "العملية تجعل حركة هذه الأطقم غير منتظمة (تخرج مرتين أو تعود"
-            " مرتين): " + "، ".join(names) + "\nلم يُحفظ شيء.")
+            " مرتين): " + "، ".join(names)
+            + ("\nلأن لها حركةً أخرى قائمة لا تصحّ معها:\n" + "\n".join(
+                f"   - {t}" for _i, t in why[:8])
+               + "\nاحذف تلك الحركة أولاً." if why else "")
+            + "\nلم يُحفظ شيء.")
     wo_moves.resync(conn, ids, username)
 
 

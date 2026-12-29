@@ -314,6 +314,11 @@ def violations(moves, start=None, full=None):
 
 # علامة الطقم المُدخَل ليُرتجع (`inventory.create_return_stub`)
 STUB_NOTE = "أُدخل عبر مرتجع"
+# 5.12.133: وطقمٌ جديد دخل بفاتورة مشتريات — بطاقته من سطر الفاتورة نفسه
+BUY_NOTE = "أُدخل بفاتورة مشتريات"
+STUB_NOTES = (STUB_NOTE, BUY_NOTE)
+# بطاقةٌ طُويت مع مستندها — تعود إن استُعيد (`inventory.retire_weight_stubs`)
+RETIRED_NOTE = " · طُويت مع مستندها"
 
 
 def birth(wo):
@@ -323,11 +328,39 @@ def birth(wo):
     try:
         if wo["entry_id"]:
             return IN_STOCK
-        if STUB_NOTE in str(wo["notes"] or ""):
+        if is_stub(wo):
             return SOLD
     except (KeyError, IndexError, TypeError):
         pass
     return None
+
+
+def is_stub(wo):
+    """بطاقةٌ وُلدت من سطر فاتورةٍ داخلة (مرتجعٌ أو شراء) بلا توريد."""
+    try:
+        if wo["entry_id"]:
+            return False
+        note = str(wo["notes"] or "")
+    except (KeyError, IndexError, TypeError):
+        return False
+    return any(n in note for n in STUB_NOTES)
+
+
+def opens_with(conn, wo, invoice_id=None):
+    """5.12.133: هل بدأ الطقم حياته بهذه الفاتورة؟ (`None`: لا حركة له بعد)
+
+    بطاقة الطقم الجديد تُنشأ بوزن سطره عند إضافته؛ فإن صُحِّح الوزن قبل
+    الترحيل أو بعده فالصحيح وزن الفاتورة التي أدخلته، لا ما كُتب أولاً —
+    كان الفرق يبقى «خارجاً عند الجهات» وهو لم يوجد قط."""
+    if not is_stub(wo) or wo["is_bulk"]:
+        return False
+    mv = moves_of(conn, wo["id"])
+    if any(m["kind"] == ADJ for m in mv):
+        return False                 # عُدّل وزن بطاقته صراحةً: يبقى كما عُدّل
+    if not mv:
+        return True
+    return (invoice_id is not None
+            and _by_date(mv)[0]["id"] == int(invoice_id))
 
 
 def _born(wo, moves):
@@ -514,6 +547,33 @@ def bad_ids(conn, wo_ids):
     return out
 
 
+def _doc_line(conn, wo_no, invoice_id):
+    """«الطقم N1: بيع S-00001 بتاريخ … — أحمد» — أو None لمستندٍ ذهب."""
+    from models import invoices as _iv
+    r = conn.execute(
+        "SELECT i.*, e.name party FROM invoices i"
+        " LEFT JOIN entities e ON e.id=i.customer_id WHERE i.id=?",
+        (invoice_id,)).fetchone()
+    return r and (f"الطقم {wo_no}: {_iv.move_word(r['kind'], _iv.trade_of(r))}"
+                  f" {r['invoice_no']} بتاريخ {r['invoice_date']}"
+                  f" — {r['party'] or '—'}")
+
+
+def broken_by(conn, wo_ids, before=()):
+    """5.12.133: ما كسرته العمليةُ بعينه — سطرٌ لكل حركةٍ لم تعد تصحّ:
+    «الطقم N1: بيع S-00001 بتاريخ … — أحمد». `before`: ما كان مكسوراً قبلها.
+
+    الرفض بلا سبب («العملية تجعل حركة الأطقم غير منتظمة») يُقرأ خطأً في
+    البرنامج؛ والسبب أن الطقم خرج بعد هذه الفاتورة بمستندٍ يُدلّ عليه."""
+    out = []
+    for wid in _singles(conn, wo_ids):
+        for i in sorted(bad_ids(conn, [wid]) - set(before)):
+            t = _doc_line(conn, _wo(conn, wid)["work_order_no"], i)
+            if t:
+                out.append((i, t))
+    return out
+
+
 def last_move(conn, wo_id):
     """آخر فاتورةٍ في السلسلة المنظّمة: {id, kind, date, w} أو None."""
     wo = _wo(conn, wo_id)
@@ -673,6 +733,31 @@ def whole_piece(conn, wo_id, invoice_id):
     seq = trail(mv, birth(wo), _full(wo))
     at = next((x for x in seq if x[0]["id"] == int(invoice_id)), None)
     return bool(at) and min(at[1:]) <= EPS and min(seq[-1][1:]) <= EPS
+
+
+def later_clashes(conn, wo_ids, invoice_ids):
+    """5.12.133: [(السطر، ما كان من الطقم حينها، المكتوب)] — مستنداتٌ
+    **أخرى** لهذه الأطقم صار المكتوب فيها غيرَ الموجود بعد العملية.
+
+    شراءٌ بوزنٍ جديد لطقمٍ سبق أن خرج ثم بِيع بذلك الوزن: حذفُه أو تعديله
+    يُبقي البيعَ بلا ما يغطّيه. كان الرفض يقول «رصيد الحساب أقل من أوزان
+    الأطقم» ولا يدلّ على البيع. الأكبر فرقاً أولاً."""
+    out = []
+    skip = {int(i) for i in invoice_ids}
+    for wid in _singles(conn, wo_ids):
+        wo = _wo(conn, wid)
+        mv = moves_of(conn, wid)
+        state = _init(mv, birth(wo), _full(wo))
+        for m in order(mv, birth(wo), _full(wo)):
+            was, state = state, _apply(state, m)
+            if m["kind"] == ADJ or m["id"] in skip:
+                continue
+            gap = abs(abs(state[0] - was[0]) - _w(m))
+            t = gap > 0.0105 and _doc_line(conn, wo["work_order_no"], m["id"])
+            if t:
+                out.append((gap, t, was[0] if m["kind"] == SALE else was[1],
+                            _w(m)))
+    return [x[1:] for x in sorted(out, key=lambda x: -x[0])]
 
 
 def weight_clashes(conn, wo_ids, invoice_ids):

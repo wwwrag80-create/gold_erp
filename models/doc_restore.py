@@ -246,13 +246,15 @@ def _restore(conn, entry_id, username):
         kind = _inv.doc_kind(inv["kind"], _inv.trade_of(inv))
         items = conn.execute(
             "SELECT it.work_order_id wid, it.registered_weight reg,"
-            " w.is_bulk, w.is_deleted, w.work_order_no FROM invoice_items it"
+            " w.is_bulk, w.is_deleted, w.work_order_no, w.notes"
+            " FROM invoice_items it"
             " JOIN work_orders w ON w.id=it.work_order_id"
             " WHERE it.invoice_id=?", (sid,)).fetchall()
-        from models.inventory import (adjust_bulk_wo, is_weight_no,
-                                      revive_weight_stubs)
+        from models.inventory import (adjust_bulk_wo, is_retired,
+                                      is_weight_no, revive_weight_stubs)
         gone = [r["work_order_no"] for r in items if r["is_deleted"]
-                and not is_weight_no(r["work_order_no"])]
+                and not is_weight_no(r["work_order_no"])
+                and not is_retired(r)]
         if gone:
             raise ValueError(
                 "حُذف من الخزنة بعد حذف الفاتورة: " + "، ".join(gone[:5])

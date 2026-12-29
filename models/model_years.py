@@ -265,11 +265,14 @@ def snapshot(conn):
             "SELECT w.*, e.entry_date ed, e.source_table src"
             " FROM work_orders w LEFT JOIN journal_entries e"
             " ON e.id=w.entry_id WHERE (w.is_deleted=0 OR ("
-            "  COALESCE(w.is_bulk,0)=0 AND (w.notes LIKE ? OR ("
+            "  COALESCE(w.is_bulk,0)=0 AND (((w.notes LIKE ? OR w.notes LIKE ?)"
+            "    AND w.notes NOT LIKE ?) OR ("
             "   e.is_deleted=0 AND EXISTS(SELECT 1 FROM wo_batch_lines l"
             "    WHERE l.work_order_id=w.id AND l.entry_id=w.entry_id)))))"
             " AND COALESCE(w.work_order_no,'') NOT LIKE '⚖%'" + svc
-            + " ORDER BY w.id", (f"%{wm.STUB_NOTE}%",)):
+            + " ORDER BY w.id", tuple(f"%{n}%" for n in wm.STUB_NOTES)
+            # 5.12.133: بطاقةٌ طُويت مع مستندها كأنها لم تكن
+            + (f"%{wm.RETIRED_NOTE}%",)):
         mv = moves.get(w["id"], [])
         bulk = bool(w["is_bulk"])
         sup = str(w["ed"] or w["created_at"] or "")[:10]
@@ -293,7 +296,8 @@ def snapshot(conn):
                     "مشتريات" if w["src"] == "set_purchases" else "توريد"),
             # القطعة نفسها إن سبق رقمها في سنةٍ قبلها: رصيدٌ افتتاحي أو
             # طقمٌ أُدخل عبر مرتجع — لا توريدٌ جديد بالرقم نفسه
-            "carry": is_open or wm.STUB_NOTE in str(w["notes"] or ""),
+            "carry": is_open or any(n in str(w["notes"] or "")
+                                    for n in wm.STUB_NOTES),
             "carried": False, "out_date": "", "holder": "—",
             "gone": bool(w["is_deleted"]), "was": was.get(w["id"], ()),
             "born": IN_STOCK, "ev": [], "ins": [], "outs": [],

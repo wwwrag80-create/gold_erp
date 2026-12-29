@@ -1293,7 +1293,9 @@ def item_history(conn, wo_no):
     rows.append({
         "kind": "توريد", "date": (src_entry["entry_date"] if src_entry
                                   else (wo["created_at"] or "")[:10]),
-        "party": ("أُدخل عبر مرتجع — بلا توريد"
+        "party": ("أُدخل بفاتورة مشتريات"
+                  if wo_moves.BUY_NOTE in str(wo["notes"] or "")
+                  else "أُدخل عبر مرتجع — بلا توريد"
                   if wo_moves.birth(wo) == wo_moves.SOLD
                   else (_bi["label"] if _bi else "خزينة التصنيع")),
         "batch": _bi,
@@ -1512,6 +1514,8 @@ def saved_model(conn, wo_no):
 
 # 5.12.100: رقمٌ غير موجود بِيع والخزنة بالأرقام («محلات»/«عميل»)
 NUMERIC_SALE_NOTE = "طقم غير مسجّل بِيع مباشرةً — الخزنة بالأرقام"
+# 5.12.133: طقمٌ جديد دخل بفاتورة مشتريات (فيه `wo_moves.BUY_NOTE`)
+PURCHASE_NOTE = "طقم جديد أُدخل بفاتورة مشتريات"
 
 
 def create_return_stub(conn, wo_no, gold, small_stones, big_stones,
@@ -1558,7 +1562,9 @@ def create_return_stub(conn, wo_no, gold, small_stones, big_stones,
          classify_item(wo_no, gold, small, big),
          notes, username))
     log_action(conn, username, "create", "work_orders", None,
-               f"طقم مرتجع غير مسجّل: {wo_no} بوزن مقيد {_nf.f2(reg, sep=False)}")
+               ("طقم جديد بالمشتريات" if notes == PURCHASE_NOTE else
+                "طقم مرتجع غير مسجّل")
+               + f": {wo_no} بوزن مقيد {_nf.f2(reg, sep=False)}")
     return get_wo_by_no(conn, wo_no)
 
 
@@ -1605,7 +1611,7 @@ def next_weight_label(conn):
     return f"{WEIGHT_PREFIX}{n + 1}"
 
 
-def retire_weight_stubs(conn, wo_ids, username):
+def retire_weight_stubs(conn, wo_ids, username, cards=True):
     """بطاقات أسطر الوزن التي لم يبقَ لها سطرٌ في فاتورةٍ قائمة (حُذف
     السطر من فاتورةٍ تُعدَّل، أو حُذفت الفاتورة) تُطوى كأنها لم تكن —
     فلا يبقى في المخزون ذهبٌ مخفيٌّ بلا رقمٍ يُرى ولا يُباع.
@@ -1614,18 +1620,41 @@ def retire_weight_stubs(conn, wo_ids, username):
       المشغول / دائن الأرصدة الافتتاحية) فتُحذف معه.
     * بطاقة مرتجعٍ بالوزن صارت «مباعة» ثانيةً: لا قيد لها — تُحذف فقط.
     وما بقي له سطرٌ في فاتورةٍ قائمة لا يُمسّ (مرتجعٌ أعاده إلى الخزنة ذهبٌ
-    في اليد فعلاً)."""
-    done = 0
+    في اليد فعلاً).
+
+    5.12.133: وكذلك بطاقة الطقم الجديد (`_line_card`) التي أنشأها سطر
+    مشترياتٍ أو مرتجعٍ لم يبقَ — حُذف السطر قبل الترحيل أو حُذفت فاتورته.
+    كانت تبقى طقماً «خارج الخزنة» لم يوجد قط: يُعدّ في دليل الموديلات
+    وأوزانها، ويُقترح وزنه الأول إن أُعيد إدخال الباركود."""
+    from models.wo_moves import RETIRED_NOTE
+    done, held = 0, None
     for wid in dict.fromkeys(i for i in (wo_ids or []) if i):
         wo = conn.execute("SELECT * FROM work_orders WHERE id=?"
                           " AND is_deleted=0", (wid,)).fetchone()
-        if not wo or not is_weight_no(wo["work_order_no"]):
+        card = cards and wo is not None and _line_card(wo)
+        if not wo or not (card or is_weight_no(wo["work_order_no"])):
             continue
         live = conn.execute(
             "SELECT 1 FROM invoice_items it JOIN invoices i"
             " ON i.id=it.invoice_id AND i.is_deleted=0"
             " WHERE it.work_order_id=? LIMIT 1", (wid,)).fetchone()
         if live:
+            continue
+        if card:
+            if held is None:
+                from models import pending
+                held = pending.held_wo_ids(conn)
+            if wid in held or conn.execute(
+                    "SELECT 1 FROM wo_weight_edits WHERE work_order_id=?"
+                    " LIMIT 1", (wid,)).fetchone():
+                continue             # في فاتورةٍ معلّقة، أو عُدّل وزنه صراحةً
+            conn.execute("UPDATE work_orders SET is_deleted=1,"
+                         " notes=COALESCE(notes,'')||? WHERE id=?",
+                         (RETIRED_NOTE, wid))
+            log_action(conn, username, "soft_delete", "work_orders", wid,
+                       f"طيّ بطاقة الباركود {wo['work_order_no']}: لم يبقَ له"
+                       " سطرٌ في فاتورة")
+            done += 1
             continue
         if wo["status"] == "in_stock" and wo["entry_id"]:
             e = conn.execute("SELECT is_deleted FROM journal_entries"
@@ -1641,13 +1670,43 @@ def retire_weight_stubs(conn, wo_ids, username):
     return done
 
 
+def _line_card(wo):
+    """بطاقةٌ لم ينشئها إلا سطر فاتورة: طقمٌ جديد بالمشتريات أو مرتجعٌ غير
+    مسجّل (أو بيعٌ والخزنة بالأرقام) — لا توريد لها ولا رصيد افتتاحي."""
+    from models import wo_moves
+    if wo["is_bulk"] or wo["entry_id"] or is_weight_no(wo["work_order_no"]):
+        return False
+    return (wo_moves.is_stub(wo)
+            or str(wo["notes"] or "").startswith(NUMERIC_SALE_NOTE))
+
+
+def is_retired(wo):
+    """بطاقةٌ طُويت مع مستندها — تعود باستعادته (لا ما حذفه المستخدم)."""
+    from models.wo_moves import RETIRED_NOTE
+    return RETIRED_NOTE in str(wo["notes"] or "")
+
+
 def revive_weight_stubs(conn, wo_ids, username):
     """عكس `retire_weight_stubs` (5.12.119): فاتورةٌ فيها سطرٌ بالوزن وحده
     تُستعاد بعد حذفها — تعود بطاقته المخفية، وقيدُ إثباتها إن كان لها قيد
     طُوي معها. (كانت الاستعادة تُرفض.)"""
+    from models.wo_moves import RETIRED_NOTE
     for wid in dict.fromkeys(i for i in (wo_ids or []) if i):
         wo = conn.execute("SELECT * FROM work_orders WHERE id=?"
                           " AND is_deleted=1", (wid,)).fetchone()
+        if wo and is_retired(wo):
+            if get_wo_by_no(conn, wo["work_order_no"]):
+                raise ValueError(
+                    f"الباركود {wo['work_order_no']} أُدخل من جديد بعد حذف"
+                    " هذه الفاتورة — لا يدخل مرتين.\nاحذف إدخاله الجديد"
+                    " أولاً إن أردت استعادتها.")
+            conn.execute("UPDATE work_orders SET is_deleted=0,"
+                         " notes=REPLACE(notes,?,'') WHERE id=?",
+                         (RETIRED_NOTE, wid))
+            log_action(conn, username, "restore", "work_orders", wid,
+                       f"عودة بطاقة الباركود {wo['work_order_no']} مع"
+                       " استعادة فاتورته")
+            continue
         if not wo or not is_weight_no(wo["work_order_no"]):
             continue
         conn.execute("UPDATE work_orders SET is_deleted=0 WHERE id=?", (wid,))
