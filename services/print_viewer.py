@@ -185,6 +185,7 @@ def toolbar(title, landscape=False, extra=""):
         f'<style id="jvpage"></style><style id="jvzoom"></style>'
         "<script>(function(){"
         f"var land={'true' if landscape else 'false'},z=100;"
+        "window.jvLand=function(){return land;};"
         "window.jvOrient=function(){land=!land;"
         "document.getElementById('jvo').textContent=land?'أفقي':'عمودي';"
         "document.getElementById('jvpage').textContent=land?"

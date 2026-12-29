@@ -30,6 +30,9 @@ PRINT_CSS = """
   @page {
     size: %(size)s;
     margin: %(margin)s;
+    /* 5.12.129: «1/2» كانت نافذة الطباعة تكتبه من عندها أسفل الورقة على
+       جهازٍ جديد. خانةُ هامشٍ لنا — ولو فارغة — تلغي ما تضيفه هي */
+    @bottom-right { content: ""; }
   }
   * { box-sizing: border-box; }
   html, body {
@@ -60,6 +63,9 @@ PRINT_CSS = """
     padding: 10px;
     display: flex;
     flex-direction: column;
+    /* مستندٌ من صفحتين: الإطار وحاشيته في كل صفحة كأنها ورقةٌ مستقلة */
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
   }
   .sheet-body { flex: 1 1 auto; }
   /* المعاينة بعرض الورقة نفسه: ما يتّسع على الشاشة يتّسع على الورق،
@@ -155,9 +161,31 @@ PRINT_CSS = """
                                      text-align: center; white-space: nowrap; }
   table.ca-bal th { background: #F7F3EA; font-weight: bold; }
 
+  .jv-frame { display: none; }
   @media print {
     .noprint { display: none !important; }
-    .sheet { border: 1px solid #C9C0AC; }
+    /* أقصر الارتفاعين: ورقٌ أقصر من A4 لا يدفع المستند إلى صفحةٍ ثانية */
+    .sheet { border: 1px solid #C9C0AC;
+             min-height: min(%(minheight)s, calc(100vh - 2mm)); }
+    /* 5.12.129: إطارٌ بطول الورقة كلها في **كل** صفحة — كان إطار المستند
+       نفسه، فينقطع أسفل الأولى ويقصر في الأخيرة */
+    .jv-frame { display: block; position: fixed; inset: 0.3mm;
+                border: 1px solid #C9C0AC; border-radius: 6px;
+                pointer-events: none; }
+    body:has(> .jv-frame) .sheet { border-color: transparent; min-height: 0; }
+  }
+  /* فاتورةٌ تزيد قليلاً على صفحة: تضيق أسطرها وصورها فتكفيها صفحة
+     (`onepage` في FIT_SCRIPT) */
+  .jv-tight table.items th, .jv-tight table.items td,
+  .jv-tight table.wide td, .jv-tight table.titlebar td {
+    padding-top: 3px !important; padding-bottom: 3px !important; }
+  .jv-tight table { margin: 4px 0; }
+  .jv-tight table.lh img { max-height: 78px; }
+  .jv-tight img.jv-ph { height: var(--jvh, 44px) !important;
+                        vertical-align: middle; }
+  @media print {
+    .jv-tight img.jv-ph { height: clamp(28px, calc((100vh - var(--jvo))
+      / var(--jvn) - var(--jvx)), 44px) !important; }
   }
 
   /* شريط الأدوات على الشاشة فقط */
@@ -218,11 +246,42 @@ function fit(){
       t.style.zoom=String(Math.floor((room-3)/need*1000)/1000);}
   }
 }
+/* 5.12.129: فاتورةُ ثلاثة عشر طقماً بصورها كانت تخرج في صفحتين — سطرٌ
+   واحد والإجمالي في الثانية. إن كفاها أن تضيق أسطرها وتصغر صورها قليلاً
+   ضاقت لصفحةٍ واحدة، وإلا بقيت كما هي على صفحتين. القياس نسبةٌ إلى عرض
+   الورقة (194 ملم) فلا يؤثر فيه تكبير الشاشة. ومقاس الصورة على الورق من
+   ارتفاع الورقة نفسها (`100vh`): A4 أو Letter، تُملأ أيّهما كانت. */
+function onepage(){
+  var b=document.querySelector('.sheet-body'), d=document.body;
+  if(!b){return;}
+  d.classList.remove('jv-tight');
+  if(!b.querySelector('.inv-simple,img.jv-ph')){return;}
+  /* الجوال (نافذةٌ أضيق من الورقة) والورقة العرضية: كما هي */
+  if(b.clientWidth<650||(window.jvLand&&window.jvLand())){return;}
+  var s=d.style, k=188.2/b.clientWidth, i, n=0, rows=0;
+  function tall(){b.style.flex='none';var h=b.scrollHeight*k;
+    b.style.flex='';return h;}
+  if(tall()<=256){return;}
+  d.classList.add('jv-tight'); s.setProperty('--jvh','28px');
+  var h=tall();
+  if(h>273){d.classList.remove('jv-tight');return;}
+  var ph=b.querySelectorAll('img.jv-ph');
+  for(i=0;i<ph.length;i++){var r=ph[i].closest('tr');
+    if(r&&r.offsetHeight){n++;rows+=r.offsetHeight*k;}}
+  if(!n){return;}
+  var rest=h-rows+7, x=rows/n-28*25.4/96;      /* ملم: ما سوى الصور */
+  s.setProperty('--jvo',rest.toFixed(1)+'mm');
+  s.setProperty('--jvn',String(n));
+  s.setProperty('--jvx',x.toFixed(2)+'mm');
+  s.setProperty('--jvh',Math.max(28,Math.min(44,
+    ((281-rest)/n-x)*96/25.4)).toFixed(1)+'px');
+}
+function all(){fit();onepage();}
 function go(){ if(document.fonts&&document.fonts.ready){
-  document.fonts.ready.then(fit);} else {fit();} }
+  document.fonts.ready.then(all);} else {all();} }
 window.jvFit=go;
 window.addEventListener('load',go);
-window.addEventListener('beforeprint',fit);
+window.addEventListener('beforeprint',all);
 if(window.matchMedia){var m=window.matchMedia('print');
   if(m.addListener){m.addListener(function(e){if(e.matches){fit();}});}}
 })();</script>"""
@@ -385,6 +444,7 @@ def build_page(doc_type, doc_id, auto_print=True, viewer=False, **kw):
         + (PRINT_CSS % setup) + extra_css +
         f"</head><body dir='rtl'>{toolbar}"
         f"<div class='sheet'><div class='sheet-body'>{inner}</div></div>"
+        "<div class='jv-frame'></div>"
         f"{FIT_SCRIPT}{script}</body></html>")
 
 

@@ -663,7 +663,8 @@ def _model_thumb(model_no, h=44, path=None):
             if len(_PTHUMB) > 300:
                 _PTHUMB.clear()
             _PTHUMB[key] = uri
-        return (f'<img src="{uri}" height="{int(h)}" style="height:{int(h)}px;'
+        return (f'<img class="jv-ph" src="{uri}" height="{int(h)}"'
+                f' style="height:{int(h)}px;'
                 ' max-width:100%; background:transparent; border:0;">')
     except Exception:
         return ""

@@ -207,7 +207,9 @@ jobs:
         run: python tools/check_ledger_web.py
 
       - name: 4.92) نوع الفاتورة مفصّلة/مختصرة — آخر اختيارٍ لكل شاشة (5.12.96)
-        run: python tools/check_invoice_layout.py
+        run: |
+          python tools/check_invoice_layout.py
+          python tools/check_print_paper.py
 
       - name: 4.93) أي جهاز وأي شاشة — المقاس والتكبير والنوافذ واللمس ومكان البيانات (5.12.97)
         run: |
