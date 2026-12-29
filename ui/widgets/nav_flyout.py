@@ -18,7 +18,8 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ui import theme
 
-WIDTH = 270
+WIDTH = 270                                # المعتاد — ويتسع لأطول اسم
+MAX_WIDTH = 460
 NAV_KEY_ROLE = QtCore.Qt.UserRole + 1      # كما في `main_window`
 NAV_SUB_ROLE = QtCore.Qt.UserRole + 2
 
@@ -132,7 +133,6 @@ class NavFlyout(QtWidgets.QFrame):
             empty.setStyleSheet(f"color: {tk['muted']}; padding: 8px;")
             il.addWidget(empty)
         il.addStretch(1)
-        self.setFixedWidth(WIDTH)
         self.fit_height(10000)
 
     def fit_height(self, max_h):
@@ -146,6 +146,12 @@ class NavFlyout(QtWidgets.QFrame):
         need = self._inner.layout().sizeHint().height() + 10
         room = max(80, int(max_h) - self._head_h - 16)
         self._scroll.setFixedHeight(min(need, room))
+        # 5.12.127: والعرض بقدر أطول اسم شاشةٍ فيها — فلا يُقصّ اسم
+        wide = max([b.sizeHint().width() for b in self.buttons]
+                   + [self.title.sizeHint().width()])
+        bar = self._scroll.verticalScrollBar().sizeHint().width() \
+            if need > room else 0
+        self.setFixedWidth(min(MAX_WIDTH, max(WIDTH, wide + bar + 18)))
         self.adjustSize()
 
     # ── الاختيار ──

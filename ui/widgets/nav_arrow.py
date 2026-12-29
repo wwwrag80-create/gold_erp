@@ -23,6 +23,17 @@ GAP = 10          # بُعدها عن حافة البند
 RESERVE = BADGE + GAP + 6
 
 
+def used_width(icon, kids):
+    """ما يأخذه البند من عرضه لغير الاسم: الحشو والهامش والأيقونة والسهم."""
+    return 24 + 16 + (icon + 8 if icon else 0) + (RESERVE if kids else 0)
+
+
+def item_font(tree, item):
+    """الخط الذي يُرسم به البند: خطّه الخاص فوق خط القائمة."""
+    f = item.data(0, QtCore.Qt.FontRole)
+    return QtGui.QFont(f).resolve(tree.font()) if f is not None else tree.font()
+
+
 def _has_children(index):
     try:
         return bool(index.model().hasChildren(index))
@@ -40,8 +51,8 @@ class NavArrowDelegate(QtWidgets.QStyledItemDelegate):
         if not _has_children(index) or not option.text:
             return
         # مكانٌ محجوز للسهم: يُختصر الاسم الطويل قبل أن يبلغه
-        icon_w = option.decorationSize.width() + 8 if not option.icon.isNull() else 0
-        avail = option.rect.width() - 24 - 16 - icon_w - RESERVE
+        icon_w = 0 if option.icon.isNull() else option.decorationSize.width()
+        avail = option.rect.width() - used_width(icon_w, True)
         if avail > 20:
             option.text = option.fontMetrics.elidedText(
                 option.text, QtCore.Qt.ElideRight, avail)

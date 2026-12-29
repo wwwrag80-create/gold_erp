@@ -732,7 +732,6 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QAbstractItemView.DoubleClicked
             | QtWidgets.QAbstractItemView.EditKeyPressed)
         self.sidebar.setObjectName("sidebar")
-        self.sidebar.setFixedWidth(260)
         self.sidebar.setHeaderHidden(True)
         self.sidebar.setIndentation(14)
         # سهمٌ ذهبيٌّ بارز بجانب كل مجموعةٍ تحتها شاشات (◂ مطويّة · ▾ مفتوحة)
@@ -817,12 +816,15 @@ class MainWindow(QtWidgets.QMainWindow):
 
         # الشريط الجانبي ثابت على اليمين دائماً (RTL يضعه يميناً)،
         # كاملاً إلى أسفل النافذة — شجرة التنقل وحدها.
-        self.side_panel = QtWidgets.QWidget(self)
-        self.side_panel.setFixedWidth(260)
+        from ui.widgets import nav_width
+        self.side_panel = nav_width.NavPanel(self)
         sp = QtWidgets.QVBoxLayout(self.side_panel)
         sp.setContentsMargins(0, 0, 0, 0)
         sp.setSpacing(0)
         sp.addWidget(self.sidebar, 1)
+        # 5.12.127: العرض بقدر أطول اسمٍ في القائمة — لا يُقصّ «العملاء —
+        # المبيعات والسداد»
+        nav_width.install(self.sidebar, self.side_panel)
         # الحالة المحفوظة من `switch` أثناء التهيئة تُطبَّق الآن
         self.side_panel.setVisible(getattr(self, "_panel_visible", True))
 
