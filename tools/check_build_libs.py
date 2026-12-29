@@ -53,5 +53,17 @@ for f in sorted((ROOT / ".github/workflows").glob("*.yml")):
             continue
         loose.append((f.name, ln))
 check("لا بناء يأخذ مكتبةً غير مثبّتة", not loose, loose)
+try:
+    import yaml
+except ImportError:
+    yaml = None
+if yaml:                         # سطرٌ واحد مكسور يُسقط الفحص كله بلا تشغيل
+    broken = []
+    for f in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        try:
+            assert yaml.safe_load(f.read_text(encoding="utf-8"))["jobs"]
+        except Exception as e:                           # noqa: BLE001
+            broken.append((f.name, str(e)[:120]))
+    check("وكل ملفات البناء تُقرأ", not broken, broken)
 print(f"\n{len(OK)} ✔   {len(BAD)} ✘")
 sys.exit(1 if BAD else 0)
