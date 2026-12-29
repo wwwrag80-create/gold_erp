@@ -19,6 +19,7 @@ from ui.widgets.common import (ask, big_label, date_edit, dstr, err, fill,
 from services import numfmt as _nf
 from services import work_year as _wy
 from ui.widgets.wrap_row import WrapRow
+from core import safefile
 
 
 class WorkshopAccountsScreen(QtWidgets.QWidget):
@@ -152,10 +153,10 @@ class WorkshopAccountsScreen(QtWidgets.QWidget):
 
     def _save_state(self):
         try:
-            self._state_path().write_text(
-                json.dumps([{k: r[k] for k in ("id", "code", "name")}
-                            for r in self.rows], ensure_ascii=False),
-                encoding="utf-8")
+            safefile.write_json(
+                self._state_path(),
+                [{k: r[k] for k in ("id", "code", "name")}
+                 for r in self.rows], keep=True)
         except Exception:
             pass
 

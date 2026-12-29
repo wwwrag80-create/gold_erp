@@ -92,6 +92,8 @@ jobs:
 
       - name: محرّك قاعدة البيانات المصلَح (5.12.131)
         run: python tools/ci_sqlite_dll.py
+      - name: مكتبة التشفير الأحدث (5.12.134)
+        run: python tools/ci_openssl_dll.py
 
       - name: بناء الملف الواحد (للمقارنة)
         run: python tools/ci_build_exe.py
@@ -103,6 +105,8 @@ jobs:
         shell: pwsh
         run: |
           python tools/ci_sqlite_dll.py --verify dist\gold_erp
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python tools/ci_openssl_dll.py --verify dist\gold_erp
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python tools/check_wal_guard.py
           exit $LASTEXITCODE
@@ -328,10 +332,16 @@ jobs:
           python -m pip install "PyQt5==5.15.11" qrcode pillow python-barcode pyinstaller "PyQt-Fluent-Widgets==1.11.3"
       - name: محرّك قاعدة البيانات المصلَح (5.12.131)
         run: python tools/ci_sqlite_dll.py
+      - name: مكتبة التشفير الأحدث (5.12.134)
+        run: python tools/ci_openssl_dll.py
       - name: بناء نسخة المجلد 32-بت
         run: python tools/ci_build_exe.py --onedir --no-webengine --same-name
       - name: المحرّك المصلَح داخل البناء
-        run: python tools/ci_sqlite_dll.py --verify dist/gold_erp
+        run: |
+          python tools/ci_sqlite_dll.py --verify dist/gold_erp
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python tools/ci_openssl_dll.py --verify dist/gold_erp
+          exit $LASTEXITCODE
       - name: تعمل وتظهر بوابتها
         shell: pwsh
         run: ./tools/folder_pack/ci_gate.ps1 -Exe dist\gold_erp\gold_erp.exe -Tag x86 -Want "32-bit"

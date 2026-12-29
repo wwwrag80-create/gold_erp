@@ -109,6 +109,19 @@ _ALIASES = {
 }
 
 
+def _safe():
+    """كتابةٌ تصمد لانقطاع الكهرباء — يُستورد عند الحاجة وحدها."""
+    from core import safefile
+    return safefile
+
+
+def _perm(p):
+    try:
+        return None if os.name == "nt" else (os.stat(p).st_mode & 0o777)
+    except OSError:
+        return None
+
+
 def _normalize_key(k):
     """يوحّد اسم المفتاح: أحرف كبيرة، بلا مسافات، مع تصحيح الإملاء."""
     k = (k or "").strip().upper().replace(" ", "").replace("-", "_")
@@ -131,7 +144,7 @@ def _load_seed():
     try:
         if not p.exists():
             return data
-        for line in p.read_text(encoding="utf-8").splitlines():
+        for line in _safe().read_text(p, None).splitlines():
             line = line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
@@ -225,8 +238,8 @@ def adopt_from_data():
         return False
     try:
         USER_DIR.mkdir(parents=True, exist_ok=True)
-        (USER_DIR / SEED_NAME).write_text(public_text(url, key),
-                                          encoding="utf-8")
+        _safe().write_text(USER_DIR / SEED_NAME, public_text(url, key),
+                           keep=True)
     except Exception:
         return False
     reload()
@@ -244,7 +257,7 @@ def persist_public_cloud():
     try:
         if p.exists() and p.read_text(encoding="utf-8") == want:
             return False
-        p.write_text(want, encoding="utf-8")
+        _safe().write_text(p, want, keep=True)
         return True
     except Exception:
         return False
@@ -270,7 +283,7 @@ def save_public_cloud(url, key):
             c in url + key for c in "\r\n\0 "):
         raise ValueError("الرابط أو المفتاح غير صحيح")
     p = USER_DIR / SEED_NAME
-    p.write_text(public_text(url, key), encoding="utf-8")
+    _safe().write_text(p, public_text(url, key), keep=True)
     reload()
     return str(p)
 
@@ -324,7 +337,7 @@ def write_env(**kw):
     lines += [f"{k}={v}" for k, v in sorted(current.items())]
     target = env_write_target()
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _safe().write_text(target, "\n".join(lines) + "\n", mode=_perm(target))
     ENV_FILE = target
     reload()
     return str(target)
@@ -392,14 +405,14 @@ def save_publish_key(key, url=None):
     url = str(url if url is not None else _publish_file().get("url", "")
               ).strip().rstrip("/")
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"url": url, "key": key}), encoding="utf-8")
+    _safe().write_text(p, json.dumps({"url": url, "key": key}), mode=0o600)
     try:
         os.chmod(str(p), 0o600)
     except Exception:
         pass
     return str(p)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(key + "\n", encoding="utf-8")
+    _safe().write_text(p, key + "\n", mode=0o600)
     try:
         os.chmod(str(p), 0o600)
     except Exception:

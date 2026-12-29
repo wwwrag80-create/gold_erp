@@ -14,6 +14,7 @@ from pathlib import Path
 from PyQt5 import QtCore, QtWidgets
 
 from ui import kit
+from core import safefile
 
 CONFIG_FILE = "dashboard_cards.json"
 
@@ -44,7 +45,7 @@ def load_config():
     try:
         p = config_path(read=True)
         if p.exists():
-            data = json.loads(p.read_text(encoding="utf-8"))
+            data = json.loads(safefile.read_text(p))
             if isinstance(data, dict):
                 return {
                     "order": list(data.get("order") or []),
@@ -62,8 +63,7 @@ def load_config():
 
 def save_config(cfg):
     try:
-        config_path().write_text(
-            json.dumps(cfg, ensure_ascii=False, indent=1), encoding="utf-8")
+        safefile.write_json(config_path(), cfg, indent=1, keep=True)
         return True
     except Exception:
         return False

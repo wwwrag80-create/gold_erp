@@ -245,7 +245,8 @@ if len(sys.argv) > 1 and sys.argv[1] == "--main-pc":
         if r.rsplit(".", 1)[0] not in inside
         and not r.startswith(("cache/", "barcodes/"))    # تُبنى وحدها
         and not r.startswith("fatoora/egs_")             # مفتاح الهيئة
-        and not r.endswith(("-wal", "-shm", "-journal")))
+        # ونسخٌ ثانية من ملفاتٍ داخلها (core/safefile.py)
+        and not r.endswith(("-wal", "-shm", "-journal", ".twin", ".check")))
     # ما على الجهاز لحظة أخذ النسخة — يُقارن به الجهاز الجديد
     out.joinpath("dump.json").write_text(json.dumps(dump(base)),
                                          encoding="utf-8")

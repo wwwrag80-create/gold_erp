@@ -13,13 +13,13 @@
     برمز OTP جديد، والسلسلة تستمر من القاعدة.
 """
 import json
-import os
 import re
 import threading
 import uuid
 from pathlib import Path
 
 import config
+from core import safefile
 
 KEY = "fatoora.profile"
 ENVS = (("simulation", "بيئة المحاكاة (للتجربة قبل الإطلاق)"),
@@ -264,22 +264,17 @@ def load_keys(env):
         # 5.12.116: ويندوز يرفض القراءة لحظة تبديل الملف أو فحصه — وكان ذلك
         # يُقرأ «غير مربوط بالهيئة». يُعاد (نحو ثانية)
         from services.usb_mirror import _read_json
-        return _read_json(p, sure=True, io=_KEYS_IO)
+        return _read_json(p, sure=True, io=_KEYS_IO, keep=True)
     except Exception:
         return {}
 
 
 def save_keys(env, data):
     p = _keys_path(env)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1),
-                   encoding="utf-8")
-    from services.usb_mirror import _replace
-    _replace(tmp, p, io=_KEYS_IO)               # كتابةٌ ذرّية تصبر على المشغول
-    try:
-        os.chmod(p, 0o600)                      # للمالك وحده حيث يُدعم
-    except Exception:
-        pass
+    # 5.12.134: المفتاح يصل القرص قبل أن يأخذ مكان سابقه، ونسخةٌ ثانية بجواره
+    # — مفتاحٌ يتلفه انقطاع الكهرباء لا يعود إلا بربطٍ جديد مع الهيئة
+    safefile.write_json(p, data, indent=1, keep=True, mode=0o600,
+                        io=_KEYS_IO)
     return data
 
 

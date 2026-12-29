@@ -17,6 +17,7 @@
 import os
 import threading
 from pathlib import Path
+from core import safefile
 
 # هوية المصنع النشطة في هذه الجلسة (تُضبط بعد تسجيل الدخول).
 #
@@ -80,9 +81,9 @@ def _link_tenant_path():
 def remember_link_tenant(tid):
     try:
         p = _link_tenant_path()
-        if p.exists() and p.read_text(encoding="utf-8").strip() == tid:
+        if p.exists() and safefile.read_text(p, None).strip() == tid:
             return
-        p.write_text(tid, encoding="utf-8")
+        safefile.write_text(p, tid, keep=True)
     except Exception:
         pass
 
@@ -90,7 +91,7 @@ def remember_link_tenant(tid):
 def link_tenant():
     """آخر مصنعٍ دخل على هذا الجهاز — أو None."""
     try:
-        t = _link_tenant_path().read_text(encoding="utf-8").strip()
+        t = safefile.read_text(_link_tenant_path(), None).strip()
         return t or None
     except Exception:
         return None

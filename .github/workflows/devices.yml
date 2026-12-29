@@ -113,6 +113,7 @@ jobs:
           tools/check_photo_print.py tools/check_invoice_layout.py
           tools/check_print_paper.py tools/check_dash_accounts.py
           tools/check_edit_snaps.py tools/check_wal_guard.py
+          tools/check_power_cut.py tools/check_damaged_db.py
           tools/check_doc_weight.py tools/check_purchase_screen.py
           tools/check_model_profit_print.py tools/check_usb_mirror.py
           tools/check_usb_restore.py tools/check_restore.py

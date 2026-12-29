@@ -20,6 +20,8 @@ import threading
 import time
 from pathlib import Path
 
+from core import safefile
+
 IDLE = 20 * 60
 START_WAIT = 9.0
 
@@ -39,7 +41,7 @@ def credentials():
     import config
     f = Path(str(config.BASE_DIR)) / "data" / "hotspot.json"
     try:
-        d = json.loads(f.read_text(encoding="utf-8"))
+        d = json.loads(safefile.read_text(f))
         if d.get("ssid") and len(d.get("password") or "") >= 8:
             return {"ssid": str(d["ssid"]), "password": str(d["password"])}
     except (OSError, ValueError, AttributeError):
@@ -48,7 +50,7 @@ def credentials():
          "password": "".join(secrets.choice("23456789") for _ in range(8))}
     try:
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps(d), encoding="utf-8")
+        safefile.write_json(f, d, keep=True)
     except OSError:
         pass
     return d

@@ -6,6 +6,7 @@ on:
       - "services/ca_roots.py"
       - "services/fatoora/**"
       - "tools/win_zatca_tls.py"
+      - "tools/ci_openssl_dll.py"
       - ".github/workflows/zatca-windows.yml"
   workflow_dispatch:
 permissions:
@@ -19,6 +20,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: مكتبة التشفير التي يحملها البرنامج
+        run: python tools/ci_openssl_dll.py
+        env:
+          PYTHONUTF8: "1"
       - name: الدورة الكاملة على جهازٍ بلا جذر شهادة الهيئة
         run: python tools/win_zatca_tls.py
         env:

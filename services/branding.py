@@ -23,6 +23,7 @@ import json
 from pathlib import Path
 
 import config
+from core import safefile
 
 KEY = "factory_identity"
 
@@ -309,8 +310,9 @@ def _write_image(b64, stem):
     p = _dir() / f"{stem}_{h}{ext}"
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        if not p.exists():
-            p.write_bytes(raw)
+        # 5.12.134: وملفٌّ بالاسم نفسه أتلفه انقطاع الكهرباء يُكتب من جديد
+        if not p.exists() or p.read_bytes() != raw:
+            safefile.write_bytes(p, raw)
         # صور النسخ السابقة لا حاجة لها
         for old in p.parent.glob(f"{stem}_*"):
             if old != p:
@@ -363,10 +365,10 @@ def _write_mirror(d):
         m = _mirror()
         if d is None:
             if m.exists():
-                m.unlink()
+                safefile.remove(m)
             return
         m.parent.mkdir(parents=True, exist_ok=True)
-        m.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        safefile.write_json(m, d, keep=True)
     except OSError:
         pass
 

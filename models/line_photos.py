@@ -14,8 +14,10 @@
 وإلا صورة السطر (`line_image`) — فلا تتعارض الصورتان أبداً.
 """
 import os
-import shutil
 from pathlib import Path
+
+from core import safefile
+from database.database import after_commit
 
 MAX_BYTES = 8 * 1024 * 1024
 
@@ -79,7 +81,7 @@ def stage(src_path):
     import uuid
     src = check_file(src_path)
     dst = pending_dir() / f"{uuid.uuid4().hex}{src.suffix.lower()}"
-    shutil.copyfile(src, dst)
+    safefile.copy(src, dst)
     return str(dst)
 
 
@@ -111,6 +113,14 @@ def here(path):
     return ""
 
 
+def _unlink(files):
+    for f in files:
+        try:
+            f.unlink()
+        except OSError:
+            pass
+
+
 def attach(conn, invoice_id, work_order_id, src_path, username=None):
     """ينسخ الصورة إلى مساحة المصنع ويربطها بسطر الفاتورة — وتحلّ محلّ
     صورةٍ سابقة للسطر نفسه. يعيد مسار النسخة."""
@@ -128,18 +138,18 @@ def attach(conn, invoice_id, work_order_id, src_path, username=None):
         dst = photos_dir() / (f"inv{iid}_wo{wid}_{uuid.uuid4().hex[:10]}"
                               f"{src.suffix.lower()}")
     if src.resolve() != dst.resolve():
-        shutil.copyfile(src, dst)
+        # 5.12.134: تصل القرص قبل أن تُثبَّت الفاتورة التي تذكرها
+        safefile.copy(src, dst)
     os.utime(dst, None)
+    # والقديمة (وصورة الانتظار) تُحذف بعد ثبوت الفاتورة لا قبله: إلغاؤها أو
+    # انقطاع الكهرباء يعيدها إلى صورتها السابقة — فلا يُحذف ملفها قبل ذلك
+    gone = []
     if old is not None and old.resolve() != dst.resolve():
-        try:
-            old.unlink()
-        except OSError:
-            pass
+        gone.append(old)
     if _is_pending(src) and src.resolve() != dst.resolve():
-        try:
-            src.unlink()             # انتهى انتظارها — صارت للفاتورة
-        except OSError:
-            pass
+        gone.append(src)             # انتهى انتظارها — صارت للفاتورة
+    new = [dst] if src.resolve() != dst.resolve() else []
+    after_commit(lambda: _unlink(gone), lambda: _unlink(new))
     conn.execute(
         "INSERT INTO invoice_photos(invoice_id, work_order_id, file,"
         " created_by) VALUES(?,?,?,?) ON CONFLICT(invoice_id, work_order_id)"
@@ -185,10 +195,7 @@ def remove(conn, invoice_id, work_order_id):
                      " work_order_id=?", (int(invoice_id),
                                           int(work_order_id or 0)))
     if p is not None:
-        try:
-            p.unlink()
-        except OSError:
-            pass
+        after_commit(lambda: _unlink([p]))
     return p is not None
 
 

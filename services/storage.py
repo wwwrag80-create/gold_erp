@@ -25,11 +25,14 @@
 البيانات مفقودةً أو تالفة تُستعاد من أحدث نسخةٍ سليمة، والتالفة تُحفظ جانباً.
 """
 import os
+import re
 import shutil
 import sys
 import threading
 from datetime import datetime
 from pathlib import Path
+
+from core import safefile
 
 APP_FOLDER = "TreeSoft"
 BACKUP_FOLDER = "TreeSoft_Backups"
@@ -258,8 +261,12 @@ def safe_copy_db(source, dest):
     try:
         dst_con = sqlite3.connect(str(dest))
         try:
+            # رقم إصدار الجداول يُؤخذ معها (المحرّك يضع غيره في النسخة): به
+            # يُعرف لاحقاً أن وصف الجداول لم يتغيّر (`_fix_schema`)
+            ver = src_con.execute("PRAGMA schema_version").fetchone()[0]
             # 64 صفحة لكل دفعة، مع تنفّس 2 مللي ثانية بينها
             _copy_pages(src_con, dst_con)
+            dst_con.execute(f"PRAGMA schema_version = {int(ver)}")
         finally:
             dst_con.close()
     finally:
@@ -298,6 +305,7 @@ def _write_copy(source, dest):
                 # القاعدة نفسها تالفة: تُحفظ كما هي (قبل استرجاعٍ يصلحها)
                 part.unlink(missing_ok=True)
                 shutil.copy2(source, part)
+                safefile.flush(part)
         os.replace(part, dest)
     except Exception as e:
         if _disk_full(e):
@@ -358,7 +366,7 @@ def make_backup(reason="auto", src=None, force=False, purge=True):
         f = data_dir() / name
         if f.exists():
             try:
-                shutil.copy2(f, dest_dir / f"{name}_{stamp}.bak")
+                safefile.copy(f, dest_dir / f"{name}_{stamp}.bak", times=True)
             except Exception:
                 pass
     # 5.12.119: القاعدة تلفت؟ لا يُحذف شيءٌ من النسخ السابقة السليمة — كانت
@@ -374,7 +382,7 @@ SOURCES = "sources.json"          # من أي ملفٍ أُخذت كل نسخة
 def _sources():
     import json
     try:
-        d = json.loads((backup_dir() / SOURCES).read_text(encoding="utf-8"))
+        d = json.loads(safefile.read_text(backup_dir() / SOURCES))
         return d if isinstance(d, dict) else {}
     except Exception:                             # noqa: BLE001
         return {}
@@ -383,15 +391,11 @@ def _sources():
 def _note_source(dest, source):
     """يُحفظ مع كل نسخةٍ مسار قاعدتها: مجلد النسخ على الجهاز واحد، وقد يعمل
     عليه البرنامج من فلاشةٍ أو من قرصٍ آخر — فلا تُستعاد نسخةُ هذه إلى تلك."""
-    import json
     try:
         folder = Path(dest).parent
         d = {k: v for k, v in _sources().items() if (folder / k).exists()}
         d[Path(dest).name] = str(Path(source).resolve())
-        tmp = folder / (SOURCES + ".part")
-        tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1),
-                       encoding="utf-8")
-        os.replace(tmp, folder / SOURCES)
+        safefile.write_json(folder / SOURCES, d, indent=1, keep=True)
     except Exception:                             # noqa: BLE001
         pass
 
@@ -492,6 +496,499 @@ def verify_backup(path):
         return False, t[:150]
 
 
+# ── التلف يُكتشف مبكراً ويُصلح (5.12.134) ─────────────────────────────
+#
+# كان الفحص عند الفتح سريعاً (لا يصل كل الملف)، والنسخة التالفة تُؤخذ ولا
+# يُقال لأحد: فقد يعمل المستخدم أياماً على ملفٍ فيه تلف، ثم لا يجد نسخةً
+# سليمة إلا قديمة. الآن كل نسخةٍ تلقائية (نصف ساعة) تُفحص **كاملةً**؛ فإن
+# وُجد التلف في القاعدة الحيّة وُضعت علامةٌ بجوارها وظهر في الشريط السفلي،
+# ويُصلح أول فتحٍ تالٍ — من الملف نفسه أولاً، لا بالرجوع إلى نسخةٍ أقدم:
+#   · تلفُ الفهارس: تُبنى من الجداول، ولا يضيع شيء.
+#   · تلفُ موضعٍ في جدول: يُؤخذ كل ما عداه من الملف، وصفوفُ ذلك الموضع
+#     وحدها من آخر نسخةٍ سليمة — ويُقبل إن توازنت القيود كلها.
+#   · وإلا: آخر نسخةٍ سليمة كاملةً (`auto_recover`).
+
+MARKED = ".check"                 # <القاعدة>.check: فيها تلفٌ ينتظر الإصلاح
+_damaged = {}                     # المسار ← ما وُجد (في هذا التشغيل)
+# ليست تلفاً في الملف: قيمةٌ قديمة لا توافق شرطاً أُضيف لاحقاً إلى الجدول
+_SOFT = re.compile(r"CHECK constraint failed in |\S+ value in \S+\.\S+")
+
+
+def faults(con):
+    """كل ما يجده الفحص الكامل من تلفٍ في الملف — [] إن كان سليماً."""
+    import sqlite3
+    out = []
+    try:
+        for r in con.execute("PRAGMA integrity_check(5000)"):
+            out += [x for x in str(r[0]).split("\n")
+                    if x and x != "ok" and not x.startswith("***")
+                    and not _SOFT.match(x)]
+    except sqlite3.OperationalError:
+        raise                            # محجوزة — لا تلف
+    except sqlite3.DatabaseError as e:
+        out.append(str(e))
+    return out
+
+
+def _file_faults(path):
+    import sqlite3
+    con = sqlite3.connect(_uri(path), uri=True, timeout=5)
+    try:
+        return faults(con)
+    finally:
+        con.close()
+
+
+def mark_damaged(path, why=""):
+    """علامةٌ بجوار القاعدة: تُفحص كاملةً وتُصلح قبل أن تُفتح ثانيةً."""
+    _damaged[str(path)] = str(why)[:300] or "?"
+    try:
+        safefile.write_text(str(path) + MARKED, str(why)[:2000] or "?")
+    except OSError:
+        pass
+
+
+def damaged(path=None):
+    """ما وُجد من تلفٍ في القاعدة المفتوحة — أو ""."""
+    return _damaged.get(str(path or db_path()), "")
+
+
+def _look_over(copy, live):
+    """يفحص النسخة المأخوذة كاملةً (ملفٌ ساكن: لا يُوقف أحداً)، فإن وُجد
+    فيها تلفٌ سُئلت القاعدة نفسها: أهو فيها أم في النسخة وحدها؟"""
+    con = _open_backup(copy)
+    try:
+        bad = faults(con)
+    finally:
+        con.close()
+    bad = _file_faults(live) if bad else []
+    if bad:
+        mark_damaged(live, "\n".join(bad[:20]))
+    return bad
+
+
+def _ends(old, name, cols, doubt=()):
+    """صفوف جدولٍ فيه موضعٌ تالف: من أوله حتى الموضع، ومن آخره حتى الموضع.
+
+    `doubt`: أرقام صفوف الصفحة التالفة — ما يُقرأ منها قد يكون عبثاً ولو لم
+    يعترض المحرّك. يعيد ({رقم الصف: قيمه}، آخر رقمٍ قبله، أول رقمٍ بعده،
+    {صفوف الصفحة التالفة كما قُرئت})."""
+    import sqlite3
+    # اتصالٌ يقرأ وحده: خطأ القراءة لا يمسّ معاملة القاعدة الجديدة
+    con, got, edge, maybe = sqlite3.connect(str(old)), {}, [None, None], {}
+    try:
+        for i, way in enumerate(("", " DESC")):
+            q = f'SELECT rowid, {cols} FROM "{name}" NOT INDEXED'
+            seen = 0
+            try:
+                cur = con.execute(f"{q} ORDER BY rowid{way}")
+                for r in iter(cur.fetchone, None):
+                    if r[0] in got or seen > 5000:
+                        break            # التقى الطرفان
+                    if seen or r[0] in doubt or not (
+                            edge[i] is None or
+                            (r[0] < edge[i] if i else r[0] > edge[i])):
+                        seen += 1        # دخل الموضع: يُجمع ولا يُعتمد
+                        maybe.setdefault(r[0], r)
+                        continue
+                    got[r[0]], edge[i] = r, r[0]
+            except sqlite3.DatabaseError:
+                pass
+            try:                         # والصف الملاصق للموضع (يُقرأ وحده)
+                while edge[i] is not None and not seen:
+                    r = con.execute(f"{q} WHERE rowid {'<' if i else '>'} ?"
+                                    f" ORDER BY rowid{way} LIMIT 1",
+                                    (edge[i],)).fetchone()
+                    if r is None or r[0] in got or r[0] in doubt or \
+                            abs(r[0] - edge[i]) != 1:
+                        break            # البحث في صفحةٍ تالفة يقفز صفوفاً
+                    got[r[0]], edge[i] = r, r[0]
+            except sqlite3.DatabaseError:
+                pass
+    finally:
+        con.close()
+    return got, edge[0], edge[1], maybe
+
+
+def _hurt_pages(old, found):
+    """من وصف التلف: {الجدول: أرقام صفحاته التالفة}، وهل عُرف كله؟"""
+    import sqlite3
+    con = sqlite3.connect(str(old))
+    try:
+        roots = {r[0]: r[1:] for r in con.execute(
+            "SELECT rootpage, type, tbl_name FROM sqlite_master WHERE"
+            " rootpage>0")}
+    except sqlite3.DatabaseError:
+        return {}
+    finally:
+        con.close()
+    out = {}
+    for x in found:
+        m = re.match(r"Tree (\d+) page (\d+)", x)
+        if m and roots.get(int(m.group(1)), ("",))[0] == "table":
+            out.setdefault(roots[int(m.group(1))][1], set()).add(
+                int(m.group(2)))
+    return out
+
+
+def _rowids_on(old, pages):
+    """أرقام الصفوف المكتوبة في صفحاتٍ بعينها (صفحة صفوفٍ: نوعها 13)."""
+    out = set()
+    with open(old, "rb") as f:
+        size = int.from_bytes(f.read(18)[16:18], "big")
+        size = 65536 if size == 1 else size
+        for n in pages:
+            f.seek((n - 1) * size)
+            b = f.read(size)
+            o = 100 if n == 1 else 0
+            if len(b) < size or b[o] != 13:
+                continue
+            for c in range(int.from_bytes(b[o + 3:o + 5], "big")):
+                try:
+                    at = o + 8 + 2 * c
+                    at = int.from_bytes(b[at:at + 2], "big")
+                    out.add(_varint(b, _varint(b, at)[1])[0])
+                except (IndexError, TypeError):
+                    continue
+    return out
+
+
+def _varint(b, i):
+    v = 0
+    for k in range(9):
+        c = b[i + k]
+        if k == 8:
+            return v << 8 | c, i + 9
+        v = v << 7 | c & 0x7F
+        if c < 0x80:
+            return v, i + k + 1
+
+
+def _schema_pages(b, size):
+    """أرقام صفحات وصف الجداول (شجرة الصفحة الأولى وتتمّاتها) — من ملفٍ سليم."""
+    def n4(i):
+        return int.from_bytes(b[i:i + 4], "big")
+    out, todo, use = [], [1], size - b[20]
+    while todo:
+        n = todo.pop()
+        out.append(n)
+        base = (n - 1) * size
+        o = base + (100 if n == 1 else 0)
+        cells = o + (12 if b[o] == 5 else 8)
+        for c in range(int.from_bytes(b[o + 3:o + 5], "big")):
+            at = cells + 2 * c
+            at = base + int.from_bytes(b[at:at + 2], "big")
+            if b[o] == 5:
+                todo.append(n4(at))
+                continue
+            p, at = _varint(b, at)
+            at, top = _varint(b, at)[1], use - 35
+            if p > top:                  # نصٌّ طويل: بقيته في صفحاتٍ أخرى
+                low = (use - 12) * 32 // 255 - 23
+                k = low + (p - low) % (use - 4)
+                nxt = n4(at + (k if k <= top else low))
+                while nxt:
+                    out.append(nxt)
+                    nxt = n4((nxt - 1) * size)
+        if b[o] == 5:
+            todo.append(n4(o + 8))
+    return out
+
+
+def _fix_schema(old, spare):
+    """التلف في وصف الجداول نفسه (أول الملف): يُؤخذ من النسخة السليمة إن
+    ثبت أن الوصف لم يتغيّر منذ أُخذت — فالصفوف كلها في مواضعها."""
+    a, b = bytearray(Path(old).read_bytes()), Path(spare).read_bytes()
+    size = int.from_bytes(b[16:18], "big")
+    size = 65536 if size == 1 else size
+    pages = _schema_pages(b, size)
+    if len(a) < max(pages) * size:
+        return False
+    head = a[:20] == b[:18] + a[18:20] and a[18] in (1, 2)
+    if head and a[40:44] != b[40:44]:
+        return False                     # أُضيف جدولٌ أو عُدّل بعد النسخة
+    if not head:                         # أول الملف نفسه تالف
+        # ولا يُعرف رقمه: يكفي أن بقية الوصف مطابقةٌ للنسخة حرفاً بحرف
+        rest = [((n - 1) * size, n * size) for n in pages if n != 1]
+        if not rest or any(a[i:j] != b[i:j] for i, j in rest):
+            return False
+        a[:100] = b[:100]
+        a[28:32] = (len(a) // size).to_bytes(4, "big")
+        a[32:40] = bytes(8)
+        wal = Path(str(old) + "-wal")
+        a[18:20] = b"\2\2" if wal.exists() and wal.stat().st_size else b"\1\1"
+    for n in pages:
+        i = (n - 1) * size
+        a[max(i, 100):i + size] = b[max(i, 100):i + size]
+    Path(old).write_bytes(a)
+    return True
+
+
+def _readable(con):
+    """هل يُقرأ وصف الجداول؟"""
+    import sqlite3
+    try:
+        con.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+        return True
+    except sqlite3.OperationalError:
+        raise
+    except sqlite3.DatabaseError:
+        return False
+
+
+def _rebuild(old, new, found=(), spare=None):
+    """قاعدةٌ جديدة من صفوف `old` كلها، وفهارسها تُبنى من أولها.
+
+    يعيد الجداول التي أُخذ موضعٌ منها من النسخة `spare` — أو None إن لم
+    تكتمل أو لم تصحّ (فيُرجع إلى النسخة كاملةً)."""
+    pages = _hurt_pages(old, found)
+    if pages and not spare:
+        return None                      # في الجداول تلف: يلزمه نسخة
+    hurt = sorted(pages)
+    while True:
+        _wipe(new)
+        bad = _build(old, new, spare, hurt, pages)
+        # جدولٌ فيه موضعٌ تالف: يُعاد من أوله وهو معروف — SQLite يمنع كل
+        # كتابةٍ على اتصالٍ صادف تلفاً حتى تنتهي معاملته
+        if not isinstance(bad, str) or not spare or bad in hurt:
+            return hurt if bad is True else None
+        hurt.append(bad)
+
+
+def _build(old, new, spare, hurt, pages):
+    """True إن اكتملت وصحّت · اسم الجدول الذي تعذّرت قراءته · False."""
+    import sqlite3
+    con = sqlite3.connect(str(new), isolation_level=None)
+    name = None
+    try:
+        con.execute("PRAGMA foreign_keys = OFF")
+        con.execute("ATTACH ? AS old", (str(old),))
+        if spare:
+            con.execute("ATTACH ? AS spare", (str(spare),))
+        for p in ("user_version", "application_id"):
+            v = con.execute(f"PRAGMA old.{p}").fetchone()[0]
+            con.execute(f"PRAGMA main.{p} = {int(v)}")
+        con.execute("BEGIN")             # بلا قفلٍ على الملفين المقروءين
+        parts = con.execute(
+            "SELECT type, name, sql FROM old.sqlite_master WHERE sql NOT NULL"
+            " ORDER BY rowid").fetchall()
+        for t, name, q in parts:
+            if t != "table" or name.startswith("sqlite_"):
+                continue
+            con.execute(q)
+            info = con.execute(f'PRAGMA old.table_info("{name}")').fetchall()
+            alias = any(c[5] and str(c[2]).upper() == "INTEGER" for c in info)
+            cols = ", ".join(f'"{c[1]}"' for c in info)
+            into = cols if alias else "rowid, " + cols
+            plain = f'INSERT INTO main."{name}"({into}) SELECT {into} FROM'
+            if name not in hurt:
+                # WHERE يمنع نقل الفهارس كما هي (طريق SQLite المختصر)
+                con.execute(f'{plain} old."{name}" NOT INDEXED WHERE 1=1')
+                continue
+            marks = ", ".join("?" * (len(info) + 1))
+            got, lo, hi, maybe = _ends(
+                old, name, cols, _rowids_on(old, pages.get(name, ())))
+            con.executemany(f'INSERT INTO main."{name}"(rowid, {cols})'
+                            f" VALUES({marks})", got.values())
+            gap = [f"rowid > {int(lo)}"] if lo is not None else []
+            gap += [f"rowid < {int(hi)}"] if hi is not None else []
+            con.execute(f'{plain.replace("INSERT", "INSERT OR IGNORE")}'
+                        f' spare."{name}" NOT INDEXED WHERE '
+                        + (" AND ".join(gap) or "1=1"))
+            # وما أُدخل بعد النسخة في الصفحة التالفة نفسها: كما قُرئ إن صحّ
+            con.executemany(
+                f'INSERT OR IGNORE INTO main."{name}"(rowid, {cols})'
+                f" VALUES({marks})",
+                [r for i, r in maybe.items() if (lo is None or i > lo)
+                 and (hi is None or i < hi)])
+        name = None
+        if con.execute("SELECT 1 FROM old.sqlite_master WHERE"
+                       " name='sqlite_sequence'").fetchone():
+            con.execute("DELETE FROM main.sqlite_sequence")
+            con.execute("INSERT INTO main.sqlite_sequence SELECT * FROM"
+                        " old.sqlite_sequence")
+        for kind in ("index", "view", "trigger"):
+            for t, _n, q in parts:
+                if t == kind:
+                    con.execute(q)
+        con.execute("COMMIT")
+        con.execute("DETACH old")
+        if spare:
+            con.execute("DETACH spare")
+        # ما بقي من الموضع وليس في النسخة يُخلّ بقيدٍ أو مستند: فلا تُقبل
+        return not faults(con) and not (hurt and _odd(con) - _odd(spare))
+    except sqlite3.DatabaseError as e:
+        if _disk_full(e):
+            raise
+        return name if name and "malformed" in str(e) else False
+    finally:
+        con.close()
+
+
+def _odd(db):
+    """ما لا يستقيم في القاعدة: قيدٌ غير متوازن أو بلا أسطر، ومستندٌ بلا
+    قيده، وصفٌّ بلا أصله — يُقاس بعد جمع صفوفٍ من موضعين."""
+    import sqlite3
+
+    from services import health
+    con = db if isinstance(db, sqlite3.Connection) else _open_backup(db)
+    con.row_factory = sqlite3.Row
+    try:
+        return ({("قيد", r["id"]) for r in health.check_double_entry(con)}
+                | set(health.check_orphans(con))
+                | {tuple(r) for r in con.execute("PRAGMA foreign_key_check")})
+    finally:
+        con.row_factory = None
+        if con is not db:
+            con.close()
+
+
+def _sound_copy(dst, folder_file):
+    """أحدث نسخةٍ سليمة من هذه القاعدة، منسوخةً بجوارها — أو None."""
+    known, since = _sources(), _reset_at()
+    for b in list_backups():
+        try:
+            if not _own(b, dst, known) or \
+                    since and Path(b["path"]).stat().st_mtime <= since:
+                continue
+            if not verify_backup(b["path"])[0]:
+                continue
+            shutil.copyfile(b["path"], folder_file)
+            return b
+        except Exception as e:                    # noqa: BLE001
+            if _disk_full(e):
+                raise
+    return None
+
+
+def _mend(dst):
+    """يُصلح القاعدة من ملفها نفسه — True إن أُصلحت.
+
+    يعمل على نسخةٍ من ملفاتها، والأصل يُنقل جانباً ولا يُحذف."""
+    import sqlite3
+    old, new, spare = (Path(f"{dst}.{x}.part")
+                       for x in ("mend", "mended", "spare"))
+    try:
+        for x in ("", "-wal"):
+            p = Path(str(dst) + x)
+            if p.exists():
+                _copy_anyhow(p, str(old) + x)
+        copy = None                      # النسخة السليمة إن لزمت
+        for again in (False, True):
+            con = sqlite3.connect(str(old))
+            try:
+                found = faults(con)
+                if not found and not again:
+                    return False         # لا تلف في الملف: ليس هذا علاجه
+                if _readable(con):
+                    con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                    break
+            finally:
+                con.close()
+            copy = None if again else _sound_copy(dst, spare)
+            if not copy or not _fix_schema(old, spare):
+                return False
+        b, n = None, _rebuild(old, new, found)
+        if n is None:
+            b = copy or _sound_copy(dst, spare)
+            n = _rebuild(old, new, found, spare) if b else None
+        if n is None:
+            return False
+        safefile.flush(new)
+        _close_mine()
+        kept = _aside(dst)
+        os.replace(new, dst)
+        _tell({"recovered": True, "why": "patched" if n else "mended",
+               "from": b["name"] if b else "", "kept": str(kept),
+               "when": b["when"] if b else ""})
+        return True
+    except sqlite3.DatabaseError as e:
+        if _disk_full(e):
+            raise
+        return False
+    finally:
+        _wipe(old, new, spare)
+
+
+def _copy_anyhow(src, dst):
+    """نسخُ ملفٍ على قرصٍ فيه قطاعٌ لا يُقرأ: موضعه أصفار، وما عداه كما هو."""
+    try:
+        shutil.copyfile(src, dst)
+        return
+    except OSError as e:
+        if _disk_full(e):
+            raise
+    size, step = os.path.getsize(src), 4096
+    with open(src, "rb", buffering=0) as fi, open(dst, "wb") as fo:
+        for at in range(0, size, step):
+            try:
+                fi.seek(at)
+                b = fi.read(step)
+            except OSError:
+                b = b""
+            fo.write(b.ljust(min(step, size - at), b"\0"))
+
+
+def _unreadable(path):
+    """على القرص موضعٌ من الملف لا يُقرأ (قطاعٌ تالف) — لا ملفٌ محجوز."""
+    for _i in range(2):
+        try:
+            with open(path, "rb") as f:
+                while f.read(1 << 20):
+                    pass
+            return False
+        except PermissionError:
+            return False
+        except OSError:
+            continue
+    return True
+
+
+def _wipe(*files):
+    for f in files:
+        for x in ("", "-wal", "-shm", "-journal"):
+            try:
+                Path(str(f) + x).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _close_mine():
+    try:
+        from database.database import close_thread_connection
+        close_thread_connection()
+    except Exception:                             # noqa: BLE001
+        pass
+
+
+def _heal_marked(dst):
+    """قاعدةٌ وُجد فيها تلفٌ في تشغيلٍ سابق: تُفحص كاملةً الآن وتُصلح."""
+    import sqlite3
+    mark = Path(str(dst) + MARKED)
+    if not mark.exists() or db_state(dst) == "missing":
+        return None
+    r = None
+    try:
+        bad = _file_faults(dst)          # [] : سليمة (استُرجعت نسخةٌ مثلاً)
+    except sqlite3.OperationalError as e:
+        if not _unreadable(dst):
+            return None                  # محجوزة الآن — العلامة تبقى
+        bad = [str(e)]
+    except sqlite3.DatabaseError as e:
+        bad = [str(e)]
+    if bad:
+        r = auto_recover(dst, force=True)
+        if not r["recovered"]:
+            _damaged[str(dst)] = r["reason"]
+            return r                     # العلامة تبقى: يُعاد في الفتح التالي
+    _damaged.pop(str(dst), None)
+    try:
+        mark.unlink()
+    except OSError:
+        pass
+    return r
+
+
 class BackupWorker(threading.Thread):
     """خيط خلفي ينسخ تلقائياً بلا تدخل المستخدم ولا تعطيل الواجهة."""
 
@@ -509,13 +1006,18 @@ class BackupWorker(threading.Thread):
         if self._stop.wait(timeout=60):
             return
         while True:
+            live = db_path()
             try:
-                p = make_backup("auto")
+                p = make_backup("auto", src=live)
+                if p:
+                    _look_over(p, live)
                 self.last = {"when": datetime.now().strftime("%Y-%m-%d %H:%M"),
                              "ok": bool(p), "path": p or "", "error": ""}
             except Exception as e:
                 self.last = {"when": datetime.now().strftime("%Y-%m-%d %H:%M"),
                              "ok": False, "path": "", "error": str(e)[:150]}
+                if not _disk_full(e) and _unreadable(live):
+                    mark_damaged(live, str(e))
             if self._stop.wait(timeout=self.interval):
                 return
 
@@ -556,7 +1058,7 @@ def mark_reset():
     try:
         d = _base_dir() / "data"
         d.mkdir(parents=True, exist_ok=True)
-        (d / RESET_MARK).write_text(repr(_t.time()), encoding="utf-8")
+        safefile.write_text(d / RESET_MARK, repr(_t.time()))
     except Exception:                             # noqa: BLE001
         pass
 
@@ -590,8 +1092,9 @@ def db_state(path):
                     con.execute(f"SELECT * FROM {t} LIMIT 1").fetchone()
         finally:
             con.close()
-    except sqlite3.OperationalError:
-        return "ok"                      # محجوزة أو لا تُفتح الآن — لا تُمسّ
+    except sqlite3.OperationalError as e:
+        # محجوزة أو لا تُفتح الآن — لا تُمسّ. إلا قطاعاً تالفاً (5.12.134)
+        return "bad" if "I/O" in str(e) and _unreadable(p) else "ok"
     except sqlite3.DatabaseError:
         return "bad"
     return "ok"
@@ -625,6 +1128,15 @@ def auto_recover(target=None, force=False):
     state = "bad" if force else db_state(dst)
     if state == "ok":
         return {"recovered": False, "reason": "قاعدة البيانات موجودة"}
+    if state == "bad":
+        # 5.12.134: يُصلح من ملفه نفسه أولاً — فيبقى ما أُدخل بعد آخر نسخة
+        try:
+            if _mend(dst):
+                return {"recovered": True, "mended": True, "from": "",
+                        "why": "mended"}
+        except Exception as e:                    # noqa: BLE001
+            if _disk_full(e):
+                return {"recovered": False, "reason": FULL, "state": state}
     since = _reset_at()
     tried = []
     tmp = Path(str(dst) + ".recovering")
@@ -653,11 +1165,7 @@ def auto_recover(target=None, force=False):
                 con.close()
             with open(tmp, "r+b") as f:
                 os.fsync(f.fileno())
-            try:
-                from database.database import close_thread_connection
-                close_thread_connection()
-            except Exception:                     # noqa: BLE001
-                pass
+            _close_mine()
             kept = _aside(dst) if state == "bad" else None
             for x in ("-wal", "-shm", "-journal"):
                 p = Path(str(dst) + x)
@@ -685,12 +1193,10 @@ def auto_recover(target=None, force=False):
 
 def _tell(res):
     """يُحفظ ما استُعيد ليُقال في شاشة الدخول وسجلّ النشاط — مرةً واحدة."""
-    import json
     try:
         d = _base_dir() / "data"
         d.mkdir(parents=True, exist_ok=True)
-        (d / RECOVERED).write_text(json.dumps(res, ensure_ascii=False),
-                                   encoding="utf-8")
+        safefile.write_json(d / RECOVERED, res)
     except Exception:                             # noqa: BLE001
         pass
 
@@ -704,6 +1210,13 @@ def take_recovered():
         p.unlink(missing_ok=True)
     except Exception:                             # noqa: BLE001
         return ""
+    if d.get("why") == "mended":
+        return ("ظهر تلفٌ في ملف البيانات فأُصلح وحده — ولم يُفقد من بياناتك"
+                " شيء. إن تكرّر هذا فالقرص نفسه يحتاج فحصاً")
+    if d.get("why") == "patched":
+        return ("ظهر تلفٌ في ملف البيانات فأُصلح وحده: بقي كل ما أدخلته، وما"
+                f" كان في الموضع التالف عاد من نسخة {d.get('when')}. راجع آخر"
+                " ما عدّلته. وإن تكرّر هذا فالقرص نفسه يحتاج فحصاً")
     return (("ملف البيانات كان تالفاً" if d.get("why") == "bad"
              else "ملف البيانات كان مفقوداً")
             + f" — فاستُعيد وحده من نسخة {d.get('when')} ({d.get('entries')})."
@@ -722,15 +1235,16 @@ def heal_shared():
         if db_state(dst) == "bad":
             _aside(dst)                           # فارغةٌ تُنشأ من جديد
         return {"recovered": False, "reason": "البيانات في حساباتها"}
-    return auto_recover(dst)
+    return _heal_marked(dst) or auto_recover(dst)
 
 
 def heal():
     """قبل فتح قاعدة الحساب أو السنة: المفقودة والتالفة تُستعادان من نسخها.
 
     يرفع خطأً واضحاً إن كانت تالفةً ولا نسخة سليمة — ولا يُنشئ فوقها."""
-    r = auto_recover()
-    if not r["recovered"] and r.get("state") == "bad":
+    r = _heal_marked(db_path()) or auto_recover()
+    if not r["recovered"] and r.get("state") == "bad" and \
+            db_state(db_path()) == "bad":
         raise ValueError(
             "ملف بيانات هذا الحساب تالف، ولم تُستعد نسخةٌ منه: "
             f"{r['reason']}.\nلم يُحذف شيء — استعد من الفلاشة من شاشة الدخول"
@@ -792,6 +1306,7 @@ def restore(backup_path, target=None, staged=False):
     ok, why = verify_backup(src)
     if not ok:
         raise ValueError(f"لا تُسترجع هذه النسخة — {why}")
+    _damaged.pop(str(dst), None)
     before = None
     if dst.exists():
         # بلا تدوير الآن: لو كانت المسترجَعة أقدمَ العشرين لحذفها

@@ -214,6 +214,8 @@ jobs:
           python tools/check_edit_snaps.py
           python tools/check_smooth_ui.py
           python tools/check_wal_guard.py
+          python tools/check_power_cut.py
+          python tools/check_damaged_db.py
           python tools/check_doc_weight.py
           python tools/check_purchase_screen.py
           python tools/check_purchase_screen.py numeric

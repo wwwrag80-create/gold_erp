@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 import config
+from core import safefile
 
 PREFIX = "cap"
 TTL = 10 * 60                      # صلاحية الرمز: عشر دقائق
@@ -191,7 +192,7 @@ def handle(method, parts, query, headers, body):
                                                " (JPG · PNG · WebP)"})
     path = _dir() / f"cap_{int(time.time())}_{tok[:8]}{ext}"
     try:
-        path.write_bytes(raw)
+        safefile.write_bytes(path, raw)
     except OSError:
         return _json(500, {"ok": False, "msg": "تعذّر حفظ الصورة على الجهاز"})
     with _lock:

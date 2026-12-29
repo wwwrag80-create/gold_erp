@@ -28,6 +28,7 @@ from models.accounts import acc_id
 from services.accounting_engine import post_entry
 from services.audit import log_action
 from services import numfmt as _nf
+from core import safefile
 
 WORKER_EXPENSE = "5710"      # مصروف رواتب عمال التصنيع
 CASH_BOX = "1400"            # صندوق النقدي
@@ -422,7 +423,7 @@ def load_extra_staff():
     try:
         p = _extra_cfg_path()
         if p.exists():
-            d = json.loads(p.read_text(encoding="utf-8"))
+            d = json.loads(safefile.read_text(p))
             return [int(x) for x in (d or []) if str(x).isdigit()
                     or isinstance(x, int)]
     except Exception:
@@ -431,11 +432,9 @@ def load_extra_staff():
 
 
 def save_extra_staff(ids):
-    import json
     try:
-        _extra_cfg_path().write_text(
-            json.dumps(sorted({int(x) for x in (ids or [])}),
-                       ensure_ascii=False), encoding="utf-8")
+        safefile.write_json(_extra_cfg_path(),
+                            sorted({int(x) for x in (ids or [])}), keep=True)
         return True
     except Exception:
         return False
@@ -461,7 +460,7 @@ def load_staff_order():
     try:
         p = _order_cfg_path()
         if p.exists():
-            d = json.loads(p.read_text(encoding="utf-8"))
+            d = json.loads(safefile.read_text(p))
             out, seen = [], set()
             for x in (d or []):
                 try:
@@ -478,7 +477,6 @@ def load_staff_order():
 
 
 def save_staff_order(ids):
-    import json
     try:
         out, seen = [], set()
         for x in (ids or []):
@@ -486,8 +484,7 @@ def save_staff_order(ids):
             if i not in seen:
                 seen.add(i)
                 out.append(i)
-        _order_cfg_path().write_text(
-            json.dumps(out, ensure_ascii=False), encoding="utf-8")
+        safefile.write_json(_order_cfg_path(), out, keep=True)
         return True
     except Exception:
         return False
@@ -1270,7 +1267,7 @@ def load_summary_config():
     try:
         p = _summary_cfg_path()
         if p.exists():
-            d = json.loads(p.read_text(encoding="utf-8"))
+            d = json.loads(safefile.read_text(p))
             if isinstance(d, dict):
                 return {"hidden": list(d.get("hidden") or []),
                         "accounts": list(d.get("accounts") or [])}
@@ -1280,12 +1277,11 @@ def load_summary_config():
 
 
 def save_summary_config(cfg):
-    import json
     try:
-        _summary_cfg_path().write_text(
-            json.dumps({"hidden": list(cfg.get("hidden") or []),
-                        "accounts": list(cfg.get("accounts") or [])},
-                       ensure_ascii=False, indent=1), encoding="utf-8")
+        safefile.write_json(_summary_cfg_path(),
+                            {"hidden": list(cfg.get("hidden") or []),
+                             "accounts": list(cfg.get("accounts") or [])},
+                            indent=1, keep=True)
         return True
     except Exception:
         return False

@@ -638,6 +638,32 @@ def data_token():
     return (_WRITES[0], dv)
 
 
+def after_commit(fn, undo=None):
+    """`fn()` بعد ثبوت المعاملة القائمة على القرص — و`undo()` إن أُلغيت.
+
+    5.12.134: لحذف الملفات (صورةٌ استُبدلت): كان الملف يُحذف والمعاملة لم
+    تُثبَّت بعد؛ فإن أُلغيت أو انقطعت الكهرباء عادت الفاتورة إلى صورةٍ لم
+    يبقَ ملفها. وخارج المعاملات تُنادى فوراً."""
+    st = _state()
+    if st["depth"] > 0:
+        st.setdefault("after", []).append((fn, undo))
+    else:
+        fn()
+
+
+def _settle(st, done):
+    """ينفّذ ما أُجّل إلى ما بعد المعاملة (أو يتراجع عنه)."""
+    todo = st.pop("after", None)
+    for fn, undo in todo or ():
+        try:
+            if done:
+                fn()
+            elif undo is not None:
+                undo()
+        except Exception:
+            pass
+
+
 def in_transaction():
     """هل في هذا الخيط معاملةٌ مفتوحة الآن؟ — لمن يكتب من مؤقّتٍ
     (حفظ المسوّدة آلياً) فلا ينضمّ إلى معاملة شاشةٍ لم تُغلق بعد."""
@@ -744,6 +770,8 @@ def db(readonly: bool = False):
     # بعد تهيئة الحارس (5.3.6): محوُ جدوله المؤقت ليس تغييراً في البيانات —
     # وكان يُعدّ كتابةً فتُعاد قراءة كل شاشةٍ يُرجع إليها بلا داعٍ
     _changes0 = conn.total_changes
+    st.pop("after", None)
+    done = False
     try:
         yield conn
         # ══ حارس المخزون (5.3.2) ══
@@ -766,12 +794,16 @@ def db(readonly: bool = False):
             except Exception:
                 pass
         conn.execute("COMMIT")
+        done = True
         wrote = not readonly and conn.total_changes != _changes0
         if wrote and not getattr(_quiet, "on", False):
             _WRITES[0] += 1
         if wrote and not WAL_FIXED:
             _merge_if_big(st["path"])
-    except BaseException:
+    except BaseException as e:
+        if isinstance(e, sqlite3.DatabaseError) and (
+                "malformed" in str(e) or "not a database" in str(e)):
+            _note_damage(st["path"], e)
         try:
             conn.execute("ROLLBACK")
         except Exception:
@@ -779,6 +811,19 @@ def db(readonly: bool = False):
         raise
     finally:
         st["depth"], st["readonly"] = 0, False
+        if st.get("after"):
+            _settle(st, done)
+
+
+def _note_damage(path, e):
+    """المحرّك وجد تلفاً في الملف أثناء العمل: يُصلح عند الفتح التالي
+    (`storage._heal_marked`) ويظهر في الشريط السفلي."""
+    try:
+        from services import storage
+        if not storage.damaged(path):
+            storage.mark_damaged(path, str(e))
+    except Exception:
+        pass
 
 
 def _guard_begin(st, conn):

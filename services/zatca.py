@@ -3,6 +3,7 @@
 import base64
 
 import config
+from core import safefile
 
 QR_DIR = config.BASE_DIR / "assets" / "qrcodes"
 
@@ -40,7 +41,7 @@ def generate_qr_image(b64_payload: str, name: str):
         QR_DIR.mkdir(parents=True, exist_ok=True)
         safe = str(name).replace("/", "-").replace("\\", "-")
         path = QR_DIR / f"{safe}.png"
-        path.write_bytes(raw)
+        safefile.write_bytes(path, raw)
         return str(path)
     except Exception:
         return None          # النص البديل يُعرض في الفاتورة

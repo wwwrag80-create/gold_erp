@@ -56,16 +56,16 @@ def _cache_path():
 
 
 def save_list_cache(users, plans):
-    import json
     import time
     try:
         p = _cache_path()
         p.parent.mkdir(parents=True, exist_ok=True)
         keep = ("username", "full_name", "tenant_id", "role", "is_active")
-        p.write_text(json.dumps({
+        from core import safefile
+        safefile.write_json(p, {
             "at": time.time(),
             "users": [{k: u.get(k) for k in keep} for u in users or []],
-            "plans": plans or {}}, ensure_ascii=False), encoding="utf-8")
+            "plans": plans or {}})
     except Exception:
         pass
 

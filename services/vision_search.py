@@ -350,10 +350,8 @@ def merge_index(items, mid, dim, versions=None):
         for key in [k for k in idx["items"] if k not in versions]:
             idx["items"].pop(key, None)
         p = _index_path(mid)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(idx, separators=(",", ":")),
-                       encoding="utf-8")
-        tmp.replace(p)
+        from core import safefile
+        safefile.write_text(p, json.dumps(idx, separators=(",", ":")))
     return ok
 
 

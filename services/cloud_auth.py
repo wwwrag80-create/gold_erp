@@ -20,6 +20,7 @@ import urllib.request
 import config
 from services import tenant
 from services.auth import hash_password, verify_password
+from core import safefile
 
 ROLE_SUPER = "super_admin"
 ROLE_FACTORY = "factory"
@@ -45,7 +46,7 @@ RPC_MIN = "3.0.0"
 def _cache_read():
     try:
         if CACHE.exists():
-            return json.loads(CACHE.read_text(encoding="utf-8"))
+            return json.loads(safefile.read_text(CACHE))
     except Exception:
         pass
     return {"users": {}}
@@ -54,8 +55,7 @@ def _cache_read():
 def _cache_write(data):
     try:
         CACHE.parent.mkdir(parents=True, exist_ok=True)
-        CACHE.write_text(json.dumps(data, ensure_ascii=False, indent=1),
-                         encoding="utf-8")
+        safefile.write_json(CACHE, data, indent=1, keep=True)
     except Exception:
         pass
 
@@ -93,7 +93,7 @@ def _cache_get(username):
 def clear_cache():
     for f in (CACHE, ADMIN_TOKEN_FILE):
         try:
-            f.unlink(missing_ok=True)
+            safefile.remove(f)
         except Exception:
             pass
 
@@ -105,8 +105,7 @@ def clear_cache():
 def save_admin_token(tok):
     try:
         ADMIN_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
-        ADMIN_TOKEN_FILE.write_text(json.dumps({"token": tok}),
-                                    encoding="utf-8")
+        safefile.write_json(ADMIN_TOKEN_FILE, {"token": tok})
     except Exception:
         pass
 

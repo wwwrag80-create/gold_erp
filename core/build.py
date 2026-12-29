@@ -340,7 +340,28 @@ def _webengine_args():
     return out
 
 
+def drop_old_ssl(folder):
+    """مكتبة تشفيرٍ واحدة في البناء: التي يستعملها بايثون (5.12.134).
+
+    أداة البناء تضمّ معها مكتباتٍ قديمة لأن Qt **قد** يطلبها للاتصال — ولا
+    يتصل البرنامج بـQt أبداً (`urllib` وحده)، فهي ملفاتٌ قديمة بلا عمل."""
+    import re
+    keep = {p.name.lower() for p in (Path(sys.base_prefix) / "DLLs").glob(
+        "lib*.dll")}
+    for f in list(Path(folder).rglob("*.dll")):
+        if re.match(r"(lib(crypto|ssl)-|libeay|ssleay)", f.name, re.I) \
+                and f.name.lower() not in keep:
+            f.unlink()
+            print(f"  - {f.name}: مكتبة تشفيرٍ قديمة لا تُستعمل — حُذفت")
+
+
 def build_app(onefile=False, console=False):
+    _build_app(onefile, console)
+    if not onefile and sys.platform.startswith("win"):
+        drop_old_ssl(DIST / (APP_NAME + ("_debug" if console else "")))
+
+
+def _build_app(onefile, console):
     print("── بناء التطبيق الرئيسي ──")
     name = APP_NAME + ("_debug" if console else "")
     args = [sys.executable, "-m", "PyInstaller",

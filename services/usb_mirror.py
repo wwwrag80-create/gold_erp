@@ -49,6 +49,7 @@ import uuid
 from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from core import safefile
 
 ROOT_NAME = "TreeSoft_Mirror"
 MARKER = "mirror.json"
@@ -68,7 +69,7 @@ KEEP_DAYS = 30
 MIN_FREE = 64 * 1024 * 1024             # يبقى على الفلاشة هذا القدر فارغاً
 DB_EXT = (".db", ".sqlite", ".sqlite3")
 SKIP_SUFFIX = ("-wal", "-shm", "-journal", ".tmp", ".part", ".lock",
-               ".mirror-tmp")
+               ".mirror-tmp", ".twin", ".check")
 # وما يخصّ هذا الجهاز وحده: إعداد الفلاشات · تذكرة الفتح · مجلد الاستعادة
 RESTORE_DIR = "_restore"
 SKIP_NAMES = {".boot_pending", "__pycache__", "Thumbs.db", "desktop.ini",
@@ -221,7 +222,7 @@ BUSY_READS = [0]                        # كم مرةً كان ملفٌّ مشغ
 _CFG_SEEN = {}                          # آخر إعدادٍ قُرئ (المسار: محتواه)
 
 
-def _read_json(path, sure=False, io=None):
+def _read_json(path, sure=False, io=None, keep=False):
     """محتوى ملفّ JSON — أو {} إن لم يوجد أو تلف.
 
     5.12.87: ملفٌّ يُبدَّل أو يفحصه برنامج الحماية لحظةَ قراءته يرفضه ويندوز؛
@@ -230,7 +231,8 @@ def _read_json(path, sure=False, io=None):
     for i in range(9):
         try:
             with io or nullcontext():
-                txt = Path(path).read_text(encoding="utf-8")
+                txt = safefile.read_text(path) if keep else \
+                    Path(path).read_text(encoding="utf-8")
             d = json.loads(txt)
             return d if isinstance(d, dict) else {}
         except FileNotFoundError:
@@ -250,7 +252,7 @@ def load_config():
     p = _cfg_path()
     seen = _CFG_SEEN.get(str(p))
     try:
-        c = _normal(_read_json(p, sure=bool(seen), io=_CFG_IO))
+        c = _normal(_read_json(p, sure=bool(seen), io=_CFG_IO, keep=True))
     except Exception:
         return json.loads(seen) if seen else {}
     if c:
@@ -264,12 +266,9 @@ def save_config(cfg):
     p = _cfg_path()
     with _CFG_LOCK:
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(p.name + ".tmp")
-        tmp.write_text(json.dumps(_normal(cfg), ensure_ascii=False, indent=1),
-                       encoding="utf-8")
         # 5.12.116: الواجهة تقرأ هذا الملف والخيط يكتبه — وويندوز يرفض تبديل
         # ملفٍّ مفتوحٍ للقراءة ولو منّا. فلا يلتقيان في اللحظة نفسها
-        _replace(tmp, p, io=_CFG_IO)
+        safefile.write_json(p, _normal(cfg), indent=1, keep=True, io=_CFG_IO)
 
 
 def targets():
@@ -428,14 +427,17 @@ def locate(t):
     if hint:
         roots.append(Path(hint))
     roots += [r for r in _drive_roots() if str(r) != hint]
-    taken = None
+    taken, _TL.held = None, False
     with _quiet_errors():
         for r in roots:
             m = r / ROOT_NAME
             try:
                 if not (m / MARKER).is_file():
                     continue
-                mk = _read_marker(m)
+                mk = _read_json(m / MARKER)
+            except PermissionError:
+                _TL.held = True          # موصولةٌ وملفّها مشغول لحظة
+                continue
             except Exception:
                 continue
             if mk.get("id") == want:
@@ -1059,6 +1061,8 @@ def sync_target(t):
     with _as_target(t["id"]):
         target, how = locate(t)
         if target is None:
+            if _TL.held:                 # 5.12.134: مشغولةٌ لا غائبة — يُعاد
+                raise PermissionError(13, "marker in use")
             _set(state="missing", drive=_short(t.get("root") or ""),
                  msg="الفلاشة غير موصولة", taken=False)
             return {"skipped": "missing"}

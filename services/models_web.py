@@ -48,6 +48,7 @@ import time
 from collections import OrderedDict
 from urllib.parse import parse_qs, quote
 from services import numfmt as _nf
+from core import safefile
 
 PREFIX = "m"
 K_TOKEN = "models_web_token"
@@ -2253,7 +2254,7 @@ def thumb_webp(path, width):
     w = None
     try:
         if disk is not None and disk.is_file():
-            w = disk.read_bytes() or None
+            w = _whole(disk.read_bytes())
     except OSError:
         w = None
     if w is None:
@@ -2307,9 +2308,7 @@ def _blur_save():
         cur = {f"{k}|{v}" for k, v in _img_versions().items()}
         with _lock:
             keep = {k: v for k, v in _BLUR.items() if k in cur}
-        tmp = f.with_suffix(".tmp")
-        tmp.write_text(json.dumps(keep), encoding="utf-8")
-        os.replace(tmp, f)
+        safefile.write_json(f, keep)
     except Exception:
         pass
 
@@ -2418,7 +2417,7 @@ def _make_thumb(path, width, key):
     disk = _disk_path(key)
     try:
         if disk is not None and disk.is_file():
-            small = disk.read_bytes()
+            small = _whole(disk.read_bytes())
             if small:
                 return _keep(key, (small, "image/jpeg")
                              if len(small) < len(raw) else out)
@@ -2454,6 +2453,15 @@ def _make_thumb(path, width, key):
     except Exception:
         pass
     return _keep(key, out)
+
+
+def _whole(b):
+    """الصورة المصغّرة المحفوظة كاملةً — أو None (قطعها انقطاع الكهرباء)
+    فتُصنع من جديد. لا يُؤكَّد وصولها القرص: مئاتٌ منها، وتُعاد من أصلها."""
+    ok = b[:2] == b"\xff\xd8" and b[-2:] == b"\xff\xd9" or (
+        b[:4] == b"RIFF" and int.from_bytes(b[4:8], "little") + 8 == len(b)
+        and any(b[-64:]))
+    return b if ok else None
 
 
 def _save_disk(disk, data):

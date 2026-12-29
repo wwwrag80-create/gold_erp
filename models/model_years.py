@@ -34,6 +34,7 @@ import pathlib
 import threading
 
 from models import wo_moves as wm
+from core import safefile
 
 SUPPLY, RETURN, SALE = "supply", "return", "sale"
 IN_STOCK, SOLD = wm.IN_STOCK, wm.SOLD
@@ -163,9 +164,7 @@ def remember_rename(conn, old, new):
     with _lock:
         d = [list(e) for e in _renames(root)] + [[int(year), a, b]]
         p = _alias_path(root)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(p)
+        safefile.write_json(p, d, keep=True)
     return True
 
 

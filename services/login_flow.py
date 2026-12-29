@@ -13,6 +13,8 @@
 """
 import sys
 
+from core import safefile
+
 
 class LoginError(Exception):
     """فشلُ دخولٍ برسالةٍ تُعرض للمستخدم كما هي."""
@@ -251,7 +253,7 @@ def _resume_key():
     except OSError:
         pass
     b = os.urandom(32)
-    k.write_bytes(b)
+    safefile.write_bytes(k, b)
     return b
 
 
@@ -267,7 +269,7 @@ def write_resume(session):
         sig = hmac.new(_resume_key(), body.encode("utf-8"),
                        hashlib.sha256).hexdigest()
         p, _k = _resume_files()
-        p.write_text(sig + "\n" + body, encoding="utf-8")
+        safefile.write_text(p, sig + "\n" + body)
         return True
     except Exception:
         return False
@@ -330,7 +332,7 @@ def load_last_user():
     try:
         p = _last_user_path()
         if p.exists():
-            return p.read_text(encoding="utf-8").strip()[:80]
+            return p.read_text(encoding="utf-8").strip("\0 \r\n")[:80]
     except Exception:
         pass
     return ""
@@ -340,7 +342,7 @@ def save_last_user(username):
     try:
         name = str(username or "").strip()[:80]
         if name:
-            _last_user_path().write_text(name, encoding="utf-8")
+            safefile.write_text(_last_user_path(), name)
         else:
             p = _last_user_path()
             if p.exists():

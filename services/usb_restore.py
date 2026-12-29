@@ -1106,7 +1106,9 @@ def _stage_code(snap, base, say):
             f"النسخة من الإصدار {v} وهو يحتاج ملف برنامجٍ أحدث من المثبَّت "
             "هنا — ثبّت آخر إصدارٍ من البرنامج على هذا الجهاز ثم أعد "
             f"الاستعادة.\n{detail[-200:]}")
-    (new / code_overlay.READY).write_text("restore", encoding="utf-8")
+    from core import safefile
+    safefile.flush_tree(new)
+    safefile.write_text(new / code_overlay.READY, "restore")
     return v
 
 
@@ -1369,7 +1371,8 @@ def _settings(work, plan):
                 and not app_config.public_from(d)[0]
             if s.is_file() and (empty or not d.exists()):
                 udir.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(s, d)
+                from core import safefile
+                safefile.copy(s, d, times=True)
     except Exception:
         pass
     try:

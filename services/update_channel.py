@@ -94,8 +94,9 @@ def source_url():
                     if not keep.exists() or keep.read_text(
                             encoding="utf-8") != p.read_text(encoding="utf-8"):
                         keep.parent.mkdir(parents=True, exist_ok=True)
-                        keep.write_text(p.read_text(encoding="utf-8"),
-                                        encoding="utf-8")
+                        from core import safefile
+                        safefile.write_text(
+                            keep, p.read_text(encoding="utf-8"))
                 except Exception:
                     pass
             return u

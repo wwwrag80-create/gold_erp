@@ -683,16 +683,17 @@ check("وقائمة الفلاشات كما هي", len(um.targets()) == 1
 # نحاكيه: كل قراءةٍ تُبقي الملف مفتوحاً لحظة، والتبديل أثناءها يُرفض
 from services.fatoora import profile as _pf  # noqa: E402
 OPEN, DENIED, _rt0, _rp0 = {}, [], pathlib.Path.read_text, os.replace
+_rb0 = pathlib.Path.read_bytes           # `core.safefile` يقرأ بها
 _olock = threading.Lock()
 
 
-def _win_read(self, *a, **k):
+def _win_read(self, *a, _real=None, **k):
     n = self.name
     with _olock:
         OPEN[n] = OPEN.get(n, 0) + 1
     try:
         time.sleep(0.004)
-        return _rt0(self, *a, **k)
+        return (_real or _rt0)(self, *a, **k)
     finally:
         with _olock:
             OPEN[n] -= 1
@@ -718,6 +719,7 @@ readers = [threading.Thread(target=_hammer, args=(f,), daemon=True)
                      lambda: _pf.load_keys("sandbox"),
                      lambda: _pf.load_keys("sandbox"))]
 pathlib.Path.read_text, os.replace = _win_read, _win_replace
+pathlib.Path.read_bytes = lambda self: _win_read(self, _real=_rb0)
 for t in readers:
     t.start()
 ok116, tid116 = 0, um.load_config()["id"]
@@ -733,6 +735,7 @@ STOP_UI.set()
 for t in readers:
     t.join(5)
 pathlib.Path.read_text, os.replace = _rt0, _rp0
+pathlib.Path.read_bytes = _rb0
 um.update_target(tid116, note=None)
 check("الواجهة تقرأ الإعداد بلا توقف والحفظ يكتبه: لا يُرفض حفظٌ على ويندوز"
       " (إعداد الفلاشة · مفاتيح الهيئة)",
@@ -740,14 +743,15 @@ check("الواجهة تقرأ الإعداد بلا توقف والحفظ يك�
 _rt, HIT = pathlib.Path.read_text, [0]
 
 
-def _held(self, *a, **k):
+def _held(self, *a, _real=_rt, **k):
     if HIT[0] > 0 and self.name in ("usb_mirror.json", um.STATE_NAME, um.MARKER):
         HIT[0] -= 1
         raise PermissionError(13, "in use")
-    return _rt(self, *a, **k)
+    return _real(self, *a, **k)
 
 
 pathlib.Path.read_text = _held
+pathlib.Path.read_bytes = lambda self: _held(self, _real=_rb0)
 cfg0 = um.load_config()
 HIT[0] = 3
 check("ملف الإعداد مشغولٌ لحظة: تُقرأ القائمة لا «لا فلاشة»",
@@ -762,8 +766,15 @@ write_rows(1, "held")
 HIT[0] = 11                             # السجلّ على الفلاشة مشغولٌ فوق ثانية
 r145 = um.sync_last()
 HIT[0] = 0
-check("وسجلّ الفلاشة مشغولٌ عند الإغلاق: يُعاد فيصل آخر حفظ",
+check("وملفات الفلاشة مشغولةٌ عند الإغلاق: يُعاد فيصل آخر حفظ",
       probe_count(UDB) == probe_count(DBP), r145)
+write_rows(1, "held2")
+pathlib.Path.read_bytes = _rb0           # ومشغولٌ بطاقتها وحدها (لا الإعداد)
+HIT[0] = 11
+r146 = um.sync_last()
+HIT[0] = 0
+check("وبطاقتها وحدها مشغولة: لا تُحسب غائبةً، ويصل آخر حفظ",
+      probe_count(UDB) == probe_count(DBP), r146)
 pathlib.Path.read_text = _rt
 
 print("── 15) المشغّل: البرنامج يفتح على بيانات الفلاشة")

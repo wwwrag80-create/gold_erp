@@ -22,6 +22,7 @@ import json
 from pathlib import Path
 
 import config
+from core import safefile
 
 # إصدار صيغة ملف القائمة — يطابق ما تقرؤه القائمة الجانبية
 NAV_VERSION = 13
@@ -140,8 +141,8 @@ def complete_nodes(nodes):
 def write_nav(nodes):
     p = nav_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"version": NAV_VERSION, "nodes": nodes},
-                            ensure_ascii=False, indent=2), encoding="utf-8")
+    safefile.write_json(p, {"version": NAV_VERSION, "nodes": nodes}, indent=2,
+                        keep=True)
     return p
 
 

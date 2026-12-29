@@ -65,6 +65,7 @@ from ui import theme
 from ui.widgets.common import (ElidedLabel, ask, busy, err, info, run_bg,
                                save_pref, search_combo, warn)
 from services import numfmt as _nf
+from core import safefile
 
 # دور مخصّص يحمل المفتاح الثابت لكل عنصر في القائمة
 NAV_KEY_ROLE = QtCore.Qt.UserRole + 1
@@ -960,9 +961,7 @@ class MainWindow(QtWidgets.QMainWindow):
             }
             path = self._nav_layout_path()
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(
-                json.dumps(data, ensure_ascii=False, indent=2),
-                encoding="utf-8")
+            safefile.write_json(path, data, indent=2, keep=True)
         except Exception:
             pass          # تخصيص الواجهة لا يعطّل النظام أبداً
 
@@ -985,7 +984,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if not path.exists():
             return
         try:
-            saved = json.loads(path.read_text(encoding="utf-8"))
+            saved = json.loads(safefile.read_text(path))
         except Exception:
             return
         # ترتيبٌ محفوظ بإصدارٍ أقدم: يُهمل مرةً واحدة ليظهر الترتيب
@@ -3978,6 +3977,8 @@ class MainWindow(QtWidgets.QMainWindow):
             for w in (self._sb_user, self._sb_fac):
                 if w is not None:
                     TripleClick(w, self._open_link_quick)
+            # 5.12.134: يظهر وحده إن وُجد تلفٌ في ملف البيانات — بلا نافذة
+            self._sb_data = item("data", None, link=self._why_data)
             # نسخة الفلاشة: نسخٌ واستعادة — والنقر يفتحها (5.12.37)
             self._sb_usb = item("usb", ["🛡 …"], link=self.open_usb_mirror)
             # الربط مع الهيئة — والنقر يفتحه
@@ -4282,7 +4283,28 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception as e:
             err(self, e)
 
+    def _why_data(self):
+        info(self, "وُجد تلفٌ في ملف البيانات على القرص.\n\nأغلق البرنامج"
+                   " وافتحه: يُصلح نفسه عند الفتح قبل أي عمل. ولا يُحذف شيء —"
+                   " الملف القديم يُحفظ جانباً.")
+
+    def _tick_data(self):
+        w = getattr(self, "_sb_data", None)
+        if w is None:
+            return
+        try:
+            from services import storage
+            bad = bool(storage.damaged())
+        except Exception:
+            return
+        if bad != bool(getattr(self, "_data_bad", False)):
+            self._data_bad = bad
+            set_forms(w, ["⚠ ملف البيانات فيه تلف — أغلق البرنامج وافتحه"
+                          " ليُصلح", "⚠ أغلق البرنامج وافتحه"] if bad else None)
+            w.setStyleSheet("color:#9A1414;")    # بعد ظهوره: قبله لا يُعتمد
+
     def _tick_usb(self):
+        self._tick_data()
         b = getattr(self, "_sb_usb", None)
         if b is None:
             return

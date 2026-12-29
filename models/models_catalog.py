@@ -16,6 +16,8 @@
 """
 import os
 import re
+from core import safefile
+from database.database import after_commit
 
 
 # تاريخ الورود: تاريخُ **قيد** الدفعة لا لحظةُ كتابة السجل. القيد
@@ -878,7 +880,16 @@ def image_for(model_no, with_bg=False):
     return image_path(model_no)
 
 
-def _drop_files(base, tries=8):
+def _place(tmp, dst):
+    """يضع الصورة الجاهزة باسمها ثم يحذف القديمة بامتداداتها الأخرى."""
+    from services.usb_mirror import _replace
+    safefile.flush(tmp)
+    _replace(tmp, dst)
+    _IDX["key"] = None
+    return _drop_files(dst.with_suffix(""), but=dst.suffix.lower())
+
+
+def _drop_files(base, tries=8, but=None):
     """يحذف ملفات `base` بكل امتدادات الصور — ويعيد ما تعذّر حذفه.
 
     ويندوز لا يحذف ملفاً مفتوحاً: رابط المدير يقرأ الصورة ليصغّرها،
@@ -889,6 +900,8 @@ def _drop_files(base, tries=8):
     left = []
     _IDX["key"] = None
     for ext in IMAGE_EXTS:
+        if ext == but:
+            continue
         p = base.with_suffix(ext)
         for i in range(tries):
             try:
@@ -917,17 +930,15 @@ META = "_meta.json"
 def _meta_load():
     import json
     try:
-        return json.loads((images_dir() / ORIG_DIR / META).read_text(
-            encoding="utf-8"))
+        return json.loads(safefile.read_text(
+            images_dir() / ORIG_DIR / META))
     except Exception:
         return {}
 
 
 def _meta_save(data):
-    import json
     try:
-        (_orig_dir() / META).write_text(
-            json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        safefile.write_json(_orig_dir() / META, data, keep=True)
     except OSError:
         pass
 
@@ -947,7 +958,6 @@ def _meta_set(model_no, info):
 
 def _backup_original(model_no):
     """الأصل محفوظاً (يُنسخ مرةً واحدة) — ويعيد (مساره، هل نُسخ الآن)."""
-    import shutil
     cur = image_path(model_no)
     if cur is None:
         raise ValueError("لا توجد صورة لهذا الموديل")
@@ -955,14 +965,15 @@ def _backup_original(model_no):
     if orig is not None:
         return orig, False
     orig = _orig_dir() / cur.name
-    shutil.copy2(cur, orig)
+    safefile.copy(cur, orig, times=True)
     return orig, True
 
 
 def _install(model_no, tmp):
+    # 5.12.134: الجديدة تأخذ مكانها **أولاً** ثم يُحذف ما بامتدادٍ آخر — كان
+    # الحذف أولاً، فانقطاعُ الكهرباء بينهما يترك الموديل بلا صورة
     safe = _stem(model_no)
-    _drop_files(images_dir() / safe)
-    tmp.replace(images_dir() / (safe + ".png"))
+    _place(tmp, images_dir() / (safe + ".png"))
 
 
 def enhance_image(model_no, opts=None, by="auto"):
@@ -1039,9 +1050,8 @@ def restore_original(model_no):
     if orig is None:
         return False
     safe = _stem(model_no)
-    _drop_files(images_dir() / safe)
     dst = images_dir() / (safe + orig.suffix)
-    orig.replace(dst)
+    _place(orig, dst)
     try:
         os.utime(dst, None)          # الأحدث — ورابطه في رابط المدير يتغيّر
     except OSError:
@@ -1078,7 +1088,6 @@ def set_image(model_no, src_path, username="admin"):
     مساحة المصنع فتبقى مع النسخ الاحتياطي ولا تنكسر إن نُقل الملف
     الأصلي أو حُذف.
     """
-    import shutil
     from pathlib import Path
     src = Path(str(src_path))
     if not src.exists():
@@ -1089,14 +1098,30 @@ def set_image(model_no, src_path, username="admin"):
             "صيغة غير مدعومة — المسموح: " + " · ".join(IMAGE_EXTS))
     if src.stat().st_size > 8 * 1024 * 1024:
         raise ValueError("حجم الصورة يتجاوز 8 ميجابايت")
-    remove_image(model_no)            # ومعها أصل الصورة السابقة
-    left = _drop_files(images_dir() / _safe_name(model_no)) + \
-        _drop_files(_orig_dir() / _safe_name(model_no))
-    if left:
-        raise ValueError("تعذّر حذف الصورة السابقة لهذا الموديل — قد تكون"
+    # 5.12.134: الجديدة تُنسخ وتصل القرص ثم تأخذ مكانها، ثم تُحذف السابقة
+    # (وأصلها) — كان الحذف أولاً، فانقطاعُ الكهرباء بينهما يُضيع الصورتين
+    was, name = _stem(model_no), _safe_name(model_no)
+    dst = images_dir() / (name + ext)
+    tmp = images_dir() / (name + ".new.tmp")
+    try:
+        safefile.copy(src, tmp)
+        left = _place(tmp, dst)
+    except PermissionError:
+        raise ValueError("تعذّر استبدال الصورة السابقة لهذا الموديل — قد تكون"
                          " مفتوحةً في برنامجٍ آخر. أغلقه ثم أعد المحاولة.")
-    dst = images_dir() / (_safe_name(model_no) + ext)
-    shutil.copyfile(src, dst)
+    finally:
+        tmp.unlink(missing_ok=True)
+    if was and was != name:
+        # كُتب اسمه بحروفٍ أخرى («b2» و«B2»): وويندوز يعدّهما ملفاً واحداً
+        same = os.name == "nt" and was.casefold() == name.casefold()
+        left += _drop_files(images_dir() / was, but=ext if same else None)
+    _meta_set(was, None)
+    _meta_set(name, None)
+    for stem in {was, name} - {""}:
+        left += _drop_files(_orig_dir() / stem)
+    if left:
+        raise ValueError("حُفظت الصورة الجديدة، وبقيت السابقة لم تُحذف — قد"
+                         " تكون مفتوحةً في برنامجٍ آخر. أغلقه ثم أعد المحاولة.")
     # تاريخ الملف «الآن» لا تاريخ الملف المصدر: به يُعرف أنه الأحدث،
     # ويتغيّر رابطه في رابط المدير فلا يعرض الجوال الصورة السابقة
     os.utime(dst, None)
@@ -1160,7 +1185,8 @@ def delete_model(conn, model_no, username, reason=""):
              if canon_model(p["model"]) == k)
     from models import model_years as my
     my.remember_rename(conn, name, "")
-    removed_img = remove_image(name)
+    removed_img = image_path(name) is not None
+    after_commit(lambda: remove_image(name))     # بعد ثبوت الحذف لا قبله
     log_action(conn, username, "delete", "work_orders", None,
                f"حذف الموديل «{name}»: فُكّ عن {n} طقم"
                + (" · حُذفت صورته" if removed_img else "")

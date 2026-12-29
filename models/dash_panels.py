@@ -10,6 +10,7 @@
 """
 import copy
 import json
+from core import safefile
 
 # اللوحات الافتراضية عند أول تشغيل
 ITALIAN = "@italian"        # صفّ «ايطالي / نواعم» (5.1.9) — صار حساباً (5.2.0)
@@ -57,7 +58,7 @@ def _seed_new(panels):
         done = []
         p = _seed_path()
         if p.exists():
-            done = list(json.loads(p.read_text(encoding="utf-8")) or [])
+            done = list(json.loads(safefile.read_text(p)) or [])
     except Exception:
         done = []
     have = {str(x.get("key") or "") for x in panels}
@@ -88,8 +89,7 @@ def _seed_new(panels):
         done.append(key)
     if added or done:
         try:
-            _seed_path().write_text(
-                json.dumps(done, ensure_ascii=False), encoding="utf-8")
+            safefile.write_json(_seed_path(), done, keep=True)
         except Exception:
             pass
     if added:
@@ -238,7 +238,7 @@ def load_panels():
     try:
         p = _cfg_path()
         if p.exists():
-            data = json.loads(p.read_text(encoding="utf-8"))
+            data = json.loads(safefile.read_text(p))
             if isinstance(data, list) and data:
                 out = []
                 for d in data:
@@ -274,9 +274,7 @@ def load_panels():
 
 def save_panels(panels):
     try:
-        _cfg_path().write_text(
-            json.dumps(panels, ensure_ascii=False, indent=1),
-            encoding="utf-8")
+        safefile.write_json(_cfg_path(), panels, indent=1, keep=True)
         return True
     except Exception:
         return False

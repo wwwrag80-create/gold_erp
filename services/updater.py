@@ -296,7 +296,11 @@ def _apply_frozen(package_path, allow_older, step):
 
         step("تثبيت الملفات الجديدة…")
         import code_overlay
-        (new / code_overlay.READY).write_text(stamp, encoding="utf-8")
+        # 5.12.134: ملفاته على القرص قبل أن يُعتمد — وإلا فانقطاع الكهرباء
+        # بعد التحديث بثوانٍ يترك منه ملفاتٍ فارغة
+        from core import safefile
+        safefile.flush_tree(new)
+        safefile.write_text(new / code_overlay.READY, stamp)
         # 5.11.7: تبديلٌ آمن بمحاولات — ولا يبقى البرنامج بلا مجلد كوده إن
         # نجح نصف التبديل. وإن تعذّر (مجلدٌ قيد الاستعمال أو يفحصه برنامج
         # الحماية) يبقى الجديد جاهزاً بعلامته ويُبدَّل أول التشغيل التالي

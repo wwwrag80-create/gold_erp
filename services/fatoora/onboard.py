@@ -17,6 +17,7 @@ from datetime import datetime
 import config
 from services.fatoora import api, ec, ubl
 from services.fatoora import profile as pf
+from core import safefile
 
 SAMPLES = (("standard", "invoice"), ("standard", "credit"),
            ("standard", "debit"), ("simplified", "invoice"),
@@ -421,8 +422,6 @@ def quick_test(otp=None, on_step=None):
     """الدورة كاملةً مع بوابة المطوّرين ببياناتٍ تجريبية — يعيد كل خطوة.
 
     `on_step(i, title)` تُنادى قبل كل خطوة (لتقول الواجهة أين وصل)."""
-    import json
-    import os
     steps = []
 
     def _step(i):
@@ -488,10 +487,7 @@ def quick_test(otp=None, on_step=None):
               "clock_skew": skew}
     try:
         path = _quick_path()
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(result, ensure_ascii=False, indent=1),
-                       encoding="utf-8")
-        os.replace(tmp, path)
+        safefile.write_json(path, result, indent=1)
     except Exception:
         pass
     return result

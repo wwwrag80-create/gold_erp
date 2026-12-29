@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 import config
+from core import safefile
 
 TENANT_FILE = config.BASE_DIR / "data" / "tenant.json"
 
@@ -49,8 +50,8 @@ def _seed_from_bundle():
         src = Path(mei) / "data" / "tenant.json"
         if src.exists():
             TENANT_FILE.parent.mkdir(parents=True, exist_ok=True)
-            TENANT_FILE.write_text(src.read_text(encoding="utf-8"),
-                                   encoding="utf-8")
+            safefile.write_text(TENANT_FILE, src.read_text(encoding="utf-8"),
+                                keep=True)
     except Exception:
         pass
 
@@ -59,7 +60,7 @@ def _read():
     _seed_from_bundle()
     try:
         if TENANT_FILE.exists():
-            data = json.loads(TENANT_FILE.read_text(encoding="utf-8"))
+            data = json.loads(safefile.read_text(TENANT_FILE))
             merged = dict(_DEFAULTS)
             merged.update({k: v for k, v in data.items() if k in _DEFAULTS})
             # ملف الإعدادات المركزي يملأ ما تُرك فارغاً
@@ -75,8 +76,7 @@ def _read():
 
 def _write(data):
     TENANT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    TENANT_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2),
-                           encoding="utf-8")
+    safefile.write_json(TENANT_FILE, data, indent=2, keep=True)
 
 
 _state = _read()

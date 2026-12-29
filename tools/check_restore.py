@@ -291,7 +291,8 @@ with open(p7, "r+b") as f:                           # تلفٌ في جدولٍ 
     f.write(b"\xff" * sz)
 check("(الفحص السريع لا يراه)", storage.db_state(p7) == "ok", storage.db_state(p7))
 _r, s = restart("fac-1")
-check("تلفٌ يظهر أثناء الفتح: تُستعاد كذلك", count() == 7 and "تالفاً" in s.get("recovered", ""), (count(), s))
+# 5.12.134: يُؤخذ كل ما في الملف نفسه، والموضع التالف وحده من النسخة
+check("تلفٌ يظهر أثناء الفتح: يُصلح كذلك ويُقال", count() == 7 and "تلفٌ في ملف البيانات فأُصلح" in s.get("recovered", ""), (count(), s))
 use(None)
 p7.write_bytes(b"")
 _r, s = restart("fac-1")

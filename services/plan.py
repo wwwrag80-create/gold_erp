@@ -19,6 +19,7 @@ import hashlib
 import json
 
 import config
+from core import safefile
 
 FACTORY, SHOP, CUSTOMER = "factory", "shop", "customer"
 TYPES = ((FACTORY, "شامل"), (SHOP, "محلات"), (CUSTOMER, "عميل"))
@@ -361,7 +362,7 @@ def device_id():
     if not raw:
         f = config.BASE_DIR / "data" / "device_id.txt"
         try:
-            raw = f.read_text(encoding="utf-8").strip()
+            raw = safefile.read_text(f, None).strip()
         except Exception:
             raw = ""
         if not raw:
@@ -369,7 +370,7 @@ def device_id():
             raw = uuid.uuid4().hex
             try:
                 f.parent.mkdir(parents=True, exist_ok=True)
-                f.write_text(raw, encoding="utf-8")
+                safefile.write_text(f, raw, keep=True)
             except Exception:
                 pass
     return hashlib.sha256(f"jadeite-device:{raw}".encode()).hexdigest()[:32]

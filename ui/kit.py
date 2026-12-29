@@ -75,7 +75,8 @@ def set_preferred(on):
     if p is None:
         return False
     try:
-        p.write_text(json.dumps({"fluent": bool(on)}), "utf-8")
+        from core import safefile
+        safefile.write_json(p, {"fluent": bool(on)})
         return True
     except Exception:
         return False
