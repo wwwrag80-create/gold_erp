@@ -2,7 +2,8 @@
 """نافذة «رابط المدير» في دليل الموديلات.
 
 رابطٌ ثابت يفتح الشاشة كاملةً على جوال المدير — مباشرةً من جهاز المصنع
-بلا سحابة (`services.models_web`). النافذة تولّده وتنسخه وتعرض رمز QR له،
+(`services.models_web`)، ومن نسخةٍ سحابية واحدة مشفّرة وهو مطفأ (5.12.135 —
+`services.link_cloud`). النافذة تولّده وتنسخه وتعرض رمز QR له،
 وتختار نوعه (عبر الإنترنت · خاص · شبكة المصنع)، ورمز الدخول، وتوقفه أو
 تبدّله برابطٍ جديد يُبطل القديم.
 
@@ -24,7 +25,7 @@ STEPS = (
     "٢. ارجع هنا واضغط «تفعيل الرابط». إن ظهر «رابط موافقة» افتحه "
     "ووافق على تفعيل Funnel، ثم اضغط «تفعيل الرابط» مرةً أخرى.<br>"
     "٣. انسخ الرابط وأرسله للمدير — <b>لن يتغيّر بعدها أبداً</b>، "
-    "ويعمل كلما كان البرنامج مفتوحاً والإنترنت متصلاً.<br>"
+    "ويُفتح من الجهاز وهو يعمل، ومن آخر نسخةٍ سحابية وهو مطفأ.<br>"
     "• في «الخاص»: ثبّت تطبيق Tailscale على جوال المدير بالحساب نفسه — "
     "فلا يُفتح الرابط إلا على أجهزته.")
 
@@ -67,8 +68,9 @@ class ModelsLinkDialog(QtWidgets.QDialog):
             "كل موديل بصورته، وكم بالخزنة وكم عند المناديب، وكل باركود "
             "بوزنه ومع من هو — والبضاعة الواردة بتاريخ. يُفتح على الجوال "
             "<b>بتصميم الكمبيوتر</b>: خمس صور في الصف، والتكبير والتصغير "
-            "بالأصابع. يُعرض مباشرةً من هذا الجهاز "
-            "<b>بلا سحابة ولا مساحة</b>، ويعمل والبرنامج مفتوح ومتصل.")
+            "بالأصابع. يُعرض مباشرةً من هذا الجهاز، "
+            "<b>وإن كان مطفأً فآخر نسخةٍ سحابية</b> (مشفّرة وصغيرة، نسخةٌ "
+            "واحدة تتجدّد وحدها).")
         note.setWordWrap(True)
         note.setObjectName("cardSub")
 
@@ -211,6 +213,20 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         self.always_state.setObjectName("cardSub")
         self.always_state.setWordWrap(True)
         g.addWidget(self.always_state, 7, 1, 1, 4)
+        # 5.12.135: يُفتح الرابط من أي جهازٍ وهذا الجهاز مطفأ
+        self.cloud = kit.CheckBox(
+            "☁ يُفتح الرابط وهذا الجهاز مطفأ (نسخة سحابية تتجدّد وحدها)")
+        self.cloud.setToolTip(
+            "يرسل البرنامج في الخلفية نسخةً صغيرة مشفّرة من صفحات الرابط بعد كل"
+            " تغيير، والجديدة تحلّ محل القديمة — فلا تبقى إلا نسخةٌ واحدة.\n"
+            "لا يقرؤها إلا من معه الرابط (ورمزه). ولا تدخلها اللوحات المقفلة"
+            " برمز ولا صور الموديلات. إلغاء الخيار يحذفها من السحابة.")
+        self.cloud.toggled.connect(self._cloud_toggled)
+        g.addWidget(self.cloud, 8, 1, 1, 4)
+        self.cloud_state = QtWidgets.QLabel("")
+        self.cloud_state.setObjectName("cardSub")
+        self.cloud_state.setWordWrap(True)
+        g.addWidget(self.cloud_state, 9, 1, 1, 4)
         g.setColumnStretch(4, 1)
 
         acts = QtWidgets.QHBoxLayout()
@@ -241,6 +257,11 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(150)
         self._timer.timeout.connect(self._poll)
+        self._raw = None                     # عنوان الجهاز نفسه (ts.net)
+        self._ctimer = QtCore.QTimer(self)
+        self._ctimer.setInterval(3000)
+        self._ctimer.timeout.connect(self._cloud_label)
+        self._ctimer.start()
         self._load()
 
     # ══════════ الحال ══════════
@@ -276,6 +297,7 @@ class ModelsLinkDialog(QtWidgets.QDialog):
             self._always_label()
         except Exception:
             pass
+        self._cloud_label()
         if st["enabled"]:
             # 5.11.7: النافذة تظهر أولاً، ثم يُقرأ حال الرابط في الخلفية (كان
             # فتحها يتوقف ثوانيَ على ويندوز)
@@ -322,6 +344,47 @@ class ModelsLinkDialog(QtWidgets.QDialog):
             self.always_state.setText(link_keeper.status_text())
         except Exception:
             self.always_state.setText("")
+
+    def _cloud_toggled(self, on):
+        try:
+            from database.database import db
+            from services import link_cloud
+            with db() as conn:
+                link_cloud.set_on(conn, on, self.user.get("username"))
+        except Exception as e:
+            err(self, e)
+        self._cloud_label()
+
+    def _cloud_label(self):
+        """حال النسخة السحابية — وحين تصل أول نسخةٍ يصير الرابط المعروض هو
+        الدائم (يفتح والجهاز مطفأ)."""
+        try:
+            from services import link_cloud
+            s = link_cloud.status()
+        except Exception:
+            return
+        self.cloud.blockSignals(True)
+        self.cloud.setChecked(s["on"])
+        self.cloud.blockSignals(False)
+        if not s["on"]:
+            t = "الرابط يُفتح وهذا الجهاز يعمل فقط"
+        elif not s["want"]:
+            t = "تبدأ حين يُفعَّل الرابط عبر الإنترنت"
+        elif s["ready"]:
+            import time
+            t = (f"✔ آخر نسخة {time.strftime('%Y-%m-%d %H:%M', time.localtime(s['at']))}"
+                 f" · {s['size'] / 1048576:.2f} ميجا")
+            if s["err"]:
+                t += " · تُعاد المحاولة وحدها"
+        elif s["busy"] or not s["err"]:
+            t = "جارٍ إرسال أول نسخة…"
+        else:
+            t = f"لم تُرسل بعد ({s['err']}) — تُعاد المحاولة وحدها"
+        if self.cloud_state.text() != t:
+            self.cloud_state.setText(t)
+        if self._raw and self._job is None \
+                and link_cloud.link_for(self._raw) != self.url.text():
+            self._show(self._raw, self.status.text())
 
     def _keeper_now(self):
         """بعد التفعيل أو الإيقاف: الجهاز والبدء مع ويندوز يتبعان الرابط."""
@@ -419,6 +482,10 @@ class ModelsLinkDialog(QtWidgets.QDialog):
 
     def _show(self, url, html):
         self.status.setText(html)
+        self._raw = url
+        if url:
+            from services import link_cloud
+            url = link_cloud.link_for(url)
         self.url.setText(url or "")
         self.qr.clear()
         if url:
@@ -501,7 +568,9 @@ class ModelsLinkDialog(QtWidgets.QDialog):
             try:
                 from services.photo_qr import qr_png_bytes
                 res = box["res"] if isinstance(box["res"], dict) else {}
-                for u in (res.get("url"), res.get("lan")):
+                from services import link_cloud
+                for u in (link_cloud.link_for(res.get("url") or ""),
+                          res.get("url"), res.get("lan")):
                     if u and u not in self._qr:
                         self._qr[u] = qr_png_bytes(u, box_size=5)
             except Exception:                       # noqa: BLE001
@@ -543,16 +612,27 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         def _done(res):
             from ui.link_quick_dialog import report_link
             report_link(self.user)
+            self._cloud_kick()
             self._show_activate(res)
             self._keeper_now()
         self._run(lambda: mw.activate(uname), _done,
                   "جارٍ تفعيل الرابط… (قد يستغرق ثواني)")
+
+    @staticmethod
+    def _cloud_kick():
+        """تفعيلٌ أو إيقافٌ أو رمزٌ جديد: تُحدَّث النسخة السحابية الآن."""
+        try:
+            from services import link_cloud
+            link_cloud.kick()
+        except Exception:
+            pass
 
     def disable(self):
         uname = self.user.get("username")
         def _done(_r):
             self._show(None, "<span style='color:#776b5e'>الرابط موقوف — لا"
                              " يُفتح من أي مكان</span>")
+            self._cloud_kick()
             self._keeper_now()
         self._run(lambda: mw.deactivate(uname), _done, "جارٍ الإيقاف…")
 
@@ -715,4 +795,5 @@ class ModelsLinkDialog(QtWidgets.QDialog):
 
     def closeEvent(self, e):
         self._timer.stop()
+        self._ctimer.stop()
         super().closeEvent(e)

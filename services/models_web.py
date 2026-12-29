@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""رابط دليل الموديلات للمدير — ثابت، مجاني، وبلا سحابة.
+"""رابط دليل الموديلات للمدير — ثابت ومجاني.
 
 **الفكرة**: جهاز المصنع نفسه يعرض الدليل. البرنامج فيه أصلاً خادمٌ صغير
 (`services.photo_server`) يعرض صور الفواتير على شبكة المصنع؛ وهنا يُضاف
@@ -8,9 +8,9 @@
 من هو ومتى — والبضاعة الواردة بتاريخ. البيانات تُقرأ لحظةَ الفتح من قاعدة المصنع:
 طقمٌ بِيع الآن يظهر مباعاً في الصفحة الآن.
 
-**لا سحابة ولا مساحة**: لا يُرفع شيءٌ إلى أي مكان. الصور تُصغَّر عند
-الطلب (نحو 50 كيلوبايت) وتُرسل مباشرةً من الجهاز، وذاكرتها مؤقتة في
-الذاكرة لا على القرص.
+**من الجهاز نفسه**: الصور تُصغَّر عند الطلب (نحو 50 كيلوبايت) وتُرسل مباشرةً
+منه، وذاكرتها مؤقتة في الذاكرة لا على القرص. ولا يُرفع إلا نسخةٌ واحدة صغيرة
+مشفّرة من صفحات العرض (5.12.135) تُفتح والجهاز مطفأ — `services.link_cloud`.
 
 **الرابط الثابت المجاني** عبر Tailscale (حساب مجاني، بلا نطاقٍ ولا
 رسوم): يعطي جهاز المصنع عنواناً دائماً `https://<الجهاز>.<شبكتك>.ts.net`،
@@ -22,8 +22,8 @@
     نفسه (جوال المدير بعد تثبيت التطبيق عليه) — أعلى خصوصية.
   * **lan**    — شبكة المصنع وحدها، بلا إنترنت.
 
-**يعمل والبرنامج مفتوح وحده**: إغلاق البرنامج يُغلق الخادم، فلا يردّ
-الرابط بشيء حتى يُفتح البرنامج ثانيةً — وهو المطلوب.
+**والبرنامج مغلق**: لا يردّ الجهاز بشيء حتى يُفتح البرنامج ثانيةً — ويفتح
+الجوال آخر نسخةٍ عليه أو في السحابة.
 
 **الحماية**: رمزٌ عشوائي طويل في الرابط لا يُخمَّن (تغييره يُبطل القديم
 فوراً)، ورمز دخول (PIN) اختياري يُحفظ في جوال المدير 30 يوماً، وقفلٌ بعد
@@ -915,7 +915,7 @@ function stale(c){return c.text().then(function(t){
  var h=bare(c.headers);h.set('X-MW-From','phone');
  return new Response(t,{status:200,headers:h});});}
 var IDP=['acc','code','c','who','q','l','k','b','tab','edit','party','cat'];
-function near(u){return caches.open(P).then(function(c){
+function near(u,own){return caches.open(P).then(function(c){
  // صفحةٌ لم تُحفظ بعينها (فترةٌ أخرى مثلاً): أقربُ محفوظٍ من الصفحة نفسها —
  // أكثرُها اشتراكاً في خياراتها (الحساب نفسه)، وإلا الرئيسية
  return c.match(u.href).then(function(x){if(x)return x;
@@ -926,13 +926,14 @@ function near(u){return caches.open(P).then(function(c){
     v.searchParams.forEach(function(val,key){if(want.get(key)===val)sc+=2;else sc-=1;});
     if(sc>bs||(sc===bs&&best&&k.url.length<best.length)){bs=sc;best=k.url;}});
    return best?c.match(best):null;});})
-  .then(function(x){return x||c.match(self.registration.scope.replace(/\/$/,''));})
-  .then(function(x){return x||c.match(self.registration.scope);});});}
+  .then(function(x){return x||own?x:c.match(self.registration.scope.replace(/\/$/,''));})
+  .then(function(x){return x||own?x:c.match(self.registration.scope);});});}
 // البحث والجهاز مطفأ: من فهرس الأسماء المحفوظ — بقواعد بحث الجهاز نفسها
 function nz(t){return String(t||'').trim().toLowerCase().replace(/[أإآ]/g,'ا').replace(/ة/g,'ه')
  .replace(/ى/g,'ي').replace(/ـ/g,'').split(/\s+/).filter(Boolean).join(' ');}
-function idx(){return caches.open(P).then(function(c){return c.match(self.registration.scope.replace(/\/$/,'')+'/offline/index');})
- .then(function(x){return x?x.json():null;});}
+// (ومن النسخة السحابية إن كانت أحدث — فيُعثر على حسابٍ أُنشئ بعد آخر فتحٍ للرابط)
+function idx(){var u=new URL(cu('index'),self.location.origin);return caches.open(P).then(function(c){return c.match(u.href);})
+ .then(function(x){return (down?cloudPage(u,x):Promise.resolve(null)).then(function(y){x=y||x;return x?x.json():null;});});}
 function look(w,u,ix){var n=nz((u.searchParams.get('q')||'').slice(0,60)),st=[],hs=[];if(!n)return [];
  if(w==='models')return (ix.models||[]).filter(function(m){return nz(m).indexOf(n)>=0;}).slice(0,14)
   .map(function(m){return {label:m};});
@@ -1064,7 +1065,7 @@ function doSync(){var b=self.registration.scope.replace(/\/$/,''),due=Date.now()
  return timed(fetch(b+'/offline/list',{cache:'no-store',credentials:'same-origin'}),30000).then(function(r){
   if(r.headers.get('X-MW-Gone')==='1')return wipe().then(function(){throw 0;});
   if(!r.ok||!ours(r)||(r.headers.get('Content-Type')||'').indexOf('json')<0)throw 0;return r.json();})
- .then(function(j){lastV(j.v);jv=j.v||'';AL=0;var fl=alive();return Promise.all([caches.open(P),caches.open(I),fl]).then(function(cs){var now=Date.now(),q=[],im=[];
+ .then(function(j){lastV(j.v);jv=j.v||'';AL=0;if('cloud' in j)cloudSet(j.cloud).catch(function(){});var fl=alive();return Promise.all([caches.open(P),caches.open(I),fl]).then(function(cs){var now=Date.now(),q=[],im=[];
   var L=j.pages||[],cf={};
   L.forEach(function(it){if(it.f&&!it.img)cf[abs(it.u)]=encodeURIComponent(it.f);});CUR={v:j.v,f:cf};
   return prune(cs[0],L,j.v).then(function(){return seen(cs[0],L);}).then(function(more){L=L.concat(more);return Promise.all(L.map(function(it,k){var u=abs(it.u);
@@ -1124,7 +1125,9 @@ self.addEventListener('message',function(e){var d=e.data;
  else if(d&&d.t==='v'){lastV(d.v);down=0;e.waitUntil(alive());}
  else if(d&&d.t==='bg'){lastV(d.v);down=0;e.waitUntil(flush().then(function(){return bgSync(d.v);}));e.waitUntil(MWB.sync(HB(),{v:d.v}));}
  // الجهاز لا يردّ — أو يطلب رمز الدخول / تغيّر الرابط: لا عرض فوري من الجوال
- else if(d&&d.t==='down'){down=Date.now();LV='';}
+ // 5.12.135: وتُجلب آخر نسخةٍ سحابية إن كانت أحدث مما على الجوال
+ else if(d&&d.t==='down'){down=Date.now();LV='';e.waitUntil(cloudPull());}
+ else if(d&&d.t==='cloud')e.waitUntil(cloudPull());
  // 5.12.121: الجهاز ردّ (فليس مطفأً): الصفحة التالية تُسأل عنه لا من المحفوظ
  else if(d&&d.t==='auth'){LV='';down=0;CUR={v:'',f:{}};}});
 self.addEventListener('sync',function(e){if(e.tag!=='mw-out')return;
@@ -1336,7 +1339,12 @@ self.addEventListener('fetch',function(e){
   // صفحة تعديلٍ لم تُحفظ بعينها: لا «أقرب صفحة» (قد تكون نموذج تسجيلٍ جديد)
   if(/\/ops(\/|$)/.test(p)&&u.search)return caches.open(P).then(function(c){return c.match(u.href);})
    .then(function(c){return c?(expired(c)?lockedPage():stale(c)):noedit();});
-  return near(u).then(function(c){return c?(expired(c)?lockedPage():stale(c)):anyPage().then(function(a){return a?stale(a):wait();});});}
+  // 5.12.135: والنسخة السحابية إن كانت أحدث من المحفوظ هنا — وتُجلب في الخلفية
+  // (أو تُنتظر إن لم يكن هنا شيء)، ثم تتجدّد الصفحة المفتوحة وحدها
+  var pl=cloudPull();e.waitUntil(pl);
+  return near(u,1).then(function(c){return c&&expired(c)?lockedPage():cloudPage(u,c).then(function(x){if(x)return stale(x);
+   if(c)return stale(c);return timed(pl,20000).catch(function(){}).then(function(){return cloudPage(u,null);})
+    .then(function(y){return y||near(u);}).then(function(y){return y&&!expired(y)?y:anyPage();}).then(function(a){return a?stale(a):wait();});});});}
  if(save){e.respondWith(timed(net(null),25000).catch(fall));return;}      // سؤال الصفحة عن نفسها
  e.respondWith(caches.open(P).then(function(c){return c.match(u.href);}).then(function(hit){
   if(expired(hit))hit=null;            // 5.12.4: انتهى فتح اللوحة المقفلة على الجوال
@@ -1355,7 +1363,7 @@ self.addEventListener('fetch',function(e){
   var h2=hit&&hit.clone(),n=net(h2);e.waitUntil(n.catch(function(){}));
   if(!hit)return timed(n,25000).catch(fall);     // لا نسخة: يُنتظر الجهاز أطول
   return new Promise(function(ok){var done=false;
-   var tm=setTimeout(function(){if(done)return;done=true;slow(hit).then(ok);},2000);
+   var tm=setTimeout(function(){if(done)return;done=true;(Date.now()-down<60000?fall():slow(hit)).then(ok);},2000);
    n.then(function(res){if(done)return;done=true;clearTimeout(tm);ok(res);},
     function(){if(done)return;done=true;clearTimeout(tm);fall().then(ok);});});}));
 });
@@ -1367,11 +1375,16 @@ def _sw(base):
     # وحده (المتصفح يقارن نصّ العامل فيرى الجديد)
     import config
     ver = str(getattr(config, "APP_VERSION", "")).replace("'", "")
-    from services import link_backup_ui
-    body = (link_backup_ui.LIB_JS + _SW_JS
+    from services import link_backup_ui, link_cloud, link_cloud_ui
+    body = (link_backup_ui.LIB_JS + link_cloud_ui.MC_JS + _SW_JS
+            + link_cloud_ui.CLOUD_JS
             + f"\nvar SWV='{ver}';\n// jadeite {ver}\n")
     return _resp(200, body, "text/javascript; charset=utf-8",
                  {"Cache-Control": "no-cache",
+                  # العامل وحده يصل السحابة (الصفحات تبقى «self»)
+                  "Content-Security-Policy": _SEC["Content-Security-Policy"]
+                  .replace("connect-src 'self'",
+                           "connect-src 'self' " + link_cloud.site()),
                   "Service-Worker-Allowed": base})
 
 
@@ -1681,6 +1694,11 @@ def _locate_tenant(token):
 def handle(method, parts, query, headers, body):
     """`_route`، ومعه بابٌ إلى النسخ المحفوظة على الجوال إن أُوقف الرابط أو
     تغيّر (5.12.121) — ولو أُزيل عامل الرابط من المتصفح أو كان بلا https."""
+    if list(parts) == ["up"] and method == "GET":
+        # 5.12.135: «هل جهاز البرنامج يعمل؟» — تسأله صفحة الرابط الدائم
+        return _resp(200, '{"ok":1}', "application/json",
+                     {"Cache-Control": "no-store",
+                      "Access-Control-Allow-Origin": "*"})
     r = _route(method, parts, query, headers, body)
     try:
         h = r.get("headers") or {}
@@ -1942,8 +1960,10 @@ def _handle_once(method, parts, query, headers, body):
                     from services import tax_web as _tw
                     x = _tw.offline_data(conn) if tax_ok else {}
                 else:
-                    x = {"v": v, "pages": _mwo.offline_list(
-                        conn, base, unl, v)}
+                    from services import link_cloud as _lc
+                    # 5.12.135: ومفتاح النسخة السحابية لمن دخل الرابط
+                    x = {"v": v, "cloud": _lc.phone_config(conn),
+                         "pages": _mwo.offline_list(conn, base, unl, v)}
             return json.dumps(x, ensure_ascii=False).encode("utf-8")
         return _resp(200, _memo(what, (base, v, unl, tax_ok), build),
                      "application/json",
@@ -2744,7 +2764,7 @@ _IMG_JS = """
  document.addEventListener('visibilitychange',function(){if(!document.hidden)again();});
  // والصورة المستبدَلة أو المضافة تظهر في الصفحة المفتوحة وحدها
  var base=document.documentElement.getAttribute('data-base');
- if(!base||!window.fetch)return;
+ if(!base||!window.fetch||window.__mcv)return;
  function setv(u,v){return /[?&]v=/.test(u)?u.replace(/([?&]v=)[^&]*/,'$1'+v)
   :u+(u.indexOf('?')<0?'?':'&')+'v='+v;}
  function apply(m){
@@ -3259,7 +3279,7 @@ _INSTALL_JS = r"""
  function say(t){m.innerHTML=t;m.style.display='block';}
  if(window.matchMedia&&matchMedia('(display-mode: standalone)').matches){
   b.style.display='none';}
- if('serviceWorker' in navigator&&window.isSecureContext){
+ if('serviceWorker' in navigator&&window.isSecureContext&&!window.__mcv){
   try{navigator.serviceWorker.register(base+'/sw.js',{scope:base})
    .catch(function(){});}catch(e){}}
  window.addEventListener('beforeinstallprompt',function(e){

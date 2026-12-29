@@ -1,0 +1,91 @@
+// النسخة السحابية لرابط المدير (/api/m): منطق الخادم وحده — نسخةٌ واحدة تحلّ محل السابقة، ولا يُفتح ولا يُكتب بلا مفتاح.
+//   node --no-warnings mobile/tests/link_cloud.test.mjs
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import { FakeD1, loadWorker } from "./cloud_host.mjs";
+
+const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "site", "_worker.js");
+let NOW = Date.parse("2026-12-29T09:00:00Z");
+Date.now = () => NOW;
+let pc = null;
+globalThis.fetch = async (u) => { if (!pc) throw new Error("down"); return pc(String(u)); };
+const W = await loadWorker(SRC), DB = new FakeD1();
+const env = { STATS: DB, ASSETS: { fetch: async (r) => new Response("page " + new URL(r.url).pathname) } };
+let ok = 0, bad = 0;
+const check = (n, c, i) => { c ? ok++ : bad++; console.log((c ? "  ✔ " : "  ✘ ") + n + (c ? "" : "  [" + JSON.stringify(i) + "]")); };
+const hex = (s, n = 64) => createHash("sha256").update(s).digest("hex").slice(0, n);
+const call = async (a, { q = {}, wk, body = "", ip = "1.1.1.1", method = "POST" } = {}) => {
+  const r = await W.fetch(new Request("https://x.dev/api/m?" + new URLSearchParams({ a, ...q }), { method, body: method === "POST" ? (typeof body === "string" ? body : JSON.stringify(body)) : undefined, headers: { "CF-Connecting-IP": ip, ...(wk ? { "X-WK": wk } : {}) } }), env, { waitUntil() {} });
+  const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch { }
+  return { s: r.status, t, j: j || {}, h: r.headers };
+};
+const n = (sql) => Object.values(DB.db.prepare(sql).get())[0];
+const id = hex("id", 32), wk = hex("wk"), p = hex("proof"), share = hex("share");
+const put = async (gen, parts, o = {}) => { let r; for (let i = 0; i < parts.length; i++) r = await call("put", { q: { id: o.id || id, gen, i }, wk: o.wk || wk, body: parts[i], ip: o.ip }); return r; };
+const commit = (gen, parts, o = {}) => call("commit", { wk: o.wk || wk, body: { id: o.id || id, gen, n: parts.length, size: parts.join("").length, p: o.p || p, share, salt: o.salt || "", v: "v1", at: 1 } });
+const G = (c) => c.repeat(16);
+
+console.log("── الرفع: الجديدة كاملةً ثم تحلّ محل السابقة");
+check("لا نسخة بعد", (await call("open", { body: { id, p } })).j.e === "none");
+let P1 = ["AAAA", "BBBB", "CC=="], P2 = ["DDDD", "EEE="];
+await put(G("a"), P1);
+check("ولم تُعتمد: لا تُفتح", (await call("open", { body: { id, p } })).j.e === "none");
+check("واعتمادٌ ناقص الأجزاء يُرفض", (await commit(G("a"), [...P1, "FFFF"])).j.e === "short");
+check("تُعتمد", (await commit(G("a"), P1)).j.ok === true);
+let o = await call("open", { body: { id, p } });
+check("وتُفتح بإثباتها ونصف مفتاحها", o.j.ok && o.j.n === 3 && o.j.gen === G("a") && o.j.share === share, o.j);
+check("وأجزاؤها كما رُفعت", (await Promise.all(P1.map((x, i) => call("part", { body: { id, p, gen: G("a"), i } })))).map((r) => r.t).join() === P1.join());
+await put(G("b"), ["DDDD"]);
+check("رفعٌ انقطع في منتصفه: السابقة باقيةٌ تُفتح", (await call("part", { body: { id, p, gen: G("a"), i: 2 } })).t === "CC==");
+await put(G("c"), P2); 
+check("ورفعٌ جديد يُزيل بقايا المنقطع", n("SELECT COUNT(*) FROM mc_part WHERE gen='" + G("b") + "'") === 0);
+await commit(G("c"), P2);
+check("وبعد اعتماد الجديدة: نسخةٌ واحدة فقط في السحابة", n("SELECT COUNT(DISTINCT gen) FROM mc_part") === 1 && n("SELECT COUNT(*) FROM mc_part") === 2 && n("SELECT COUNT(*) FROM mc_copy") === 1);
+check("وجوالٌ كان يُنزّل السابقة يُقال له «استُبدلت»", (await call("part", { body: { id, p, gen: G("a"), i: 0 } })).j.e === "gen");
+for (let i = 0; i < 30; i++) { const g = hex("g" + i, 16); await put(g, P1); await commit(g, P1); }
+check("وثلاثون نسخةً بعدها: تبقى واحدة", n("SELECT COUNT(*) FROM mc_part") === 3 && n("SELECT SUM(LENGTH(d)) FROM mc_part") === 12);
+
+console.log("── المفاتيح");
+check("لا يكتب إلا جهازه", (await put(G("d"), P1, { wk: hex("other") })).j.e === "wk" && (await call("del", { q: { id }, wk: hex("other") })).j.e === "wk" && (await call("seen", { q: { id }, wk: hex("other") })).j.e === "wk");
+check("ولا يُحفظ مفتاح الكتابة ولا الإثبات كما هما", !JSON.stringify(DB.db.prepare("SELECT * FROM mc_copy").all()).includes(wk) && !JSON.stringify(DB.db.prepare("SELECT * FROM mc_copy").all()).includes(p));
+let e; for (let i = 0; i < 10; i++) e = await call("open", { body: { id, p: hex("guess" + i) } });
+check("إثباتٌ خاطئ: لا نصف مفتاحٍ ولا بيانات", e.j.e === "pin" && !e.j.share && !e.t.includes(share));
+check("وبعد عشرٍ يُقفل — ولو جاء الصحيح", (await call("open", { body: { id, p } })).j.e === "wait");
+NOW += 16 * 60000;
+check("ويعود بعد ربع ساعة", (await call("open", { body: { id, p } })).j.ok === true);
+check("والجزء كذلك يُطلب بالإثبات", (await call("part", { body: { id, p: hex("x"), gen: hex("g29", 16), i: 0 } })).j.e === "pin");
+await commit(hex("g29", 16), P1, { p: hex("proof2"), salt: "ab12" });
+check("تغيّر الرمز: القديم لا يفتح", (await call("open", { body: { id, p } })).j.e === "pin" && (await call("open", { body: { id, p } })).j.salt === "ab12" && (await call("open", { body: { id, p: hex("proof2") } })).j.ok);
+
+console.log("── «ما زلت هنا» والحذف والمهملة");
+NOW += 3600e3; await call("seen", { q: { id }, wk });
+check("يُجدَّد وقتها بلا رفع", (await call("open", { body: { id, p: hex("proof2") } })).j.seen === NOW);
+const id2 = hex("id2", 32); await put(G("e"), P1, { id: id2, wk: hex("w2") }); await commit(G("e"), P1, { id: id2, wk: hex("w2") });
+NOW += 61 * 864e5; await put(G("f"), P1); await commit(G("f"), P1);
+check("نسخة جهازٍ تُرك شهرين تُحذف وحدها", n("SELECT COUNT(*) FROM mc_copy") === 1 && n("SELECT COUNT(DISTINCT id) FROM mc_part") === 1);
+await call("del", { q: { id }, wk });
+check("وإيقاف الرابط يحذفها كلها", n("SELECT COUNT(*) FROM mc_copy") === 0 && n("SELECT COUNT(*) FROM mc_part") === 0);
+
+console.log("── الحدود");
+let lim = null; for (let i = 0; i < 14; i++) { const r = await put(G("a"), ["AAAA"], { id: hex("n" + i, 32), wk, ip: "9.9.9.9" }); if (r.j.e) lim = lim ?? [i, r.j.e]; }
+check("روابط جديدة كثيرة من عنوانٍ واحد تُوقف", lim && lim[0] === 12 && lim[1] === "limit", lim);
+check("وجزءٌ أكبر من حدّه أو بغير أحرفه يُرفض", (await put(G("a"), ["A".repeat(1001001)], { id: hex("n0", 32) })).j.e === "big" && (await put(G("a"), ["<script>"], { id: hex("n0", 32) })).j.e === "part");
+check("وعددها محدود", (await call("put", { q: { id: hex("n0", 32), gen: G("a"), i: 14 }, wk, body: "AAAA" })).j.e === "part");
+DB.db.prepare("UPDATE mc_copy SET size=500000000 WHERE id=?").run(hex("n0", 32));
+check("والمساحة ممتلئة: لا رابط جديد (والقائمة تتجدّد)", (await put(G("a"), ["AAAA"], { id: hex("z", 32), ip: "8.8.8.8" })).j.e === "full" && (await put(G("a"), ["AAAA"], { id: hex("n1", 32) })).j.ok);
+check("ومعرّفٌ مختلق يُرفض", (await call("open", { body: { id: "x' OR 1=1", p } })).j.e === "id");
+
+console.log("── «هل يعمل جهاز البرنامج؟»");
+const up = (h) => call("up", { q: { h }, method: "GET" });
+check("مطفأ", (await up("fac.tail1.ts.net")).j.up === false);
+let asked = ""; pc = (u) => { asked = u; return new Response("{}", { headers: { "X-MW": "1" } }); };
+check("يعمل", (await up("fac.tail1.ts.net")).j.up === true && asked === "https://fac.tail1.ts.net/m/up", asked);
+pc = () => new Response("bad gateway", { status: 502 });
+check("والوسيط يردّ بدله: مطفأ", (await up("fac.tail1.ts.net")).j.up === false);
+check("ولا يُسأل غير ts.net", (await up("evil.com")).s === 400 && (await up("evil.com/x.ts.net")).s === 400 && (await up("a.ts.net:8080")).s === 400);
+check("والصفحات تُقرأ من مواقع أخرى (الجوال على ts.net)", (await up("fac.tail1.ts.net")).h.get("Access-Control-Allow-Origin") === "*");
+const rt = await W.fetch(new Request("https://x.dev/m/c/" + id + "/boxes?b=1"), env, {});
+check("و/m/c/* تُفتح من صفحة الرابط نفسها", (await rt.text()) === "page /m/");
+console.log(`\n${ok} ✔  ${bad} ✘`); process.exit(bad ? 1 : 0);

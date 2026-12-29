@@ -102,6 +102,10 @@ if fresh:
 else:
     with db(readonly=True) as c:
         tok = mw._get(c, mw.K_TOKEN)
+if os.environ.get("MW_DNS"):             # 5.12.135: رابطٌ عبر الإنترنت (سحابي)
+    with db() as c:
+        mw.set_mode(c, "funnel")
+        mw._set(c, mw.K_TS_DNS, os.environ["MW_DNS"])
 mw.register()
 srv = photo_server._bind(PORT)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -132,6 +136,26 @@ while True:
                             {"account_id": acc_id(c, "1400"),
                              "cash_credit": 777}], username="t")
             print("posted", flush=True)
+        elif what.startswith("cloud"):
+            # 5.12.135: جولةٌ من النسخة السحابية الآن — والردّ في `.last`
+            from services import link_cloud
+            t0 = time.time()
+            did = link_cloud._go(None, 0)
+            tmp = pathlib.Path(str(OUT) + ".tmp")
+            tmp.write_text(json.dumps(dict(
+                did=did, err=link_cloud._S["err"], sec=time.time() - t0,
+                state=link_cloud.state(), link=link_cloud.link_for(
+                    "https://" + os.environ["MW_DNS"] + f"/m/{tok}"))),
+                encoding="utf-8")
+            tmp.replace(str(OUT) + ".last")
+        elif what.startswith("pin"):
+            with db() as c:
+                mw.set_pin(c, what[3:].strip())
+            print("pin", flush=True)
+        elif what in ("link off", "link on"):
+            with db() as c:
+                mw.set_enabled(c, what == "link on")
+            print(what, flush=True)
         elif what == "bklock":
             # 5.12.127: لوحة النسخة بلا رمز إلا إن اختارها المدير
             from services import manager_web as _mweb

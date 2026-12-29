@@ -6,7 +6,8 @@
  *                        لا أسماء ولا أرقام ولا فواتير ولا موقع، ولا يُحفظ عنوان IP.
  *   GET  /stats        ← لوحة المالك (كلمة مرور) · /stats/data أرقامها · /stats/login · /stats/logout ·
  *                        /stats/pass (تغيير كلمة المرور).
- * وكل مسارٍ غير هذين لا يصل إلى هنا أصلاً (_routes.json) فيبقى الموقع ملفاتٍ ثابتة كما كان.
+ *   /api/m و/m/        ← رابط المدير في برنامج الكمبيوتر: نسخةٌ واحدة مشفّرة (انظر mcCopy أدناه).
+ * وكل مسارٍ غير هذه لا يصل إلى هنا أصلاً (_routes.json) فيبقى الموقع ملفاتٍ ثابتة كما كان.
  * الأيام بتوقيت الرياض.
  */
 
@@ -59,7 +60,7 @@ async function withSchema(db, fn) {
     return await fn();
   } catch (e) {
     if (!/no such table/i.test(String(e && e.message))) throw e;
-    await db.batch(SCHEMA.map((s) => db.prepare(s)));
+    await db.batch([...SCHEMA, ...MC_SCHEMA].map((s) => db.prepare(s)));
     return await fn();
   }
 }
@@ -394,12 +395,165 @@ async function stats(request, env, url) {
   });
 }
 
+// ── رابط المدير في برنامج الكمبيوتر: نسخةٌ واحدة مشفّرة تُفتح وجهاز البرنامج مطفأ ──
+//   POST /api/m?a=put|commit|seen|del   ← البرنامج (بمفتاح كتابته X-WK)
+//   POST /api/m?a=open|part|head        ← جوال المدير (بإثبات رمزه p)
+//   GET  /api/m?a=up&h=الجهاز.ts.net     ← هل يعمل جهاز البرنامج الآن؟
+//   /m/ و/m/c/*                          ← صفحة الفتح (mobile/site/link)
+// ما يُحفظ هنا غير مقروء: مفتاحه في الرابط نفسه (بعد «#») ولا يصل إلى هنا. والجديدة تُرفع كاملةً ثم
+// تحلّ محل السابقة في عمليةٍ واحدة — فلا يبقى لكل رابطٍ إلا نسخةٌ واحدة.
+const MC = {
+  PART: 1000000, PARTS: 14, NEW_PER_IP: 12, NEW_PER_DAY: 200, TOTAL: 400e6, BAD: 10, BAD_MS: 15 * 60000,
+  OLD_MS: 60 * DAY_MS, FULL_MS: 7 * DAY_MS,
+};
+const MC_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS mc_copy(id TEXT PRIMARY KEY, wk TEXT, p TEXT, share TEXT, salt TEXT, gen TEXT,
+     n INTEGER DEFAULT 0, size INTEGER DEFAULT 0, v TEXT, at INTEGER DEFAULT 0, seen INTEGER, born INTEGER,
+     bad INTEGER DEFAULT 0, bad_at INTEGER DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS mc_part(id TEXT, gen TEXT, i INTEGER, d TEXT, t INTEGER, PRIMARY KEY(id, gen, i))`,
+];
+const MC_CORS = {
+  "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "86400",
+};
+const mcJson = (o, status) => json(o, status, MC_CORS);
+const mcNo = (e, status, more) => mcJson({ ok: false, e, ...(more || {}) }, status || 200);
+const HEX32 = /^[0-9a-f]{32}$/, HEX64 = /^[0-9a-f]{64}$/, GEN = /^[0-9a-f]{16}$/;
+
+async function mcUp(h) {
+  if (!/^[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)*\.ts\.net$/.test(h) || h.length > 200) return mcNo("host", 400);
+  try {
+    const r = await fetch("https://" + h + "/m/up", { redirect: "manual", signal: AbortSignal.timeout(6000) });
+    return mcJson({ ok: true, up: r.headers.get("X-MW") === "1" });
+  } catch (e) { return mcJson({ ok: true, up: false }); }
+}
+
+async function mcCopy(request, env, url) {
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: MC_CORS });
+  const q = url.searchParams, a = q.get("a") || "";
+  if (a === "up" && request.method === "GET") return mcUp(String(q.get("h") || "").toLowerCase());
+  if (request.method !== "POST") return mcNo("method", 405);
+  const db = env.STATS;
+  if (!db) return mcNo("off", 503);
+  const id = String(q.get("id") || "");
+  const now = Date.now();
+  const one = (sql, ...p) => db.prepare(sql).bind(...p).first();
+  const st = (sql, ...p) => db.prepare(sql).bind(...p);
+  const raw = await request.text();
+  if (raw.length > MC.PART + 1000) return mcNo("big", 413);
+  let b = {};
+  if (a !== "put" && raw) { try { b = JSON.parse(raw) || {}; } catch (e) { return mcNo("json", 400); } }
+  const key = HEX32.test(id) ? id : String(b.id || "");
+  if (!HEX32.test(key)) return mcNo("id", 400);
+  const row = await one("SELECT * FROM mc_copy WHERE id=?", key);
+
+  // ── من جوال المدير ──
+  if (a === "head") return row && row.gen ? mcJson({ ok: true, salt: row.salt || "", at: row.at, seen: row.seen }) : mcNo("none");
+  if (a === "open" || a === "part") {
+    if (!row || !row.gen) return mcNo("none");
+    const bad = now - row.bad_at < MC.BAD_MS ? row.bad : 0;
+    if (bad >= MC.BAD) return mcNo("wait");
+    if (!HEX64.test(String(b.p || "")) || !same(await sha256hex(b.p), row.p)) {
+      await st("UPDATE mc_copy SET bad=?, bad_at=? WHERE id=?", bad + 1, bad ? row.bad_at : now, key).run();
+      return mcNo("pin", 200, { salt: row.salt || "" });
+    }
+    if (a === "open") {
+      return mcJson({ ok: true, gen: row.gen, n: row.n, size: row.size, share: row.share, v: row.v, at: row.at, seen: row.seen, now });
+    }
+    if (b.gen !== row.gen) return mcNo("gen");          // استُبدلت أثناء التنزيل: يبدأ من الجديدة
+    const x = await one("SELECT d FROM mc_part WHERE id=? AND gen=? AND i=?", key, row.gen, b.i | 0);
+    if (!x) return mcNo("part");
+    return new Response(x.d, { status: 200, headers: { ...MC_CORS, ...NOCACHE, "Content-Type": "text/plain; charset=utf-8", "X-MC": "1" } });
+  }
+
+  // ── من البرنامج ──
+  const wk = String(request.headers.get("X-WK") || "");
+  if (!HEX64.test(wk)) return mcNo("wk", 403);
+  const wh = await sha256hex(wk);
+  if (row && !same(wh, row.wk)) return mcNo("wk", 403);
+  if (a === "del") {
+    if (!row) return mcNo("none");
+    await db.batch([st("DELETE FROM mc_part WHERE id=?", key), st("DELETE FROM mc_copy WHERE id=?", key)]);
+    return mcJson({ ok: true });
+  }
+  if (a === "seen") {
+    if (!row || !row.gen) return mcNo("none");
+    await st("UPDATE mc_copy SET seen=? WHERE id=?", now, key).run();
+    return mcJson({ ok: true, gen: row.gen });
+  }
+  if (a === "put") {
+    const gen = String(q.get("gen") || ""), i = +(q.get("i") || 0);
+    if (!GEN.test(gen) || !(i >= 0 && i < MC.PARTS) || i !== (i | 0) || !/^[A-Za-z0-9+/]*={0,2}$/.test(raw)) return mcNo("part", 400);
+    if (!row) {
+      const no = await mcNew(request, db, now);
+      if (no) return mcNo(no, no === "full" ? 507 : 429);
+      await st("INSERT OR IGNORE INTO mc_copy(id,wk,gen,seen,born) VALUES(?,?,'',?,?)", key, wh, now, now).run();
+    }
+    const batch = [];
+    // رفعٌ انقطع من قبل: تُزال بقاياه — وتبقى النسخة المعتمدة
+    if (i === 0) batch.push(st("DELETE FROM mc_part WHERE id=? AND gen<>? AND gen<>?", key, (row && row.gen) || "", gen));
+    batch.push(st("INSERT OR REPLACE INTO mc_part(id,gen,i,d,t) VALUES(?,?,?,?,?)", key, gen, i, raw, now));
+    await db.batch(batch);
+    return mcJson({ ok: true });
+  }
+  if (a === "commit") {
+    const gen = String(b.gen || ""), n = b.n | 0, size = b.size | 0;
+    if (!row || !GEN.test(gen) || !HEX64.test(String(b.p || "")) || !HEX64.test(String(b.share || "")) ||
+        !/^[0-9a-f]{0,64}$/.test(String(b.salt || "")) || !(n > 0 && n <= MC.PARTS)) return mcNo("commit", 400);
+    const got = await one("SELECT COUNT(*) n, SUM(LENGTH(d)) s FROM mc_part WHERE id=? AND gen=? AND i<?", key, gen, n);
+    if (!got || got.n !== n || got.s !== size) return mcNo("short", 409);
+    await db.batch([
+      st("UPDATE mc_copy SET gen=?, n=?, size=?, p=?, share=?, salt=?, v=?, at=?, seen=?, bad=0 WHERE id=?",
+        gen, n, size, await sha256hex(b.p), b.share, String(b.salt || ""), String(b.v || "").slice(0, 60), now, now, key),
+      st("DELETE FROM mc_part WHERE id=? AND (gen<>? OR i>=?)", key, gen, n),
+    ]);
+    await mcClean(db, now, MC.OLD_MS);
+    return mcJson({ ok: true, gen });
+  }
+  return mcNo("action", 400);
+}
+
+// رابطٌ جديد: حدٌّ يومي لكل عنوانٍ وللكل، وحدٌّ للمساحة — فلا يملؤها عابث
+async function mcNew(request, db, now) {
+  const day = dayOf(now), ip = request.headers.get("CF-Connecting-IP") || "-";
+  let salt = await db.prepare("SELECT v FROM meta WHERE k='salt'").first();
+  if (!salt) {
+    await db.prepare("INSERT OR IGNORE INTO meta(k,v) VALUES('salt',?)").bind(randHex(16)).run();
+    salt = await db.prepare("SELECT v FROM meta WHERE k='salt'").first();
+  }
+  for (const [k, max] of [["mc|" + await sha256hex(salt.v + "|" + ip + "|" + day), MC.NEW_PER_IP], ["mc|all|" + day, MC.NEW_PER_DAY]]) {
+    const f = await db.prepare("SELECT n FROM fails WHERE k=?").bind(k).first();
+    if (f && f.n >= max) return "limit";
+    await db.prepare("INSERT INTO fails(k,n,exp) VALUES(?,1,?) ON CONFLICT(k) DO UPDATE SET n=n+1").bind(k, now + 2 * DAY_MS).run();
+  }
+  const used = async () => ((await db.prepare("SELECT SUM(size) s FROM mc_copy").first()) || {}).s || 0;
+  if (await used() > MC.TOTAL) {
+    await mcClean(db, now, MC.FULL_MS, true);
+    if (await used() > MC.TOTAL) return "full";
+  }
+  return "";
+}
+// نسخةٌ لم يسأل عنها برنامجها شهرين (جهازٌ تُرك) تُحذف — مرةً في اليوم
+async function mcClean(db, now, age, force) {
+  const day = dayOf(now), last = await db.prepare("SELECT v FROM meta WHERE k='mc_clean'").first();
+  if (!force && last && last.v === day) return;
+  await db.batch([
+    db.prepare("INSERT INTO meta(k,v) VALUES('mc_clean',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(day),
+    db.prepare("DELETE FROM mc_part WHERE id IN (SELECT id FROM mc_copy WHERE seen<?)").bind(now - age),
+    db.prepare("DELETE FROM mc_copy WHERE seen<?").bind(now - age),
+    db.prepare("DELETE FROM mc_part WHERE t<? AND NOT EXISTS (SELECT 1 FROM mc_copy c WHERE c.id=mc_part.id AND c.gen=mc_part.gen)").bind(now - DAY_MS),
+    db.prepare("DELETE FROM fails WHERE exp<?").bind(now),
+  ]);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const p = url.pathname;
     try {
       if (p === "/api/p") return await ping(request, env);
+      if (p === "/api/m") return await withSchema(env.STATS, () => mcCopy(request.clone(), env, url));
+      if (p.startsWith("/m/c/")) return await env.ASSETS.fetch(new Request(url.origin + "/m/", request));
       if (p === "/stats" || p.startsWith("/stats/")) return await stats(request, env, url);
     } catch (e) {
       return new Response("", { status: 500, headers: { ...CORS, ...NOCACHE } });

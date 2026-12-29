@@ -66,7 +66,8 @@ SKIP_DIRS = set(PHOTO_DIRS) | {"cache", "vision", "tenants",
                                um.RESTORE_DIR, "__pycache__"}
 # ملفاتٌ تخصّ الجهاز أو فيها سرّ — لا تخرج منه
 SECRET = {"admin_token.json", "device_id.txt", "admin_accounts.json",
-          "hotspot.json", "auth_cache.json", "tenant.json", "publish.key"}
+          "hotspot.json", "auth_cache.json", "tenant.json", "publish.key",
+          "link_cloud.json"}
 
 _LOCK = threading.Lock()
 _PKG = {}                                # مجلّد الحساب ← آخر نسخةٍ جُهّزت

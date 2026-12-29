@@ -287,6 +287,13 @@ def tick(now=None):
             did.append("share")
     except Exception:                                  # noqa: BLE001
         pass
+    # 5.12.135: نسخةٌ سحابية واحدة مشفّرة — ليُفتح الرابط وهذا الجهاز مطفأ
+    try:
+        from services import link_cloud
+        if link_cloud.tick(now):
+            did.append("cloud")
+    except Exception:                                  # noqa: BLE001
+        pass
     if link_on():
         if last and now - last > WAKE_GAP:
             did.append("wake")           # استيقظ الجهاز — يعود الرابط

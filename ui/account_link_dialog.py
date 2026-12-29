@@ -139,9 +139,13 @@ class AccountLinkDialog(QtWidgets.QDialog):
         cap = QtWidgets.QLabel(where or "رابط المدير")
         cap.setObjectName("cardSub")
         cap.setWordWrap(True)
+        # 5.12.135: يُنسخ الرابط الدائم — يفتح جهاز الحساب، أو آخر نسخةٍ منه
+        # وهو مطفأ. (والسؤال عن حاله يبقى لجهازه نفسه)
+        from services.link_cloud import share_url
+        link = share_url(x["url"], x.get("mode") == "serve")
         url = kit.LineEdit()
         url.setReadOnly(True)
-        url.setText(x["url"])
+        url.setText(link)
         url.setCursorPosition(0)
         url.setLayoutDirection(QtCore.Qt.LeftToRight)
         url.setAlignment(QtCore.Qt.AlignLeft)
@@ -149,9 +153,9 @@ class AccountLinkDialog(QtWidgets.QDialog):
         b_copy.setObjectName("homeBtn")
         b_open = kit.PushButton("🌐 فتح")
         state = QtWidgets.QLabel("")
-        b_copy.clicked.connect(lambda *_: self.copy(x["url"], b_copy))
+        b_copy.clicked.connect(lambda *_: self.copy(link, b_copy))
         b_open.clicked.connect(lambda *_: QtGui.QDesktopServices.openUrl(
-            QtCore.QUrl(x["url"])))
+            QtCore.QUrl(link)))
         g.addWidget(cap, 0, 0, 1, 3)
         g.addWidget(url, 1, 0)
         g.addWidget(b_copy, 1, 1)
@@ -197,7 +201,7 @@ class AccountLinkDialog(QtWidgets.QDialog):
                 True: (OK_CSS, "✔ يعمل الآن"),
                 False: (OFF_CSS, "✘ أُوقف هذا الرابط على جهاز الحساب"),
             }.get(ok, (OFF_CSS, "لا يردّ الآن — جهاز الحساب مطفأ أو بلا "
-                                "إنترنت، ويعمل الرابط نفسه حين يعود"))
+                                "إنترنت؛ والرابط يفتح آخر نسخةٍ سحابية منه"))
             r["state"].setStyleSheet(css)
             r["state"].setText(text)
 

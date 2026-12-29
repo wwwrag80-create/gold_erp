@@ -1643,7 +1643,7 @@ function mwBus(base){var id=Math.random().toString(36).slice(2),ch=null,L={id:''
 
 LIVE_JS = BUS_JS + r"""
 (function(){var de=document.documentElement,base=de.getAttribute('data-base');
- if(!base)return;
+ if(!base||window.__mcv)return;      // __mcv: نسخةٌ سحابية على موقع الفتح — لا جهاز تسأله
  // 5.12.2: إصدار البرنامج الذي بُنيت به الصفحة — إن تحدّث الجهاز يُثبَّت الجديد
  // على الجوال فوراً (عامله وصفحاته) وتتجدّد الصفحة وحدها
  var app=de.getAttribute('data-app')||'',appDone='';
@@ -1759,6 +1759,8 @@ LIVE_JS = BUS_JS + r"""
  function kick(){try{var c=navigator.serviceWorker&&navigator.serviceWorker.controller;if(c)c.postMessage('mw-flush');}catch(_){}}
  if(ok){navigator.serviceWorker.addEventListener('message',function(e){var d=e.data||{};
   if(d.mw==='sync'){prog(d);return;}
+  // 5.12.135: وصلت من السحابة نسخةٌ أحدث مما يُعرض والجهاز مطفأ
+  if(d.mw==='cloud'){if(off&&live)pend=true;return;}
   // 5.11.22: تحديثٌ للبرنامج — 5.12.4: إلا إن كانت الصفحة بالإصدار الجديد أصلاً
   // (تجدّدت له) فلا تُعاد ثانيةً فتقطع ما ضغطه المستخدم
   if(d.mw==='sw-new'){if(live&&!(d.v&&d.v===app)){pend=true;}return;}
@@ -1844,6 +1846,7 @@ LIVE_JS = BUS_JS + r"""
  // كل دقيقتين: تذكير العامل بإكمال الحفظ (لا يعيد ما هو محدَّث)
  // (5.12.122: كل عشر ثوانٍ — سؤالٌ داخل الجوال وحده، لا يصل الجهاز إلا لحاجة)
  setInterval(function(){if(!off)sw({t:'bg',v:cur});},10000);
+ setInterval(function(){if(off&&!document.hidden)sw({t:'cloud'});},60000);
  wake();setTimeout(function(){kick();if(!off)sw({t:'bg',v:ver});},300);
  // 5.12.30: يتفعّل وحده بمجرد فتح الرابط (جوالٌ أو كمبيوتر) — بلا سؤالٍ ولا
  // إشعارٍ أبداً: كلما أُغلق الرابط أو انطفأت الشاشة يطلب من المتصفح إكمال الحفظ
@@ -4508,7 +4511,7 @@ _DOC_CSP = ("default-src 'none'; img-src 'self' data:; style-src "
 DOC_JS = BUS_JS + r"""
 (function(){var de=document.documentElement,B=de.getAttribute('data-base'),H=de.getAttribute('data-h'),
   ver=de.getAttribute('data-ver')||'',cur=ver,last=0,pend=false,ck=false,at=0,f=0,run=false;
- if(!B||!H||!window.fetch)return;
+ if(!B||!H||!window.fetch||window.__mcv)return;
  ['scroll','touchstart','mousedown','wheel','keydown'].forEach(function(e){
   window.addEventListener(e,function(){last=Date.now();},{passive:true,capture:true});});
  function go(){if(pend&&!document.hidden&&Date.now()-last>3000){pend=false;location.reload();}}

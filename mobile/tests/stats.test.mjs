@@ -1,7 +1,7 @@
 // إحصاءات الاستخدام: منطق الخادم عبر أيامٍ وأسابيع وشهور (قاعدةٌ مؤقتة في الذاكرة بدل D1، والوقت مُتحكَّمٌ به).
 //   node --no-warnings mobile/tests/stats.test.mjs            ← الأرقام
 //   SHOTS=dir node --no-warnings mobile/tests/stats.test.mjs   ← ومعها اللوحة في متصفحٍ حقيقي (هاتف وحاسوب · فاتح وداكن)
-import { DatabaseSync } from "node:sqlite";
+import { FakeD1 } from "./cloud_host.mjs";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { pbkdf2Sync, randomBytes } from "node:crypto";
@@ -11,33 +11,6 @@ import path from "node:path";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(HERE, "..", "site", "_worker.js");
-
-// ── D1 من SQLite ──
-class FakeD1 {
-  constructor() { this.db = new DatabaseSync(":memory:"); this.writes = 0; }
-  prepare(sql) {
-    const db = this.db, self = this;
-    const mk = (args) => ({
-      _sql: sql, _args: args,
-      bind: (...a) => mk(a),
-      first: async () => db.prepare(sql).get(...args) ?? null,
-      all: async () => ({ results: db.prepare(sql).all(...args) }),
-      run: async () => { self.writes++; db.prepare(sql).run(...args); return { success: true }; },
-    });
-    return mk([]);
-  }
-  async batch(stmts) {
-    this.db.exec("BEGIN");
-    try {
-      const out = stmts.map((s) => {
-        if (!/^\s*SELECT/i.test(s._sql)) this.writes++;
-        return { results: this.db.prepare(s._sql).all(...s._args), success: true };
-      });
-      this.db.exec("COMMIT");
-      return out;
-    } catch (e) { this.db.exec("ROLLBACK"); throw e; }
-  }
-}
 
 // الوقت: كل «يوم» ظهراً بتوقيت الرياض
 let NOW = Date.parse("2026-09-01T09:00:00Z");

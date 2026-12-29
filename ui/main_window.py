@@ -4500,6 +4500,17 @@ class MainWindow(QtWidgets.QMainWindow):
             flush_all()
         except Exception:
             pass
+        sent = None
+        try:
+            # 5.12.135: آخر ما أُدخل يصل النسخة السحابية للرابط قبل الإغلاق —
+            # والنافذة مخفيّة فلا ينتظر المستخدم (ثوانٍ معدودة على الأكثر)
+            if not self.__dict__.get("_fast_exit"):
+                from services import link_cloud
+                sent = link_cloud.flush()
+                if sent is not None:
+                    self.hide()
+        except Exception:
+            pass
         try:
             # خادم صور الموديلات يُغلق مع النظام — فلا يبقى منفذ
             # مفتوحاً بعد الخروج.
@@ -4528,6 +4539,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 usb_mirror.sync_last()
         except Exception:
             pass
+        if sent is not None:
+            sent()
         try:
             with db() as conn:
                 log_action(conn, self.user["username"], "logout", "users",
