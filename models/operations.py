@@ -852,6 +852,11 @@ _KEYS_RE = re.compile("|".join(
     for k in sorted(_KEYS_AR, key=len, reverse=True)))
 
 
+def table_ar(name):
+    """اسم السجل بالعربية بدل اسمه البرمجي (سجل التدقيق · سجل القيود)."""
+    return _TABLES_AR.get(name, name) or "—"
+
+
 def audit_text(details):
     """تفاصيل سجل التدقيق بالعربية (المحفوظ كما هو — العرض وحده)."""
     return _KEYS_RE.sub(lambda m: _KEYS_AR[m[0]], str(details or ""))
@@ -876,7 +881,7 @@ def audit_trail(conn, date_from=None, date_to=None, action=None, limit=500):
              "user": r["username"] or "—",
              "action": AUDIT_ACTIONS.get(
                  r["action"], _ACTIONS_AR.get(r["action"], r["action"])),
-             "table": _TABLES_AR.get(r["table_name"], r["table_name"]) or "—",
+             "table": table_ar(r["table_name"]),
              "record": r["record_id"], "details": audit_text(r["details"])}
             for r in conn.execute(q, p).fetchall()]
 

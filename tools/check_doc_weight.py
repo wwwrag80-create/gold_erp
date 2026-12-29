@@ -125,6 +125,20 @@ with db() as c:
           [f"{x['table']} {x['details']}" for x in a
            if re.search(r"[a-z_]{3,}", f"{x['table']} {x['details']}")])
 
+    from models import doc_delete, doc_restore
+    set_purchases.create_purchase(c, M, D, "", [
+        {"wo_no": "P9", "model_no": "M1", "pieces": 1, "registered": 45,
+         "standing": 45, "karat": 18, "wage": 10}], "t", vat=False)
+    for tb, col in (("set_purchases", "المشتريات"), ("invoices", "المبيعات")):
+        rid = c.execute(f"SELECT MAX(id) FROM {tb} WHERE is_deleted=0"
+                        ).fetchone()[0]
+        ent = c.execute(f"SELECT entry_id, total_weight FROM {tb} WHERE id=?",
+                        (rid,)).fetchone()
+        doc_delete.delete(c, ent[0], "t", "فحص")
+        x = [d for d in doc_restore.deleted_docs(c) if d["eid"] == ent[0]]
+        check(f"«المستندات المحذوفة»: وزن {col} مرةً واحدة",
+              x and abs(x[0]["gold"] - ent[1]) < .001, (x, ent[1]))
+
 print("── 3) الشاشات: زرّ الرمز ظاهر، وعناوين القوائم من اليمين، والجرد")
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 from ui import theme  # noqa: E402
@@ -179,6 +193,14 @@ for i in range(5):
                     bad.append(tb.item(y, 0).text())
 check("عناوين أقسام القوائم المالية من اليمين", seen >= 6 and not bad,
       (seen, bad))
+
+from ui.journal_screen import JournalScreen  # noqa: E402
+
+js = JournalScreen({"username": "t"})
+js._load_log()
+src = {js.entries.item(y, 3).text() for y in range(js.entries.rowCount())}
+check("سجل القيود: المصدر بالعربية", src and not any(
+    re.search("[a-z]", x) for x in src), src)
 
 from ui import stocktake_screen as ss  # noqa: E402
 

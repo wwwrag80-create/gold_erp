@@ -84,11 +84,9 @@ def _amounts(conn, e):
         if r:
             return (round(float(r["total_weight"] or 0), 3),
                     round(float(r["grand_total"] or 0), 2))
-    t = conn.execute(
-        "SELECT ROUND(COALESCE(SUM(gold_debit),0),3) g,"
-        " ROUND(COALESCE(SUM(cash_debit),0),2) c FROM journal_lines"
-        " WHERE entry_id=?", (e["id"],)).fetchone()
-    return float(t["g"] or 0), float(t["c"] or 0)
+    # 5.12.131: والمشتريات قيدها كقيد الفاتورة — وزنها كان يظهر ضعفه هنا
+    from models import journal
+    return journal.doc_amounts(conn, e["id"])
 
 
 def _row(conn, e, kind, rec_id, party, when, who, reason):

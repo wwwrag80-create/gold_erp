@@ -7,7 +7,7 @@ from ui import kit
 from database.database import db
 from services import karat_view as kv
 from services import gold_math
-from models import editing, journal
+from models import editing, journal, operations
 from models.accounts import list_postable
 from services.accounting_engine import validate_lines
 from ui.widgets.common import (confirm_post, posted, ask, big_label, cell, date_edit, dstr,
@@ -185,7 +185,8 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
         try:
             with db() as conn:
                 rows = [(e["id"], e["entry_date"], e["description"],
-                         e["source_table"] or "—", e["gd"], e["cd"],
+                         operations.table_ar(e["source_table"]),
+                         e["gd"], e["cd"],
                          e["created_by"] or "—",
                          "محذوف" if e["is_deleted"] else "ساري")
                         for e in journal.list_entries(conn)]
