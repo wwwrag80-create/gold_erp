@@ -211,6 +211,8 @@ jobs:
           python tools/check_invoice_layout.py
           python tools/check_print_paper.py
           python tools/check_dash_accounts.py
+          python tools/check_edit_snaps.py
+          python tools/check_smooth_ui.py
 
       - name: 4.93) أي جهاز وأي شاشة — المقاس والتكبير والنوافذ واللمس ومكان البيانات (5.12.97)
         run: |

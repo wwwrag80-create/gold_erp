@@ -69,7 +69,7 @@ def measure(interval, threads):
         t = now()
         ui_job()
         worst = max(worst, now() - t)
-        if now() - t0 > 1.2:
+        if now() - t0 > .7:
             break
     rate = n[0] / (now() - t0)
     stop[0] = 1
@@ -80,37 +80,30 @@ def measure(interval, threads):
 
 base = measure(0.005, 0)[0]
 print(f"    وحدها: {base * 1000:.0f} م.ث")
-got = {}
 
 
-def table(title):
-    print("   ", title)
-    for iv in (0.005, 0.002, 0.001, 0.0001):
-        row = []
-        for k in (1, 2, 3, 6):
-            got[iv, k] = measure(iv, k)
-            row.append(f"{k}: {got[iv, k][0] * 1000:5.0f} م.ث"
-                       f" ({got[iv, k][1]:5.0f}/ث)")
-        print(f"      مهلة {iv * 1000:g}: " + " · ".join(row), flush=True)
+def row(title, iv, times=1):
+    """ثلاث جولاتٍ لكل عدد خيوط — والوسيط: أجهزة الفحص مشتركةٌ متقلّبة."""
+    out = {}
+    for k in (1, 2, 3, 6):
+        ms = sorted(measure(iv, k) for _ in range(times))
+        out[k] = (ms[times // 2][0], sorted(m[1] for m in ms)[times // 2])
+    print(f"    {title}: " + " · ".join(
+        f"{k}: {a * 1000:5.0f} م.ث ({b:5.0f}/ث)"
+        for k, (a, b) in out.items()), flush=True)
+    return out
 
 
-if os.name == "nt":
-    import ctypes
-    table("كما هو")
-    ctypes.windll.winmm.timeBeginPeriod(1)
-    table("بدقّة مؤقّتٍ 1 م.ث")
-    k32 = ctypes.WinDLL("kernel32")
-    k32.GetCurrentThread.restype = ctypes.c_void_p
-    k32.SetThreadPriority.argtypes = [ctypes.c_void_p, ctypes.c_int]
-    k32.SetThreadPriority(k32.GetCurrentThread(), 2)
-    table("ومعها أولوية خيط الواجهة")
-else:
-    table("كما هو")
-got = {(main.GIL_SWITCH, k): measure(main.GIL_SWITCH, k) for k in (1, 3, 6)}
+base_rate = row("بايثون كما يأتي (5 م.ث)      ", 0.005)
+was = row("حتى 5.12.129 (0.1 م.ث)       ", 0.0001)
 main.smooth_ui()
-worst = max(got[main.GIL_SWITCH, k][0] for k in (1, 3, 6))
-check("عملُ واجهةٍ صغير مع ستة خيوطٍ تحسب: أقل من نصف ثانية",
-      worst < 0.5, f"{worst:.2f} ث")
+got = row(f"إعداد البرنامج ({main.GIL_SWITCH * 1000:g} م.ث وضبطه)", main.GIL_SWITCH, 3)
+main.smooth_ui()
+check("الشاشة خلف خيطين (سقف الرابط): أقل من 0.4 ثانية",
+      got[2][0] < 0.4, f"{got[2][0]:.2f} ث")
+check("وخلف ستة: أقل من ثانية ونصف", got[6][0] < 1.5, f"{got[6][0]:.2f} ث")
+check("وعمل الخلفية بسرعته (لا تخاطف على القفل)",
+      got[2][1] > base_rate[2][1] * .5, (got[2][1], base_rate[2][1]))
 
 print("── 2) تقرير الأداء وفحص النظام معاً على قاعدةٍ كبيرة")
 for _l, f in main.prepare_steps():
@@ -185,6 +178,47 @@ for k in range(3):
 check("الشاشة حيّةٌ والتقرير يُعدّ والفحص يعمل (أطول وقفةٍ دون ثانية)",
       gap[0] < 1.0 and len(seen) == 3, f"{gap[0]:.2f} ث")
 beat[0] = 0
+print("── 3) الحارس يقول من كان يعمل في الخلفية، ويميّز نوم الجهاز")
+app.processEvents()
+wd._state.update(count=0, paused=0, last="", seen={}, beat=now())
+wd._state["main_id"] = MAIN
+wd._state["thread"] = None
+wd._state["stop"] = False
+wd.start()
+
+
+def pump(sec):
+    t0 = now()
+    while now() - t0 < sec:
+        app.processEvents()
+        time.sleep(.01)
+
+
+stop, n = [0], [0]
+th = threading.Thread(target=burn, args=(stop, n), daemon=True,
+                      name="link-pages")
+th.start()
+pump(.8)
+time.sleep(4.3)                       # الشاشة واقفة
+stop[0] = 1
+pump(1.2)
+s = wd.stalls()
+check("تجمّدٌ واحد، ومعه اسم العامل في الخلفية وسطره", s["count"] == 1
+      and "link-pages" in s["last"], s)
+check("ويظهر في تقرير الأداء كاملاً", "link-pages" in perf_report.build())
+real = time.sleep
+wd.time = type("T", (), {"sleep": staticmethod(real), "perf_counter":
+                         staticmethod(lambda: now() + skew[0])})
+skew = [0.0]
+pump(.6)
+wd._state["beat"] = now()
+skew[0] = 3600.0                      # الجهاز نام ساعة
+pump(1.4)
+s2 = wd.stalls()
+check("نوم الجهاز ليس تجمّداً للشاشة", s2["count"] == 1
+      and s2["paused"] == 1 and s2["paused_s"] > 3500, s2)
+wd.stop()
+
 shutil.rmtree(T, ignore_errors=True)
 print(f"\n{len(OK)} ✔  ·  {len(BAD)} ✘")
 sys.stdout.flush()

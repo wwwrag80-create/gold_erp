@@ -41,7 +41,7 @@ NOTIFY_SECONDS = 5.0
 
 _state = {"beat": 0.0, "thread": None, "stop": False, "main_id": None,
           "seen": {}, "count": 0, "pending": None, "notify": None,
-          "last": ""}
+          "last": "", "paused": 0, "paused_s": 0.0}
 _lock = threading.Lock()
 
 
@@ -69,13 +69,46 @@ def _fmt_stack(frame):
     return where, lines
 
 
+# ملفات الانتظار: خيطٌ واقفٌ فيها نائمٌ لا يعمل
+_IDLE = ("threading.py", "selectors.py", "socket.py", "queue.py",
+         "socketserver.py", "ssl.py", "ui_watchdog.py")
+
+
+def _busy(limit=4):
+    """ما كان يعمل في الخلفية لحظة التجمّد (5.12.130).
+
+    تجمّدٌ عند سطرٍ لا ثقل فيه معناه أن الشاشة تنتظر دورها خلف غيرها —
+    فيُكتب من هو."""
+    out = []
+    names = {t.ident: t.name for t in threading.enumerate()}
+    for tid, fr in list(sys._current_frames().items()):
+        if tid in (_state["main_id"], threading.get_ident()):
+            continue
+        if os.path.basename(fr.f_code.co_filename) in _IDLE:
+            continue
+        where, _l = _fmt_stack(fr)
+        out.append(f"      في الخلفية: {names.get(tid, tid)} — {where}")
+    return "\n".join(out[:limit])
+
+
 def _watch():
+    prev = time.perf_counter()
     while not _state["stop"]:
         time.sleep(TICK_MS / 1000.0)
+        woke = time.perf_counter()
+        late, prev = woke - prev - TICK_MS / 1000.0, woke
+        if late >= STALL_SECONDS * 0.6 and _state["beat"]:
+            # 5.12.130: الحارس نفسه لم يصحُ في موعده — البرنامج كلّه توقّف
+            # (نوم الجهاز أو انشغاله) لا الشاشة وحدها: يُعدّ على حدة
+            with _lock:
+                _state["paused"] += 1
+                _state["paused_s"] = max(_state["paused_s"], late)
+            _state["beat"] = max(_state["beat"], woke)
+            continue
         beat = _state["beat"]
         if not beat:
             continue
-        gap = time.time() - beat
+        gap = woke - beat
         if gap < STALL_SECONDS:
             continue
         # التقاط مكدّس خيط الواجهة **أثناء** التجمّد — لا بعده
@@ -83,19 +116,25 @@ def _watch():
         if frame is None:
             continue
         where, lines = _fmt_stack(frame)
-        now = time.time()
+        try:
+            back = _busy()
+            lines += "\n" + back if back else ""
+        except Exception:
+            pass
+        now = time.perf_counter()
         with _lock:
-            last = _state["seen"].get(where, 0.0)
-            if now - last < COOLDOWN:
+            last = _state["seen"].get(where)
+            if last is not None and now - last < COOLDOWN:
                 continue
             _state["seen"][where] = now
             _state["count"] += 1
             _state["last"] = lines
         # ننتظر انفراج التجمّد — فتُسجَّل مدّته كاملةً لا لحظة رصده
-        while not _state["stop"] and time.time() - _state["beat"] >= \
-                STALL_SECONDS:
+        while not _state["stop"] and time.perf_counter() - _state["beat"] \
+                >= STALL_SECONDS:
             time.sleep(TICK_MS / 1000.0)
-        total = max(gap, time.time() - beat)
+        prev = time.perf_counter()
+        total = max(gap, prev - beat)
         try:
             from services import health
             health.log_slow(f"تجمّد الواجهة عند {where}", total,
@@ -118,7 +157,7 @@ def start(parent=None):
     except Exception:
         return False
     _state["main_id"] = threading.get_ident()
-    _state["beat"] = time.time()
+    _state["beat"] = time.perf_counter()
     timer = QtCore.QTimer(parent)
     timer.setInterval(TICK_MS)
     timer.timeout.connect(beat)
@@ -132,7 +171,7 @@ def start(parent=None):
 
 def beat():
     """نبضة خيط الواجهة — إسنادُ رقمٍ لا أكثر (وإبلاغٌ إن كان مُنتظَراً)."""
-    _state["beat"] = time.time()
+    _state["beat"] = time.perf_counter()
     if _state["pending"] is not None:
         with _lock:
             p, _state["pending"] = _state["pending"], None
@@ -165,4 +204,5 @@ def stalls():
     """عدد التجمّدات المرصودة في هذه الجلسة، ومواضعها."""
     with _lock:
         return {"count": _state["count"], "last": _state["last"],
+                "paused": _state["paused"], "paused_s": _state["paused_s"],
                 "places": sorted(_state["seen"].keys())}

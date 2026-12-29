@@ -24,7 +24,12 @@ def _close_splash():
 
 
 # 5.12.113: مهلة تناوب الخيوط على قفل بايثون (بالثواني)
-GIL_SWITCH = 0.0001
+# 5.12.130: ولويندوز مهلته — بايثون يقرّب المهلة هناك إلى الملّي ثانية
+# نزولاً، فصار عُشرُها صفراً: خيوطٌ تتخاطف القفل بلا انتظار. قيس على
+# ويندوز: عمل الخلفية نزل من 17000 دورة/ث إلى 500، وعملُ واجهةٍ من 4 م.ث
+# بلغ 4 ثوانٍ مع ستة خيوط. وبملّي ثانيةٍ كاملةٍ ومؤقّتٍ بدقّتها: الخلفية
+# بسرعتها الكاملة، والواجهة دون نصف ثانيةٍ في أسوأ حال.
+GIL_SWITCH = 0.001 if sys.platform == "win32" else 0.0001
 
 
 def smooth_ui():
@@ -36,6 +41,18 @@ def smooth_ui():
     الفوترة 0.15 ث وحدها، و46 ث مع عملٍ في الخلفية — وبهذه المهلة 0.7."""
     try:
         sys.setswitchinterval(GIL_SWITCH)
+    except Exception:
+        pass
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        # بلا هذا أقصرُ انتظارٍ في ويندوز نحو 15 م.ث لا واحدة
+        ctypes.windll.winmm.timeBeginPeriod(1)
+        k32 = ctypes.WinDLL("kernel32")
+        k32.GetCurrentThread.restype = ctypes.c_void_p
+        k32.SetThreadPriority.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        k32.SetThreadPriority(k32.GetCurrentThread(), 1)   # فوق العادي
     except Exception:
         pass
 

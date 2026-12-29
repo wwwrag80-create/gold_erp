@@ -1543,6 +1543,9 @@ _WAITERS = threading.BoundedSemaphore(24)
 PACK_MAX = 30
 PACK_SECONDS = 12
 PACK_REST = 0.03          # ثانيةٌ تُترك للبرنامج بين صفحتين في الحزمة
+# 5.12.130: الجوال يطلب أربع حزمٍ معاً (وجوالان ثمانياً) — وبايثون يحسب
+# واحدةً في اللحظة على كل حال، فكثرتها لا تُسرّع شيئاً وتُطيل دور الشاشة
+_PAGE_GATE = threading.BoundedSemaphore(2)
 
 
 def _follow_year():
@@ -1599,6 +1602,7 @@ def _pack(want, base, token, headers, have=None):
             out.append({"u": u, "s": 404})
             continue
         q = {k: x[-1] for k, x in parse_qs(sp.query).items()}
+        mine = _PAGE_GATE.acquire(timeout=15)    # ولا يعلق أبداً
         try:
             v1 = data_version()
             r = _hashed(_handle("GET", ps[1:], q, headers, None), v1,
@@ -1606,6 +1610,9 @@ def _pack(want, base, token, headers, have=None):
         except Exception:                        # noqa: BLE001
             out.append({"u": u, "s": 500})
             continue
+        finally:
+            if mine:
+                _PAGE_GATE.release()
         if r.get("file"):
             out.append({"u": u, "s": 0})         # تُطلب وحدها
             continue

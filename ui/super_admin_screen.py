@@ -1120,8 +1120,12 @@ class SuperAdminScreen(QtWidgets.QWidget):
                        "احتياطية. النظام يتوقّف عن الاستجابة أثناء "
                        "التنفيذ (ثوانٍ إلى دقائق حسب الحجم)، "
                        "والبيانات لا تُمسّ.\n\n"
+                       "وتُؤخذ نسخةٌ احتياطية أولاً. "
                        "يُنصح بتنفيذه خارج وقت العمل."):
                 return
+            from services import storage
+            if not storage.make_backup("manual"):
+                raise ValueError("تعذّر أخذ نسخةٍ احتياطية — لم يُضغط شيء")
             before, after = maintenance.compact()
             saved = round(before - after, 1)
             self.maint_label.setText(

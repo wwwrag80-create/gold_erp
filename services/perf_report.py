@@ -293,6 +293,9 @@ def build():
         # موضعه بما نادى إليه — وقد لا يكون كُتب في السجل بعدُ
         for ln in (st.get("last") or "").splitlines():
             add(ln)
+        if st.get("paused"):
+            add(f"توقّف البرنامج كلّه (نوم الجهاز أو انشغاله): "
+                f"{st['paused']} مرة — أطولها {st['paused_s']:.0f} ث")
     except Exception:
         pass
     boot = boot_lines()
