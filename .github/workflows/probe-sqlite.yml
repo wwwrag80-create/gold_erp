@@ -10,23 +10,17 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/setup-python@v5
-        id: a
-        with: { python-version: "3.14", check-latest: true, update-environment: false }
-      - uses: actions/setup-python@v5
-        id: b
-        with: { python-version: "3.13", check-latest: true, update-environment: false }
-      - uses: actions/setup-python@v5
-        id: c
-        with: { python-version: "3.14", check-latest: true, architecture: x86, update-environment: false }
+        with: { python-version: "3.11" }
       - shell: pwsh
         run: |
-          foreach ($p in "${{ steps.a.outputs.python-path }}", "${{ steps.b.outputs.python-path }}", "${{ steps.c.outputs.python-path }}") {
-            $d = Join-Path (Split-Path $p) "DLLs\sqlite3.dll"
-            $v = & $p -c "import sqlite3,sys;print(sys.version.split()[0], sqlite3.sqlite_version)"
-            $s = Get-AuthenticodeSignature $d
-            $m = "$v | $($s.Status) $($s.SignerCertificate.Subject) | $((Get-FileHash $d -Algorithm SHA256).Hash)"
-            Write-Host "::notice title=py::$m"
-          }
-          try { $r = Invoke-WebRequest "https://www.sqlite.org/download.html" -UseBasicParsing
-            $t = ($r.Content -split "`n" | Where-Object { $_ -match "^PRODUCT," }) -join "%0A"
-            Write-Host "::notice title=sqlite::$t" } catch { Write-Host "::notice title=sqlite::$_" }
+          $o = python -c "import sqlite3;c=sqlite3.connect(':memory:');print(sqlite3.sqlite_version, ' '.join(sorted(r[0] for r in c.execute('PRAGMA compile_options'))))"
+          Write-Host "::notice title=old::$o"
+          $dir = python -c "import sys;print(sys.base_prefix)"
+          foreach ($a in "x64","x86","arm64") { foreach ($v in "3510300","3530300","3550000") {
+            try { Invoke-WebRequest "https://www.sqlite.org/2026/sqlite-dll-win-$a-$v.zip" -OutFile "$a-$v.zip" -UseBasicParsing
+              $h = python -c "import hashlib,sys;b=open(sys.argv[1],'rb').read();print(len(b),hashlib.sha3_256(b).hexdigest(),hashlib.sha256(b).hexdigest())" "$a-$v.zip"
+              Write-Host "::notice title=$a-$v::$h"
+              if ($a -eq "x64") { Expand-Archive "$a-$v.zip" "d$v" -Force; Copy-Item "d$v\sqlite3.dll" "$dir\DLLs\sqlite3.dll" -Force
+                $o = python -c "import sqlite3;c=sqlite3.connect(':memory:');print(sqlite3.sqlite_version, ' '.join(sorted(r[0] for r in c.execute('PRAGMA compile_options'))))"
+                Write-Host "::notice title=new-$v::$o" }
+            } catch { Write-Host "::notice title=$a-$v::$_" } } }
