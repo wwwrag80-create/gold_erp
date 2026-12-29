@@ -27,7 +27,12 @@
 
 كتابةُ السجلّ وحدها ما يُكتب هنا؛ والتقارير قراءةٌ محضة.
 """
+import base64
 import datetime as _dt
+import hashlib
+import re
+import zlib
+
 from services import numfmt as _nf
 
 KINDS = {"inplace": "عُدّل في مكانه", "repost": "أُلغي وأُعيد ترحيله"}
@@ -95,8 +100,90 @@ _TPL = {"invoices": "invoices", "vouchers": "vouchers",
 _WO = ("work_orders", "wo_supply", "wo_adjust")
 
 
+# ══ 5.12.130: كل صورةٍ تُحفظ مرةً واحدة ══
+# الورقة تحمل صور موديلاتها داخلها: تعديلُ فاتورةٍ من ثلاثين طقماً كان
+# يكتب نحو 2.7 م.ب في القاعدة (قبل وبعد) — ونصّها وحده ألفُ حرفٍ مضغوط —
+# فتكبر القاعدة ومعها كل نسخةٍ احتياطية. الآن تُحفظ الصورة في جدولٍ
+# ببصمتها، وفي الورقة إشارةٌ إليها تُردّ عند القراءة حرفاً بحرف.
+_IMG_SQL = ("CREATE TABLE IF NOT EXISTS doc_snap_imgs("
+            " h TEXT PRIMARY KEY, data BLOB NOT NULL)")
+_IMG = re.compile(r"(?<=;base64,)[A-Za-z0-9+/]{400,}={0,2}")
+_REF = re.compile("\ue010([0-9a-f]{40})\ue011")
+
+
 def _ensure_snaps(conn):
     conn.execute(_SNAP_SQL)
+    conn.execute(_IMG_SQL)
+
+
+def _pack(conn, html):
+    """الورقة للحفظ: صورها في جدولها مرةً واحدة، ونصّها مضغوط."""
+    if "\ue010" in html:              # رمزٌ لنا كتبه المستخدم: كما كانت
+        return zlib.compress(html.encode("utf-8"), 6)
+    found = {}
+
+    def out(m):
+        s = m.group(0)
+        try:
+            raw = base64.b64decode(s, validate=True)
+            if base64.b64encode(raw).decode("ascii") != s:
+                return s               # لا تُردّ كما هي: تبقى في مكانها
+        except ValueError:
+            return s
+        h = hashlib.sha1(raw).hexdigest()
+        found[h] = raw
+        return f"\ue010{h}\ue011"
+    text = _IMG.sub(out, html)
+    if found:
+        try:
+            _ensure_snaps(conn)
+            conn.executemany("INSERT OR IGNORE INTO doc_snap_imgs(h,data)"
+                             " VALUES(?,?)", list(found.items()))
+        except Exception:              # noqa: BLE001 — تُحفظ كاملةً كما كانت
+            text = html
+    return zlib.compress(text.encode("utf-8"), 6)
+
+
+def _unpack(conn, blob):
+    """الورقة كما طُبعت — بصورها — من المحفوظ (القديم والجديد)."""
+    if not blob:
+        return ""
+    try:
+        text = zlib.decompress(blob).decode("utf-8")
+    except Exception:                  # noqa: BLE001
+        return ""
+
+    def back(m):
+        try:
+            r = conn.execute("SELECT data FROM doc_snap_imgs WHERE h=?",
+                             (m.group(1),)).fetchone()
+        except Exception:              # noqa: BLE001 — الورقة بلا صورتها
+            r = None
+        return base64.b64encode(r[0]).decode("ascii") if r else ""
+    return _REF.sub(back, text) if "\ue010" in text else text
+
+
+def compact_snaps(conn):
+    """ينقل صور الأوراق المحفوظة قبل 5.12.130 إلى جدولها — ويعيد كم سطراً.
+
+    لا يُستبدل سطرٌ قبل أن يُقرأ الجديد منه فيطابق القديم حرفاً بحرف."""
+    _ensure_snaps(conn)
+    n = 0
+    for (i,) in conn.execute("SELECT edit_id FROM doc_edit_snaps").fetchall():
+        for col in ("before_html", "after_html"):
+            old = conn.execute(f"SELECT {col} FROM doc_edit_snaps"
+                               " WHERE edit_id=?", (i,)).fetchone()[0]
+            if not old or len(old) < 4096:
+                continue
+            was = _unpack(conn, old)
+            if not was:
+                continue
+            new = _pack(conn, was)
+            if len(new) < len(old) and _unpack(conn, new) == was:
+                conn.execute(f"UPDATE doc_edit_snaps SET {col}=?"
+                             " WHERE edit_id=?", (new, i))
+                n += 1
+    return n
 
 
 def _target(conn, source_table, source_id, entry_id):
@@ -146,9 +233,8 @@ def render(conn, source_table, source_id, entry_id):
 
 def capture(conn, source_table, source_id, entry_id):
     """صورة القالب الآن مضغوطةً للحفظ — `None` إن تعذّرت."""
-    import zlib
     html = render(conn, source_table, source_id, entry_id)
-    return zlib.compress(html.encode("utf-8"), 6) if html else None
+    return _pack(conn, html) if html else None
 
 
 def _save_snap(conn, edit_id, before=None, after=None):
@@ -176,27 +262,19 @@ def snapshots(conn, edit_id):
     مستندُه القديم محذوفٌ حذفاً منطقياً لا فعلياً فيُرسم من القاعدة،
     والمعدَّل في مكانه لا صورة له قبل التعديل — فيقال ذلك صراحةً.
     """
-    import zlib
     r = conn.execute("SELECT * FROM doc_edits WHERE id=?",
                      (edit_id,)).fetchone()
     if not r:
         raise ValueError("سطر التعديل غير موجود")
     snap = None
-    try:
-        _ensure_snaps(conn)
+    try:                               # قراءةٌ محضة: لا جدول = لا صورة
         snap = conn.execute("SELECT * FROM doc_edit_snaps WHERE edit_id=?",
                             (edit_id,)).fetchone()
     except Exception:
         snap = None
 
-    def _un(b):
-        try:
-            return zlib.decompress(b).decode("utf-8") if b else ""
-        except Exception:
-            return ""
-
-    before = _un(snap["before_html"]) if snap else ""
-    after = _un(snap["after_html"]) if snap else ""
+    before = _unpack(conn, snap["before_html"]) if snap else ""
+    after = _unpack(conn, snap["after_html"]) if snap else ""
     stored_before = bool(before)
     if not before and r["kind"] == "repost" and r["entry_id"]:
         old = conn.execute(

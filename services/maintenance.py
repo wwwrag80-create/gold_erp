@@ -128,12 +128,20 @@ def compact():
     """
     import config
     before = config.DB_PATH.stat().st_size if config.DB_PATH.exists() else 0
+    # 5.12.130: صور الأوراق المعدَّلة قديماً تُجمع في جدولها أولاً — فيصغر
+    # الملف فعلاً (كانت مكرّرةً في كل تعديل)
+    from models import doc_edits
+    with db() as conn:
+        doc_edits.compact_snaps(conn)
     checkpoint(truncate=True)
     c = get_connection()
     try:
         c.execute("VACUUM")
     finally:
         c.close()
+    # الملف الجديد يُكتب في WAL أولاً: بلا دمجه يبقى حجم القاعدة كما كان
+    # فتقول الشاشة «الموفَّر 0» (5.12.130)
+    checkpoint(truncate=True)
     after = config.DB_PATH.stat().st_size if config.DB_PATH.exists() else 0
     return round(before / 1048576, 1), round(after / 1048576, 1)
 
