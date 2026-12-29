@@ -6,14 +6,14 @@
 الشبكة المحلية بلا عامل). والحفظ في IndexedDB باسم `mw-bak`، منفصلاً عن صفحات
 الرابط المحفوظة: فلا يمسحه الخروج ولا تغيير الرابط ولا إيقافه.
 
-**لا تحلّ نسخةٌ محل أخرى قبل أن تكتمل وتُفحص** (الحجم وCRC)، وتبقى معها نسخ
-الأيام السابقة: خطأٌ أو حذفٌ على جهاز المصنع لا يمحو ما قبله من الجوال.
+**لا تحلّ نسخةٌ محل أخرى قبل أن تكتمل وتُفحص** (الحجم وCRC)، وتبقى معها ما
+قبلها: آخر خمس نسخٍ وحدها، والأقدم يُحذف تلقائياً (5.12.129 بطلب المستخدم).
 """
 from services import link_backup as lb
 
 LIB_JS = r"""
 var MWB=(function(){
- var NAME='mw-bak',RUN=null,Q=null,DAYS=7,LAST=3,T=null;
+ var NAME='mw-bak',RUN=null,Q=null,LAST=5,T=null;
  function db(){return new Promise(function(ok,no){
   var ix=typeof indexedDB!=='undefined'&&indexedDB;if(!ix){no(new Error('idb'));return;}
   var q=ix.open(NAME,1);
@@ -52,12 +52,9 @@ var MWB=(function(){
   // الأحدثُ وصولاً أولاً: ساعة الجهاز قد تُضبط إلى الوراء، ونسختان في ثانيةٍ واحدة
   return L.sort(function(a,b){return (b.rc||0)-(a.rc||0)||b.at-a.at;});});}
  function drop(id){return tx(['cp','bl'],'readwrite',function(t){t.objectStore('cp')['delete'](id);t.objectStore('bl')['delete'](id);});}
- // آخر ثلاث نسخ، ونسخةٌ لكل يومٍ من آخر سبعة أيام عملٍ، وما عُلّم «محفوظ»
- function prune(t){return list(t).then(function(L){var seen={},d=0,k=0,go=[];
-  L.forEach(function(x,i){var day=String(x.ats).slice(0,10),keep=i<LAST;
-   if(!seen[day]&&d<DAYS){seen[day]=1;d++;keep=true;}
-   if(x.keep&&k<3){k++;keep=true;}if(!keep)go.push(x.id);});
-  return go.reduce(function(p,id){return p.then(function(){return drop(id);});},Promise.resolve());});}
+ // 5.12.129: آخر خمس نسخٍ وحدها لكل حساب — والأقدم يُحذف تلقائياً
+ function prune(t){return list(t).then(function(L){
+  return L.slice(LAST).reduce(function(p,x){return p.then(function(){return drop(x.id);});},Promise.resolve());});}
  // امتلأت مساحة المتصفح: تُزال الأقدم ثم الصور — وتبقى آخر نسخةٍ سليمة دائماً
  function room(t){return list(t).then(function(L){
   if(L.length>1)return drop(L[L.length-1].id).then(function(){return true;});
@@ -86,11 +83,9 @@ var MWB=(function(){
    var c={};Object.keys(p).forEach(function(k){if(k!=='ok')c[k]=p[k];});c.seen=p.at;c.sats=p.ats;
    c.rc=Math.max(Date.now(),((top&&top.rc)||0)+1);
    return fit(function(){return tx(['cp','bl'],'readwrite',function(t){t.objectStore('bl').put({id:p.id,b:buf});t.objectStore('cp').put(c);});},p.t,20);})
-  .then(function(){   // نسخةٌ أصغر كثيراً مما قبلها (تهيئةٌ أو حذف): تُبقى السابقة
-   if(top&&top.n>20&&p.n<top.n*0.6){top.keep=1;return put('cp',top);}})
   .then(function(){return tx(['pt'],'readwrite',function(t){t.objectStore('pt').clear();});},function(e){
    return tx(['pt'],'readwrite',function(t){if(e.why==='bad'||e.why==='gone')t.objectStore('pt').clear();}).then(function(){throw e;});})
-  .then(function(){return prune(p.t);}).then(function(){return p;});});});}
+  .then(function(){return p;});});});}
  // ── الصور: الجديد والمتغيّر وحده، واحدةً واحدة ──
  function pics(base,m,s){if(m.nophoto)return Promise.resolve();
   // 5.12.124: كلها وصلت من قبل — وما زالت هنا؟ وما ضاع من ذاكرة الجوال يُطلب ثانيةً
@@ -127,7 +122,7 @@ var MWB=(function(){
     function had(x){return mark(m,{dv:String(x.v).replace(/\.[^.]*$/,''),soon:i.soon,ok:Date.now(),t:x.t,err:'',msg:'',pg:null,n:0,wait:0});}
     var p=(!L.length||i.v!==m.v||o.force)?pull(base,m,o.force).then(function(p){m.v=p.v;m.next=Date.now()+i.every*1000;return had(p);})
      :(L[0].sats=i.ats||L[0].sats,put('cp',L[0]).then(function(){return had(i);}));
-    return p.then(function(){return keep(base);}).then(function(){return pics(base,m,i.ph.s);}).then(function(){return mark(m,{pg:null,fin:Date.now()});});});})
+    return p.then(function(){return prune(i.t);}).then(function(){return keep(base);}).then(function(){return pics(base,m,i.ph.s);}).then(function(){return mark(m,{pg:null,fin:Date.now()});});});})
   .catch(function(e){
    // 5.12.127: أوقفه رمزٌ واللوحة اليوم بلا رمز ← يعود الحفظ وحده
    if(e.why==='lock'&&!o.again)return keep(base).then(function(k){return k?go(base,{again:1,now:1,force:o.force,v:o.v}):bad(e);});
@@ -287,7 +282,7 @@ PAGE_JS = LIB_JS + r"""
   var o=L.filter(function(x){return x!==top;}),many=L.some(function(x){return x.t!==(top||{}).t;});
   $('bkold').style.display=o.length?'':'none';
   $('bkol').innerHTML=o.map(function(x){return '<div class="it"><div class="tx">'+MW.esc(when(x.ats))+(many?' — '+MW.esc(x.co||''):'')+
-   '<small>'+num(x.n)+' قيداً · '+mb(x.size)+(x.keep?' · محفوظة لأنها أكبر مما بعدها':'')+'</small></div><button class="btn sm gh" data-id="'+
+   '<small>'+num(x.n)+' قيداً · '+mb(x.size)+'</small></div><button class="btn sm gh" data-id="'+
    MW.esc(x.id)+'">⬇ تنزيل</button></div>';}).join('');
   [].forEach.call($('bkol').querySelectorAll('button'),function(q){q.disabled=busy||fr;q.onclick=function(){save(q.getAttribute('data-id'));};});
   return top;}).catch(function(e){$('bkh').textContent='هذا المتصفح لا يسمح بالحفظ';
@@ -372,6 +367,8 @@ def page(base, csrf):
         '«مشاركة» ← «إضافة إلى الشاشة الرئيسية»، ثم افتح «نسخة احتياطية» من '
         'الأيقونة مرةً واحدة — فتبقى النسخة محفوظة.</p></div>'
         '<div class="panel" id="bkold" style="display:none"><h3>نسخٌ أقدم</h3>'
+        '<p class="note" style="margin:0 0 8px">تبقى آخر 5 نسخ، والأقدم'
+        ' يُحذف تلقائياً.</p>'
         '<div class="bkl" id="bkol"></div></div>'
         '<details class="panel bkhow"><summary>كيف أستعيدها على جهازٍ جديد؟'
         '</summary><ol><li>ثبّت البرنامج على الجهاز الجديد.</li><li>نزّل '

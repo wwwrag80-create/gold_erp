@@ -663,7 +663,7 @@ def _model_thumb(model_no, h=44, path=None):
             if len(_PTHUMB) > 300:
                 _PTHUMB.clear()
             _PTHUMB[key] = uri
-        return (f'<img class="jv-ph" src="{uri}" height="{int(h)}"'
+        return (f'<img src="{uri}" class="jv-ph" height="{int(h)}"'
                 f' style="height:{int(h)}px;'
                 ' max-width:100%; background:transparent; border:0;">')
     except Exception:
@@ -3269,7 +3269,8 @@ def _body(conn, doc_type, doc_id, **kw):
             kw.get("kind", "accounts"), kw.get("codes"),
             kw.get("ratios"), kw.get("date_from"),
             kw.get("date_to"), kw.get("search", ""),
-            kw.get("unit"), kw.get("mode") or "detail"))
+            kw.get("unit"), kw.get("mode") or "detail",
+            hidden=kw.get("hidden"), only=kw.get("only")))
     if doc_type == "aging":
         return en(_tpl_aging(conn, doc_id,
                              kw.get("entity_type", "customer"),
@@ -6053,36 +6054,65 @@ def _tpl_italian(conn, _id=0, date_from=None, date_to=None, **_kw):
             + note + table)
 
 
+# صفُّ اسم الحساب فوق عياراته أو أرقامه، وإجماليُّه بجواره
+_ACC_SUM = 'style="background:#F1E9D5; font-weight:bold;"'
+_ACC_ROW = ('class="r" style="background:#F1E9D5; font-weight:bold;'
+            ' text-align:right;"')
+
+
 def _tpl_dash_panel(conn, _id=0, title="", kind="accounts", codes=None,
                     ratios=None, date_from=None, date_to=None,
-                    search="", unit=None, mode="detail"):
+                    search="", unit=None, mode="detail", hidden=None,
+                    only=None):
     """قالب لوحة التحكم — مطابق لما يظهر على الشاشة."""
     from models import dash_panels as dp
     from services import karat_view
     today = _qd(QtCore.QDate.currentDate())
 
     if kind == "scrap":
-        rows = dp.scrap_rows(conn)
-        body = "".join(
-            "<tr>" + cells(f'<td class="r">عيار {en(r["karat"])}</td>',
-                           f'<td>{_w(r["actual"])}</td>',
-                           f'<td>{_gw(r["eq18"])}</td>') + "</tr>"
-            for r in rows)
-        ta = round(sum(r["actual"] for r in rows), 3)
-        te = round(sum(r["eq18"] for r in rows), 3)
+        # 5.12.129: كل حسابٍ باسمه وتحته عياراته — كالشاشة
+        groups = dp.karat_groups(conn, codes, hidden, only)
+        many = len(groups) > 1
+        body = ""
+        for g in groups:
+            nm = f"{en(g['code'])} — {g['name']}"
+            body += "<tr>" + (cells(
+                f'<td {_ACC_ROW}>{nm}</td>',
+                f'<td {_ACC_SUM}>{_w(g["actual"])}</td>',
+                f'<td {_ACC_SUM}>{_gw(g["eq18"])}</td>') if many else
+                f'<td colspan="3" {_ACC_ROW}>{nm}</td>') + "</tr>"
+            body += "".join(
+                "<tr>" + cells(f'<td class="r">عيار {en(r["karat"])}</td>',
+                               f'<td>{_w(r["actual"])}</td>',
+                               f'<td>{_gw(r["eq18"])}</td>') + "</tr>"
+                for r in g["rows"])
+        ta = round(sum(g["actual"] for g in groups), 3)
+        te = round(sum(g["eq18"] for g in groups), 3)
         head = cells(thw("العيار", 34), thw("الوزن الفعلي (جم)", 33),
                      thw(f"المكافئ ({_kunit()})", 33))
-        foot = cells(thw("الإجمالي"), thw(_w(ta)), thw(_gw(te)))
+        foot = cells(thw("إجمالي الحسابات" if many else "الإجمالي"),
+                     thw(_w(ta)), thw(_gw(te)))
         table = f"{TBL}<tr>{head}</tr>{body}<tr>{foot}</tr></table>"
-        note = (f'<div {WIDE}>صندوق الكسر حساب واحد (1310) يضمّ '
-                f'الأعيرة الأربعة؛ الرصيد المحاسبي بمكافئ 18.</div>')
+        note = (f'<div {WIDE}>الوزن الفعلي لكل عيار، والرصيد المحاسبي '
+                f'بمكافئه.</div>')
         return (_header(f"لوحة التحكم — {title}", "—", today,
                         show_meta=False) + note + table)
 
     if kind == "stock":
-        rows = dp.stock_rows(conn, search or "")
+        groups = dp.stock_groups(conn, search or "", only)
+        rows = [r for g in groups for r in g["rows"]]
         t = dp.stock_totals(rows)
-        body = "".join(
+        t["count"] = len({r["id"] for r in rows})
+
+        def _acc_line(g):
+            w = g["totals"]
+            return "<tr>" + cells(
+                f'<td colspan="2" {_ACC_ROW}>{en(g["code"])} — {g["name"]}'
+                f'  ·  {en(w["count"])} باركود</td>',
+                *(f'<td {_ACC_SUM}>{_gw(w[k])}</td>' for k in (
+                    "gold", "small", "big", "after", "reg",
+                    "standing"))) + "</tr>"
+        body = "".join(_acc_line(g) + "".join(
             "<tr>" + cells(
                 f'<td class="r">{en(r["wo"])}'
                 + ("  (مجمّع)" if r["bulk"] else "") + "</td>",
@@ -6091,7 +6121,7 @@ def _tpl_dash_panel(conn, _id=0, title="", kind="accounts", codes=None,
                 f'<td>{_gw(r["big"])}</td>', f'<td>{_gw(r["after"])}</td>',
                 f'<td>{_gw(r["reg"])}</td>',
                 f'<td>{_gw(r["standing"])}</td>') + "</tr>"
-            for r in rows)
+            for r in g["rows"]) for g in groups)
         if not body:
             body = f'<tr><td {TD} colspan="8">لا أطقم متاحة للبيع</td></tr>'
         u = karat_view.unit()

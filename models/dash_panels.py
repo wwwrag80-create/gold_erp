@@ -8,6 +8,7 @@
 **الأساس المحاسبي**: اللوحة تجميع **عرضي** لا محاسبي — لا تُنشئ حساباً
 ولا قيداً، بل تعرض أرصدة حسابات قائمة. فتغييرها لا يمسّ أي ميزان.
 """
+import copy
 import json
 
 # اللوحات الافتراضية عند أول تشغيل
@@ -82,7 +83,7 @@ def _seed_new(panels):
             continue
         src = next((d for d in DEFAULTS if d.get("key") == key), None)
         if src:
-            panels.append(dict(src))
+            panels.append(copy.deepcopy(src))
             added = True
         done.append(key)
     if added or done:
@@ -217,10 +218,11 @@ def rename_codes(mapping):
     panels, n = load_panels(), 0
     for x in panels:
         accs = x.get("accounts") or []
-        for i, c in enumerate(accs):
-            if c in mapping:
-                accs[i] = mapping[c]
-                n += 1
+        for lst in (accs, x.get("hidden") or []):
+            for i, c in enumerate(lst):
+                if c in mapping:
+                    lst[i] = mapping[c]
+                    n += 1
         for r in x.get("ratios") or []:
             for k in ("first", "second"):
                 if r.get(k) in mapping:
@@ -247,6 +249,9 @@ def load_panels():
                         "title": d["title"],
                         "accounts": [str(x) for x in
                                      (d.get("accounts") or [])],
+                        # لوحة الكسر: حسابُ أعيرةٍ أزاله المستخدم منها
+                        "hidden": [str(x) for x in
+                                   (d.get("hidden") or [])],
                         "kind": d.get("kind") or "accounts",
                         # أشرطة النسب: كل شريط اسم وحسابان
                         "ratios": list(d.get("ratios") or []),
@@ -264,7 +269,7 @@ def load_panels():
                     return _seed_new(out)
     except Exception:
         pass
-    return [dict(x) for x in DEFAULTS]
+    return copy.deepcopy(DEFAULTS)
 
 
 def save_panels(panels):
@@ -521,6 +526,60 @@ def scrap_rows(conn):
     return out
 
 
+# ══ 5.12.129: كل حسابٍ له عيارات — باسمه وتحته عياراته ══
+# لوحة صندوق الكسر كانت للصندوق (1310) وحده، والأعيرة تدخل حساباتٍ أخرى
+# كذلك (الأمانات وما يفتحه المصنع من مخازن بسنداتٍ وأرصدةٍ افتتاحية).
+# فتظهر معه **تلقائياً** متى كان لها وزنٌ بعيارٍ مكتوب، ويُضاف إليها أي
+# حسابٍ من الدليل («إضافة حساب») أو يُزال («حذف الحساب المحدد»).
+SCRAP_CODE = "1310"
+# مخازن الأطقم الجاهزة: أرقامها في لوحة الباركود لا أعيرةٌ خام
+_NO_KARATS = ("1200", "1210")
+
+
+def karat_groups(conn, codes=None, hidden=None, only=None):
+    """حسابات الأعيرة بعياراتها: الصندوق أولاً، ثم ما أضافه المستخدم
+    بترتيبه، ثم ما له عياراتٌ من مخازن الذهب.
+
+    [{"code", "name", "rows": [{"karat", "actual", "eq18"}], "actual",
+      "eq18"}] — و`only` حسابٌ واحد برمزه."""
+    from models.accounts import gold_accounts
+    from models.vouchers import karats_of
+    from services.gold_math import to_base_karat
+
+    def group(code, name, karats):
+        rows = [{"karat": k, "actual": round(float(w or 0), 3),
+                 "eq18": round(to_base_karat(float(w or 0), k), 3)}
+                for k, w in karats]
+        return {"code": code, "name": name, "rows": rows,
+                "actual": round(sum(r["actual"] for r in rows), 3),
+                "eq18": round(sum(r["eq18"] for r in rows), 3)}
+    box = conn.execute("SELECT name FROM accounts WHERE code=?",
+                       (SCRAP_CODE,)).fetchone()
+    out = [group(SCRAP_CODE, box["name"] if box else "صندوق الكسر",
+                 [(r["karat"], r["actual"]) for r in scrap_rows(conn)])]
+    done = {SCRAP_CODE}
+    hidden = {str(h) for h in hidden or ()}
+    mine = [str(c) for c in codes or ()]
+    todo = [(c, True) for c in mine] + [
+        (r["code"], False) for r in gold_accounts(conn)
+        if r["code"] not in _NO_KARATS and r["code"] not in hidden]
+    for code, asked in todo:
+        if code in done:
+            continue
+        a = conn.execute("SELECT id, name FROM accounts WHERE code=?",
+                         (code,)).fetchone()
+        if a is None:
+            continue
+        done.add(code)
+        known = []
+        g = group(code, a["name"], sorted(
+            karats_of(conn, a["id"], known).items()))
+        if asked or (known and any(abs(r["actual"]) > 0.004
+                                   for r in g["rows"])):
+            out.append(g)
+    return [g for g in out if only in (None, "", g["code"])]
+
+
 # ══════════════════════════════════════════════════════════════════
 #  مقارنة فترتين
 # ------------------------------------------------------------------
@@ -565,6 +624,61 @@ def stock_rows(conn, search=""):
              "standing": round(r["standing"] or 0, 2),
              "wage": round(r["wage"] or 0, 2),
              "bulk": bool(r["bulk"])} for r in rows]
+
+
+def stock_groups(conn, search="", only=None):
+    """أرقام الباركود المتاحة تحت حساباتها (5.12.129): كل حسابٍ له أرقام —
+    باسمه وعددها وأوزانها — ثم أرقامه.
+
+    الطقم في «بيته» (`models/stock_home`)، والرقمان التجميعيان في «ايطالي /
+    نواعم» («فصل») أو حيث رصيدهما («عام»): يُقسم الرقم بين الحسابات التي
+    فيها وزنُه، فلا يزيد المجموع ولا ينقص."""
+    from models import stock_home
+    from models.accounts import FINISHED_GOLD
+    rows = stock_rows(conn, search)
+    fin = conn.execute("SELECT id FROM accounts WHERE code=?",
+                       (FINISHED_GOLD,)).fetchone()
+    fin = int(fin["id"]) if fin else 0
+    ita = stock_home.italian_account(conn)
+    names = {int(r["id"]): (r["code"], r["name"]) for r in conn.execute(
+        "SELECT id, code, name FROM accounts WHERE is_active=1"
+        " AND is_postable=1")}
+    home = {r["id"]: r["a"] for r in conn.execute(
+        "SELECT id, stock_account_id a FROM work_orders WHERE is_deleted=0"
+        " AND status='in_stock' AND is_bulk=0"
+        " AND stock_account_id IS NOT NULL")}
+    spread = {}
+    if not ita and any(r["bulk"] for r in rows):
+        from models.stock_guard import bulk_by_account
+        for (wo, acc), w in bulk_by_account(conn).items():
+            if acc in names:
+                spread.setdefault(wo, []).append((acc, w))
+    by = {}
+    for r in rows:
+        if not r["bulk"]:
+            a = home.get(r["id"])
+            by.setdefault(a if a in names else fin, []).append(r)
+            continue
+        if ita:
+            by.setdefault(ita, []).append(r)
+            continue
+        rest = r["reg"]
+        for acc, w in spread.get(r["id"], ()):
+            w = round(w, 2)
+            by.setdefault(acc, []).append(
+                {**r, "gold": w, "reg": w, "standing": w, "part": True})
+            rest = round(rest - w, 2)
+        if abs(rest) > 0.004 or r["id"] not in spread:
+            by.setdefault(fin, []).append(
+                {**r, "gold": rest, "reg": rest, "standing": rest,
+                 "part": True} if r["id"] in spread else r)
+    out = []
+    for acc, items in by.items():
+        code, name = names.get(acc, (FINISHED_GOLD, "الذهب المشغول"))
+        out.append({"code": code, "name": name, "rows": items,
+                    "totals": stock_totals(items)})
+    out.sort(key=lambda g: (g["code"] != FINISHED_GOLD, g["code"]))
+    return [g for g in out if only in (None, "", g["code"])]
 
 
 def stock_summary(conn):

@@ -137,7 +137,8 @@ check(f"ست نقرات سريعة على اللوحات = تحديثٌ واحد
       calls["n"] == 1, calls["n"])
 check("والمؤشَّرة واللوحة المعروضة آخر نقرة",
       d.current == stock and d.buttons[stock].isChecked()
-      and d.table.rowCount() == N_WO + 1, (d.current, d.table.rowCount()))
+      # صفُّ اسم الحساب فوق أرقامه (5.12.129) وصفُّ الإجمالي
+      and d.table.rowCount() == N_WO + 2, (d.current, d.table.rowCount()))
 d.refresh = _orig_refresh
 a = T0()
 d.select(0)

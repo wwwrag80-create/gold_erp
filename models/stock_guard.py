@@ -339,6 +339,59 @@ def bulk_outside(conn, fin=None, ita=None):
     return round(out, 3)
 
 
+def bulk_by_account(conn):
+    """{(الرقم التجميعي، الحساب): وزنه فيه} — لما أقام منهما في غير حساب
+    الذهب المشغول و«ايطالي / نواعم» (وضع «عام»). مصادر `bulk_outside` نفسها
+    مفصّلةً لكل رقمٍ وحساب — فلوحة التحكم تعرض كل رقمٍ تحت حسابه (5.12.129)."""
+    fin = _acc(conn, "1200")
+    inside = [int(x) for x in (fin, _acc(conn, "1210")) if x] or [-1]
+    q = ",".join("?" * len(inside))
+    out = {}
+
+    def add(wo, acc, w):
+        if wo and acc and acc not in inside:
+            key = (int(wo), int(acc))
+            out[key] = round(out.get(key, 0.0) + float(w or 0), 3)
+    for r in conn.execute(
+            "SELECT it.work_order_id wo,"
+            " COALESCE(it.stock_account_id, i.source_account_id, ?) acc,"
+            " SUM(CASE WHEN i.kind='sale' THEN -it.registered_weight"
+            " ELSE it.registered_weight END) w FROM invoice_items it"
+            " JOIN invoices i ON i.id=it.invoice_id AND i.is_deleted=0"
+            " JOIN work_orders w ON w.id=it.work_order_id AND w.is_bulk=1"
+            " GROUP BY 1, 2", (inside[0],)):
+        add(r["wo"], r["acc"], r["w"])
+    dest = ("(SELECT j.account_id FROM journal_lines j WHERE j.entry_id={e}"
+            " AND COALESCE(j.gold_debit,0){op}COALESCE(j.gold_credit,0){x}"
+            " ORDER BY j.id LIMIT 1)")
+    for r in conn.execute(
+            "SELECT l.work_order_id wo, " + dest.format(
+                e="l.entry_id", op=">", x="") + " acc,"
+            " SUM(l.registered_weight) w FROM wo_batch_lines l"
+            " JOIN journal_entries e ON e.id=l.entry_id AND e.is_deleted=0"
+            " JOIN work_orders w ON w.id=l.work_order_id AND w.is_bulk=1"
+            " WHERE NOT EXISTS (SELECT 1 FROM journal_lines j WHERE"
+            f" j.entry_id=l.entry_id AND j.account_id IN ({q}))"
+            " GROUP BY 1, 2", inside):
+        add(r["wo"], r["acc"], r["w"])
+    try:
+        rows = conn.execute(
+            "SELECT l.work_order_id wo, " + dest.format(
+                e="e.id", op="<>",
+                x=" AND j.line_desc LIKE '%0010 · 00010%'") + " acc,"
+            " SUM(CASE WHEN p.kind='purchase' THEN l.registered_weight"
+            " ELSE -l.registered_weight END) w FROM set_purchase_lines l"
+            " JOIN set_purchases p ON p.id=l.doc_id AND p.is_deleted=0"
+            " JOIN journal_entries e ON e.id=p.entry_id AND e.is_deleted=0"
+            " JOIN work_orders w ON w.id=l.work_order_id AND w.is_bulk=1"
+            " GROUP BY 1, 2").fetchall()
+    except Exception:                                # noqa: BLE001
+        rows = []                     # قاعدةٌ لم تُنشأ فيها مشتريات الأطقم
+    for r in rows:
+        add(r["wo"], r["acc"], r["w"])
+    return {k: w for k, w in out.items() if abs(w) > 0.004}
+
+
 def _bulk_general(conn):
     try:
         from models import stock_home

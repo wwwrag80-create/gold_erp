@@ -65,19 +65,29 @@ def karat_balances(conn, account_id=None):
     طرفها) + القيود اليدوية بعيارها + الأرصدة الافتتاحية بالعيارات +
     فواقد الورشة. وما لا عيار له (توريد أطقم مثلاً) يُنسب لعيار الأساس 18
     كما في الصندوق — فمجموع الأعيرة بمكافئها هو رصيد الحساب دائماً."""
-    import config
-    from services import gold_math
-    from services.accounting_engine import account_balance
     gid, on_scrap = resolve_gold_account(conn, account_id)
     if on_scrap:
         from models.inventory import scrap_actuals
         return {int(k): float(w) for k, w in scrap_actuals(conn).items()}
+    return karats_of(conn, gid)
+
+
+def karats_of(conn, gid, known=None):
+    """أعيرة **أي** حسابٍ في الدليل (لا مخازن الذهب وحدها) — كما فوق.
+
+    و`known` قائمةٌ تُملأ بـTrue إن كان له عيارٌ مكتوبٌ في مستند (سندٌ أو
+    قيدٌ يدوي أو رصيدٌ افتتاحي) — لا رصيدٌ نُسب كله لعيار الأساس."""
+    import config
+    from services import gold_math
+    from services.accounting_engine import account_balance
     out = {int(k): 0.0 for k in config.KARATS}
 
-    def add(k, w):
+    def add(k, w, seen=True):
         k = int(k or config.BASE_KARAT)
         if k in out:
             out[k] += float(w or 0)
+            if seen and known is not None and not known:
+                known.append(True)
     for col, sign in (("gold_account_id", 1), ("target_account_id", -1)):
         for r in conn.execute(
                 "SELECT l.gold_karat k, SUM(CASE WHEN v.kind='receipt'"
@@ -87,7 +97,8 @@ def karat_balances(conn, account_id=None):
                 " AND l.line_kind='gold' GROUP BY l.gold_karat", (gid,)):
             add(r["k"], sign * float(r["w"] or 0))
     net = "SUM(COALESCE(l.gold_debit,0)-COALESCE(l.gold_credit,0))"
-    for sql in (
+    # الفواقد بعيار ورشتها: تدخل الوزن ولا تجعل الحساب «حساب أعيرة»
+    for seen, sql in zip((True, False), (
             f"SELECT k.karat k, {net} g FROM journal_lines l"
             " JOIN journal_entries e ON e.id=l.entry_id AND e.is_deleted=0"
             "  AND COALESCE(e.source_table,'') IN ('','manual')"
@@ -97,14 +108,14 @@ def karat_balances(conn, account_id=None):
             " JOIN journal_entries e ON e.id=l.entry_id AND e.is_deleted=0"
             "  AND e.source_table='workshop_losses'"
             " JOIN workshop_losses w ON w.id=e.source_id"
-            " WHERE l.account_id=? GROUP BY w.karat"):
+            " WHERE l.account_id=? GROUP BY w.karat")):
         try:
             rows = conn.execute(sql, (gid,)).fetchall()
         except Exception:                            # noqa: BLE001
             continue                  # قاعدةٌ لم تُنشأ فيها أعيرة القيود بعد
         for r in rows:
             k = int(r["k"] or config.BASE_KARAT)
-            add(k, gold_math.from_base_karat(float(r["g"] or 0), k))
+            add(k, gold_math.from_base_karat(float(r["g"] or 0), k), seen)
     from models.closing import parse_opening_karats
     for r in conn.execute(
             "SELECT l.line_desc d, COALESCE(l.gold_debit,0)"

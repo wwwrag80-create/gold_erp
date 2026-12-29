@@ -217,6 +217,9 @@ class DashboardScreen(QtWidgets.QWidget):
 
         # ── أدوات الجدول ──
         self.tbl_title = big_label()
+        # 5.12.129: عنوانٌ أو إجماليٌّ طويل يلتفّ على سطرين — كان يفرض
+        # عرضه على الشاشة فتتمدد النافذة
+        self.tbl_title.setWordWrap(True)
         btn_add_acc = kit.PushButton("➕ إضافة حساب للجدول")
         btn_add_acc.setToolTip("يضيف حساباً من دليل الحسابات لهذه اللوحة")
         btn_add_acc.clicked.connect(self.add_account)
@@ -269,10 +272,20 @@ class DashboardScreen(QtWidgets.QWidget):
         self.btn_del_wo.clicked.connect(self.delete_stock_item)
         self._stock_tools = [self.stock_search, self.btn_edit_wo,
                              self.btn_del_wo]
+        # 5.12.129: لوحتا الكسر والباركود مجموعتان بالحسابات — ويُختار
+        # حسابٌ واحدٌ يُعرض وحده. لا يظهر إلا إن كانت أكثر من حساب
+        self.acc_pick = kit.ComboBox()
+        self.acc_pick.setToolTip("اعرض حساباً واحداً أو كل الحسابات")
+        self.acc_pick.setMinimumWidth(120)
+        self.acc_pick.setMaximumWidth(230)
+        self.acc_pick.currentIndexChanged.connect(self._pick_changed)
+        self._picks = {}              # نوع اللوحة ← رمز الحساب المختار
+        self._pick_opts = {}
 
         tools = QtWidgets.QHBoxLayout()
         tools.setSpacing(6)
         tools.addWidget(self.tbl_title, 1)
+        tools.addWidget(self.acc_pick)
         tools.addWidget(self.stock_search)
         tools.addWidget(self.btn_edit_wo)
         tools.addWidget(self.btn_del_wo)
@@ -285,6 +298,7 @@ class DashboardScreen(QtWidgets.QWidget):
         tools.addWidget(btn_refresh)
         self._acc_tools = [btn_up, btn_dn, btn_add_acc, btn_del_acc,
                            btn_ratio]
+        self._row_tools = [btn_up, btn_dn, btn_ratio]   # لا معنى لها للكسر
 
         self.table = make_table()
         self.table.doubleClicked.connect(guard_click(self._drill_row))
@@ -292,6 +306,7 @@ class DashboardScreen(QtWidgets.QWidget):
         # لوحة صناديق الكسر: نقرةٌ واحدة على العيار تفتح كشفه
         self.table.clicked.connect(self._click_row)
         self.totals = big_label()
+        self.totals.setWordWrap(True)
 
         # نطاق التاريخ لهذه اللوحة — يُحفظ معها
         self.d_from = date_edit()
@@ -560,28 +575,31 @@ class DashboardScreen(QtWidgets.QWidget):
     def add_account(self):
         try:
             p = self.panels[self.current]
-            if p.get("kind") == "scrap":
-                raise ValueError(
-                    "لوحة صندوق الكسر تعرض الأعيرة تلقائياً — "
-                    "لا تُضاف إليها حسابات")
+            scrap = p.get("kind") == "scrap"
             if p.get("kind") == "stock":
                 raise ValueError(
                     "لوحة أرقام الباركود تعرض المتاح للبيع تلقائياً — "
                     "لا تُضاف إليها حسابات")
             with db(readonly=True) as conn:
                 accs = [dict(r) for r in conn.execute(
-                    "SELECT code, name FROM accounts ORDER BY code")]
+                    "SELECT code, name FROM accounts"
+                    + (" WHERE is_active=1 AND is_postable=1"
+                       if scrap else "") + " ORDER BY code")]
             # قائمة بحث حيّ: تقترح أقرب اسم مع أول حرف تكتبه
             dlg = QtWidgets.QDialog(self)
             dlg.setWindowTitle("إضافة حساب للجدول")
             dlg.setMinimumWidth(460)
             cb = search_combo("اكتب رقم الحساب أو اسمه…")
             # صفّ «ايطالي / نواعم» (0010 · 00010) — كشفٌ من المستندات
-            cb.addItem("ايطالي / نواعم — الرقمان 0010 و00010", dp.ITALIAN)
+            if not scrap:
+                cb.addItem("ايطالي / نواعم — الرقمان 0010 و00010",
+                           dp.ITALIAN)
             for a in accs:
                 cb.addItem(f"{a['code']} — {a['name']}", a["code"])
             cb.clear_selection()
             note = QtWidgets.QLabel(
+                "يظهر الحساب باسمه وتحته عياراته: 18 · 21 · 22 · 24."
+                if scrap else
                 "يُعرض الحساب **وفروعه** مجمّعاً في صف واحد.")
             note.setObjectName("cardSub")
             note.setWordWrap(True)
@@ -611,6 +629,9 @@ class DashboardScreen(QtWidgets.QWidget):
             if same & set(p["accounts"]):
                 raise ValueError("الحساب مضاف مسبقاً في هذه اللوحة")
             p["accounts"].append(code)
+            if scrap:
+                p["hidden"] = [h for h in p.get("hidden") or [] if h != code]
+                self._picks.pop("scrap", None)
             dp.save_panels(self.panels)
             self.refresh()
         except Exception as e:
@@ -619,12 +640,14 @@ class DashboardScreen(QtWidgets.QWidget):
     def del_account(self):
         try:
             p = self.panels[self.current]
-            if p.get("kind") in ("scrap", "stock"):
+            if p.get("kind") == "stock":
                 raise ValueError("صفوف هذه اللوحة تُبنى تلقائياً ولا تُحذف")
             i = self.table.currentRow()
             if not (0 <= i < len(self._rows)):
                 raise ValueError("اختر حساباً من الجدول أولاً")
             code = self._rows[i].get("code")
+            if p.get("kind") == "scrap":
+                return self._hide_karat_account(p, self._rows[i])
             # «ايطالي / نواعم»: صفّه يظهر برمز حسابه (1210) والمحفوظ في
             # اللوحة رمزه القديم — فكان الحذف يقول «لا يُحذف» (5.2.5)
             if code == dp.ITALIAN_ACC and code not in p["accounts"] \
@@ -643,6 +666,23 @@ class DashboardScreen(QtWidgets.QWidget):
             self.refresh()
         except Exception as e:
             err(self, e)
+
+    def _hide_karat_account(self, p, row):
+        """يزيل حساباً من لوحة الأعيرة — والصندوق نفسه أساسها فيبقى."""
+        code = row.get("code")
+        if not code:
+            raise ValueError("اختر الحساب من الجدول أولاً")
+        if code == dp.SCRAP_CODE:
+            raise ValueError("صندوق الكسر أساس هذه اللوحة فلا يُزال منها")
+        if not ask(self, f"إزالة «{row.get('name') or code}» من لوحة"
+                         f" «{p['title']}»؟\n\nيُزال من اللوحة فقط — "
+                         "الحساب وقيوده باقية، وتعيده بـ«إضافة حساب»."):
+            return
+        p["accounts"] = [c for c in p["accounts"] if c != code]
+        p["hidden"] = [h for h in p.get("hidden") or []
+                       if h != code] + [code]
+        dp.save_panels(self.panels)
+        self.refresh()
 
     @staticmethod
     def _acc_pos(p, row):
@@ -879,7 +919,7 @@ class DashboardScreen(QtWidgets.QWidget):
             # في لوحة أرقام الباركود لا كشفَ حسابٍ يُفتح — النقر
             # المزدوج على الطقم يفتح تعديله.
             p = self.panels[min(self.current, len(self.panels) - 1)]
-            if p.get("kind") == "stock":
+            if p.get("kind") == "stock" and "wo" in self._rows[i]:
                 return self.edit_stock_item()
             if p.get("kind") == "scrap" and self._rows[i].get("karat"):
                 return self._open_scrap_karat(self._rows[i]["karat"])
@@ -918,10 +958,8 @@ class DashboardScreen(QtWidgets.QWidget):
         كشف الحساب نفسه — كلاهما متاحٌ دائماً."""
         try:
             p = self.panels[min(self.current, len(self.panels) - 1)]
-            if p.get("kind") in ("stock", "scrap"):
-                return []
             i = self.table.rowAt(pos.y())
-            if not (0 <= i < len(self._rows)):
+            if not (0 <= i < len(self._rows)) or "wo" in self._rows[i]:
                 return []
             code = self._rows[i].get("code")
             if code == dp.ITALIAN:
@@ -1116,19 +1154,40 @@ class DashboardScreen(QtWidgets.QWidget):
         self._render_ratios([], p)
 
     def _render_scrap(self, conn, p):
-        rows = dp.scrap_rows(conn)
-        # كل عيار يفتح كشفه وحده؛ وصفّ الإجمالي كشفَ الصندوق كاملاً
-        self._rows = [{"code": "1310", "karat": r["karat"]} for r in rows]
-        self._rows.append({"code": "1310"})
-        data = [(f"عيار {r['karat']}", f"{_nf.f2(r['actual'])}",
-                 f"{_nf.f2(kv.g(r['eq18']))}") for r in rows]
-        tot_a = round(sum(r["actual"] for r in rows), 3)
-        tot_e = round(sum(r["eq18"] for r in rows), 3)
-        data.append(("الإجمالي", _nf.f2(tot_a), _nf.f2(kv.g(tot_e))))
+        """كل حسابٍ له عيارات: اسمُه صفّاً بارزاً وتحته عياراته (5.12.129)."""
+        groups = dp.karat_groups(conn, p.get("accounts"), p.get("hidden"))
+        only = self._sync_pick("scrap", [
+            (g["code"], f"{g['code']} — {g['name']}") for g in groups])
+        if only:
+            groups = [g for g in groups if g["code"] == only]
+        self._rows, data, heads = [], [], set()
+        for g in groups:
+            heads.add(len(data))
+            acc = {"code": g["code"], "name": g["name"]}
+            self._rows.append(acc)
+            # إجمالي كل حسابٍ بجوار اسمه إن تعدّدت، وإلا كفى صفّ الإجمالي
+            data.append((f"{g['code']} — {g['name']}",)
+                        + ((_nf.f2(g["actual"]), _nf.f2(kv.g(g["eq18"])))
+                           if len(groups) > 1 else ("", "")))
+            for r in g["rows"]:
+                # عيارُ الصندوق يفتح كشفه وحده؛ وغيره كشفَ حسابه
+                self._rows.append({**acc, "karat": r["karat"]}
+                                  if g["code"] == dp.SCRAP_CODE else acc)
+                data.append((f"عيار {r['karat']}", _nf.f2(r["actual"]),
+                             _nf.f2(kv.g(r["eq18"]))))
+        tot_a = round(sum(g["actual"] for g in groups), 3)
+        tot_e = round(sum(g["eq18"] for g in groups), 3)
+        self._rows.append({"code": groups[0]["code"],
+                           "name": groups[0]["name"]}
+                          if len(groups) == 1 else {})
+        data.append(("الإجمالي" if len(groups) == 1 else "إجمالي الحسابات",
+                     _nf.f2(tot_a), _nf.f2(kv.g(tot_e))))
         self._fill(SCRAP_COLS_NOW(), data, bold_last=True,
-                   weights=[34, 33, 33])
-        self.tbl_title.setText(f"◄ {p['title']} — حساب 1310   ·   انقر على"
-                               " العيار لعرض كشفه وحده")
+                   weights=[34, 33, 33], heads=heads,
+                   span=3 if len(groups) == 1 else 1)
+        self.tbl_title.setText(
+            f"◄ {p['title']}"
+            + "   ·   انقر على عيار الصندوق لعرض كشفه وحده")
         self.totals.setText(
             f"مجموع الأوزان الفعلية: {_nf.f2(tot_a)} جم   ·   "
             f"الرصيد المحاسبي بمكافئ {kv.active()}: "
@@ -1157,10 +1216,21 @@ class DashboardScreen(QtWidgets.QWidget):
             pnl = dp.is_pnl(self.panels[self.current])
         except (IndexError, AttributeError):
             pnl = False
-        for w in getattr(self, "_stock_tools", []):
-            w.setVisible(on)
-        for w in getattr(self, "_acc_tools", []):
-            w.setVisible(not on)
+        try:
+            kind = self.panels[self.current].get("kind")
+        except (IndexError, AttributeError):
+            kind = None
+        if hasattr(self, "acc_pick"):
+            self.acc_pick.setVisible(kind in ("scrap", "stock")
+                                     and len(self._pick_opts.get(kind)
+                                             or ()) > 1)
+        off = getattr(self, "_row_tools", []) if kind == "scrap" else ()
+        want = [(w, on) for w in getattr(self, "_stock_tools", [])]
+        want += [(w, not on and w not in off)
+                 for w in getattr(self, "_acc_tools", [])]
+        # الإخفاء قبل الإظهار: المجموعتان معاً لحظةً تمددان النافذة
+        for w, v in sorted(want, key=lambda x: x[1]):
+            w.setVisible(v)
         # «الأرباح والخسائر» بفتراتها هي (4.92) بدل «المدة» والمقارنة
         for w in getattr(self, "_period_tools", []):
             w.setVisible(not on and not pnl)
@@ -1176,14 +1246,38 @@ class DashboardScreen(QtWidgets.QWidget):
             w.setVisible(not on and custom and not pnl)
 
     def _render_stock(self, conn, p):
-        """كل ما يُباع اليوم: الباركود وموديله وأوزانه."""
-        rows = dp.stock_rows(conn, self.stock_search.text()
-                             if hasattr(self, "stock_search") else "")
+        """كل ما يُباع اليوم تحت حسابه: اسم الحساب وعدد أرقامه وأوزانها،
+        ثم أرقامه وموديلاتها وأوزانها (5.12.129)."""
+        q = (self.stock_search.text()
+             if hasattr(self, "stock_search") else "").strip()
+        groups = dp.stock_groups(conn, q)
+        only = self._sync_pick("stock", [
+            (x["code"], f"{x['code']} — {x['name']}") for x in groups],
+            keep=bool(q))
+        if only:
+            groups = [x for x in groups if x["code"] == only]
+        rows, heads = [], set()
+        for x in groups:
+            heads.add(len(rows))
+            rows.append({"code": x["code"], "name": x["name"],
+                         "t": x["totals"]})
+            rows += x["rows"]
         self._rows = rows
-        t = dp.stock_totals(rows)
+        items = [r for r in rows if "wo" in r]
+        t = dp.stock_totals(items)
+        # رقمٌ تجميعي مقسومٌ بين حسابين باركودٌ واحد
+        t["count"] = len({r["id"] for r in items})
         g, f2 = kv.g, _nf.f2
 
         def line(r):
+            if "t" in r:
+                w, name = r["t"], r["name"]
+                if r["code"] in ("1200", "1210"):   # بلا شرح ما بين القوسين
+                    name = name.split(" (")[0]
+                return (f"{r['code']} — {name}  ·  {w['count']} باركود",
+                        "", f2(g(w["gold"])), f2(g(w["small"])),
+                        f2(g(w["big"])), f2(g(w["after"])), f2(g(w["reg"])),
+                        f2(g(w["standing"])))
             return (r["wo"] + ("  (مجمّع)" if r["bulk"] else ""),
                     r["model"], f2(g(r["gold"])), f2(g(r["small"])),
                     f2(g(r["big"])), f2(g(r["after"])), f2(g(r["reg"])),
@@ -1195,14 +1289,57 @@ class DashboardScreen(QtWidgets.QWidget):
             f2(g(t["gold"])), f2(g(t["small"])), f2(g(t["big"])),
             f2(g(t["after"])), f2(g(t["reg"])), f2(g(t["standing"]))))
         self._fill(self.STOCK_COLS(), data, bold_last=True,
-                   weights=[16, 18, 11, 10, 10, 11, 12, 12])
+                   weights=[16, 18, 11, 10, 10, 11, 12, 12],
+                   heads=heads, span=2)
         self.tbl_title.setText(
-            f"◄ {p['title']} — {t['count']} باركود متاح للبيع")
+            f"◄ {p['title']} — {t['count']} باركود متاح للبيع"
+            + (f"   ·   الحسابات: {len(groups)}" if len(groups) > 1
+               else ""))
         self.totals.setText(
             f"المتاح للبيع: {t['count']} طقم في {t['models']} موديل"
             f"   ·   الوزن المقيد: {_nf.f2(kv.g(t['reg']))} {kv.unit()}"
             f"   ·   الذهب القائم: {_nf.f2(kv.g(t['standing']))} {kv.unit()}")
         self._render_ratios([], p)
+
+    def _sync_pick(self, kind, opts, keep=False):
+        """يملأ قائمة «الحساب» لهذه اللوحة ويعيد المختار — أو None للكل.
+        `keep`: أثناء البحث تبقى القائمة كما كانت (النتائج بعضُ الحسابات)."""
+        if keep and self._pick_opts.get(kind):
+            opts = self._pick_opts[kind]
+        self._pick_opts[kind] = opts
+        cur = self._picks.get(kind)
+        if cur not in {c for c, _n in opts}:
+            cur = None
+            self._picks.pop(kind, None)
+        cb = self.acc_pick
+        want = [("", "كل الحسابات")] + list(opts)
+        have = [(cb.itemData(i) or "", cb.itemText(i))
+                for i in range(cb.count())]
+        cb.blockSignals(True)
+        try:
+            if have != want:
+                cb.clear()
+                for c, name in want:
+                    cb.addItem(name, c)
+            cb.setCurrentIndex(max(0, next(
+                (i for i, (c, _n) in enumerate(want) if c == (cur or "")),
+                0)))
+        finally:
+            cb.blockSignals(False)
+        cb.setVisible(len(opts) > 1)
+        return cur
+
+    def _pick_changed(self, *_):
+        try:
+            kind = self.panels[self.current].get("kind")
+            code = self.acc_pick.currentData() or None
+            if kind not in ("scrap", "stock") \
+                    or code == self._picks.get(kind):
+                return
+            self._picks[kind] = code
+            self.refresh()
+        except Exception as e:
+            err(self, e)
 
     def _stock_row(self):
         i = self.table.currentRow()
@@ -1314,7 +1451,13 @@ class DashboardScreen(QtWidgets.QWidget):
     FILL_CHUNK = 400
 
     def _fill(self, cols, data, bold_last=False, weights=None,
-              red_neg=False):
+              red_neg=False, heads=(), span=1):
+        """`heads` صفوفُ أسماء الحسابات (مظلَّلة)، واسمُها بعرض `span`
+        أعمدة."""
+        self._heads, self._head_span = frozenset(heads), span
+        if self.table.property("_spanned"):
+            self.table.clearSpans()
+            self.table.setProperty("_spanned", False)
         self._fill_gen = gen = getattr(self, "_fill_gen", 0) + 1
         t, n = self.table, len(data)
         chunked = n > self.FILL_FIRST + self.FILL_CHUNK
@@ -1375,6 +1518,13 @@ class DashboardScreen(QtWidgets.QWidget):
         for i in range(start, stop):
             row = data[i]
             total = bold_last and i == last_i
+            head = i in self._heads
+            if head:
+                from ui.widgets.common import group_colors
+                bg, fg = group_colors(2)
+                if self._head_span > 1:
+                    t.setSpan(i, 0, 1, self._head_span)
+                    t.setProperty("_spanned", True)
             if total and style_total is None:
                 from ui.widgets.common import style_total_item as style_total
             for c, v in enumerate(row):
@@ -1388,6 +1538,14 @@ class DashboardScreen(QtWidgets.QWidget):
                         style_total(it)
                     except Exception:
                         pass
+                if head:
+                    f = it.font()
+                    f.setBold(True)
+                    it.setFont(f)
+                    it.setBackground(QtGui.QBrush(bg))
+                    it.setForeground(QtGui.QBrush(fg))
+                    if c == 0:
+                        it.setToolTip(str(v))
                 # 4.91: السالب أحمر في لوحة الأرباح والخسائر
                 if red_neg and c and str(v).lstrip("\u200e")[:1] == "-":
                     it.setForeground(QtGui.QColor(
@@ -1494,7 +1652,9 @@ class DashboardScreen(QtWidgets.QWidget):
                 date_from=p.get("date_from") or None,
                 date_to=p.get("date_to") or None,
                 search=(self.stock_search.text()
-                        if p.get("kind") == "stock" else ""))
+                        if p.get("kind") == "stock" else ""),
+                hidden=list(p.get("hidden") or []),
+                only=self._picks.get(p.get("kind")))
         except Exception as e:
             err(self, e)
 

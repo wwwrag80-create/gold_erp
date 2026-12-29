@@ -109,7 +109,7 @@ jobs:
         run: >-
           python tools/ci_run_many.py -j 3
           tools/check_photo_print.py tools/check_invoice_layout.py
-          tools/check_print_paper.py
+          tools/check_print_paper.py tools/check_dash_accounts.py
           tools/check_model_profit_print.py tools/check_usb_mirror.py
           tools/check_usb_restore.py tools/check_restore.py
           tools/check_link_backup.py

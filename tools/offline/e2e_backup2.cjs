@@ -1,7 +1,7 @@
 // «نسخة احتياطية» (5.12.121) — الأحوال الصعبة، في متصفحٍ حقيقي:
 //   node tools/offline/e2e_backup2.cjs <مجلد-مؤقت>
 // رابط الشبكة الداخلية (http بلا عامل) · لوحةٌ برمز · انقطاعٌ في منتصف التنزيل ·
-// نسخةٌ تلفت على الجوال · مساحةٌ ضيقة · تهيئةٌ على الجهاز لا تمحو ما قبلها
+// نسخةٌ تلفت على الجوال · مساحةٌ ضيقة · تبقى آخر خمس نسخ
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
 const fs = require('fs'), path = require('path');
@@ -95,15 +95,15 @@ const M = pg => pg.evaluate(() => MWB.get('mt', 'on:' + MW.base));
       const s = t.objectStore('cp'); s.put(Object.assign({}, top, { n: 900, h: 'big' })); t.oncomplete = r; }); db.close(); return top.id; });
   await page.unroute('**/backup/part*'); await cmd('post'); await page.click('#bknow');
   const l5 = await until(async () => { const x = await L(page); return x.length < 30 && x; }, 15000);
-  const days = new Set((l5 || []).map(x => x.ats.slice(0, 10)));
-  check('تبقى آخر ثلاث نسخٍ ونسخةٌ لكل يومٍ من آخر سبعة', l5 && l5.length >= 7 && l5.length <= 11 && days.size === 7, l5 && l5.map(x => x.ats));
-  check('ونسخةٌ أصغر كثيراً (تهيئةٌ على الجهاز) لا تمحو الكبيرة قبلها', l5 && l5.some(x => x.id === kept && x.keep === 1), l5 && l5.slice(0, 3));
-  console.log('── 4) لوحةٌ برمز، وتغيير الرمز');
-  await cmd('panel'); await page.goto(lan + '/backup'); await page.waitForTimeout(500);
+  check('تبقى آخر خمس نسخٍ وحدها، والأقدم حُذف تلقائياً (5.12.129)', l5 && l5.length === 5 && l5[0].id !== kept && l5[1].id === kept, l5 && l5.map(x => x.ats));
+  const blobs = await page.evaluate(() => new Promise(r => { const q = indexedDB.open('mw-bak', 1); q.onsuccess = () => { const g = q.result.transaction('bl', 'readonly').objectStore('bl').getAllKeys(); g.onsuccess = () => { q.result.close(); r(g.result.length); }; }; }));
+  check('ومعها ملفاتها — لا يبقى من المحذوف شيء', blobs <= 5, blobs);
+  console.log('── 4) لوحةٌ قفلها المدير برمز');
+  await cmd('bklock'); await page.goto(lan + '/backup'); await page.waitForTimeout(500);
   check('الرمز الجديد يُطلب من كل جوالٍ مرةً', await page.locator('input[name=pin]').count() === 1);
   await page.goto(lan); await page.evaluate(async () => { const m = await MWB.get('mt', 'on:' + MW.base); m.next = 0; m.wait = 0; await MWB.mark(m, {}); await MWB.sync(MW.base, { force: 1 }); });
   await page.waitForTimeout(400); await page.reload(); await page.waitForTimeout(700);
-  check('والرئيسية تقول إن الحفظ توقّف حتى يُدخل', /برمزها/.test(await page.textContent('.tile[data-k="backup"] small')), await page.textContent('.tile[data-k="backup"] small'));
+  check('والرئيسية تقول إن الحفظ توقّف حتى يُدخل', /توقّف الحفظ/.test(await page.textContent('.tile[data-k="backup"] small')), await page.textContent('.tile[data-k="backup"] small'));
   await page.goto(lan + '/backup'); await page.fill('input[name=pin]', '4321'); await page.click('.btn:has-text("فتح اللوحة")');
   await page.waitForSelector('#bkh');
   check('وبإدخاله يعود الحفظ وحده', await until(async () => { const m = await M(page); return m && !m.err && m.ok > Date.now() - 20000; }, 15000), await M(page));
