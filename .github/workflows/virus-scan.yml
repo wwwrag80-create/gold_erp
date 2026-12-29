@@ -49,7 +49,7 @@ jobs:
         run: |
           Set-Service WinDefend -StartupType Automatic -ErrorAction SilentlyContinue
           Start-Service WinDefend -ErrorAction SilentlyContinue
-          $dir = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform" -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+          $dir = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform" -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path "$($_.FullName)\MpCmdRun.exe" } | Sort-Object Name | Select-Object -Last 1
           $mp = if ($dir) { "$($dir.FullName)\MpCmdRun.exe" } else { "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
           & $mp -SignatureUpdate | Select-Object -Last 3
           Get-MpComputerStatus | Format-List AMServiceEnabled,AntivirusEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated,AMEngineVersion
