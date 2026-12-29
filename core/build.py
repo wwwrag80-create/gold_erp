@@ -344,15 +344,17 @@ def drop_old_ssl(folder):
     """مكتبة تشفيرٍ واحدة في البناء: التي يستعملها بايثون (5.12.134).
 
     أداة البناء تضمّ معها مكتباتٍ قديمة لأن Qt **قد** يطلبها للاتصال — ولا
-    يتصل البرنامج بـQt أبداً (`urllib` وحده)، فهي ملفاتٌ قديمة بلا عمل."""
+    يتصل البرنامج بـQt أبداً (`urllib` وحده)، فهي ملفاتٌ قديمة بلا عمل. ومعها
+    مشغّل PostgreSQL في Qt ومكتبته (تلتقطها من جهاز البناء): بياناتنا SQLite."""
     import re
     keep = {p.name.lower() for p in (Path(sys.base_prefix) / "DLLs").glob(
         "lib*.dll")}
     for f in list(Path(folder).rglob("*.dll")):
-        if re.match(r"(lib(crypto|ssl)-|libeay|ssleay)", f.name, re.I) \
+        if re.match(r"(lib(crypto|ssl)-|libeay|ssleay|libpq\.|qsqlpsql\.)",
+                    f.name, re.I) \
                 and f.name.lower() not in keep:
             f.unlink()
-            print(f"  - {f.name}: مكتبة تشفيرٍ قديمة لا تُستعمل — حُذفت")
+            print(f"  - {f.name}: لا يستعملها البرنامج — حُذفت")
 
 
 def build_app(onefile=False, console=False):

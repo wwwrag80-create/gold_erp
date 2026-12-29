@@ -23,6 +23,7 @@ on:
       - "services/customer_setup.py"
       - "tools/ci_build_exe.py"
       - "tools/ci_setup_parts.py"
+      - "tools/ci_openssl_dll.py"
 
 permissions:
   contents: read

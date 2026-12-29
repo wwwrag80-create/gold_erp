@@ -114,7 +114,7 @@ def verify(built):
     import pefile
     built = pathlib.Path(built)
     arch = "amd64" if struct.calcsize("P") == 8 else "win32"
-    ours = re.compile(r"(lib(crypto|ssl)|ssleay|libeay)", re.I)
+    ours = re.compile(r"(lib(crypto|ssl)|ssleay|libeay|libpq)", re.I)
     found = {f.name.lower(): sha(f.read_bytes())
              for f in built.rglob("*") if f.is_file() and ours.match(f.name)}
     if found != SHA256[arch]:
