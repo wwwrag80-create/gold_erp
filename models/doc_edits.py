@@ -54,17 +54,49 @@ LABELS.setdefault("work_orders", "توريد/إنتاج")
 
 
 def totals(conn, entry_id):
-    """قيمة المستند وزناً ونقداً = مجموع الطرف المدين من قيده."""
+    """قيمة المستند وزناً ونقداً = مجموع الطرف المدين من قيده (والفاتورة
+    وزنها مرةً لا مرتين — `journal.doc_amounts`)."""
     if not entry_id:
         return (0.0, 0.0)
     try:
-        r = conn.execute(
-            "SELECT ROUND(COALESCE(SUM(gold_debit),0),3) g,"
-            " ROUND(COALESCE(SUM(cash_debit),0),2) c"
-            " FROM journal_lines WHERE entry_id=?", (entry_id,)).fetchone()
+        from models import journal
+        return journal.doc_amounts(conn, entry_id)
     except Exception:
         return (0.0, 0.0)
-    return (float(r["g"] or 0.0), float(r["c"] or 0.0)) if r else (0.0, 0.0)
+
+
+# 5.12.131: ما سُجّل قبله من تعديل الفواتير وزنُه مضاعفٌ في السجل. لا تُمسّ
+# سطوره: الجديد يُعلَّم `net=1`، وعند العرض يُردّ غيره إلى وزنه الحقيقي.
+def _ensure_net(conn):
+    if not any(c[1] == "net" for c in
+               conn.execute("PRAGMA table_info(doc_edits)")):
+        conn.execute("ALTER TABLE doc_edits ADD COLUMN net INTEGER"
+                     " NOT NULL DEFAULT 0")
+
+
+def _true_share(conn, r):
+    """كم من الوزن المسجَّل في سطرٍ قديم هو وزن الفاتورة (نصفه عادةً)."""
+    try:
+        eid = r["new_entry_id"] or r["entry_id"]
+        full = float(conn.execute(
+            "SELECT COALESCE(SUM(gold_debit),0) FROM journal_lines"
+            " WHERE entry_id=?", (eid,)).fetchone()[0])
+        net = totals(conn, eid)[0]
+        if full > 0 and net > 0:
+            return net / full
+    except Exception:                                    # noqa: BLE001
+        pass
+    return 0.5
+
+
+def _weights(conn, r):
+    """(قبل، بعد) لسطرٍ من السجل — بوزن المستند الحقيقي."""
+    old, new = float(r["old_gold"] or 0), float(r["new_gold"] or 0)
+    if (old or new) and r["source_table"] in ("invoices", "set_purchases") \
+            and not ("net" in r.keys() and r["net"]):
+        k = _true_share(conn, r)
+        old, new = round(old * k, 3), round(new * k, 3)
+    return old, new
 
 
 def _entry_meta(conn, entry_id):
@@ -286,7 +318,8 @@ def snapshots(conn, edit_id):
     if not after:
         after = render(conn, r["source_table"], r["source_id"],
                        r["new_entry_id"] or r["entry_id"])
-    return {"row": dict(r), "before": before, "after": after,
+    g0, g1 = _weights(conn, r)
+    return {"row": dict(r, old_gold=g0, new_gold=g1), "before": before, "after": after,
             "stored_before": stored_before}
 
 
@@ -307,11 +340,12 @@ def record(conn, source_table, source_id, username, before,
         if after is None:
             after = totals(conn, tgt)
         d_date, posted = _entry_meta(conn, entry_id or tgt)
+        _ensure_net(conn)
         cur = conn.execute(
             "INSERT INTO doc_edits(source_table,source_id,doc_no,entry_id,"
             " new_entry_id,doc_date,posted_at,username,kind,"
-            " old_gold,new_gold,old_cash,new_cash,note)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " old_gold,new_gold,old_cash,new_cash,note,net)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)",
             (source_table, int(source_id or 0), str(doc_no or ""),
              entry_id, new_entry_id, d_date, posted, username,
              kind if kind in KINDS else "inplace",
@@ -464,7 +498,8 @@ def report(conn, date_from=None, date_to=None, username=None,
 
     out = []
     for r in rows:
-        dg = round(float(r["new_gold"]) - float(r["old_gold"]), 3)
+        old_g, new_g = _weights(conn, r)
+        dg = round(new_g - old_g, 3)
         dc = round(float(r["new_cash"]) - float(r["old_cash"]), 2)
         lag = _days(r["posted_at"] or r["doc_date"], r["edited_at"])
         if min_lag and (lag is None or lag < min_lag):
@@ -477,7 +512,7 @@ def report(conn, date_from=None, date_to=None, username=None,
             "edited_at": str(r["edited_at"] or "")[:16],
             "user": r["username"] or "—",
             "kind": r["kind"], "kind_label": KINDS.get(r["kind"], r["kind"]),
-            "old_gold": float(r["old_gold"]), "new_gold": float(r["new_gold"]),
+            "old_gold": old_g, "new_gold": new_g,
             "old_cash": float(r["old_cash"]), "new_cash": float(r["new_cash"]),
             "d_gold": dg, "d_cash": dc, "lag": lag,
             "changed": abs(dg) > 0.0005 or abs(dc) > 0.005,

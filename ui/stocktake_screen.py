@@ -93,9 +93,11 @@ class StocktakeScreen(QtWidgets.QWidget):
         ledger = kv.g(getattr(self, "_ledger_value", 0.0))
         diff = round(actual - ledger, 3)
         u = kv.unit()
-        if diff == 0:
+        if not actual and diff:
+            self.b_diff.setText("اكتب الوزن الفعلي ليظهر الفرق")
+        elif diff == 0:
             self.b_diff.setText(
-                f"الفرق: 0.000 {u} (مطابق تماماً — لا حاجة لقيد)")
+                f"الفرق: 0.00 {u} (مطابق تماماً — لا حاجة لقيد)")
         elif diff < 0:
             self.b_diff.setText(
                 f"عجز: {_nf.f2(abs(diff))} {u} (سيُقيَّد كخسارة)")
@@ -105,6 +107,16 @@ class StocktakeScreen(QtWidgets.QWidget):
 
     def save_bulk(self):
         try:
+            # 5.12.131: خانةٌ لم تُكتب = صفر، فكان الترحيل يقيّد رصيد الحساب
+            # كله عجزاً بضغطةٍ واحدة
+            book = kv.g(getattr(self, "_ledger_value", 0.0))
+            if not self.b_actual.value() and round(book, 2) and not ask(
+                    self, "لم تكتب الوزن الفعلي.\n\nإن كان الحساب فارغاً"
+                    " فعلاً فسيُقيَّد رصيده كله"
+                    f" ({_nf.f2(abs(book))} {kv.unit()}) فرقَ جرد.\n"
+                    "هل الحساب فارغ فعلاً؟"):
+                self.b_actual.setFocus()
+                return
             with db() as conn:
                 res = stocktake.create_bulk_stocktake(
                     conn, self.b_account.currentData(),

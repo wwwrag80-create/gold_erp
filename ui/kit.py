@@ -874,6 +874,14 @@ if ACTIVE:
             return make(t) + "\n" + rule
         return f
 
+    def _mini_sheet(make):
+        """زرّ رمزٍ واحد ضيّق (سهم · ＋): بلا حشوٍ جانبيّ فيظهر رمزه."""
+        def f(t):
+            return (make(t) + '\nQPushButton[hasIcon="false"], '
+                    'QPushButton[hasIcon="true"] '
+                    '{ padding: 6px 1px 7px 1px; }')
+        return f
+
     def _ghost_qss(t):
         return _shape_qss() + f"""
         QPushButton {{ color: {t['ink']}; background: {t['surface']};
@@ -957,12 +965,19 @@ if ACTIVE:
                 # تغيّر الدور بعد الظهور (نادر): يُعاد بناء الأوراق من الأصل
                 qf.setStyleSheet(self, qf.FluentStyleSheet.BUTTON)
             self._kit_done = kind
+            # 5.12.131: زرّ رمزٍ ضيّق — حشو الزرّ العادي كان يبتلع الرمز كله
+            # (سهما ترتيب لوحات «لوحة التحكم» ظهرا زرّين فارغين)
+            mini = self.maximumWidth() <= 46 and len(self.text()) <= 2
             if kind == "classic":
+                if mini:
+                    self.setProperty("mini", True)      # `styles.py`
                 self._kit_detach()
                 return
             make = self._SHEETS[kind]
             if self.property("dense"):
                 make = _dense_sheet(make)
+            if mini:
+                make = _mini_sheet(make)
             _custom(self, make)
 
         def _kit_detach(self):

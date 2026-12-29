@@ -173,8 +173,10 @@ class FinancialPositionTab(QtWidgets.QWidget):
                 for c, v in enumerate(vals):
                     it = QtWidgets.QTableWidgetItem(v)
                     it.setTextAlignment(
-                        (QtCore.Qt.AlignRight if c == 0
-                         else QtCore.Qt.AlignCenter) | QtCore.Qt.AlignVCenter)
+                        # مطلقاً: بدونها يقلب Qt «اليمين» يساراً في واجهةٍ عربية
+                        (QtCore.Qt.AlignRight | QtCore.Qt.AlignAbsolute
+                         if c == 0 else QtCore.Qt.AlignCenter)
+                        | QtCore.Qt.AlignVCenter)
                     f = it.font()
                     if k != "line":
                         f.setBold(k != "net")
@@ -432,7 +434,8 @@ class AccountTreeTab(QtWidgets.QWidget):
                 for c, val in enumerate(row):
                     it = QtWidgets.QTableWidgetItem(_nf.txt(val))
                     it.setTextAlignment(
-                        QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter
+                        QtCore.Qt.AlignRight | QtCore.Qt.AlignAbsolute
+                        | QtCore.Qt.AlignVCenter
                         if c == 0 else QtCore.Qt.AlignCenter)
                     self.table.setItem(i, c, it)
             for idx, lvl in marks:

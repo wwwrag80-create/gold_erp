@@ -90,11 +90,22 @@ jobs:
           python -m pip install "PyQt5==5.15.11" "PyQtWebEngine==5.15.7" qrcode pillow python-barcode pyinstaller "PyQt-Fluent-Widgets==1.11.3"
           python -m PyInstaller --version
 
+      - name: محرّك قاعدة البيانات المصلَح (5.12.131)
+        run: python tools/ci_sqlite_dll.py
+
       - name: بناء الملف الواحد (للمقارنة)
         run: python tools/ci_build_exe.py
 
       - name: بناء نسخة المجلد
         run: python tools/ci_build_exe.py --onedir
+
+      - name: المحرّك المصلَح داخل البناء، والدمج سليمٌ به وبالقديم
+        shell: pwsh
+        run: |
+          python tools/ci_sqlite_dll.py --verify dist\gold_erp
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python tools/check_wal_guard.py
+          exit $LASTEXITCODE
 
       - name: الحجم
         shell: pwsh
@@ -315,8 +326,12 @@ jobs:
           python -c "import struct; assert struct.calcsize('P') == 4"
           python -m pip install --upgrade pip
           python -m pip install "PyQt5==5.15.11" qrcode pillow python-barcode pyinstaller "PyQt-Fluent-Widgets==1.11.3"
+      - name: محرّك قاعدة البيانات المصلَح (5.12.131)
+        run: python tools/ci_sqlite_dll.py
       - name: بناء نسخة المجلد 32-بت
         run: python tools/ci_build_exe.py --onedir --no-webengine --same-name
+      - name: المحرّك المصلَح داخل البناء
+        run: python tools/ci_sqlite_dll.py --verify dist/gold_erp
       - name: تعمل وتظهر بوابتها
         shell: pwsh
         run: ./tools/folder_pack/ci_gate.ps1 -Exe dist\gold_erp\gold_erp.exe -Tag x86 -Want "32-bit"

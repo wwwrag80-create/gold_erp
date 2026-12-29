@@ -3502,7 +3502,7 @@ def main():
           f"{len(_late)} من {len(_ed2)}")
 
     _html5 = _pm.build_body("doc_edits", 0, date_from="2026-01-01",
-                            date_to="2030-12-31")
+                            date_to="2099-12-31")
     check("ورقة التعديلات تُبنى بأبوابها",
           "من عدّل ماذا" in _html5 and "بالمستخدم" in _html5
           and "قيمة المستند" in _html5, f"{len(_html5)} حرفاً")

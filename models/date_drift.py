@@ -63,9 +63,7 @@ def drifted(conn, reg_from=None, reg_to=None, include_system=False,
     cache, out = {}, []
     for r in conn.execute(sql, args).fetchall():
         doc_no, label = journal._doc_info(conn, r["st"], r["sid"], cache)
-        t = conn.execute(
-            "SELECT COALESCE(SUM(gold_debit),0) g, COALESCE(SUM(cash_debit),0)"
-            " c FROM journal_lines WHERE entry_id=?", (r["eid"],)).fetchone()
+        g, cash = journal.doc_amounts(conn, r["eid"])
         party = ""
         if r["st"] in ("invoices", "vouchers") and r["sid"]:
             p = conn.execute(
@@ -77,8 +75,7 @@ def drifted(conn, reg_from=None, reg_to=None, include_system=False,
             "eid": r["eid"], "date": r["d"], "registered": r["reg"] or "",
             "days": _days(r["d"], r["reg"]), "op": label,
             "doc_no": doc_no or f"#{r['eid']}", "party": party,
-            "gold": round(float(t["g"] or 0), 3),
-            "cash": round(float(t["c"] or 0), 2),
+            "gold": round(g, 3), "cash": round(cash, 2),
             "who": r["who"] or "",
             "desc": (r["un"] or "").strip() or (r["dsc"] or "").strip(),
             "src": r["st"], "sid": r["sid"]})

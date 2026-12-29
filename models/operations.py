@@ -11,6 +11,7 @@
 بكاملها ولم تُحفظ نصفها.
 """
 import contextlib
+import re
 
 from models import inventory, invoices, vouchers
 from services.audit import log_action
@@ -796,6 +797,64 @@ AUDIT_ACTIONS = {
     "create": "إنشاء", "update": "تعديل", "soft_delete": "حذف",
     "edit": "تعديل شامل", "resell": "فاتورة من مرتجع",
 }
+# 5.12.131: ما عداها كان يظهر في الجدول بأسماء برمجية (invoices · reg=…)
+_ACTIONS_AR = {
+    "activate": "تفعيل", "adjust_undo": "تراجع عن تسوية",
+    "auto_recover": "استرجاع تلقائي", "backup": "نسخ احتياطي",
+    "delete": "حذف", "delete_doc": "حذف مستند", "edit_void": "إلغاء للتعديل",
+    "flip": "عكس نوع", "flip_kind": "عكس نوع", "freeze": "تجميد",
+    "login_failed": "دخول مرفوض", "login_ok": "دخول", "logout": "خروج",
+    "merge": "دمج", "pair": "إقران", "purchase_pair_clean": "تصحيح قيد",
+    "purge": "تنظيف", "rename": "تسمية", "restore": "استعادة",
+    "restore_doc": "استعادة مستند", "resync": "إعادة مزامنة",
+    "reverse": "عكس", "stock_guard_drift": "فرق مخزون", "sync": "مزامنة",
+    "unlink_reversal": "فك ارتباط", "unpost": "إلغاء ترحيل",
+    "web_post": "تسجيل من الرابط",
+}
+_TABLES_AR = {
+    "invoices": "فواتير البيع والمرتجع", "vouchers": "سندات القبض والصرف",
+    "work_orders": "الأطقم والتوريد", "journal_entries": "القيود",
+    "manual": "القيود اليومية", "accounts": "دليل الحسابات",
+    "entities": "جهات التعامل", "entity_types": "أنواع الجهات",
+    "users": "المستخدمون", "app_settings": "الإعدادات",
+    "settings": "الإعدادات", "database": "قاعدة البيانات",
+    "system": "النظام", "fixing_ops": "التسكيرات",
+    "melting_ops": "الصب والتصفية", "shrinkage_ops": "الفواقد",
+    "workshop_losses": "فواقد الورشة", "stocktakes": "الجرد",
+    "worker_production": "إنتاج العمال", "purchases": "المشتريات النقدية",
+    "set_purchases": "المشتريات الضريبية", "tax_sales": "فواتير المندوب",
+    "tax_debit_notes": "الإشعارات المدينة", "fixed_assets": "الأصول الثابتة",
+    "depreciation": "الإهلاك", "employees": "الموظفون",
+    "payroll_ledger": "الرواتب", "mfg_salaries": "رواتب العمال",
+    "mfg_staff": "العمال", "mfg_targets": "التارجت",
+    "mfg_dept_manual": "ملخص قسم التصنيع", "prepaid_items": "المقدمات",
+    "opening_entry": "الأرصدة الافتتاحية", "year_close": "الإقفال السنوي",
+    "year_open": "افتتاح السنة", "fiscal_year": "السنة المالية",
+    "fiscal_year_start": "بداية السنة", "party_groups": "مجموعات العملاء",
+    "model_orders": "طلبات الموديلات", "held_invoices": "الفواتير المعلّقة",
+    "doc_reversals": "عكس المستندات", "cloud_assets": "صور الفواتير",
+}
+_KEYS_AR = {
+    "vat=0": "بلا ضريبة", "vat=1": "بضريبة", "reg=": "الوزن ",
+    "total=": "الإجمالي ", "diff=": "الفرق ", "disc=": "الخصم ",
+    "vat=": "الضريبة ", "ref=": "الأصل ", "matched=": "مطابق ",
+    "missing=": "ناقص ", "excess=": "زائد ", "cash=": "نقد ",
+    "gold=": "ذهب ", "net_cash=": "صافي النقد ", "closing ": "إقفال ",
+    "opening ": "افتتاح ", "weight adj ": "تسوية وزن ", "free ": "",
+    "fiscal_lock=cleared": "رُفع قفل الفترات", "fiscal_lock=": "قفل حتى ",
+    "company=": "الشركة ", "rep=": "المندوب ", "source=": "المصدر ",
+    "factory_karat=": "عيار النظام ", "credit_guard=": "حارس الائتمان ",
+    "system_tag=": "الوسم ", "{'invoices': ": "فواتير ",
+    "'entries': ": "قيود ", "'transfer': ": "وزن منقول ", "}": "",
+}
+_KEYS_RE = re.compile("|".join(
+    r"(?<![A-Za-z_])" + re.escape(k) + (r"(?![\d.])" if k[-1].isdigit() else "")
+    for k in sorted(_KEYS_AR, key=len, reverse=True)))
+
+
+def audit_text(details):
+    """تفاصيل سجل التدقيق بالعربية (المحفوظ كما هو — العرض وحده)."""
+    return _KEYS_RE.sub(lambda m: _KEYS_AR[m[0]], str(details or ""))
 
 
 def audit_trail(conn, date_from=None, date_to=None, action=None, limit=500):
@@ -815,9 +874,10 @@ def audit_trail(conn, date_from=None, date_to=None, action=None, limit=500):
     p.append(limit)
     return [{"id": r["id"], "when": r["created_at"],
              "user": r["username"] or "—",
-             "action": AUDIT_ACTIONS.get(r["action"], r["action"]),
-             "table": r["table_name"] or "—",
-             "record": r["record_id"], "details": r["details"] or ""}
+             "action": AUDIT_ACTIONS.get(
+                 r["action"], _ACTIONS_AR.get(r["action"], r["action"])),
+             "table": _TABLES_AR.get(r["table_name"], r["table_name"]) or "—",
+             "record": r["record_id"], "details": audit_text(r["details"])}
             for r in conn.execute(q, p).fetchall()]
 
 

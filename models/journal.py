@@ -708,6 +708,34 @@ def statement(conn, account_id, date_from=None, date_to=None,
 
 ALL_ACCOUNTS = "*"
 
+# قيد الفاتورة يحمل وزنها مرتين: المخزون مقابل الطرف، ثم المبيعات (أو
+# المشتريات) مقابل «الذهب المسلَّم» — ليبقى الدفتر متوازناً وزناً ولا يدخل
+# الذهب في الأرباح. فوزن **المستند** مجموع مدينه بلا هذه الحسابات.
+# 5.12.131: «الإغلاق اليومي» و«كل الحسابات» في الكشف و«بتاريخٍ مغاير»
+# وسجل التعديلات كانت تعرض وزن الفاتورة ضعفه (القيد والأرصدة سليمة).
+_MIRROR_CODES = ("4110", "4910", "4950", "4130", "4930",
+                 "5540", "5545", "5549", "5560", "5565")
+_TWICE = ("invoices", "set_purchases", "tax_sales")
+
+
+def doc_gold_sql():
+    """تعبير SQL لوزن المستند من قيده — `e` القيد و`l` سطوره."""
+    skip = ("(SELECT id FROM accounts WHERE code IN (%s))"
+            % ",".join(f"'{c}'" for c in _MIRROR_CODES))
+    return ("ROUND(CASE WHEN e.source_table IN (%s) THEN COALESCE(NULLIF("
+            "SUM(CASE WHEN l.account_id IN %s THEN 0 ELSE l.gold_debit END),0)"
+            ",SUM(l.gold_debit)) ELSE SUM(l.gold_debit) END,3)"
+            % (",".join(f"'{t}'" for t in _TWICE), skip))
+
+
+def doc_amounts(conn, entry_id):
+    """(وزن المستند، نقده) من قيده."""
+    r = conn.execute(
+        f"SELECT {doc_gold_sql()} g, ROUND(SUM(l.cash_debit),2) c"
+        " FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id"
+        " WHERE e.id=?", (entry_id,)).fetchone()
+    return (float(r["g"] or 0.0), float(r["c"] or 0.0)) if r else (0.0, 0.0)
+
 
 def day_book(conn, date_from=None, date_to=None, kind=None, limit=3000):
     """كل عمليات الفترة على **جميع الحسابات** — سطر لكل مستند.
@@ -723,7 +751,7 @@ def day_book(conn, date_from=None, date_to=None, kind=None, limit=3000):
     q = ("SELECT e.id eid, e.entry_date d, e.doc_no jdoc, e.user_note un,"
          " e.description dsc, e.source_table st, e.source_id sid,"
          " e.created_by who, e.created_at whn,"
-         " ROUND(SUM(l.gold_debit),3) gd, ROUND(SUM(l.cash_debit),2) cd,"
+         f" {doc_gold_sql()} gd, ROUND(SUM(l.cash_debit),2) cd,"
          " COUNT(l.id) nlines"
          " FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id"
          " WHERE e.is_deleted=0")

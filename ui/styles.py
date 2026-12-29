@@ -58,6 +58,7 @@ QGroupBox[dense="true"] { padding: 2px 4px 2px 4px; }
 QPushButton { background: @gold; color: #FFFFFF; border: none;
               border-radius: @rCtl; padding: 8px 18px; font-weight: bold;
               min-height: 20px; }
+QPushButton[mini="true"] { padding: 8px 1px; }
 QPushButton:hover { background: @goldHi; }
 QPushButton:pressed { background: @goldDim; }
 QPushButton:disabled { background: @disBg; color: @disFg; }

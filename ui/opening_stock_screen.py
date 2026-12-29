@@ -192,6 +192,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
         row.addLayout(_field("البيان", self.w_desc, 160), 1)
         row.addLayout(_field("", add, 100))
         v.addLayout(row)
+        v.addStretch(1)                  # العناوين كلها على سطرٍ واحد
         enter_chain(self, [self.w_gold, self.w_wage, self.w_desc], self.add_weight)
         return w
 
@@ -352,6 +353,7 @@ class OpeningStockScreen(QtWidgets.QWidget):
         row.addLayout(_field("", add, 100))
         v.addLayout(row)
         v.addWidget(self.k_eq)
+        v.addStretch(1)
         enter_chain(self, [self.k_spins[k] for k in KARATS], self.add_karat)
         return w
 
