@@ -165,16 +165,57 @@ def slow_lines(n=40):
         return []
 
 
+def _db_parts(conn, n=4):
+    """أكبر ما في ملف القاعدة — بالحجم لا بعدد الأسطر (5.12.130)."""
+    try:
+        rows = conn.execute(
+            "SELECT m.tbl_name t, SUM(s.pgsize) z FROM dbstat s"
+            " JOIN sqlite_master m ON m.name=s.name"
+            " GROUP BY m.tbl_name ORDER BY z DESC LIMIT ?", (n,)).fetchall()
+        return [(r["t"], int(r["z"])) for r in rows]
+    except Exception:                 # نسخة SQLite بلا dbstat
+        pass
+    out = []
+    for t, cols in (("doc_edit_snaps", ("before_html", "after_html")),
+                    ("audit_log", ("details",)),
+                    ("journal_lines", ("line_desc",)),
+                    ("journal_entries", ("description",))):
+        try:
+            z = conn.execute("SELECT SUM(" + "+".join(
+                f"COALESCE(LENGTH({c}),0)" for c in cols)
+                + f") FROM {t}").fetchone()[0]
+            out.append((t, int(z or 0)))
+        except Exception:
+            pass
+    return sorted(out, key=lambda x: -x[1])[:n]
+
+
+_PART_NAMES = {"doc_edit_snaps": "صور المستندات قبل التعديل وبعده",
+               "audit_log": "سجل العمليات", "journal_entries": "القيود",
+               "journal_lines": "أسطر القيود", "work_orders": "الأطقم",
+               "invoices": "الفواتير", "invoice_items": "بنود الفواتير"}
+
+
 def build():
     """نصّ التقرير."""
+    import time
     import config
     from database.database import db
     L = []
     add = L.append
+    # 5.12.130: زمن كل خطوةٍ في التقرير نفسه — كان إعداده يطول ثوانيَ على
+    # جهاز المستخدم ولا يُعرف أيُّ خطوةٍ أخّرته (قرصٌ نائم؟ مجلدٌ بطيء؟)
+    steps, last = [], [time.perf_counter()]
+
+    def mark(label):
+        t = time.perf_counter()
+        steps.append((t - last[0], label))
+        last[0] = t
     add(f"تقرير الأداء — {config.APP_NAME} {config.APP_VERSION}")
     add(f"النظام: {platform.platform()} · معالجات: {os.cpu_count()}")
     add(f"الذاكرة: {_ram_text()} · البرنامج يستعمل {_proc_mb()}")
     add("التشغيل: " + package_kind())
+    mark("النظام والذاكرة")
     dbp = Path(str(config.DB_PATH))
     add(f"مجلد البيانات: {dbp.parent}")
     low = str(dbp).lower()
@@ -196,6 +237,7 @@ def build():
             + ("  ⚠ أقل من 5 GB" if du.free < 5 * 2**30 else ""))
     except Exception:
         pass
+    mark("قرص البيانات")
     try:
         from models import models_catalog as mc
         n, sz = 0, 0
@@ -207,6 +249,7 @@ def build():
             + (f" · متوسط {_mb(sz / n)}" if n else ""))
     except Exception:
         pass
+    mark("مجلد الصور")
     try:
         from services import storage
         bd = storage.backup_dir()
@@ -214,6 +257,7 @@ def build():
         add(f"النسخ الاحتياطية: {n} نسخة · {_mb(sz)} في {bd}")
     except Exception:
         pass
+    mark("مجلد النسخ الاحتياطية")
     try:
         with db(readonly=True) as conn:
             parts = []
@@ -227,6 +271,10 @@ def build():
                 except Exception:
                     pass
             add("البيانات: " + " · ".join(parts))
+            big = [f"{_PART_NAMES.get(t, t)} {_mb(z)}"
+                   for t, z in _db_parts(conn) if z >= 1024 * 1024]
+            if big:
+                add("أكبر ما في القاعدة: " + " · ".join(big))
             try:
                 from services import models_web
                 st = models_web.settings(conn)
@@ -235,12 +283,16 @@ def build():
                 pass
     except Exception as e:
         add(f"تعذّرت قراءة القاعدة: {e}")
+    mark("قراءة القاعدة")
     try:
         from services import ui_watchdog
         st = ui_watchdog.stalls()
         add(f"تجمّد الواجهة في هذه الجلسة: {st.get('count', 0)} مرة"
             + (" — " + " · ".join(st.get("places", [])[:3])
                if st.get("count") else ""))
+        # موضعه بما نادى إليه — وقد لا يكون كُتب في السجل بعدُ
+        for ln in (st.get("last") or "").splitlines():
+            add(ln)
     except Exception:
         pass
     boot = boot_lines()
@@ -249,6 +301,13 @@ def build():
         add("آخر إقلاع (الثواني من بدء التشغيل):")
         L.extend(boot)
     lines = slow_lines()
+    mark("السجلّات")
+    total = sum(s for s, _l in steps)
+    slowest = max(steps)
+    add("")
+    add(f"إعداد هذا التقرير: {total:.1f} ثانية"
+        + (f" — أطولها «{slowest[1]}» {slowest[0]:.1f} ث"
+           if slowest[0] >= 0.5 else ""))
     add("")
     add("آخر ما رُصد من بطءٍ وتجمّد (بموضعه في البرنامج):")
     L.extend(lines or ["— لم يُرصد شيء —"])

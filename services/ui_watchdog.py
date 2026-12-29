@@ -40,7 +40,8 @@ COOLDOWN = 60.0
 NOTIFY_SECONDS = 5.0
 
 _state = {"beat": 0.0, "thread": None, "stop": False, "main_id": None,
-          "seen": {}, "count": 0, "pending": None, "notify": None}
+          "seen": {}, "count": 0, "pending": None, "notify": None,
+          "last": ""}
 _lock = threading.Lock()
 
 
@@ -89,6 +90,7 @@ def _watch():
                 continue
             _state["seen"][where] = now
             _state["count"] += 1
+            _state["last"] = lines
         # ننتظر انفراج التجمّد — فتُسجَّل مدّته كاملةً لا لحظة رصده
         while not _state["stop"] and time.time() - _state["beat"] >= \
                 STALL_SECONDS:
@@ -162,5 +164,5 @@ def stop():
 def stalls():
     """عدد التجمّدات المرصودة في هذه الجلسة، ومواضعها."""
     with _lock:
-        return {"count": _state["count"],
+        return {"count": _state["count"], "last": _state["last"],
                 "places": sorted(_state["seen"].keys())}

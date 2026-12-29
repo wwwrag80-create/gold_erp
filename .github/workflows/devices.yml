@@ -57,6 +57,8 @@ jobs:
           python -m pip install -r requirements.txt
       - name: الجهاز — الشبكة · البثّ · اللمس · لوحة المفاتيح
         run: python tools/win_device_check.py
+      - name: الشاشة لا تقف أثناء عمل الخلفية (5.12.130)
+        run: python tools/check_smooth_ui.py
 
   windows:
     name: ${{ matrix.name }}
