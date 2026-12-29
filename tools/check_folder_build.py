@@ -84,7 +84,9 @@ check("الحفظ بعد دخولٍ ناجح، ولنسخة الـexe وحدها
       "persist_public_cloud()" in src and 'getattr(sys, "frozen", False)' in src
       and src.index("cloud_auth.login(user, password)")
       < src.index("persist_public_cloud()"))
-check("ورسالةٌ واضحة إن فُتحت نسخة المجلد قبل ذلك", "نسخة المجلد" in src)
+ca = (ROOT / "services" / "cloud_auth.py").read_text(encoding="utf-8")
+check("ورسالةٌ واضحة إن لم يعرف الجهاز رابط السحابة — بلا ذكر ملف .env",
+      "SETTINGS_FIX" in ca and "افتح ملف .env" not in ca)
 
 print("── 2) تقرير الأداء: مجلد أم ملفٌّ واحد")
 from services import perf_report as pr  # noqa: E402

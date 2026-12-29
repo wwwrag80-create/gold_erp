@@ -255,6 +255,11 @@ def _settings():
     for name in um.SETTINGS_FILES:
         try:
             p = udir / name
+            if name == um.SETTINGS_FILES[0] and not p.is_file():
+                data = um.public_settings()      # 5.12.126
+                if data:
+                    out.append((name, data))
+                continue
             if not p.is_file() or p.stat().st_size > SMALL:
                 continue
             if name.endswith(".env"):

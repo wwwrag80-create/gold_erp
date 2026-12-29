@@ -28,10 +28,7 @@ def _diagnosed(msg):
         from services import cloud_auth
         d = cloud_auth.diagnose()
         if not (d["url"] and d["pub"]):
-            return msg + ("\n\nالسبب: إعدادات السحابة ناقصة في هذه "
-                          "النسخة.\nإن كانت هذه «نسخة المجلد» الجديدة: افتح "
-                          "البرنامج القديم مرةً واحدة وادخل به (بعد تثبيت "
-                          "تحديث 5.11.1)، ثم أغلقه وافتح هذه.")
+            return msg             # والحلّ في الرسالة نفسها (5.12.126)
         if d.get("paused") or d.get("busy"):
             return msg             # السبب في الرسالة نفسها (5.12.103)
         if not d["reachable"]:

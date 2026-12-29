@@ -78,6 +78,7 @@ jobs:
           python tools/smoke_flow.py
           python tools/check_reopen.py
           python tools/check_purchase_clean.py
+          python tools/check_restore_login.py
 
       - name: 4.5) المبيعات والمشتريات الضريبية بالأطقم · ملف الحساب (5.5)
         run: |

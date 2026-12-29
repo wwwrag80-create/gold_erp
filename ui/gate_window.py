@@ -158,6 +158,11 @@ QPushButton#gateRestore[hot="yes"] {
     color: #241A0A; background: #E6CF98; border-radius: 14px;
 }
 QPushButton#gateRestore:disabled { color: #6E6450; }
+QPushButton#gateCloud {
+    background: transparent; color: #D9C07A; border: none;
+    padding: 8px 14px; font-size: 13px; font-weight: bold;
+}
+QPushButton#gateCloud:hover { color: #FFF0C0; }
 QPushButton#gateEye {
     background: transparent; color: #A2916A; border: none;
     padding: 0 8px; font-size: 15px; font-weight: normal;
@@ -737,6 +742,16 @@ class GateWindow(QtWidgets.QDialog):
         feet.setSpacing(6)
         feet.addStretch(1)
         feet.addWidget(self.restore_btn)
+        # 5.12.126: لا يظهر إلا حين لا يعرف هذا الجهاز رابط السحابة
+        self.cloud_btn = QtWidgets.QPushButton("🔗 إعدادات السحابة")
+        self.cloud_btn.setObjectName("gateCloud")
+        self.cloud_btn.setCursor(QtCore.Qt.PointingHandCursor)
+        self.cloud_btn.setAutoDefault(False)
+        self.cloud_btn.setDefault(False)
+        self.cloud_btn.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.cloud_btn.clicked.connect(self.open_cloud)
+        self.cloud_btn.hide()
+        feet.addWidget(self.cloud_btn)
         feet.addWidget(quit_)
         feet.addStretch(1)
         lay.addLayout(feet)
@@ -1537,6 +1552,18 @@ class GateWindow(QtWidgets.QDialog):
             self, relaunch=urd.gate_relaunch,
             prefer=(self._offer or {}).get("root"))
 
+    def open_cloud(self):
+        """رابط السحابة ومفتاحها العام من شاشة الدخول (5.12.126)."""
+        if self._busy or self.user:
+            return False
+        from ui import cloud_settings_dialog as csd
+        if not csd.edit(self):
+            return False
+        self.cloud_btn.hide()
+        self.set_state("حُفظت إعدادات السحابة — ادخل الآن")
+        self.password.setFocus()
+        return True
+
     def _on_ripple(self, v):
         self.stage.ripple = float(v)
         self.stage.update()
@@ -1694,6 +1721,11 @@ class GateWindow(QtWidgets.QDialog):
     def _login_failed(self, msg):
         self._busy = False
         self._unlock_card()
+        try:
+            from services import cloud_auth
+            self.cloud_btn.setVisible(not cloud_auth.has_settings())
+        except Exception:
+            pass
         self._reject_shake(str(msg))
 
     def _login_ok(self, session):

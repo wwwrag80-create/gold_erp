@@ -5,11 +5,10 @@
 القيم الافتراضية. فيمكن لكل مصنع تخصيص اتصاله دون تعديل الكود.
 """
 import configparser
-import os
-from pathlib import Path
-
+import json
 import os
 import sys
+from pathlib import Path
 
 
 def _app_dir():
@@ -145,14 +144,102 @@ def _load_seed():
     return data
 
 
+def public_text(url, key):
+    """نصّ `cloud_public.env`: الرابط والمفتاح العام وحدهما."""
+    return ("# نسخة احتياطية: رابط السحابة والمفتاح العام فقط (لا مفاتيح خدمة)\n"
+            f"SUPABASE_URL={url}\nSUPABASE_PUBLISHABLE_KEY={key}\n")
+
+
+def _secret(key):
+    """مفتاح خدمةٍ لا مفتاحٌ عام؟ (والشكّ منعٌ: لا يُنسخ إلى أي مكان)"""
+    try:
+        from services.customer_setup import is_secret_key
+        return bool(is_secret_key(key))
+    except Exception:
+        return True
+
+
+def public_from(*paths):
+    """(الرابط، المفتاح العام) من أول ملفٍ يحملهما كاملين — أو ("", "").
+
+    5.12.126: الجهاز الجديد يُثبَّت من الملف العام بلا إعداداتٍ، وقد لا يكون
+    في النسخة `cloud_public.env`؛ والرابط مكتوبٌ فيها في موضعٍ آخر: ملف
+    `.env` القديم، أو `tenant.json`. يُقرآن منه وحدهما، ولا يُؤخذ مفتاح خدمة."""
+    for p in paths:
+        try:
+            p = Path(p)
+            if not p.is_file() or p.stat().st_size > 262144:
+                continue
+            txt = p.read_text(encoding="utf-8-sig", errors="replace")
+            if p.suffix.lower() == ".json":
+                d = json.loads(txt)
+                url, keys = d.get("cloud_url"), [d.get("cloud_key")]
+            else:
+                d = {}
+                for line in txt.splitlines():
+                    line = line.strip()
+                    if line and not line.startswith("#") and "=" in line:
+                        k, v = line.split("=", 1)
+                        d[_normalize_key(k)] = v.strip().strip('"').strip("'")
+                url = d.get("SUPABASE_URL")
+                keys = [d.get("SUPABASE_PUBLISHABLE_KEY"),
+                        d.get("SUPABASE_ANON_KEY")]
+            url = clean_url(str(url or ""))
+            for key in keys:
+                key = str(key or "").strip()
+                if url and key and not any(c in url + key for c in "\r\n\0 ") \
+                        and not _secret(key):
+                    return url, key
+        except Exception:
+            continue
+    return "", ""
+
+
+def data_files(base):
+    """أين قد يكون الرابط داخل مجلد بيانات البرنامج."""
+    base = Path(base)
+    return [base / ".env", base / "data" / ".env",
+            base / "data" / "tenant.json"]
+
+
+def known_public_cloud():
+    """الرابط والمفتاح العام كما يعرفهما هذا الجهاز الآن — من إعداداته، وإلا
+    من بياناته. ("", "") إن لم يعرفهما."""
+    url, key = supabase_url(), supabase_key()
+    if url and key:
+        return ("", "") if _secret(key) else (url, key)
+    try:
+        import config
+        return public_from(*data_files(config.BASE_DIR))
+    except Exception:
+        return "", ""
+
+
+def adopt_from_data():
+    """جهازٌ لا يعرف السحابة وبياناته تعرفها (بعد استعادة): يُكتب الإعداد في
+    مجلد المستخدم فيعمل فوراً. لا يغلب إعداداً قائماً. True إن كُتب."""
+    if supabase_url() and supabase_key():
+        return False
+    url, key = known_public_cloud()
+    if not (url and key):
+        return False
+    try:
+        USER_DIR.mkdir(parents=True, exist_ok=True)
+        (USER_DIR / SEED_NAME).write_text(public_text(url, key),
+                                          encoding="utf-8")
+    except Exception:
+        return False
+    reload()
+    return True
+
+
 def persist_public_cloud():
     """يحفظ رابط السحابة ومفتاحها **العام** في مجلد المستخدم (احتياطاً) —
     لتعمل نسخة المجلد على الجهاز نفسه. يعيد True إن كُتب أو تغيّر."""
     url, key = supabase_url(), supabase_key()
     if not (url and key):
         return False
-    want = (f"# نسخة احتياطية: رابط السحابة والمفتاح العام فقط (لا مفاتيح خدمة)\n"
-            f"SUPABASE_URL={url}\nSUPABASE_PUBLISHABLE_KEY={key}\n")
+    want = public_text(url, key)
     p = USER_DIR / SEED_NAME
     try:
         if p.exists() and p.read_text(encoding="utf-8") == want:
@@ -183,10 +270,7 @@ def save_public_cloud(url, key):
             c in url + key for c in "\r\n\0 "):
         raise ValueError("الرابط أو المفتاح غير صحيح")
     p = USER_DIR / SEED_NAME
-    p.write_text(
-        "# نسخة احتياطية: رابط السحابة والمفتاح العام فقط (لا مفاتيح خدمة)\n"
-        f"SUPABASE_URL={url}\nSUPABASE_PUBLISHABLE_KEY={key}\n",
-        encoding="utf-8")
+    p.write_text(public_text(url, key), encoding="utf-8")
     reload()
     return str(p)
 
@@ -196,8 +280,11 @@ def _all():
     if _cache is None:
         merged = {}
         merged.update(_load_seed())
-        merged.update(_load_ini())
-        merged.update(_load_env_file())
+        # 5.12.126: سطرٌ فارغ في .env («SUPABASE_URL=») ليس إعداداً — كان
+        # يمحو الرابط المحفوظ في مجلد المستخدم فيُرفض الدخول
+        for part in (_load_ini(), _load_env_file()):
+            merged.update({k: v for k, v in part.items()
+                           if v or not merged.get(k)})
         merged.update({_normalize_key(k): v for k, v in os.environ.items()
                        if _normalize_key(k).startswith(
                            ("SUPABASE_", "JADEITE_"))})

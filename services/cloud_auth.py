@@ -153,6 +153,41 @@ PAUSED_FIX = ("المشروع السحابي موقوف — افتح supabase.co
               "«Restore project»، ثم أعد المحاولة بعد دقائق")
 
 
+class SettingsMissing(ValueError):
+    """هذا الجهاز لا يعرف رابط السحابة ومفتاحها العام (5.12.126)."""
+
+
+NO_SETTINGS = "هذا الجهاز لا يعرف رابط السحابة"
+SETTINGS_FIX = ("بياناتك على فلاشة؟ استعدها أولاً ثم ادخل — أو اضغط "
+                "«🔗 إعدادات السحابة»")
+
+
+def has_settings():
+    """هل يعرف هذا الجهاز رابط السحابة ومفتاحها العام؟"""
+    import app_config
+    cfg = tenant.cloud_config()
+    return bool((app_config.supabase_url() or cfg["url"])
+                and (app_config.supabase_key() or cfg["key"]))
+
+
+def find_settings():
+    """يبحث عنهما إن لم يُعرفا: في بيانات البرنامج، ثم في فلاشةٍ موصولة —
+    ويحفظهما في مجلد المستخدم. True إن صار الجهاز يعرفهما."""
+    if has_settings():
+        return True
+    import app_config
+    try:
+        if app_config.adopt_from_data():
+            return True
+        from services import usb_restore
+        url, key = usb_restore.cloud_from_drives()
+        if url:
+            app_config.save_public_cloud(url, key)
+    except Exception:
+        pass
+    return has_settings()
+
+
 def _transient(code):
     """تعثّرٌ في الخادم نفسه لا رفضٌ منه: كل 5xx، ومهلة الطلب وزحامه."""
     return code >= 500 or code in (408, 425, 429)
@@ -166,10 +201,7 @@ def _rpc(fn, payload, timeout=25, url=None, key=None):
     url = url or app_config.supabase_url() or cfg["url"]
     key = key or app_config.supabase_key() or cfg["key"]
     if not (url and key):
-        raise ValueError(
-            "إعدادات السحابة غير مكتملة.\n"
-            "افتح ملف .env وتأكد من وجود SUPABASE_URL و"
-            "SUPABASE_PUBLISHABLE_KEY")
+        raise SettingsMissing(f"{NO_SETTINGS}.\n{SETTINGS_FIX}")
     req = urllib.request.Request(
         f"{url.rstrip('/')}/rest/v1/rpc/{fn}",
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -579,12 +611,18 @@ def login(username, password):
     # النزول إلى الذاكرة المحلية (كان يُحسم من أول تعثّر)
     online, row, net_err = True, None, ""
     secure, paused, tries = None, False, LOGIN_TRIES
+    # 5.12.126: جهازٌ استُعيدت بياناته ولا يعرف رابط السحابة — كان يُرفض
+    # الدخول والبيانات كلها عليه. هو كالعمل بلا إنترنت: من ذاكرة الجهاز
+    unset = False
+    find_settings()
     known = _known_proof(username, password)
     if known:                      # 5.12.116: الطلبات معاً لا متتابعة
         try:
             fast = _fast_login(username, known)
             if fast is not None:
                 return fast
+        except SettingsMissing:
+            pass                   # يُقال في الطريق المعتاد
         except ValueError:
             raise                  # رفضٌ صريح من الخادم (اشتراك · أجهزة)
         except ProjectPaused as e:
@@ -600,6 +638,9 @@ def login(username, password):
             secure = _secure_login(username, password)
             if secure is None:
                 row = _first(_rpc("auth_login", {"p_username": username}))
+            break
+        except SettingsMissing:
+            online, unset, net_err = False, True, NO_SETTINGS
             break
         except ValueError:
             raise                  # رسالة الخادم الواضحة تُعرض كما هي
@@ -638,6 +679,8 @@ def login(username, password):
     # (3) بلا اتصال: الذاكرة المحلية
     cached = _cache_get(username)
     if not cached:
+        if unset:
+            raise SettingsMissing(f"{NO_SETTINGS}.\n{SETTINGS_FIX}")
         if paused:
             raise ValueError(
                 PAUSED_MSG + " الآن — لم يُتحقَّق من كلمة المرور.\n\n"
@@ -658,6 +701,7 @@ def login(username, password):
         raise ValueError(
             f"مضى {int(age)} يوماً بلا تحقّق من الحساب — "
             + ("لصاحب النظام: " + PAUSED_FIX if paused
+               else "اضغط «🔗 إعدادات السحابة»" if unset
                else "اتصل بالإنترنت للمتابعة"))
     return _session(username, cached, online=False,
                     notice=(PAUSED_FIX if paused

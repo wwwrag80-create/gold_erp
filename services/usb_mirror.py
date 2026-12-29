@@ -839,6 +839,18 @@ def _env_filtered(path):
     return ("\n".join(keep) + "\n").encode("utf-8")
 
 
+def public_settings():
+    """`cloud_public.env` كما يعرفه هذا الجهاز ولو لم يكن الملف في مجلد
+    المستخدم (5.12.126) — بايتات، أو b"". فلا تخرج نسخةٌ لا تعرف السحابة."""
+    try:
+        import app_config
+        url, key = app_config.known_public_cloud()
+        return app_config.public_text(url, key).encode("utf-8") \
+            if url and key else b""
+    except Exception:
+        return b""
+
+
 def launcher_text(exe="gold_erp.exe"):
     """المشغّل على جذر الفلاشة — نصٌّ لاتيني (cmd)، واسمه بالعربية."""
     lines = [
@@ -916,6 +928,8 @@ def _program_manifest(src, is_dir):
         dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
         for n in filenames:
             p = Path(dirpath) / n
+            if n.lower().endswith((".env", "publish.key")):
+                continue                 # قد يحمل مفتاح خدمة — لا يُنسخ أبداً
             st = os.stat(p)
             out[p.relative_to(src).as_posix()] = [st.st_size, st.st_mtime_ns]
     return out
@@ -1376,6 +1390,10 @@ def _sync_locked(target, cfg):
         for name in SETTINGS_FILES:
             if udir and (udir / name).is_file():
                 _write_if_changed(settings / name, (udir / name).read_bytes())
+            elif name == SETTINGS_FILES[0]:
+                data_ = public_settings()
+                if data_:
+                    _write_if_changed(settings / name, data_)
         exe = state.get("exe") or _exe_name()
         _write_if_changed(target.parent / LAUNCHER, launcher_text(exe))
         _write_if_changed(target.parent / README,

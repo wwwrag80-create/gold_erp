@@ -1039,7 +1039,7 @@ def _prepare(src, snap, adopt, say):
                     os.utime(dst, ns=(sig[1], sig[1]))
                 done += fs[0]
             code_v = _stage_code(snap, base, say)
-            udir_files = _stage_settings(src, work)
+            udir_files = _stage_settings(src, work, snap)
             now = summary(new)
         except BaseException:
             shutil.rmtree(work, ignore_errors=True)
@@ -1110,8 +1110,62 @@ def _stage_code(snap, base, say):
     return v
 
 
-def _stage_settings(src, work):
-    """إعدادات الاتصال العامة — تُركَّب إن لم تكن على هذا الجهاز."""
+def _cloud_files(mroot, data=None):
+    """كل موضعٍ في النسخة قد يُكتب فيه رابط السحابة — الأوثق أولاً."""
+    import app_config
+    out = []
+    if mroot:
+        m = Path(mroot)
+        out += [m / "Settings" / um.SETTINGS_FILES[0]]
+        out += app_config.data_files(m / "Data")
+        out += [m / "Program" / ".env", m / "Program" / "_internal" / ".env"]
+    if data:
+        out += app_config.data_files(data)
+        out.append(Path(data).parent / "Settings" / um.SETTINGS_FILES[0])
+    return out
+
+
+def cloud_from_drives():
+    """5.12.126: (الرابط، المفتاح العام) من فلاشةٍ موصولة — لجهازٍ استُعيدت
+    بياناته ولم يعرف السحابة. ("", "") إن لم يوجد."""
+    import app_config
+    with um._quiet_errors():
+        try:
+            for r in um._drive_roots():
+                for m in sorted(Path(r).glob(um.ROOT_NAME + "*")):
+                    got = app_config.public_from(*_cloud_files(m))
+                    if got[0]:
+                        return got
+        except Exception:
+            pass
+    return "", ""
+
+
+def _stage_settings(src, work, snap=None):
+    """إعدادات الاتصال العامة — تُركَّب إن لم تكن على هذا الجهاز.
+
+    5.12.126: نسخةٌ بلا `cloud_public.env` (أو مجلد «Data» منسوخٌ وحده) كانت
+    تُستعاد كاملةً ثم يُرفض الدخول: «إعدادات السحابة غير مكتملة». يُؤخذ
+    الرابط الآن من أي موضعٍ آخر في النسخة يحمله."""
+    out = _copy_settings(src, work)
+    try:
+        import app_config
+        name = um.SETTINGS_FILES[0]
+        have = work / "settings" / name
+        if not app_config.public_from(have)[0]:
+            url, key = app_config.public_from(
+                *_cloud_files(src.get("mroot"), (snap or {}).get("data")))
+            if url:
+                um._put(None, have, keep_time=False,
+                        data=app_config.public_text(url, key).encode("utf-8"))
+                if name not in out:
+                    out.append(name)
+    except Exception:                            # noqa: BLE001
+        pass
+    return out
+
+
+def _copy_settings(src, work):
     out = []
     if not src.get("mroot"):
         return out
@@ -1309,10 +1363,19 @@ def _settings(work, plan):
         import app_config
         udir = Path(str(app_config.USER_DIR))
         for name in plan.get("settings") or []:
-            s = work / "settings" / name
-            if s.is_file() and not (udir / name).exists():
+            s, d = work / "settings" / name, udir / name
+            # ملفٌّ موجودٌ بلا رابطٍ ولا مفتاح ليس إعداداً — يُستبدل (5.12.126)
+            empty = name == um.SETTINGS_FILES[0] and d.exists() \
+                and not app_config.public_from(d)[0]
+            if s.is_file() and (empty or not d.exists()):
                 udir.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(s, udir / name)
+                shutil.copy2(s, d)
+    except Exception:
+        pass
+    try:
+        import app_config
+        app_config.reload()              # يُقرأ الآن لا بعد تشغيلٍ آخر
+        app_config.adopt_from_data()
     except Exception:
         pass
 
