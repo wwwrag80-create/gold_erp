@@ -8592,8 +8592,12 @@ def main():
         _sg100.show()
         _sg100.start()
         _mv100 = _sg100._movie
-        _end100 = _tm100.time() + 1.2
-        while _tm100.time() < _end100:
+        # 1.2 ث على الأقل — ويُمهَل جهازٌ مشغول حتى الإطار العاشر (الفحص
+        # للحركة لا لسرعة الجهاز: ويندوز 32-بت المزدحم بلغ السابع)
+        _t0100 = _tm100.time()
+        while _tm100.time() - _t0100 < 1.2 or (
+                _tm100.time() - _t0100 < 8 and _mv100 is not None
+                and _mv100.seq < 10):
             _QW100.QApplication.processEvents()
             _tm100.sleep(0.004)
         _th100 = [t.name for t in _thr100.enumerate()]
