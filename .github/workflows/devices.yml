@@ -59,6 +59,8 @@ jobs:
         run: python tools/win_device_check.py
       - name: الشاشة لا تقف أثناء عمل الخلفية (5.12.130)
         run: python tools/check_smooth_ui.py
+      - name: دليل العناوين الحقيقي — كما يفتح الجوال الرابط (5.12.137)
+        run: python tools/check_link_public.py --live
 
   windows:
     name: ${{ matrix.name }}
@@ -119,6 +121,6 @@ jobs:
           tools/check_usb_restore.py tools/check_restore.py
           tools/check_link_backup.py
           tools/check_link_fresh.py tools/check_link_cloud.py
-          tools/check_link_adopt.py
+          tools/check_link_adopt.py tools/check_link_public.py
           tools/check_new_year_opening.py
           tools/check_year_db.py

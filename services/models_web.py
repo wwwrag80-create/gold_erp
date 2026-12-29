@@ -627,8 +627,21 @@ def diagnose():
             "«تفعيل الرابط» يُظهر رابط الموافقة عليها — افتحه ووافق.",
             "activate")
     url = ts_url(ts["dns"], tok)
+    if st["mode"] == "funnel":
+        # 5.12.137: من الإنترنت كما يفتحه الجوال — لا من داخل هذا الجهاز
+        from services import link_public
+        p = link_public.probe(ts["dns"].lower(),
+                              f"/{PREFIX}/{tok}/manifest.webmanifest")
+        if p["ok"] is not None:
+            add("public", p["ok"], p["title"], url if p["ok"] else
+                p["detail"], "" if p["ok"] else "activate", url)
+            return out
     code, txt = _http_get(url, 25)
-    if code == 200:
+    if code == 200 and st["mode"] == "funnel":
+        add("public", None, "الرابط سليمٌ على هذا الجهاز، ولم يتيسّر فحصه من"
+                            " الإنترنت", "جرّبه من جوالٍ على بيانات الجوال (بلا"
+            " Wi-Fi).", url=url)
+    elif code == 200:
         add("public", True, "الرابط الثابت يُفتح عبر الإنترنت", url,
             url=url)
     else:

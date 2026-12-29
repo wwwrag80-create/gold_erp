@@ -10,6 +10,7 @@
 أوامر Tailscale قد تستغرق ثواني — تجري في خيطٍ خلفي والنافذة لا تتجمّد.
 """
 import threading
+import time
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
@@ -30,6 +31,9 @@ STEPS = (
     "فيبقى الرابط نفسه.<br>"
     "• في «الخاص»: ثبّت تطبيق Tailscale على جوال المدير بالحساب نفسه — "
     "فلا يُفتح الرابط إلا على أجهزته.")
+
+
+ROAD = "<!--road-->"                      # مكان «هل يصل الجوال؟» في سطر الحال
 
 
 class ModelsLinkDialog(QtWidgets.QDialog):
@@ -273,6 +277,7 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(150)
         self._timer.timeout.connect(self._poll)
+        self._html, self._road_txt = "", ""  # سطر الحال، ومنه «هل يصل الجوال؟»
         self._raw = None                     # عنوان الجهاز نفسه (ts.net)
         self._ctimer = QtCore.QTimer(self)
         self._ctimer.setInterval(3000)
@@ -401,7 +406,6 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         elif not s["want"]:
             t = "تبدأ حين يُفعَّل الرابط عبر الإنترنت"
         elif s["ready"]:
-            import time
             t = (f"✔ آخر نسخة {time.strftime('%Y-%m-%d %H:%M', time.localtime(s['at']))}"
                  f" · {s['size'] / 1048576:.2f} ميجا")
             if s["err"]:
@@ -413,6 +417,32 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         if self.cloud_state.text() != t:
             self.cloud_state.setText(t)
         self._perm_state()
+        self._road_tick()
+
+    def _road(self, url):
+        """هل يصل الجوال إلى هذا الجهاز؟ — مجرَّباً من الإنترنت (5.12.137)."""
+        from urllib.parse import urlsplit
+        from services import link_keeper
+        s = link_keeper.public_state(urlsplit(url or "").hostname or "-")
+        ok = s.get("ok")
+        link_keeper.public_now(300 if ok else 20)
+        if ok:
+            t = time.strftime("%H:%M", time.localtime(s["at"]))
+            return (f"<span style='color:#1E6B33'>✔ جُرّب من الإنترنت كما يفتحه"
+                    f" الجوال ({t}).</span>")
+        if ok is False:
+            return ("<span style='color:#8B5E1E'>⏳ " + s["title"] + " — حين يصل"
+                    " يظهر هنا ✔ وتتحدّث صفحة الجوال وحدها.</span>")
+        return ("<span style='color:#776b5e'>يُجرَّب الآن من الإنترنت كما يفتحه"
+                " الجوال…</span>")
+
+    def _road_tick(self):
+        if ROAD not in self._html or self._job is not None:
+            return
+        t = self._road(self._raw)
+        if t != self._road_txt:
+            self._road_txt = t
+            self.status.setText(self._html.replace(ROAD, t))
 
     def _perm(self):
         """الرابط الإضافي — أو "" ما لم تصل أول نسخةٍ سحابية."""
@@ -534,6 +564,10 @@ class ModelsLinkDialog(QtWidgets.QDialog):
                                else "⚠ بلا رمز — يفتحه كل من معه الرابط")
 
     def _show(self, url, html):
+        self._html, self._road_txt = html, ""
+        if ROAD in html:
+            self._road_txt = self._road(url)
+            html = html.replace(ROAD, self._road_txt)
         self.status.setText(html)
         QtCore.QTimer.singleShot(0, self._tall)
         self._raw = url
@@ -574,13 +608,14 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         self._show(res["url"], self._ok_text(st["mode"]))
 
     def _ok_text(self, mode):
-        where = {"funnel": "يُفتح من أي جوال عبر الإنترنت",
+        where = {"funnel": "لأي جوالٍ عبر الإنترنت",
                  "serve": "يُفتح على أجهزة المدير التي عليها Tailscale",
                  "lan": "يُفتح من أي جهاز على الشبكة المحلية"}[mode]
         return (f"<span style='color:#1E6B33'><b>✔ الرابط مفعّل</b> — "
-                f"{where}. يبقى ثابتاً ما دام لم يُضغط «رابط جديد».</span>"
-                "<br><span style='color:#776b5e'>للتأكد أنه يُفتح فعلاً"
-                " اضغط «🔎 فحص الرابط».</span>")
+                f"{where}. يبقى ثابتاً ما دام لم يُضغط «رابط جديد».</span><br>"
+                + (ROAD if mode == "funnel" else
+                   "<span style='color:#776b5e'>للتأكد أنه يُفتح فعلاً"
+                   " اضغط «🔎 فحص الرابط».</span>"))
 
     def _show_activate(self, res):
         if res.get("ok"):
@@ -752,8 +787,7 @@ class ModelsLinkDialog(QtWidgets.QDialog):
             self._show(res["url"], (
                 "<span style='color:#1E6B33'><b>✔ اعتُمد رابطك القديم نفسه</b> —"
                 " هو الآن رابط هذا الجهاز، ولا حاجة لإرسال غيره لأحد.</span>"
-                "<br><span style='color:#776b5e'>أول فتحٍ له قد يتأخر دقائق"
-                " — وللتأكد اضغط «🔎 فحص الرابط».</span>"))
+                "<br>" + (ROAD if res.get("mode") == "funnel" else "")))
         self._run(work, done, "جارٍ اعتماد رابطك القديم… (قد يستغرق نصف دقيقة)")
 
     @staticmethod
@@ -786,7 +820,14 @@ class ModelsLinkDialog(QtWidgets.QDialog):
 
     # ══════════ فحص الرابط ══════════
     def check(self):
-        self._run(mw.diagnose, self._show_diag,
+        keep = self._html
+
+        def done(items):
+            # سطر الحال يعود كما كان (كان يبقى «جارٍ فحص الرابط…» بعد الفحص)
+            if keep:
+                self._show(self._raw, keep)
+            self._show_diag(items)
+        self._run(mw.diagnose, done,
                   "جارٍ فحص الرابط من البرنامج إلى الإنترنت… "
                   "(قد يستغرق نصف دقيقة)")
 
@@ -811,6 +852,9 @@ class ModelsLinkDialog(QtWidgets.QDialog):
                     "جوال المدير: تأكّد أنه يفتح الرابط الذي يبدأ بـ "
                     "https:// (لا رابط 192.168) وأن الإنترنت في الجوال "
                     "يعمل، وجرّب متصفحاً آخر (كروم/سفاري).")
+        if not bad and pub:
+            return (True, "الجهاز سليم — ولم يتيسّر فحص الرابط من الإنترنت الآن."
+                    " جرّبه من جوالٍ على بيانات الجوال (بلا Wi-Fi).")
         if not bad:
             return (True, "لا عطل في البرنامج — الرابط المتاح الآن رابط "
                     "الشبكة المحلية، فيُفتح والجوال على شبكة Wi-Fi نفسها.")

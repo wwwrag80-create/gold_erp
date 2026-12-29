@@ -51,6 +51,11 @@ REAPPLY_GAP = 60                       # إعادة التوجيه بعد ردٍ
 HANG_FAILS = 3                         # ثلاثة ردودٍ فاشلة متتالية = الخادم عالق
 TS_UP_GAP = 600                        # إعادة وصل Tailscale الموقوف: كل 10 دقائق
 LOG_KEEP = 60                          # آخر أحداث الحارس
+# 5.12.137: من الإنترنت كما يفتحه الجوال (`link_public`) — في خيطٍ وحده
+PUB_OK, PUB_BAD = 300, 45              # كل خمس دقائق وهو يصل، وإلا كل 45 ثانية
+PUB_PUSH, PUB_PUSH_GAP = 180, 1800     # لا يصل منذ 3 دقائق: يُعاد نشر العنوان
+_PUB = {"host": "", "r": {}, "at": 0.0, "bad": 0, "since": 0.0,
+        "pushed": 0.0, "run": False}
 _LOCK = threading.Lock()
 
 
@@ -508,6 +513,15 @@ def check_route(fix=True, full=False):
             return ts_done(False, "ts_route", "تعذّر توجيه Tailscale إلى "
                            "البرنامج", r.get("message") or "")
         _STATE["name_at"] = 0.0                # يُجرَّب الاسم الآن
+    if st["mode"] == "funnel":
+        public_now(PUB_OK if _PUB["r"].get("ok") else PUB_BAD)
+
+    def good(step, title, detail):
+        """سليمٌ على هذا الجهاز — فهل يصل إليه الجوال من الإنترنت؟ (5.12.137)"""
+        pub = public_state(ts["dns"]) if st["mode"] == "funnel" else {}
+        if pub.get("ok") is False:
+            return ts_done(False, "public", pub["title"], pub["detail"])
+        return ts_done(True, step, title, detail)
     warn = ""
     if st["mode"] == "funnel" and not funnel_on:
         warn = ("ميزة Funnel قد تكون غير مفعّلة في حساب Tailscale — بدونها "
@@ -516,7 +530,7 @@ def check_route(fix=True, full=False):
         prev = _STATE.get("ts_v")
         if prev and prev[1] == "ts_proxy" and not res["fixed"]:
             return ts_done(*prev)
-        return ts_done(True, "ok", "رابط المدير يعمل ✔", warn)
+        return good("ok", "رابط المدير يعمل ✔", warn)
     _STATE["name_at"] = now
     # الاسم الثابت نفسه من هذا الجهاز: ردٌّ بلا علامة البرنامج = Tailscale
     # يستقبل ولا يجد البرنامج ⇒ يُعاد التوجيه (مرةً في الدقيقة على الأكثر)
@@ -536,15 +550,82 @@ def check_route(fix=True, full=False):
             _STATE["name_fails"] = 0
     if code is not None and not _ours(h) and _STATE.get("name_fails", 0) < 2:
         _STATE["ts_at"] = _STATE["name_at"] = 0.0      # يُعاد التأكد بعد 5 ثوانٍ
-        return ts_done(True, "ok", "رابط المدير يعمل ✔ (يُعاد التأكد)", warn)
+        return good("ok", "رابط المدير يعمل ✔ (يُعاد التأكد)", warn)
     if code is not None and not _ours(h):
         return ts_done(False, "ts_proxy", "Tailscale يستقبل الجوال لكنه لا "
                        "يجد البرنامج", f"HTTP {code} — يُعاد التوجيه وحده")
     if code is None:
         # الاسم لا يُفتح من الجهاز نفسه (DNS أو شهادة) — لا يُحكم به
-        return ts_done(True, "ok_local", "رابط المدير يعمل (البرنامج ← "
-                       "Tailscale)", warn)
-    return ts_done(True, "ok", "رابط المدير يعمل ✔", warn)
+        return good("ok_local", "رابط المدير يعمل (البرنامج ← Tailscale)",
+                    warn)
+    return good("ok", "رابط المدير يعمل ✔", warn)
+
+
+# ══════════ من الإنترنت كما يفتحه الجوال (5.12.137) ══════════
+def public_state(host=""):
+    """آخر حكمٍ على وصول الجوال إلى هذا العنوان — {} ما لم يُجرَّب بعد."""
+    if host and _PUB["host"] != str(host).lower():
+        return {}
+    return dict(_PUB["r"])
+
+
+def public_now(min_age=0):
+    """يجرّب الطريق في الخلفية إن مضى على آخر تجربةٍ `min_age` ثانية."""
+    if _PUB["run"] or time.time() - _PUB["at"] < min_age:
+        return False
+    _PUB["run"] = True
+
+    def work():
+        try:
+            public_check()
+        except Exception:                              # noqa: BLE001
+            pass
+        finally:
+            _PUB["at"] = time.time()
+            _PUB["run"] = False
+    threading.Thread(target=work, daemon=True, name="link-public").start()
+    return True
+
+
+def public_check():
+    """تجربةٌ واحدة الآن (في خيطٍ خلفي) — وتُحفظ لشريط الحالة والنافذة.
+
+    عابرٌ لا يُحكم به: كان يصل ثم تعثّر مرةً ⇒ يُعاد التأكد. ولا يصل منذ ثلاث
+    دقائق ⇒ يُطفأ النشر ويُشغَّل من جديد (كل نصف ساعة على الأكثر): العنوان لا
+    يفتحه أحدٌ أصلاً، فلا ينقطع شيء، والرابط نفسه لا يتغيّر."""
+    from database.database import db
+    from services import link_public, models_web as mw, photo_server
+    with db(readonly=True) as conn:
+        st = mw.settings(conn)
+        host = mw._get(conn, mw.K_TS_DNS).strip().lower()
+    addr = photo_server.current()
+    if not (st["enabled"] and st["token"] and st["mode"] == "funnel"
+            and host and addr):
+        _PUB["r"] = {}
+        return {}
+    if host != _PUB["host"]:
+        _PUB.update(host=host, r={}, bad=0, since=0.0)
+    r = link_public.probe(
+        host, f"/{mw.PREFIX}/{st['token']}/manifest.webmanifest")
+    if r["ok"] is None:
+        return r                             # لا إنترنت هنا: يبقى آخر حكم
+    if r["ok"]:
+        if _PUB["r"].get("ok") is False:
+            _log("وصل العنوان: الرابط يُفتح من الإنترنت ✔")
+        _PUB.update(r=r, bad=0, since=0.0)
+        return r
+    now = time.time()
+    _PUB["bad"] += 1
+    _PUB["since"] = _PUB["since"] or now
+    if _PUB["bad"] < 2 and _PUB["r"].get("ok"):
+        return r
+    _PUB["r"] = r
+    if now - _PUB["since"] >= PUB_PUSH and \
+            now - _PUB["pushed"] >= PUB_PUSH_GAP:
+        _PUB["pushed"] = now
+        if mw.ts_apply(st["mode"], addr[1]).get("ok"):
+            _log("أُعيد نشر عنوان الرابط على الإنترنت")
+    return r
 
 
 _FIX_TEXT = {"restart": "إعادة تشغيل الرابط", "register": "تسجيل مسار الرابط",
@@ -656,5 +737,5 @@ def status_text():
     if not always_on():
         return "الرابط يعمل والبرنامج مفتوح فقط (الخيار موقوف)"
     # سطرٌ واحد: النافذة تتسع لشاشات 768 بلا سطرٍ مقصوص (5.12.136)
-    return ("الجهاز لا ينام (الشاشة تنطفئ عادياً) · إغلاق النافذة يبقيه بجوار"
-            " الساعة · يتحدّث بصمت بلا إشعاراتٍ ولا سؤال")
+    return ("الجهاز لا ينام (الشاشة تنطفئ عادياً) · يبقى بجوار الساعة · بلا"
+            " إشعاراتٍ ولا سؤال")

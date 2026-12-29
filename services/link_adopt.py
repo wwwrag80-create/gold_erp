@@ -143,4 +143,9 @@ def adopt(text, username=None):
     mw._LOCATED.clear()
     r = mw.activate(username)
     r["adopted"] = True
+    try:                                 # 5.12.137: ويُراقَب وصوله للجوالات
+        from services import link_keeper
+        link_keeper.public_now()
+    except Exception:                                # noqa: BLE001
+        pass
     return r

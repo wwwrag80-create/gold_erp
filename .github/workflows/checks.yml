@@ -103,6 +103,7 @@ jobs:
           python tools/check_link_year.py
           python tools/check_link_cloud.py
           python tools/check_link_adopt.py
+          python tools/check_link_public.py
           python tools/check_day_feed.py
           python tools/check_party_groups.py
 
