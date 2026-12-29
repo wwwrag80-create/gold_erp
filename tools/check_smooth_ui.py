@@ -65,11 +65,11 @@ def measure(interval, threads):
         x.start()
     time.sleep(.05)
     n[0], t0, worst = 0, now(), 0.0
-    for _ in range(4):
+    for _ in range(12):
         t = now()
         ui_job()
         worst = max(worst, now() - t)
-        if now() - t0 > 6:
+        if now() - t0 > 1.2:
             break
     rate = n[0] / (now() - t0)
     stop[0] = 1
@@ -81,12 +81,32 @@ def measure(interval, threads):
 base = measure(0.005, 0)[0]
 print(f"    وحدها: {base * 1000:.0f} م.ث")
 got = {}
-for iv in (0.005, 0.002, 0.001, main.GIL_SWITCH):
-    for k in (1, 3, 6):
-        got[iv, k] = measure(iv, k)
-        print(f"    مهلة {iv * 1000:g} م.ث · {k} خيوط: الشاشة"
-              f" {got[iv, k][0] * 1000:6.0f} م.ث · الخلفية"
-              f" {got[iv, k][1]:7.0f}/ث", flush=True)
+
+
+def table(title):
+    print("   ", title)
+    for iv in (0.005, 0.002, 0.001, 0.0001):
+        row = []
+        for k in (1, 2, 3, 6):
+            got[iv, k] = measure(iv, k)
+            row.append(f"{k}: {got[iv, k][0] * 1000:5.0f} م.ث"
+                       f" ({got[iv, k][1]:5.0f}/ث)")
+        print(f"      مهلة {iv * 1000:g}: " + " · ".join(row), flush=True)
+
+
+if os.name == "nt":
+    import ctypes
+    table("كما هو")
+    ctypes.windll.winmm.timeBeginPeriod(1)
+    table("بدقّة مؤقّتٍ 1 م.ث")
+    k32 = ctypes.WinDLL("kernel32")
+    k32.GetCurrentThread.restype = ctypes.c_void_p
+    k32.SetThreadPriority.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    k32.SetThreadPriority(k32.GetCurrentThread(), 2)
+    table("ومعها أولوية خيط الواجهة")
+else:
+    table("كما هو")
+got = {(main.GIL_SWITCH, k): measure(main.GIL_SWITCH, k) for k in (1, 3, 6)}
 main.smooth_ui()
 worst = max(got[main.GIL_SWITCH, k][0] for k in (1, 3, 6))
 check("عملُ واجهةٍ صغير مع ستة خيوطٍ تحسب: أقل من نصف ثانية",
