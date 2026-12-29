@@ -19,9 +19,10 @@
 الخدمة والنشر · رمز المدير العام · المفتاح الخاص للربط مع الهيئة (يُربط الجهاز
 الجديد برمزٍ جديد من بوابتها).
 
-**من يأخذها؟** جوالٌ فتح لوحة «نسخة احتياطية» مرةً واحدة — برمز اللوحات إن
-وُضع لها رمز — فيُعلَّم بملف تعريفٍ موقَّع. وتغيير الرمز يوقف كل من قبله حتى
-يفتحها بالجديد؛ وما نُزّل إلى جوالٍ من قبل يبقى عليه.
+**من يأخذها؟** جوالٌ دخل الرابط وفتح لوحة «نسخة احتياطية» مرةً واحدة، فيُعلَّم
+بملف تعريفٍ موقَّع. 5.12.127: بلا رمز اللوحات — إلا إن اختارها المدير في «الرموز
+والأقفال» ← «اللوحات المقفلة»: فتُفتح به، وتغييره يوقف كل من قبله حتى يفتحها
+بالجديد؛ وما نُزّل إلى جوالٍ من قبل يبقى عليه.
 """
 import base64
 import hashlib
@@ -541,24 +542,41 @@ def photo(rel):
 
 # ══════════════════════════ من يُسمح له ══════════════════════════
 
-def _cookie_value(conn, csrf):
-    from services import manager_web as mweb
-    h = mweb._get(conn, mweb.K_OPS_PIN, "").strip()
+def _sign(csrf, h):
     return hmac.new(str(csrf).encode("utf-8"), f"bk|{h}".encode("utf-8"),
                     hashlib.sha256).hexdigest()[:40]
 
 
+def _pin_hash(conn):
+    from services import manager_web as mweb
+    return mweb._get(conn, mweb.K_OPS_PIN, "").strip()
+
+
+def _locked(conn):
+    from services import manager_web as mweb
+    return mweb.panel_locked(conn, "backup")
+
+
+def _cookie_value(conn, csrf):
+    return _sign(csrf, _pin_hash(conn) if _locked(conn) else "")
+
+
 def enrolled(conn, headers, csrf):
-    """جوالٌ فتح اللوحة من قبل (برمزها إن كان لها رمز، والرمز لم يتغيّر)."""
+    """جوالٌ فتح اللوحة من قبل (وإن قُفلت: برمزها الحالي)."""
     from services import models_web
     got = models_web._cookies(headers).get(COOKIE, "")
-    return bool(got) and hmac.compare_digest(got, _cookie_value(conn, csrf))
+    if not got:
+        return False
+    ok = [_cookie_value(conn, csrf)]
+    if not _locked(conn):                # فُتحت برمزها قبل 5.12.127
+        ok.append(_sign(csrf, _pin_hash(conn)))
+    return any([hmac.compare_digest(got, v) for v in ok])
 
 
 def may_open(conn, headers, csrf):
     from services import manager_web as mweb
-    return enrolled(conn, headers, csrf) or mweb.ops_unlocked(
-        conn, headers, csrf)
+    return enrolled(conn, headers, csrf) or mweb.panel_open(
+        conn, "backup", headers, csrf)
 
 
 # ══════════════════════════ الطلبات ══════════════════════════

@@ -249,9 +249,27 @@ if len(sys.argv) > 1 and sys.argv[1] == "--main-pc":
     # ما على الجهاز لحظة أخذ النسخة — يُقارن به الجهاز الجديد
     out.joinpath("dump.json").write_text(json.dumps(dump(base)),
                                          encoding="utf-8")
-    # الرمز: قفل اللوحة ثم تغييره
+    # 5.12.127: رمز اللوحات لا يخص هذه اللوحة — تُفتح بلا رمز، ومن فتحها
+    # (اليوم، أو برمزها قبل هذا الإصدار) يبقى
     with db() as c:
         mweb.set_ops_pin(c, "4321")
+        old_h = mweb._get(c, mweb.K_OPS_PIN, "").strip()
+        csrf = mw._csrf(tok, mw._get(c, mw.K_SECRET))
+    r = req("backup")
+    R["بلا رمز"] = [r["headers"].get("X-BK"),
+                    req("backup/info", ck(r))["code"],
+                    req("backup/info", c0)["code"],
+                    req("backup/info",
+                        f"{lb.COOKIE}={lb._sign(csrf, old_h)}")["code"],
+                    req("backup/info", f"{lb.COOKIE}=wrong")["code"],
+                    req("ops")["headers"].get("X-BK")]
+    R["بلا قفلٍ في الرئيسية"] = [
+        t in str(req("")["body"]) for t in ("نسخة احتياطية</b>",
+                                            "نسخة احتياطية 🔒")]
+    # اختارها المدير في «اللوحات المقفلة»: قفل اللوحة ثم تغيير رمزها
+    with db() as c:
+        mweb._set(c, mweb.K_LOCKED, json.dumps(["ops", "backup"]))
+    R["وبعد اختيارها"] = "نسخة احتياطية 🔒</b>" in str(req("")["body"])
     R["رمزٌ جديد يوقف من قبله"] = [
         req("backup/info", c0)["code"], js(req("backup/info", c0)).get("why"),
         req("backup", c0)["headers"].get("X-BK")]
@@ -503,7 +521,12 @@ check("بلا تغييرٍ لا تُجهَّز النسخة ثانيةً", R["ب
 check("جزءٌ من نسخةٍ أخرى: مرفوض", R["part"] == 410, R["part"])
 check("ولا يُطلب بباب الصور ملفٌّ غيرها", R["photo_out"] == [404] * 3,
       R["photo_out"])
-check("رمز اللوحات الجديد يوقف من قبله حتى يُدخله",
+check("اللوحة تفتح بلا رمز ولو كان للوحات رمز — ومن فتحها قبل ذلك يبقى",
+      R["بلا رمز"] == ["1", 200, 200, 200, 403, None], R["بلا رمز"])
+check("ولا قفل عليها في الرئيسية — إلا إن اختارها المدير",
+      R["بلا قفلٍ في الرئيسية"] == [True, False] and R["وبعد اختيارها"],
+      [R["بلا قفلٍ في الرئيسية"], R["وبعد اختيارها"]])
+check("وإن قُفلت: الرمز يوقف من قبله حتى يُدخله",
       R["رمزٌ جديد يوقف من قبله"] == [403, "lock", None],
       R["رمزٌ جديد يوقف من قبله"])
 check("وبعد الرمز تعود", R["بعد الرمز"] == [303, True]

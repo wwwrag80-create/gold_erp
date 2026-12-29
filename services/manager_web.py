@@ -613,7 +613,9 @@ def lockable():
             ("sets", "حركة الطقم"),
             ("guide", "دليل الموديلات"), ("received", "الوارد بتاريخ"),
             ("customers", "العملاء — المبيعات والسداد"),
-            ("analytics", AN_TITLE), ("pnl", "الأرباح والخسائر"))
+            ("analytics", AN_TITLE), ("pnl", "الأرباح والخسائر"),
+            # 5.12.127: تفتح بلا رمز ما لم يخترها المدير هنا
+            ("backup", "نسخة احتياطية"))
 
 
 def locked_panels(conn):
@@ -4778,8 +4780,9 @@ def _lock_page(base, csrf, why):
 
 
 def _backup_page(base, headers, csrf):
-    """5.12.121: لوحة «نسخة احتياطية» — أول فتحٍ لها (برمز اللوحات إن كان
-    لها رمز) يعلّم هذا الجوال، فتُحفظ عليه النسخة وحدها بعد ذلك."""
+    """5.12.121: لوحة «نسخة احتياطية» — أول فتحٍ لها يعلّم هذا الجوال،
+    فتُحفظ عليه النسخة وحدها بعد ذلك. 5.12.127: بلا رمز، إلا إن اختارها
+    المدير في «اللوحات المقفلة»."""
     from database.database import db
     from services import link_backup, link_backup_ui
     with db(readonly=True) as conn:
