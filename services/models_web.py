@@ -580,15 +580,17 @@ def diagnose():
         if code == 200 else "الصفحة لا تُفتح حتى على هذا الجهاز",
         "" if code == 200 else f"HTTP {code or '—'} {txt[:200]}", "report")
     lan = f"http://{addr[0]}:{port}/{PREFIX}/{tok}"
+    # 5.12.138: ما يخصّ الشبكة المحلية تنبيهٌ لا عطل حين يكون الرابط عبر الإنترنت
+    near = False if st["mode"] == "lan" else None
     if str(addr[0]).startswith("127."):
-        add("lan", False, "الجهاز غير متصل بشبكة محلية",
+        add("lan", near, "الجهاز غير متصل بشبكة محلية",
             "رابط الشبكة المحلية لا يعمل — يلزم الرابط الثابت عبر الإنترنت.")
     else:
         fw = firewall_ok(port)
         add("lan", None, "رابط الشبكة المحلية (يعمل فقط والجوال على شبكة"
                          " Wi-Fi نفسها)", lan, url=lan)
         if fw is False:
-            add("firewall", False, "جدار حماية ويندوز قد يمنع الجوال على"
+            add("firewall", near, "جدار حماية ويندوز قد يمنع الجوال على"
                                    " الشبكة المحلية",
                 "يحتاجه رابط الشبكة المحلية وحده (الرابط الثابت عبر الإنترنت"
                 " لا يتأثر به). «السماح عبر الجدار» يطلب موافقة المسؤول.",
@@ -893,7 +895,7 @@ function html(r){return (r.headers.get('Content-Type')||'').indexOf('text/html')
 // 5.12.4: كل مسحٍ (الخروج · رابطٌ أُوقف) يرفع رقم الجولة — فحفظٌ في الخلفية بدأ
 // قبله يتوقف ولا يُعيد إلى الجوال شيئاً بعد الخروج
 var WG=0;
-function wipe(){WG++;return Promise.all([caches.delete(P),caches.delete(I)]);}
+function wipe(){WG++;return Promise.all([caches.delete(P),caches.delete(I),caches.delete(CN)]);}
 function z(n){return (n<10?'0':'')+n;}
 function fmt(t){if(!t)return '';var d=new Date(+t);return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+' '+z(d.getHours())+':'+z(d.getMinutes());}
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
@@ -1306,8 +1308,10 @@ self.addEventListener('fetch',function(e){
  if(/\/(sw\.js|ver|imgver)$/.test(p)||/\/offline\/list$/.test(p)||/\/(api|vis|push)\//.test(p))return;
  // 5.12.5: خطّ المستندات — ملفٌّ ثابت: من الجوال دائماً بعد أول تنزيل
  if(/\/font\/[\w.\-]+\.ttf$/.test(p)){e.respondWith(caches.open(I).then(function(x){return x.match(u.href).then(function(hit){
-   return hit||fetch(r).then(function(res){if(ours(res)&&res.ok){var c=res.clone();e.waitUntil(x.put(u.href,c).catch(function(){}));}return res;});});})
+   return hit||(Date.now()-down<60000?cloudAsset(p):Promise.resolve(null)).then(function(y){return y||fetch(r).catch(function(bad){return cloudAsset(p).then(function(y){if(y)return y;throw bad;});});}).then(function(res){if(ours(res)&&res.ok){var c=res.clone();e.waitUntil(x.put(u.href,c).catch(function(){}));}return res;});});})
    .catch(function(){return new Response('',{status:504});}));return;}
+ // 5.12.138: صورةٌ داخل مستندٍ من النسخة السحابية
+ if(p.indexOf(HB()+'/.p/')===0){e.respondWith(cloudAsset(p).then(function(x){return x||new Response('',{status:404});}));return;}
  if(/\/img\//.test(p)){
   // 5.11.13: الصورة برابط إصدارها (v=) لا تتغيّر أبداً — تُعرض من الجوال فوراً
   // بلا انتظار الجهاز؛ والكاملة والجهاز مطفأ: المصغّرة المحفوظة بدلها
@@ -1327,7 +1331,7 @@ self.addEventListener('fetch',function(e){
    e.waitUntil(caches.open(I).then(function(x){return x.put(ks,c);}).catch(function(){}));return res;});}
   e.respondWith(caches.open(I).then(function(x){return x.match(ks);}).then(function(hit){
    if(hit&&fixed)return hit;
-   return fromNet().catch(function(bad){return hit||thumb().then(function(t){return t||anyVer();})
+   return fromNet().catch(function(bad){return hit||thumb().then(function(t){return t||anyVer();}).then(function(t){return t||cloudAsset(p);})
     .then(function(t){return t||(bad instanceof Response?bad:new Response('',{status:504}));});});}));return;}
  var save=r.headers.get('X-MW-Save')==='1',nav=r.mode==='navigate'||save;
  if(!nav)return;
@@ -2757,6 +2761,30 @@ _JS = """
 
 _IMG_JS = """
 (function(){
+ // 5.12.138: النقر على الصورة يكبّرها فوق الصفحة نفسها (كانت تفتح صفحةً أخرى،
+ // ومنها يرجع الجوال إلى الرئيسية) — والنقر أو زرّ الرجوع يعيد إليها كما كانت
+ var big=null;
+ function shut(){if(big){big.parentNode.removeChild(big);big=null;}}
+ document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href*="/img/"]');
+  if(!a||e.ctrlKey||e.metaKey||e.shiftKey)return;e.preventDefault();shut();
+  var t=a.querySelector('img'),s=t&&(t.currentSrc||t.src)||'',n=t&&t.alt||'';
+  big=document.createElement('div');big.id='mwbig';big.setAttribute('role','dialog');big.setAttribute('aria-label',n);
+  big.style.cssText='position:fixed;inset:0;z-index:9999;background:rgba(20,16,12,.93);display:flex;flex-direction:column;'+
+   'align-items:center;justify-content:center;gap:10px;padding:12px;box-sizing:border-box';
+  var i=document.createElement('img');i.alt=n;i.src=s;i.style.cssText='width:100%%;min-height:0;flex:0 1 auto;max-height:86%%;object-fit:contain';
+  // صفحةٌ بعرض الحاسب (الدليل): الزرّ بحجمه على شاشة الجوال لا بحجمها
+  var z=Math.max(1,innerWidth/Math.min(screen.width||innerWidth,innerWidth));
+  var c=document.createElement('button');c.type='button';c.textContent='✕ إغلاق'+(n?' · '+n:'');
+  c.style.cssText='border:0;border-radius:'+11*z+'px;padding:'+10*z+'px '+20*z+'px;background:#c9a24a;color:#2b2010;font:700 '+16*z+'px system-ui,Tahoma,sans-serif';
+  // المصغّرة فوراً، ثم الكاملة حين تصل — وإن لم تصل بقيت المصغّرة
+  var f=new Image();f.onload=function(){if(f.naturalWidth>=(i.naturalWidth||0))i.src=f.src;};f.src=a.href;
+  big.appendChild(i);big.appendChild(c);document.body.appendChild(big);
+  big.onclick=function(x){if(x.target!==i)history.back();};
+  history.pushState({mwbig:1},'');});
+ window.addEventListener('popstate',shut);
+ // والصفحة لا تُجدّد نفسها والصورة مفتوحة (تعدّ الحركة قراءةً)
+ setInterval(function(){if(big)window.dispatchEvent(new Event('scroll'));},1000);
+ document.addEventListener('keydown',function(e){if(big&&e.key==='Escape')history.back();});
  // 4.66: صورةٌ تعثّر تحميلها (انقطاعٌ في الطريق أو استبدالٌ لحظتها)
  // تُعاد تلقائياً بمهلةٍ تتضاعف — بدل أن تبقى مكسورة
  // 5.11.17: صورةٌ لم تصل بعد لا تُظهر علامة «صورة مكسورة» — تبقى المعاينة

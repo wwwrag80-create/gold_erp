@@ -285,7 +285,7 @@ check("الرابط مغلق: يُرسل المحفوظ وحده حين يعود
       and "addEventListener('periodicsync'" in sw and "function bgSync(" in sw)
 check("امتلأت مساحة الجوال: تُخلى المستندات وتُحفظ الصفحة — والصور لا تُمسّ",
       "trim().then(function(){return put(P,url,mk);})" in sw
-      and sw.count("caches.delete(I)") == 1 and "function wipe(){WG++;return Promise.all([caches.delete(P),caches.delete(I)])" in sw)
+      and sw.count("caches.delete(I)") == 1 and "function wipe(){WG++;return Promise.all([caches.delete(P),caches.delete(I),caches.delete(CN)])" in sw)
 check("الخروج يوقف أي حفظٍ جارٍ في الخلفية (لا يعود شيءٌ إلى الجوال بعده)",
       "var WG=0;" in sw and "g0=WG" in sw and "if(WG!==g0||qi>=q.length" in sw)
 check("صورة الدليل بإعادة المحاولة («r=») تُعرض من المحفوظة، وإلا أي نسخةٍ منها",
@@ -629,7 +629,7 @@ check("ويُقدَّم الخطّ ملفّاً ثابتاً يُحفظ على �
 rx = mw.handle("GET", [TOK, "font", "..%2Fsecret.ttf"], {}, {}, None)
 check("ولا يُقدَّم غير ملفّي الخطّ", rx["code"] == 404)
 check("حركة الطقم لآخر الأطقم وحدها (لا آلاف الصفحات)",
-      mweb.SETS_OFFLINE <= 1000 and "LIMIT ?\", (SETS_OFFLINE,)" in pathlib.Path(
+      mweb.SETS_OFFLINE <= 1000 and "LIMIT ?\", (sets or SETS_OFFLINE,)" in pathlib.Path(
           mweb.__file__).read_text(encoding="utf-8"))
 sw5 = mw._SW_JS
 check("التقدّم من القائمة كلها (ما حُفظ من قبل محسوب) — يصل 100%",

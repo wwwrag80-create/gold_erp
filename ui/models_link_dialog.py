@@ -225,10 +225,10 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         self.cloud = kit.CheckBox(
             "☁ يُفتح الرابط وهذا الجهاز مطفأ (نسخة سحابية تتجدّد وحدها)")
         self.cloud.setToolTip(
-            "يرسل البرنامج في الخلفية نسخةً صغيرة مشفّرة من صفحات الرابط بعد كل"
-            " تغيير، والجديدة تحلّ محل القديمة — فلا تبقى إلا نسخةٌ واحدة.\n"
+            "ينسخ البرنامج في الخلفية صفحات الرابط وصورها مشفّرةً كل خمس دقائق"
+            " (ما تغيّر منها وحده)، ويحذف القديم — فلا تبقى إلا نسخةٌ واحدة.\n"
             "لا يقرؤها إلا من معه الرابط (ورمزه). ولا تدخلها اللوحات المقفلة"
-            " برمز ولا صور الموديلات. إلغاء الخيار يحذفها من السحابة.")
+            " برمز. إلغاء الخيار يحذفها من السحابة.")
         self.cloud.toggled.connect(self._cloud_toggled)
         g.addWidget(self.cloud, 8, 1, 1, 4)
         self.cloud_state = QtWidgets.QLabel("")
@@ -243,8 +243,24 @@ class ModelsLinkDialog(QtWidgets.QDialog):
             " الإضافي يفتحه جوالٌ جديد ولو كان الجهاز مطفأً")
         self.btn_perm.clicked.connect(self.copy_perm)
         self.btn_perm.setEnabled(False)
+        # 5.12.138: كم تستهلك من السحابة، ونسخةٌ الآن بلا انتظار الخمس دقائق
+        self.cloud_bar = QtWidgets.QProgressBar()
+        self.cloud_bar.setTextVisible(False)
+        self.cloud_bar.setFixedHeight(6)
+        self.cloud_bar.setRange(0, 1000)
+        self.cloud_bar.hide()
+        self.btn_now = kit.PushButton("⟳ انسخ الآن")
+        self.btn_now.setObjectName("ghost")
+        self.btn_now.clicked.connect(self.copy_now)
+        self.btn_now.setEnabled(False)
+        col = QtWidgets.QVBoxLayout()
+        col.setSpacing(3)
+        col.setContentsMargins(0, 0, 0, 4)
+        col.addWidget(self.cloud_state)
+        col.addWidget(self.cloud_bar)
         row = QtWidgets.QHBoxLayout()
-        row.addWidget(self.cloud_state, 1)
+        row.addLayout(col, 1)
+        row.addWidget(self.btn_now)
         row.addWidget(self.btn_perm)
         g.addLayout(row, 9, 1, 1, 4)
         g.setColumnStretch(4, 1)
@@ -406,16 +422,35 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         elif not s["want"]:
             t = "تبدأ حين يُفعَّل الرابط عبر الإنترنت"
         elif s["ready"]:
-            t = (f"✔ آخر نسخة {time.strftime('%Y-%m-%d %H:%M', time.localtime(s['at']))}"
-                 f" · {s['size'] / 1048576:.2f} ميجا")
+            full, tip = link_cloud.FREE_MB * 1e6, ""
+            t = time.strftime("%Y-%m-%d %H:%M", time.localtime(
+                max(s["at"], s["seen"])))
+            t = (("⟳ يُنسخ الآن…" if s["busy"] else f"✔ آخر نسخة {t}")
+                 + (f" · {s['pages']:,} صفحة" if s["pages"] else "")
+                 + (f" و{s['pics']:,} صورة" if s["pics"] else "")
+                 + f"\nتستهلك {s['size'] / 1e6:.1f} ميجا من"
+                 f" {link_cloud.FREE_MB} المجانية ({s['size'] / full:.1%})")
+            su = self.user or {}
+            if su.get("is_super") or su.get("role") == "super_admin":
+                tip = (f"روابط كل الحسابات معاً: {s['used'] / 1e6:.1f} ميجا من"
+                       f" {link_cloud.FREE_MB}") if s["used"] else ""
+                if s["used"] > full * 0.75:
+                    t += " · ⚠ السحابة تكاد تمتلئ"
+            self.cloud_bar.setValue(max(int(s["size"] / full * 1000), 4))
+            self.cloud_bar.setToolTip(tip)
+            self.cloud_state.setToolTip(tip)
             if s["err"]:
                 t += " · تُعاد المحاولة وحدها"
         elif s["busy"] or not s["err"]:
             t = "جارٍ إرسال أول نسخة…"
         else:
             t = f"لم تُرسل بعد ({s['err']}) — تُعاد المحاولة وحدها"
+        self.cloud_bar.setVisible(bool(s["on"] and s["ready"]))
+        self.btn_now.setEnabled(bool(s["want"] and not s["busy"]))
+        self._ctimer.setInterval(600 if s["busy"] else 3000)
         if self.cloud_state.text() != t:
             self.cloud_state.setText(t)
+            QtCore.QTimer.singleShot(0, self._tall)
         self._perm_state()
         self._road_tick()
 
@@ -443,6 +478,16 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         if t != self._road_txt:
             self._road_txt = t
             self.status.setText(self._html.replace(ROAD, t))
+
+    def copy_now(self):
+        """«انسخ الآن»: ما تغيّر يُرفع في الحال، وإن لم يتغيّر شيءٌ يتجدّد وقتها."""
+        try:
+            from services import link_cloud
+            link_cloud.kick()
+            link_cloud.tick()
+        except Exception as e:                       # noqa: BLE001
+            err(self, e)
+        self._cloud_label()
 
     def _perm(self):
         """الرابط الإضافي — أو "" ما لم تصل أول نسخةٍ سحابية."""

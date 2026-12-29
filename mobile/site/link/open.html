@@ -22,7 +22,7 @@ input{font:inherit;font-size:18px;text-align:center;padding:11px;border:1px soli
 </main>
 <script>
 /*MC_JS*/
-(function(){var $=function(i){return document.getElementById(i);},A=location.origin+'/api/m',R=null,Q=0,W={},t0=Date.now(),up=null,done=false,bad=null,asked=false,sv=false;
+(function(){var $=function(i){return document.getElementById(i);},A=location.origin+'/api/m',R=null,Q=0,W={},t0=Date.now(),up=null,done=false,bad=null,asked=false,sv=false,NEW=null;
 function say(em,t,s,bar){$('em').textContent=em;$('t').textContent=t;$('s').textContent=s||'';$('bar').hidden=!bar;}
 function btns(L){var b=$('bt');b.innerHTML='';L.forEach(function(x){var e=document.createElement(x.u?'a':'button');e.textContent=x.t;if(x.u)e.href=x.u;else e.onclick=x.f;e.className='btn'+(x.g?' gh':'');b.appendChild(e);});b.hidden=!L.length;}
 function db(){return new Promise(function(ok,no){var q=indexedDB.open('mc',1);q.onupgradeneeded=function(){q.result.createObjectStore('l',{keyPath:'id'});};
@@ -31,24 +31,24 @@ function st(mode,fn){return db().then(function(d){return new Promise(function(ok
 function live(){return 'https://'+R.h+'/m/'+R.t;}
 function sub(){return location.pathname.indexOf('/m/c/'+R.id)===0?location.pathname.slice(('/m/c/'+R.id).length)+location.search:'';}
 function ask(m,on){return new Promise(function(ok){var q=++Q;m.q=q;m.id=R.id;W[q]={ok:ok,on:on};navigator.serviceWorker.controller.postMessage(m);});}
-function ready(){var s=navigator.serviceWorker;return s.register('/m/sw.js',{scope:'/m/'}).then(function(){return s.ready;}).then(function(g){g.update().catch(function(){});
+function ready(){var s=navigator.serviceWorker;return s.register('/m/sw.js',{scope:'/m/'}).then(function(){return s.ready;}).then(function(g){
+ // عاملٌ أحدث من الموقع: true حين يتولّى (والقديم لا يعرف النسخة الجديدة فيقول «لا نسخة»)
+ NEW=g.update().then(function(){return !!(g.installing||g.waiting)&&new Promise(function(ok){s.addEventListener('controllerchange',function(){ok(true);});setTimeout(function(){ok(false);},6000);});},function(){return false;});
  if(s.controller)return;return new Promise(function(ok){s.addEventListener('controllerchange',ok);setTimeout(ok,4000);});});}
-// حُوّلتَ إلى الجهاز قبل لحظاتٍ ثم عدتَ: يُجرَّب الوصول إليه من هذا الجوال نفسه أولاً —
-// فإن لم يصل (شبكةٌ تمنعه) تُعرض النسخة ولا يدور التحويل
-function direct(){return Promise.race([fetch('https://'+R.h+'/m/up',{cache:'no-store',credentials:'omit'}).then(function(r){return r.ok;},function(){return false;}),
- new Promise(function(ok){setTimeout(function(){ok(false);},5000);})]);}
-function tried(set){var k='mc_try_'+R.id;try{if(set)localStorage.setItem(k,Date.now());return Date.now()-(+localStorage.getItem(k)||0)<180000;}catch(_){return false;}}
-function goLive(){if(done)return;done=true;tried(true);say('🔗','جهاز البرنامج يعمل — يُفتح منه…','');location.replace(live()+sub());}
+function goLive(){if(done)return;done=true;try{localStorage.setItem('mc_try_'+R.id,Date.now());}catch(_){}say('🔗','جهاز البرنامج يعمل — يُفتح منه…','');location.replace(live()+sub());}
 function goCopy(){if(done)return;done=true;try{localStorage.setItem('mc_last',R.id);}catch(_){}location.replace('/m/c/'+R.id+sub());}
-function has(){return caches.open('mc-v1').then(function(c){return c.match('/m/c/'+R.id+'/.copy');}).then(function(x){return !!x;},function(){return false;});}
+function has(){return caches.match('/m/c/'+R.id+'/.q/copy').then(function(x){return x||caches.match('/m/c/'+R.id+'/.copy');}).then(function(x){return !!x;},function(){return false;});}
 function pin(salt,msg){if(asked&&!msg)return;asked=true;say('🔒','رمز الدخول','جهاز البرنامج مطفأ الآن — أدخل رمز الرابط لتُفتح آخر نسخة.');$('pf').hidden=false;$('pe').textContent=msg||'';$('pin').value='';$('pin').focus();
  $('pf').onsubmit=function(e){e.preventDefault();var v=$('pin').value.trim();if(!v)return;$('pf').hidden=true;say('☁️','جارٍ الفتح…','',true);
   MC.pinHash(v,salt).then(function(h){R.ph=h;return MC.proof(R.t,h);}).then(function(p){R.p=p;return st('readwrite',function(s){return s.put(R);});}).then(function(){cloud(true);});};}
 function cloud(typed){return ask({t:'pull'},function(d){$('bar').firstChild.style.width=(12+88*d.n/d.all)+'%';}).then(function(d){
   if(done)return;if(d.mc==='ok'){bad='';if(up===false||typed||Date.now()-t0>3500)goCopy();return;}
+  if(d.e==='none'&&NEW){var nw=NEW;NEW=null;return nw.then(function(x){return x?cloud():no(d,typed);});}
+  no(d,typed);});}
+function no(d,typed){
   bad=d.e;if(d.e==='pin'){if(up!==null||typed)pin(d.salt,typed?'الرمز غير صحيح':'');else W.salt=d.salt;return;}
   has().then(function(h){if(done)return;if(h&&d.e==='net'){if(up!==null)goCopy();else bad='have';return;}
-   if(up!==null)fail();});});}
+   if(up!==null)fail();});}
 function fail(){if(done||bad===null)return;
  if(bad==='have')return goCopy();
  if(bad==='none'&&sv)return goLive();                 // يعمل ولا نسخة له (إصدارٌ أقدم): يُفتح منه دائماً
@@ -62,7 +62,8 @@ function fail(){if(done||bad===null)return;
 function begin(){say('☁️','جارٍ فتح الرابط…','',true);
  navigator.serviceWorker.addEventListener('message',function(e){var d=e.data||{},w=W[d.q];if(!w)return;if(d.mc==='part'){if(w.on)w.on(d);return;}delete W[d.q];w.ok(d);});
  ready().then(function(){if(!navigator.serviceWorker.controller){location.reload();return;}
-  ask({t:'up'}).then(function(d){sv=!!d.up;return sv&&tried()?direct():sv;}).then(function(x){up=x;if(done)return;if(up){goLive();return;}
+  // 2: يصل إليه هذا الجوال · 1: يعمل ولم يصل إليه (شبكةٌ أو عنوانٌ لم ينتشر): النسخة إن وُجدت، وإلا هو
+  ask({t:'up'}).then(function(d){sv=!!d.up;up=d.up===2;if(done)return;if(up){goLive();return;}
    if(bad===''){goCopy();return;}if(bad!==null){fail();}});
   cloud();
   setTimeout(function(){if(done||up!==null)return;up=false;if(bad==='')goCopy();else fail();},7000);

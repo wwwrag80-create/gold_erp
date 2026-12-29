@@ -223,6 +223,8 @@ from ui import theme  # noqa: E402
 from ui.models_link_dialog import ModelsLinkDialog as D  # noqa: E402
 
 theme.apply(app)
+# وجدار ويندوز لم يُسمح فيه بعد: يخصّ الشبكة المحلية وحدها فلا يُلام على رابط الإنترنت
+mw.firewall_ok = lambda port: False
 NET.update(cf=NX, gg=NX)
 v = D.verdict(mw.diagnose())
 check("الفحص يقول أين وقف الطريق", v[0] is False and "لم يصل إلى الجوالات" in v[1], v)
@@ -232,6 +234,13 @@ check("ويصل: يعمل من الإنترنت", v[0] is True and "من الإ�
 NET.update(cf=NO, gg=NO)
 v = D.verdict(mw.diagnose())
 check("وتعذّر السؤال: لا يدّعي أنه جُرّب من الإنترنت", v[0] is True and "لم يتيسّر" in v[1], v)
+fw = [x for x in mw.diagnose() if x["key"] == "firewall"]
+with db() as conn:
+    mw.set_mode(conn, "lan")
+v = D.verdict(mw.diagnose())
+check("وجدار ويندوز: تنبيهٌ على رابط الإنترنت، وعطلٌ على رابط الشبكة وحده", fw and fw[0]["ok"] is None and fw[0]["fix"] == "firewall" and v[0] is False and "جدار" in v[1], (fw, v))
+with db() as conn:
+    mw.set_mode(conn, "funnel")
 lk.public_now = _now
 NET.update(cf=NX, gg=NX)
 lk._PUB.update(host="", r={}, at=0.0)

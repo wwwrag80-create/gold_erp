@@ -5,7 +5,7 @@
 `MC_JS` هي `mobile/site/link/mc.js` نفسها حرفاً بحرف (فموقع الفتح يقرأ النسخة بها
 كذلك) — يطابقهما `tools/check_link_cloud.py`."""
 
-MC_JS = r"""// قراءة النسخة السحابية (5.12.135) — واحدةٌ في موضعين: موقع الفتح (mobile/site/link) وعامل الرابط على
+MC_JS = r"""// قراءة النسخة السحابية (5.12.135 · قطعاً 5.12.138) — واحدةٌ في موضعين: موقع الفتح (mobile/site/link) وعامل الرابط على
 // جهاز البرنامج (services/link_cloud_ui.py يحملها نصّاً، والفحص tools/check_link_cloud.py يطابقهما).
 // المفتاح من الرابط ورمز الدخول ونصفٍ تعطيه السحابة لمن أثبتهما؛ وما لم يصحّ ختمُه يُرفض.
 var MC=(function(){
@@ -66,12 +66,12 @@ var MC=(function(){
  // ── السحابة ──
  function call(api,a,b,ms){var ac=window_AC(),t=setTimeout(function(){if(ac)ac.abort();},ms||30000);
   return fetch(api+'?a='+a,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(b),cache:'no-store',credentials:'omit',signal:ac?ac.signal:undefined})
-   .then(function(r){var raw=a==='part'&&r.headers.get('Content-Type').indexOf('text/plain')===0;
+   .then(function(r){var raw=(a==='part'||a==='get')&&r.headers.get('Content-Type').indexOf('text/plain')===0;
     return (raw?r.text():r.json()).then(function(x){clearTimeout(t);if(!raw&&!x.ok){var e=new Error(x.e||'?');e.mc=x.e||'?';e.salt=x.salt;throw e;}return x;});},
    function(e){clearTimeout(t);throw e;});}
  function window_AC(){try{return new AbortController();}catch(_){return null;}}
  function un64(s){var b=atob(s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u;}
- function open(api,i,p){return call(api,'open',{id:i,p:p},15000);}
+ function open(api,i,p){return call(api,'open',{id:i,p:p,f:2},15000);}
  function pull(api,i,p,h,on){var L=[],n=0;function one(k){return call(api,'part',{id:i,p:p,gen:h.gen,i:k},90000).then(function(t){L[k]=un64(t);n++;if(on)on(n,h.n);});}
   var next=0;function run(){if(next>=h.n)return Promise.resolve();return one(next++).then(run);}
   return Promise.all([run(),run(),run()]).then(function(){var z=0;L.forEach(function(x){z+=x.length;});var u=new Uint8Array(z);z=0;L.forEach(function(x){u.set(x,z);z+=x.length;});return u;});}
@@ -92,39 +92,97 @@ var MC=(function(){
      if(!last||last.q!==q)last={q:q,p:js(q)};
      return last.p.then(function(P){return {b:P[e[2]].map(function(p){return typeof p==='number'?T[p]:p;}).join('').split('@@MWB@@').join(base),
       c:hd.c[e[3]],s:hd.s[e[4]],h:e[5],f:e[6]};});}};});}
+ // ══ 5.12.138: النسخة قطعاً — كل قطعةٍ باسم محتواها، فلا يُنزَّل إلا الجديد، والصورة حين تُعرض ══
+ function fail(c){var e=new Error(c);e.mc=c;return e;}
+ function piece(u,raw,h){return Promise.all([dig(cat(raw,te.encode('enc'))),dig(cat(raw,te.encode('mac')))]).then(function(K){
+  return crypto.subtle.importKey('raw',K[1],{name:'HMAC',hash:'SHA-256'},false,['verify']).then(function(k){
+   if(u.length<68||td.decode(u.subarray(0,4))!=='MWC2'||hex(u.subarray(4,20))!==h)return false;
+   return crypto.subtle.verify('HMAC',k,u.subarray(u.length-32),u.subarray(0,u.length-32));}).then(function(ok){if(!ok)throw fail('seal');
+   var ct=u.slice(36,u.length-32),ks=shake(cat(K[0],u.subarray(20,36)),ct.length);for(var i=0;i<ct.length;i++)ct[i]^=ks[i];return ct;});});}
+ function norm(rel){var v=new URL('https://x/m'+rel);return v.pathname.slice(2)+v.search;}
+ // الفهرس (hd) والقطعة تُطلب باسمها: got(h) ← بايتاتها
+ function load2(hd,got){var by={},T=null,last=null;hd.u.forEach(function(e,k){by[norm(e[0])]=k;});
+  function js(h){return got(h).then(inflate).then(function(b){return JSON.parse(td.decode(b));});}
+  function texts(){return T||(T=Promise.all(hd.b.map(function(q){return js(q[0]);})).then(function(L){return Object.assign.apply(null,[{}].concat(L));}),T.catch(function(){T=null;}),T);}
+  function seg(h){if(last&&last.h===h)return last.p;var me=last={h:h,p:js(h)};me.p.catch(function(){if(last===me)last=null;});return me.p;}
+  return {hd:hd,has:function(rel){return norm(rel) in by;},texts:texts,
+   page:function(rel,base){var k=by[norm(rel)];if(k===undefined)return Promise.resolve(null);var e=hd.u[k];
+    return Promise.all([texts(),seg(hd.q[e[1]][0])]).then(function(x){
+     return {b:x[1][e[2]].map(function(p){return typeof p==='object'?x[0][p.b]:p;}).join('').split('@@MWB@@').join(base),c:hd.c[e[3]],s:hd.s[e[4]]};});},
+   // صورةٌ أو خطّ بمساره («/img/الموديل» · «/.p/…» · «/font/…») ← {b, c} أو null
+   asset:function(path){var n;try{n=decodeURIComponent(path);}catch(_){n=path;}
+    var a=hd.a[n]||hd.a[n.toLowerCase()];return a?got(a[0]).then(function(b){return {b:b,c:a[1]};}):Promise.resolve(null);}};}
+ // خزانة النسخة على الجوال: cn اسمها · base مكانها · who() ← {a,id,p,key(share)}
+ function store(cn,base,who){var PK=null,FL={},FB=null;
+  function at(x){return self.location.origin+base+'/.q/'+x;}
+  function box(fn){return caches.open(cn).then(fn);}
+  function meta(){return box(function(c){return c.match(at('copy'));}).then(function(r){return r?r.json():null;});}
+  function save(m){return box(function(c){return c.put(at('copy'),new Response(JSON.stringify(m),{headers:{'Content-Type':'application/json'}}));});}
+  function here(h){return box(function(c){return c.match(at(h));}).then(function(r){return r?r.arrayBuffer().then(function(b){return new Uint8Array(b);}):null;});}
+  function get(hs,share){return who().then(function(R){if(!R)throw fail('none');
+   return Promise.all([R.key(share),call(R.a,'get',{id:R.id,p:R.p,f:2,hs:hs},90000)]).then(function(x){var raw=unhex(x[0]),G={};
+    return x[1].split('\n').filter(Boolean).reduce(function(p,l){return p.then(function(){var h=l.slice(0,32);return piece(un64(l.slice(33)),raw,h).then(function(b){G[h]=b;
+      return box(function(c){return c.put(at(h),new Response(b));}).catch(function(){});});});},Promise.resolve()).then(function(){return G;});});});}
+  function one(h,share){return here(h).then(function(b){if(b)return b;if(FL[h])return FL[h];
+   var p=FL[h]=(share?Promise.resolve(share):meta().then(function(m){if(!m)throw fail('none');return m.share;})).then(function(s){return get([h],s);})
+    .then(function(G){if(!G[h])throw fail('gen');return G[h];});
+   function end(){delete FL[h];}p.then(end,end);return p;});}
+  function read(m){return one(m.gen,m.share).then(inflate).then(function(b){return load2(JSON.parse(td.decode(b)),function(h){return one(h,m.share);});});}
+  function copy(){return meta().then(function(m){if(!m){PK=null;return null;}if(!PK||PK.g!==m.gen)PK={g:m.gen,p:read(m)};var me=PK;
+    return me.p.then(function(pk){pk.at=m.at;pk.gen=m.gen;return pk;},function(e){if(PK===me)PK=null;throw e;});});}
+  // نسخةٌ أحدث؟ null: لا يُعرف أصحابها · false: هي نفسها · true: جديدة · {n}: نسخةٌ متصلة من برنامجٍ أقدم
+  function pull(on){return who().then(function(R){if(!R||!R.p)return null;return open(R.a,R.id,R.p).then(function(h){
+    var t=Math.max(+h.at||0,+h.seen||0)+(Date.now()-(+h.now||Date.now()));if(h.n){h.t=t;return h;}
+    return meta().then(function(m){if(m&&m.gen===h.gen){if(Math.abs(t-m.at)<60000)return false;m.at=t;return save(m).then(function(){return false;});}
+     var N={gen:h.gen,at:t,share:h.share},n=0;function step(x){if(on)on(++n,3);return x;}
+     return read(N).then(step).then(function(pk){var home=pk.has('')?pk.page('',base):null;return Promise.all([pk.texts().then(step),home&&home.then(step)]).then(function(){
+      return save(N);}).then(function(){PK={g:h.gen,p:Promise.resolve(pk)};return true;});});});});});}
+  // بقية الصفحات في الخلفية (فتُفتح ولو انقطع الإنترنت)، ثم يُزال من الجوال ما لم يعد فيها
+  function fill(){if(FB)return FB;FB=Promise.all([meta(),copy()]).then(function(x){var m=x[0],pk=x[1];if(!m||!pk||m.full)return;
+    return box(function(c){return c.keys();}).then(function(ks){var got={},pre=at('');ks.forEach(function(k){if(k.url.indexOf(pre)===0)got[k.url.slice(pre.length)]=k;});
+     var need=pk.hd.q.filter(function(q){return !got[q[0]];}),L=[],z=1e9;
+     need.forEach(function(q){if(z+q[1]>800000){L.push([]);z=0;}L[L.length-1].push(q[0]);z+=q[1];});
+     return L.reduce(function(p,hs){return p.then(function(){return get(hs,m.share);});},Promise.resolve()).then(meta).then(function(m2){if(!m2||m2.gen!==m.gen)return;
+      var keep={copy:1};keep[m.gen]=1;pk.hd.q.concat(pk.hd.b).forEach(function(q){keep[q[0]]=1;});for(var k in pk.hd.a)keep[pk.hd.a[k][0]]=1;
+      return box(function(c){return Promise.all(Object.keys(got).filter(function(k){return !keep[k];}).map(function(k){return c['delete'](got[k]);}));})
+       .then(function(){m2.full=1;return save(m2);});});});}).catch(function(){}).then(function(){FB=null;});return FB;}
+  function drop(){PK=null;return box(function(c){return c.keys().then(function(ks){var pre=at('');return Promise.all(ks.filter(function(k){return k.url.indexOf(pre)===0;}).map(function(k){return c['delete'](k);}));});});}
+  return {copy:copy,pull:pull,fill:fill,drop:drop,meta:meta};}
  // أقرب صفحةٍ في النسخة (فترةٌ أو فرزٌ لم يُحفظ) — ولا يُعرض حسابٌ مكان حساب
  var IDP=['acc','code','c','who','q','l','k','b','tab','edit','party','cat'];
- function near(pk,rel){if(pk.has(rel))return rel;var w=new URL('https://x/m'+rel),best=null,bs=-1e9;
+ function near(pk,rel){if(pk.has(rel))return rel;var w=new URL('https://x/m'+rel),best=null,bs=-1e9,p=w.pathname.slice(2),I=IDP,e1;
+  // لوحة الضريبية: سجلّها (التسجيل فيها يحتاج الجهاز) · دفعة الأطقم بقيدها · صور بندٍ لا تُعرض مكان بندٍ آخر
+  if(/^\/tax[sp]$/.test(p)&&!w.search&&pk.has(p+'?tab=reg'))return p+'?tab=reg';
+  if(/^\/doc\/panel_photos\//.test(p))I=IDP.concat('p');
+  if(/^\/doc\/work_orders\//.test(p)&&(e1=w.searchParams.get('e'))){pk.hd.u.forEach(function(e){if(/^\/doc\/work_orders\//.test(e[0])&&new URL('https://x/m'+e[0]).searchParams.get('e')===e1)best=e[0];});return best;}
   pk.hd.u.forEach(function(e){var v=new URL('https://x/m'+e[0]);if(v.pathname!==w.pathname)return;
-   if(IDP.some(function(q){var a=v.searchParams.get(q),b=w.searchParams.get(q);return a!==b&&(a!==null||(b!==null&&b!==''));}))return;
+   if(I.some(function(q){var a=v.searchParams.get(q),b=w.searchParams.get(q);return a!==b&&(a!==null||(b!==null&&b!==''));}))return;
    var sc=0;v.searchParams.forEach(function(val,k){sc+=w.searchParams.get(k)===val?2:-1;});if(sc>bs||(sc===bs&&best&&e[0].length<best.length)){bs=sc;best=e[0];}});return best;}
  function z(n){return (n<10?'0':'')+n;}
  function when(ms){var d=new Date(+ms);return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+' '+z(d.getHours())+':'+z(d.getMinutes());}
- return {id:id,proof:proof,key:key,pinHash:pinHash,call:call,open:open,pull:pull,unseal:unseal,load:load,near:near,when:when,shake:shake,inflJS:inflJS,hex:hex};
+ return {id:id,proof:proof,key:key,pinHash:pinHash,call:call,open:open,pull:pull,unseal:unseal,load:load,piece:piece,load2:load2,store:store,near:near,when:when,shake:shake,inflJS:inflJS,hex:hex};
 })();
 """
 
 # داخل عامل الرابط (`models_web._SW_JS`): P خزانة الصفحات · near · bare · tell
 CLOUD_JS = r"""
 // ══ 5.12.135: النسخة السحابية — والجهاز مطفأ، إن كانت أحدث مما على الجوال ══
-var CP={g:'',p:null},CLt=0,CLr=null;
+var CLt=0,CLr=null,CLS=null,CN='mw-cloud-v1';
 function cu(x){return HB()+'/offline/'+x;}
-function cloudSet(c){if(!c||!c.id)return caches.open(P).then(function(x){return Promise.all([x['delete'](cu('cloud')),x['delete'](cu('copy'))]);});
+function cloudSet(c){if(!c||!c.id)return Promise.all([caches.open(P).then(function(x){return x['delete'](cu('cloud'));}),caches['delete'](CN)]);
  return put(P,cu('cloud'),function(){return new Response(JSON.stringify(c),{headers:{'Content-Type':'application/json'}});}).catch(function(){});}
-// المحفوظة هنا منها — مفتوحةٌ في الذاكرة ما دام العامل حياً
-function cloudCopy(){return caches.open(P).then(function(c){return c.match(cu('copy'));}).then(function(r){if(!r){CP={g:'',p:null};return null;}
- var g=r.headers.get('X-Gen');if(CP.g!==g||!CP.p)CP={g:g,p:r.arrayBuffer().then(function(b){return MC.load(new Uint8Array(b));})};
- return CP.p.then(function(pk){pk.at=+r.headers.get('X-At')||0;return pk;},function(){CP={g:'',p:null};return null;});}).catch(function(){return null;});}
-// أحدث نسخةٍ من السحابة: يُسأل عنها كل دقيقةٍ على الأكثر، ولا تُنزَّل إلا الجديدة
+// قطعها المحفوظة هنا (`MC.store`): الصفحات كلها، والصورة حين تُعرض
+function cloudStore(){return CLS||(CLS=MC.store(CN,HB(),function(){return caches.open(P).then(function(c){return c.match(cu('cloud'));}).then(function(x){return x?x.json():null;})
+ .then(function(R){return R&&{a:R.a,id:R.id,p:R.p,key:function(){return Promise.resolve(R.k);}};});}));}
+function cloudCopy(){return cloudStore().copy().catch(function(){return null;});}
+// أحدث نسخةٍ من السحابة: يُسأل عنها كل دقيقةٍ على الأكثر، ولا يُنزَّل إلا ما تغيّر
 function cloudPull(force){if(CLr)return CLr;if(!force&&Date.now()-CLt<60000)return Promise.resolve(false);CLt=Date.now();var g0=WG;
- CLr=caches.open(P).then(function(c){return c.match(cu('cloud')).then(function(x){return x&&x.json();}).then(function(R){if(!R)return false;
-  return MC.open(R.a,R.id,R.p).then(function(h){var at=Math.max(+h.at||0,+h.seen||0)+(Date.now()-(+h.now||Date.now()));
-   return c.match(cu('copy')).then(function(o){function save(b){if(WG!==g0)return false;
-     return put(P,cu('copy'),function(){return new Response(b,{headers:{'X-Gen':h.gen,'X-At':String(at)}});});}
-    if(o&&o.headers.get('X-Gen')===h.gen)return Math.abs(at-(+o.headers.get('X-At')))<60000?false:o.arrayBuffer().then(save).then(function(){return false;});
-    return MC.pull(R.a,R.id,R.p,h).then(function(b){return MC.unseal(b,R.k);}).then(save).then(function(){tell({mw:'cloud'});return true;});});},
-  function(e){if(e&&(e.mc==='none'||e.mc==='pin'))return c['delete'](cu('copy')).then(function(){return false;});throw e;});});})
+ CLr=cloudStore().pull().then(function(x){if(WG!==g0)return caches['delete'](CN).then(function(){return false;});if(x!==true)return false;tell({mw:'cloud'});cloudStore().fill();return true;},
+  function(e){if(e&&(e.mc==='none'||e.mc==='pin'))return cloudStore().drop().then(function(){return false;});return false;})
  .catch(function(){return false;}).then(function(x){CLr=null;return x;});return CLr;}
+// صورةٌ ليست على الجوال والجهاز مطفأ: من النسخة — مصغّرةً كانت أو كاملة
+function cloudAsset(path){return cloudCopy().then(function(pk){return pk&&pk.asset(path.slice(HB().length));})
+ .then(function(a){return a&&new Response(a.b,{status:200,headers:{'Content-Type':a.c,'X-MW':'1'}});}).catch(function(){return null;});}
 // `c`: ما على الجوال من الصفحة نفسها — تُعرض السحابية إن كانت بعده، أو إن لم يكن عليه شيء
 function cloudPage(u,c){return cloudCopy().then(function(pk){if(!pk)return null;
  var b=HB(),rel=u.pathname.slice(b.length)+u.search;if(rel==='/')rel='';

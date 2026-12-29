@@ -99,6 +99,16 @@ if fresh:
             pnt.drawEllipse(100 + k * 9, 80 + k * 6, 400 - k * 3, 300 - k * 2)
         pnt.end()
         big.save(str(mc.images_dir() / "OF2.jpg"), "JPEG", 92)
+        if os.environ.get("MW_DNS"):     # 5.12.138: فاتورةٌ فيها صورةٌ حقيقية
+            big.save(str(mc.images_dir() / "OF4.jpg"), "JPEG", 92)
+            inventory.create_work_orders_batch(c, [
+                {"wo_no": "8300", "model_no": "OF4", "gold": 7,
+                 "small_stones": 0, "big_stones": 0, "wage_per_gram": 5}],
+                D.isoformat(), "t")
+            w = c.execute("SELECT id FROM work_orders WHERE"
+                          " work_order_no='8300'").fetchone()[0]
+            invoices.create_sale(c, A, [{"work_order_id": w}], D.isoformat(),
+                                 "t", apply_vat=False)
 else:
     with db(readonly=True) as c:
         tok = mw._get(c, mw.K_TOKEN)

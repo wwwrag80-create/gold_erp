@@ -68,6 +68,49 @@ check("نسخة جهازٍ تُرك شهرين تُحذف وحدها", n("SELECT
 await call("del", { q: { id }, wk });
 check("وإيقاف الرابط يحذفها كلها", n("SELECT COUNT(*) FROM mc_copy") === 0 && n("SELECT COUNT(*) FROM mc_part") === 0);
 
+console.log("── النسخة قطعاً (5.12.138): يُرفع ما تغيّر وحده، والقديم يُحذف معها");
+{
+  const id = hex("v2", 32), H = (s) => hex(s, 32), blob = (s) => Buffer.from(s).toString("base64");
+  const add = (hs, o = {}) => call("add", { q: { id: o.id || id, k: o.k || "" }, wk: o.wk || wk, body: hs.map((h) => [H(h), blob(h)]) });
+  const com = (gen, o) => call("commit", { wk: o.wk || wk, body: { id, gen: H(gen), p: o.p || p, share, salt: "", v: "v", ...o.b } });
+  const op = (b = {}) => call("open", { body: { id, p, f: 2, ...b } }), get = async (hs, pp = p) => (await call("get", { body: { id, p: pp, f: 2, hs: hs.map(H) } }));
+  const blobs = () => DB.db.prepare("SELECT h FROM mc_blob WHERE id=? ORDER BY h").all(id).map((r) => r.h).join() , is = (...L) => blobs() === L.map(H).sort().join();
+  check("قبل أي رفع: كلها ناقصة", (await call("have", { wk, body: { id, hs: [H("a"), H("b")] } })).j.no?.length === 2);
+  await add(["r1", "a", "b"]); await add(["pic"], { k: "p" });
+  check("ولم تُعتمد: لا تُفتح", (await op()).j.e === "none");
+  check("واعتمادٌ ينقصه قطعة يُرفض", (await com("r1", { b: { all: ["r1", "a", "b", "pic", "zz"].map(H) } })).j.e === "short");
+  const c1 = await com("r1", { b: { all: ["r1", "a", "b", "pic"].map(H) } });
+  check("تُعتمد ويُعرف حجمها", c1.j.ok && c1.j.size === ["r1", "a", "b", "pic"].reduce((z, x) => z + blob(x).length, 0), c1.j);
+  let o = await op();
+  check("وتُفتح بإثباتها", o.j.ok && o.j.n === 0 && o.j.gen === H("r1") && o.j.share === share, o.j);
+  check("وعاملٌ قديم على الجوال لا يعرفها: «لا نسخة» لا خطأ", (await call("open", { body: { id, p } })).j.e === "none");
+  let g = await get(["a", "pic", "nope"]);
+  check("وقطعها كما رُفعت", g.t.split("\n").sort().join() === [H("a") + " " + blob("a"), H("pic") + " " + blob("pic")].sort().join(), g.t);
+  check("ولا تُعطى بلا إثبات", (await get(["a"], hex("x"))).j.e === "pin");
+  check("ويُسأل عن الموجود: الناقص وحده", (await call("have", { wk, body: { id, hs: [H("a"), H("c")] } })).j.no?.join() === H("c"));
+  await add(["r2", "c"]);
+  check("رفعٌ لم يُعتمد: السابقة تُفتح كاملة", (await op()).j.gen === H("r1") && (await get(["a", "b", "pic"])).t.split("\n").length === 3);
+  const c2 = await com("r2", { b: { base: H("r1"), add: [H("r2"), H("c")], drop: [H("r1"), H("b")] } });
+  check("الجديدة تُعتمد بالفرق ويُحذف ما لم يعد فيها في الحال", c2.j.ok && is("r2", "a", "c", "pic") && n("SELECT COUNT(*) FROM mc_up WHERE id='" + id + "'") === 0, [c2.j, blobs()]);
+  check("وحجمها مضبوط", c2.j.size === ["r2", "a", "c", "pic"].reduce((z, x) => z + blob(x).length, 0), c2.j);
+  check("وفرقٌ على نسخةٍ ليست الحالية يُرفض", (await com("r3", { b: { base: H("r1"), add: [H("r3")], drop: [] } })).j.e === "base");
+  for (let i = 0; i < 288; i++) { await add(["m" + i, "x" + i]); const prev = i ? ["m" + (i - 1), "x" + (i - 1)] : ["r2", "c"]; await com("m" + i, { b: { base: H(prev[0]), add: [H("m" + i), H("x" + i)], drop: prev.map(H) } }); }
+  check("ويومٌ كامل كل خمس دقائق (288 نسخة): تبقى واحدة بحجمها", is("m287", "x287", "a", "pic") && (await op()).j.size === ["m287", "x287", "a", "pic"].reduce((z, x) => z + blob(x).length, 0), blobs());
+  await add(["lost"]); await com("m287", { b: { all: ["m287", "x287", "a", "pic"].map(H) } });
+  check("ومطابقة اليوم تُزيل ما انقطع رفعه", is("m287", "x287", "a", "pic"));
+  check("ولا يكتب إلا جهازه", (await add(["q"], { wk: hex("other") })).j.e === "wk" && (await com("m287", { wk: hex("other"), b: { all: [H("m287")] } })).j.e === "wk");
+  check("وأسماءٌ مختلقة لا تُحفظ", (await call("add", { q: { id }, wk, body: [["../x", "AA"], ["Z".repeat(32), "AA"]] })).j.ok && is("m287", "x287", "a", "pic") && (await com("m287", { b: { all: ["x"] } })).j.e === "commit");
+  DB.db.prepare("UPDATE mc_copy SET size=420000000 WHERE id=?").run(id);
+  check("السحابة تكاد تمتلئ: الصور تقف والصفحات تُرفع", (await add(["p2"], { k: "p" })).j.e === "full" && (await add(["s2"])).j.ok);
+  DB.db.prepare("UPDATE mc_copy SET size=100 WHERE id=?").run(id);
+  await put(G("7"), P1, { id }); await commit(G("7"), P1, { id });
+  check("وعاد البرنامج إلى إصدارٍ أقدم: نسخته تحلّ محل القطع", blobs() === "" && (await op()).j.n === 3);
+  await add(["r9"]); await com("r9", { b: { all: [H("r9")] } });
+  check("ثم الأحدث: القطع محلّ المتصلة", is("r9") && n("SELECT COUNT(*) FROM mc_part WHERE id='" + id + "'") === 0 && (await op()).j.n === 0);
+  await call("del", { q: { id }, wk });
+  check("والحذف يمحوها كلها", blobs() === "" && (await op()).j.e === "none");
+}
+
 console.log("── الحدود");
 let lim = null; for (let i = 0; i < 14; i++) { const r = await put(G("a"), ["AAAA"], { id: hex("n" + i, 32), wk, ip: "9.9.9.9" }); if (r.j.e) lim = lim ?? [i, r.j.e]; }
 check("روابط جديدة كثيرة من عنوانٍ واحد تُوقف", lim && lim[0] === 12 && lim[1] === "limit", lim);

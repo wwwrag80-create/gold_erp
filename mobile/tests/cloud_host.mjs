@@ -74,16 +74,17 @@ async function main(dir, port) {
       if (P.has("net")) net = P.get("net") === "on";
       if (P.has("cut")) cut = +P.get("cut");
       const all = (t) => { try { return DB.db.prepare(t).all(); } catch { return []; } };
-      const copies = all("SELECT * FROM mc_copy"), parts = all("SELECT id,gen,i,LENGTH(d) n FROM mc_part");
-      const text = body.length ? all("SELECT * FROM mc_part").concat(copies).some((r) => Object.values(r).some((v) => String(v).includes(body.toString()))) : null;
+      const copies = all("SELECT * FROM mc_copy"), parts = all("SELECT id,gen,i,LENGTH(d) n FROM mc_part"), blobs = all("SELECT id,h,z,LENGTH(d) n FROM mc_blob");
+      const text = body.length ? all("SELECT * FROM mc_part").concat(all("SELECT * FROM mc_blob"), copies).some((r) => Object.values(r).some((v) => String(v).includes(body.toString()))) : null;
       s.writeHead(200, { "Content-Type": "application/json" });
-      return s.end(JSON.stringify({ copies, parts, found: text, log: log.splice(0), writes: DB.writes }));
+      return s.end(JSON.stringify({ copies, parts, blobs, found: text, log: log.splice(0), writes: DB.writes }));
     }
     if (!net) return q.socket.destroy();
     const a = P.get("a") || "";
     if (url.pathname === "/api/m") {
-      if (a === "put" && cut === 0) return q.socket.destroy();
-      if (a === "put" && cut > 0) cut--;
+      const up1 = a === "put" || a === "add";
+      if (up1 && cut === 0) return q.socket.destroy();
+      if (up1 && cut > 0) cut--;
       log.push(a);
     }
     const req = new Request(url, { method: q.method, headers: Object.entries(q.headers).filter(([k]) => !/^(host|connection|content-length|transfer-encoding)$/.test(k)), body: /^(GET|HEAD)$/.test(q.method) ? undefined : body });

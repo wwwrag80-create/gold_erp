@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
-"""رابط المدير يُفتح وجهاز البرنامج مطفأ (5.12.135) — نسخةٌ سحابية واحدة صغيرة.
+"""رابط المدير يُفتح وجهاز البرنامج مطفأ (5.12.135 · 5.12.138) — نسخةٌ سحابية واحدة.
 
 **لماذا**: الرابط يُعرض من جهاز البرنامج نفسه؛ فإن أُطفئ لم يُفتح من جوالٍ جديد،
 والجوال الذي فتحه من قبل يعرض ما حفظه يومَها لا آخر ما في الدفاتر.
 
-**كيف**: بعد كل تغييرٍ يهدأ (وكل ساعةٍ «ما زلت هنا») يرسل البرنامج في الخلفية
-صفحات الرابط — نصّاً بلا صور — مضغوطةً ومشفّرة. والجديدة **تحلّ محل** القديمة:
-تُرفع كاملةً أولاً، ثم تصير هي النسخة وتُحذف السابقة في اللحظة نفسها؛ فانقطاعٌ في
-منتصف الرفع يُبقي السابقة سليمة، ولا يبقى في السحابة إلا نسخةٌ واحدة.
+**كيف** (5.12.138): النسخة **قطعٌ** مضغوطة مشفّرة — كل بضعٍ وثلاثين صفحةً قطعة،
+وكل صورةٍ قطعة — واسم القطعة بصمةُ محتواها. كل خمس دقائق فيها حركة يُرفع **ما
+تغيّر وحده**، ثم تصير الجديدة هي النسخة ويُحذف ما لم يعد فيها في اللحظة نفسها.
+فانقطاعٌ في منتصف الرفع يُبقي السابقة سليمة، ولا يبقى إلا نسخةٌ واحدة، وتبقى
+المساحة ثابتةً مهما مضى الوقت. وكانت تُرفع كاملةً كل مرة بلا صور، وصورُ الفواتير
+داخل صفحاتها تملؤها فيسقط بعضها.
 
 **من يقرؤها؟** مفتاحها من رمز الرابط نفسه (ومن رمز الدخول إن وُضع)، ولا يُرسل
 المفتاح إلى السحابة: ما فيها غير مقروءٍ لأحدٍ — ولا لصاحبها. ورمزُ الدخول لا
@@ -23,11 +25,10 @@
 import base64
 import hashlib
 import hmac
+import html
 import json
 import os
 import re
-import secrets
-import struct
 import threading
 import time
 import urllib.error
@@ -38,25 +39,34 @@ from pathlib import Path
 SITE = "https://gold-erp.pages.dev"
 K_ON = "models_web_cloud"            # «1» افتراضاً: ما دام الرابط على الإنترنت
 STATE_FILE = "link_cloud.json"       # في cache/ — لا في القاعدة (وإلا عُدّ تغييراً)
-MAGIC = b"MWC1"
+MAP_FILE = "link_cloud_map.json"     # قطع النسخة التي في السحابة وما فيها
+MAGIC = b"MWC2"
 BASE = "@@MWB@@"                     # مكان «/m/<الرمز>» داخل النسخة
-PART = 900_000                       # أحرف الجزء الواحد (من مضاعفات 4)
-MAX_BYTES = 8 * 1024 * 1024          # أكبر نسخة — وما زاد يُترك أقدمُه
-SEG = 60                             # صفحاتٌ في المقطع الواحد
-QUIET = 90                           # ثانية بلا حركةٍ قبل الإرسال
-GAP = 5 * 60                         # أقلّ ما بين نسختين
-MAX_WAIT = 15 * 60                   # وإن لم تهدأ الحركة
-SEEN = 3600                          # «لم يتغيّر شيء» كل ساعة
+SEG = 36                             # صفحاتٌ في القطعة الواحدة تقريباً
+PIECE = 450_000                      # أكبر قطعةٍ بعد الضغط
+PIC_W = 640                          # عرض صورة المستند في النسخة
+REQ = 880_000                        # أحرف الطلب الواحد
+MAX_PAGES = 30_000_000               # بعد الضغط — وما زاد يُترك
+MAX_ASSETS = 45_000_000              # صور الموديلات والفواتير
+STEP = 6_000_000                     # صورٌ في الجولة الواحدة (الصفحات أولاً)
+DOCS, SETS = 4000, 4000              # مستنداتٌ وأطقمٌ (على الجوال نفسه أقلّ)
+QUIET = 20                           # بعد أول حركةٍ — فتُرسل العملية كاملة
+GAP = 5 * 60                         # نسخةٌ كل خمس دقائق ما دامت فيها حركة
+SEEN = 5 * 60                        # وإن لم يتغيّر شيء: «ما زلت هنا»
 FIRST = 60                           # بعد فتح البرنامج
-RETRY = (5 * 60, 15 * 60, 60 * 60)   # تعثّرٌ يتكرر
+RETRY = (60, 5 * 60, 15 * 60, 60 * 60)   # تعثّرٌ يتكرر
 AGAIN = 1.5                          # بين محاولات الطلب الواحد
 REST = 0.03                          # نفَسٌ للبرنامج بين صفحتين
+FREE_MB = 500                        # مساحة السحابة المجانية
 
-_S = {"busy": False, "next": 0.0, "v": "", "chg": 0.0, "first": 0.0,
-      "try": 0.0, "fails": 0, "born": 0.0, "err": "", "force": False}
+_S = {"busy": False, "next": 0.0, "v": "", "first": 0.0,
+      "try": 0.0, "fails": 0, "born": 0.0, "err": "", "force": False,
+      "noimg": 0.0}
 _LOCK = threading.Lock()
-_KEEP = {}                           # القاعدة ← {الصفحة: ما رُسم منها}
-_BLK = {}                            # بصمة قطعةٍ مكررة (تنسيق · سكربت) ← نصّها
+_KEEP = {}                           # الصفحة ← ما رُسم منها
+_FOR = [None]                        # ولأي قاعدةٍ ورابط
+_BLK = {}                            # بصمة نصٍّ مكرر (تنسيق · سكربت) ← هو
+_PIC = {}                            # بصمة صورةٍ داخل مستند ← (هي، نوعها)
 
 
 def site():
@@ -113,42 +123,101 @@ def _stream(key, nonce, data):
 
 
 def seal(plain, mk):
+    """(اسم القطعة، القطعة مشفّرة). الاسم والرقم من بصمة محتواها بالمفتاح: فالقطعة
+    نفسها اسمُها نفسه (لا تُرفع مرتين)، ولا يدلّ اسمها على ما فيها."""
     ek, mac = _keys(mk)
-    nonce = secrets.token_bytes(16)
-    body = MAGIC + nonce + _stream(ek, nonce, plain)
-    return body + hmac.new(mac, body, hashlib.sha256).digest()
+    d = hmac.new(hashlib.sha256(bytes.fromhex(mk) + b"name").digest(), plain,
+                 hashlib.sha256).digest()
+    body = MAGIC + d + _stream(ek, d[16:], plain)
+    return d[:16].hex(), body + hmac.new(mac, body, hashlib.sha256).digest()
 
 
-def unseal(blob, mk):
-    """يفكّ ما يردّه الخادم — ValueError إن تلف أو لم يكن مفتاحه."""
+def unseal(blob, mk, name=""):
+    """يفكّ قطعةً — ValueError إن تلفت أو لم يكن مفتاحها أو لم تكن هي."""
     ek, mac = _keys(mk)
     body, tag = blob[:-32], blob[-32:]
-    if len(blob) < 52 or body[:4] != MAGIC or not hmac.compare_digest(
-            hmac.new(mac, body, hashlib.sha256).digest(), tag):
+    if len(blob) < 68 or body[:4] != MAGIC or not hmac.compare_digest(
+            hmac.new(mac, body, hashlib.sha256).digest(), tag) \
+            or (name and body[4:20].hex() != name):
         raise ValueError("النسخة تالفة أو مفتاحها غيره")
-    return _stream(ek, body[4:20], body[20:])
+    return _stream(ek, body[20:36], body[36:])
 
 
 # ══════════════════════════ تجهيز النسخة ══════════════════════════
 _BLOCK = re.compile(r"(<style[^>]*>.*?</style>|<script[^>]*>.*?</script>"
                     r"|<nav[^>]*>.*?</nav>|<svg.*?</svg>)", re.S)
+_INLINE = re.compile(r"data:image/(?:png|jpeg|webp|gif);base64,"
+                     r"([A-Za-z0-9+/=]{1500,})")
+# أوراقٌ تُفتح من أزرار الصفحات وليست في قائمة الجوال: صور الفاتورة · تقرير
+# العميل وصوره (5.12.138: كان زرّها في النسخة يعود إلى الرئيسية)
+_MORE = re.compile(re.escape(BASE) + r"(/doc/(?:\w+_models|panel_photos|"
+                   r"customer_analytics)/\d+[^\"'<>\s\\]*)")
+_IMG = re.compile(re.escape(BASE) + r"/img/([^?\"'&<>\s\\]+)")
 
 
-def _cut(body, blk):
+def _js(x):
+    return json.dumps(x, ensure_ascii=False, separators=(",", ":"))
+
+
+def _light(raw):
+    """(الصورة أخفّ، نوعها) — الرمز والختم WebP بلا فقد، والصورة الملوّنة
+    بعرض الجوال (صور ورق الطباعة أضعافُه). والصغيرة أصلاً تبقى كما هي."""
+    kind = ("image/png" if raw[:4] == b"\x89PNG" else "image/webp"
+            if raw[8:12] == b"WEBP" else "image/gif" if raw[:3] == b"GIF"
+            else "image/jpeg")
+    if kind == "image/gif" or (kind != "image/png" and len(raw) < 60_000):
+        return raw, kind
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(raw))
+        im.load()
+        if im.mode not in ("RGB", "RGBA"):
+            im = im.convert("RGBA" if "A" in im.mode or "transparency"
+                            in im.info else "RGB")
+        out = io.BytesIO()
+        few = kind == "image/png" and im.getcolors(1024)
+        if not few and im.width > PIC_W:
+            im = im.resize((PIC_W, max(round(im.height * PIC_W / im.width),
+                                       1)), Image.LANCZOS)
+        im.save(out, "WEBP", method=2, **(
+            {"lossless": True} if few else {"quality": 80}))
+        w = out.getvalue()
+        if len(w) < len(raw):
+            return w, "image/webp"
+    except Exception:                                # noqa: BLE001
+        pass
+    return raw, kind
+
+
+def _cut(body):
     """الصفحة قطعاً: المكرر في كل الصفحات (التنسيق · السكربت · القائمة) يُحفظ
-    مرةً واحدة — فتصغر النسخة من عشرات الميجات إلى ميجتين."""
-    out = []
+    مرةً واحدة، وصورُ المستند تخرج منه: كل صورةٍ مرةً مهما تكرّرت."""
+    pics = []
+
+    def pic(m):
+        k = hashlib.blake2b(m.group(1).encode(), digest_size=12).hexdigest()
+        if k not in _PIC:
+            _PIC[k] = _light(base64.b64decode(m.group(1)))
+        pics.append(k)
+        return f"{BASE}/.p/{k}"
+    body = _INLINE.sub(pic, body)
+    out, blk = [], []
     for i, x in enumerate(_BLOCK.split(body)):
         if not x:
             continue
         if i % 2 and len(x) > 60:
             h = hashlib.blake2b(x.encode("utf-8"), digest_size=12).hexdigest()
-            blk.setdefault(h, x)
+            _BLK.setdefault(h, x)
+            blk.append(h)
             out.append({"b": h})
         else:
             out.append(x)
-    return zlib.compress(json.dumps(out, ensure_ascii=False,
-                                    separators=(",", ":")).encode("utf-8"), 6)
+    from urllib.parse import unquote
+    return {"z": zlib.compress(_js(out).encode("utf-8"), 6),
+            "blk": sorted(set(blk)), "pic": sorted(set(pics)),
+            "img": sorted({unquote(x) for x in _IMG.findall(body)}),
+            "lnk": sorted({html.unescape(x) for x in _MORE.findall(body)})}
 
 
 def _wanted(rel, item):
@@ -165,119 +234,88 @@ def _wanted(rel, item):
     return True
 
 
-def _render(token, want, headers, v, rest=REST):
-    """[(المكان، نصّه مقطّعاً، بصمته، نوعه، رؤوسه)] — ولا يُعاد إلا ما تغيّر."""
+def _page(token, rel, it, headers, v, rest, oas=()):
+    """الصفحة كما يعرضها الجهاز، مقطّعة — ولا تُرسم إلا إن تغيّرت."""
     from urllib.parse import parse_qs, unquote, urlsplit
-    import config
     from services import link_fp, models_web as mw
-    base = f"/{mw.PREFIX}/{token}"
-    day = time.strftime("%Y-%m-%d")
-    db_ = (str(config.DB_PATH), token)
-    old = _KEEP.get(db_) or {}
-    new, out, size = {}, [], 0
-    for it in want:
-        rel, f = it["u"][len(base):], str(it.get("f") or "")
-        hit = old.get(rel)
-        t = time.time()
-        fresh = hit and hit["day"] == day and (
+    base, f = f"/{mw.PREFIX}/{token}", str(it.get("f") or "")
+    hit, t, day = _KEEP.get(rel), time.time(), time.strftime("%Y-%m-%d")
+    if hit and hit["day"] == day and (
             (f and hit["f"] == f and t - hit["t"] < max(it.get("r") or 0, 60))
-            or (not f and hit["v"] == v))
-        if not fresh:
-            if rest:
-                time.sleep(rest)
-            sp = urlsplit(it["u"])
-            ps = [unquote(x) for x in sp.path.split("/") if x]
-            q = {k: x[-1] for k, x in parse_qs(sp.query).items()}
-            mine = mw._PAGE_GATE.acquire(timeout=15)
-            try:
-                r = mw._handle("GET", ps[1:], q, headers, None)
-            except Exception:                        # noqa: BLE001
-                continue                     # صفحةٌ تعثّرت لا توقف النسخة
-            finally:
-                if mine:
-                    mw._PAGE_GATE.release()
-            h = r.get("headers") or {}
-            if r.get("code") != 200 or r.get("file") \
-                    or h.get("X-MW-Offline") == "no" or h.get("X-MW-Lock"):
+            or (not f and hit["v"] == v)) and all(
+            p in _PIC or "/.p/" + p in oas for p in hit["pic"]):
+        return hit
+    if rest:
+        time.sleep(rest)
+    sp = urlsplit(it["u"])
+    ps = [unquote(x) for x in sp.path.split("/") if x]
+    q = {k: x[-1] for k, x in parse_qs(sp.query).items()}
+    mine = mw._PAGE_GATE.acquire(timeout=15)
+    try:
+        r = mw._handle("GET", ps[1:], q, headers, None)
+    except Exception:                                # noqa: BLE001
+        return None                          # صفحةٌ تعثّرت لا توقف النسخة
+    finally:
+        if mine:
+            mw._PAGE_GATE.release()
+    h = r.get("headers") or {}
+    if r.get("code") != 200 or r.get("file") \
+            or h.get("X-MW-Lock") or (h.get("X-MW-Offline") == "no"
+                                      and not _MORE.match(BASE + rel)):
+        return None
+    b = r.get("body") or ""
+    b = b.decode("utf-8", "replace") if isinstance(b, bytes) else str(b)
+    b = b.replace(base, BASE)
+    return dict(_cut(b), f=f, v=v, t=t, day=day, h=link_fp.body_hash(b),
+                c=r.get("ctype", "text/html; charset=utf-8"),
+                s=h.get("Content-Security-Policy", ""))
+
+
+def _groups(want, base, more=False):
+    """{القطعة: [(المكان، بنده)]} — مكان كل صفحةٍ من اسمها فلا ينتقل بإضافة غيرها:
+    ما يتغيّر مع كل حركة معاً · ما له بصمةٌ معاً · المستندات والكشوف معاً."""
+    kinds, out = {"a": [], "f": [], "d": []}, {}
+    for it in want:
+        k = "a" if not it.get("f") else \
+            "d" if (it.get("r") or 0) >= 86400 else "f"
+        kinds[k].append((it["u"][len(base):], it))
+    for k, L in kinds.items():
+        n = 1
+        while n * SEG < len(L):
+            n *= 2
+        for rel, it in L:
+            i = int.from_bytes(hashlib.blake2b(
+                rel.encode("utf-8"), digest_size=4).digest(), "big") % n
+            out.setdefault(f"{k.upper() if more else k}{n}.{i}", []).append(
+                (rel, it))
+    return out
+
+
+def _more(segs, want, base):
+    """ما تفتحه أزرار الصفحات وليس في القائمة — بصمتُه بصمةُ مستنده أو الصفحة
+    التي فيها زرّه؛ ومستندٌ أقدم من الحدّ لا تُطلب صوره."""
+    from services import manager_web as web
+    F = {it["u"][len(base):]: it.get("f") or "" for it in want}
+    docs = {}
+    for rel, f in F.items():
+        if rel.startswith("/doc/"):
+            docs[rel.split("?", 1)[0]] = f
+    got = {}
+    for o in segs.values():
+        for rel, at in o["lnk"].items():
+            if rel in F:
                 continue
-            b = r.get("body") or ""
-            b = b.decode("utf-8", "replace") if isinstance(b, bytes) else str(b)
-            hit = {"f": f, "v": v, "t": t, "day": day,
-                   "h": link_fp.body_hash(b.replace(base, BASE)),
-                   "c": r.get("ctype", "text/html; charset=utf-8"),
-                   "s": h.get("Content-Security-Policy", ""),
-                   "z": _cut(b.replace(base, BASE), _BLK)}
-        new[rel] = hit
-        size += len(hit["z"])
-        out.append((rel, hit))
-    _KEEP.clear()                            # حسابٌ واحد يكفي
-    _KEEP[db_] = new
-    return out
-
-
-def pack(pages, meta):
-    """النسخة قبل التشفير: مقاطعُ مضغوطة [طولٌ · مقطع]… — أولها الفهرس، وثانيها
-    القطع المكررة، ثم الصفحات ستّين ستّين (فيفتح الجوال ما يحتاجه وحده)."""
-    idx, blocks, ctypes, csps, index, segs = {}, [], [], [], [], []
-    comp, n, total, cut = None, 0, 0, 0
-
-    def ref(L, x):
-        if x not in L:
-            L.append(x)
-        return L.index(x)
-    used = set()
-    for rel, hit in pages:
-        if total + (len(comp[1]) if comp else 0) > MAX_BYTES - 1024 * 1024:
-            cut += 1
-            continue
-        if comp is None:
-            comp, n = [zlib.compressobj(9), bytearray()], 0
-            comp[1] += comp[0].compress(b"[")
-        parts = json.loads(zlib.decompress(hit["z"]))
-        for i, x in enumerate(parts):
-            if isinstance(x, dict):
-                h = x["b"]
-                used.add(h)
-                if h not in idx:
-                    idx[h] = len(blocks)
-                    blocks.append(_BLK.get(h, ""))
-                parts[i] = idx[h]
-        comp[1] += comp[0].compress(
-            (("," if n else "") + json.dumps(
-                parts, ensure_ascii=False, separators=(",", ":"))
-             ).encode("utf-8"))
-        index.append([rel, len(segs), n, ref(ctypes, hit["c"]),
-                      ref(csps, hit["s"]), hit["h"], hit["f"]])
-        n += 1
-        if n >= SEG:
-            comp[1] += comp[0].compress(b"]") + comp[0].flush()
-            segs.append(bytes(comp[1]))
-            total += len(segs[-1])
-            comp = None
-    if comp:
-        comp[1] += comp[0].compress(b"]") + comp[0].flush()
-        segs.append(bytes(comp[1]))
-    for h in [h for h in _BLK if h not in used]:
-        _BLK.pop(h, None)                    # لا تتراكم في الذاكرة
-
-    def z(x):
-        return zlib.compress(json.dumps(
-            x, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 9)
-    head = dict(meta, u=index, c=ctypes, s=csps, cut=cut)
-    out = b""
-    for s in [z(head), z(blocks)] + segs:
-        out += struct.pack(">I", len(s)) + s
-    return out
-
-
-def unpack(plain):
-    """[مقاطع] — للفحص، وكما يقرؤها الجوال."""
-    out, i = [], 0
-    while i < len(plain):
-        n = struct.unpack(">I", plain[i:i + 4])[0]
-        out.append(json.loads(zlib.decompress(plain[i + 4:i + 4 + n])))
-        i += 4 + n
-    return out
+            kind, no = rel.split("?", 1)[0].split("/")[2:4]
+            if kind.endswith("_models"):
+                src = "work_orders" if kind == "supply_models" \
+                    else web._DOC_SRC.get(kind, kind)
+                f = docs.get(f"/doc/{src}/{no}")
+                if f:
+                    got[rel] = (f, 86400)
+            elif not (got.get(rel) or ("",))[0]:
+                got[rel] = (F.get(at) or "", 600)
+    return [{"u": base + rel, "f": f, "r": r}
+            for rel, (f, r) in sorted(got.items())]
 
 
 def _books(conn, v):
@@ -291,27 +329,218 @@ def _books(conn, v):
         time.strftime("%Y-%m-%d")))
 
 
-def build(token, secret, pin_hash="", rest=REST):
-    """(نصّ النسخة، بصمة محتواها، بصمة الدفاتر، بصمة البيانات، عدد صفحاتها)."""
+def _segment(rows, new):
+    """قطعةُ صفحاتٍ (أو أكثر إن كبرت) — سجلُّها، والقطع في `new`."""
+    rec = {"p": [], "q": [], "blk": set(), "pic": set(), "img": set(),
+           "lnk": {}}
+    comp, n, got = None, 0, 0
+
+    def close():
+        rec["q"].append(new(buf + comp.compress(b"]") + comp.flush()))
+    for rel, hit in rows:
+        if comp is None:
+            comp, n, buf = zlib.compressobj(9), 0, b""
+            buf += comp.compress(b"[")
+        buf += comp.compress((b"," if n else b"") + zlib.decompress(hit["z"]))
+        got += len(hit["z"])
+        rec["p"].append([rel, len(rec["q"]), n, hit["c"], hit["s"]])
+        for k in ("blk", "pic", "img"):
+            rec[k].update(hit[k])
+        for x in hit["lnk"]:
+            rec["lnk"].setdefault(x, rel)
+        n += 1
+        if got > PIECE:                      # أكبر من حدّها: ما بعدها في غيرها
+            close()
+            comp, got = None, 0
+    if comp:
+        close()
+    return dict(rec, **{k: sorted(rec[k]) for k in ("blk", "pic", "img")})
+
+
+def _dictionary(segs, old, new):
+    """النصوص المكررة في كل الصفحات: قطعٌ تُضاف إليها، وتُجمع من جديد إن كثرت."""
+    used = {b for r in segs.values() for b in r["blk"]}
+    D = [d for d in old if used & set(d["k"])]
+    have = {k for d in D for k in d["k"]}
+    if used <= set(_BLK) and (len(D) > 5 or len(have) > 2 * len(used) + 20):
+        D, have = [], set()
+    todo, part, size = sorted(used - have), {}, 0
+    for i, k in enumerate(todo):
+        part[k] = _BLK[k]
+        size += len(part[k])
+        if size > PIECE or i == len(todo) - 1:
+            D.append({"k": sorted(part), "q": new(
+                zlib.compress(_js(part).encode("utf-8"), 9))})
+            part, size = {}, 0
+    return D
+
+
+def _assets(segs, old, new, first):
+    """({المسار: [بصمته، قطعته، نوعه، حجمها]}، أبقي منها شيء؟) — صور المستندات
+    ثم الخطّ ثم صور الموديلات؛ والجديد منها دفعاتٌ فلا يؤخّر الصفحات."""
+    from models import models_catalog as mc
+    from services import models_web as mw, print_fonts as pf
+    vers, out, todo = mw._img_versions(), {}, []
+    for k in sorted({p for r in segs.values() for p in r["pic"]}):
+        todo.append(("/.p/" + k, "", lambda k=k: _PIC.get(k)))
+    if any(r[0].startswith("/doc/") for s in segs.values() for r in s["p"]):
+        for n in pf.font_names():
+            todo.append(("/font/" + n, "1",
+                         lambda n=n: (pf.font_bytes(n), "font/ttf")))
+
+    def photo(name):
+        p = mc.image_path(name) or mw._find_ci(name)
+        if p is None:
+            return None
+        w = mw.thumb_webp(p, mw.THUMB_W)
+        return (w, "image/webp") if w else mw.thumb(p, mw.THUMB_W)
+    names = {}
+    for s in segs.values():
+        for n in s["img"]:
+            names.setdefault(mw._vkey(n), n)
+    for key, n in sorted(names.items()):
+        if vers.get(key):
+            todo.append(("/img/" + key, vers[key], lambda n=n: photo(n)))
+    left = 0 if first or _now() < _S["noimg"] else STEP
+    more, total = False, 0
+    for path, ver, get in todo:
+        o = old.get(path)
+        if not o or o[0] != ver:
+            if left <= 0:
+                more = more or _now() >= _S["noimg"]
+                if not o:
+                    continue
+            else:
+                try:
+                    data, kind = get() or (b"", "")
+                except Exception:                    # noqa: BLE001
+                    data = b""
+                if not data or len(data) > PIECE:
+                    continue
+                o = [ver] + [new(data, True), kind]
+                left -= o[1][1]
+        total += o[1][1]
+        if total > MAX_ASSETS * 4 / 3:
+            break
+        out[path] = o
+    return out, more
+
+
+def build(w, old=None, rest=REST, first=False):
+    """النسخة قطعاً: {"gen": أصلها، "make": {اسمٌ: قطعةٌ جديدة}، "names": أسماء
+    كل قطعها، "map": سجلّها، "sig" · "books" · "v" · "pages" · "more"}.
+
+    `old`: سجلّ التي في السحابة — ما لم يتغيّر منها لا يُرسم ولا يُضغط ولا يُرفع."""
     from database.database import db
     from services import link_fp, manager_web, models_web as mw
-    base = f"/{mw.PREFIX}/{token}"
+    old = old or {}
+    base = f"/{mw.PREFIX}/{w['token']}"
     v = mw.data_version()
     with db(readonly=True) as conn:
         books = _books(conn, v)
-        L = manager_web.offline_list(conn, base, False, v)
+        L = manager_web.offline_list(conn, base, False, v, DOCS, SETS)
         dns = mw._get(conn, mw.K_TS_DNS).strip()
     headers = {"Host": dns or "localhost", "X-Forwarded-Proto": "https"}
-    if pin_hash:
-        headers["Cookie"] = (f"{mw.COOKIE}="
-                             + mw._cookie_value(token, secret, pin_hash))
+    if w["pin"]:
+        headers["Cookie"] = (f"{mw.COOKIE}=" + mw._cookie_value(
+            w["token"], w["secret"], w["pin"]))
+    make, photos = {}, set()
+
+    def new(plain, pic=False):
+        h, blob = seal(plain, w["mk"])
+        make[h] = blob
+        if pic:
+            photos.add(h)
+        return [h, (len(blob) + 2) // 3 * 4]
+    import config
+    if _FOR[0] != (str(config.DB_PATH), base):
+        forget()                             # حسابٌ واحد يكفي
+        _FOR[0] = (str(config.DB_PATH), base)
+    day = time.strftime("%Y-%m-%d")
     want = [x for x in L if _wanted(x["u"][len(base):], x)]
-    pages = _render(token, want, headers, v, rest)
-    sig = hashlib.sha256("|".join(
-        f"{r}:{h['h']}" for r, h in pages).encode("utf-8")).hexdigest()
-    meta = {"v": v, "T": link_fp.clock(), "at": int(time.time() * 1000),
-            "app": mw._version(), "name": mw._company().strip()}
-    return pack(pages, meta), sig, books, v, len(pages)
+    oas = old.get("as") or {}
+    osegs, segs, total, cut, seen = old.get("segs") or {}, {}, 0, 0, set()
+
+    def groups():
+        yield from _groups(want, base).items()
+        also = [] if first else _more(segs, want, base)
+        want.extend(also)
+        yield from _groups(also, base, True).items()
+    for key, items in groups():
+        seen.update(rel for rel, _ in items)
+        o = osegs.get(key)
+        # مستنداتٌ لم يتحرّك فيها شيء اليوم: لا تُرسم أصلاً
+        fs = key[0] in "dD" and _sha(day + "|".join(
+            f"{rel}={it['f']}" for rel, it in items))
+        if not (o and fs and o["f"] == fs and all(
+                p in _PIC or "/.p/" + p in oas for p in o["pic"])):
+            rows = []
+            for rel, it in items:
+                hit = _page(w["token"], rel, it, headers, v, rest, oas)
+                if hit:
+                    _KEEP[rel] = hit
+                    rows.append((rel, hit))
+            if not rows:
+                continue
+            c = _sha("|".join(f"{r}:{h['h']}" for r, h in rows))
+            if not (o and o["c"] == c):
+                o = dict(_segment(rows, new), c=c)
+            o = dict(o, f=fs)
+        size = sum(q[1] for q in o["q"])
+        if total + size > MAX_PAGES * 4 / 3:
+            cut += len(items)
+            for q in o["q"]:
+                make.pop(q[0], None)
+            continue
+        total += size
+        segs[key] = o
+    for rel in [r for r in _KEEP if r not in seen]:
+        _KEEP.pop(rel)
+    D = _dictionary(segs, old.get("dict") or [], new)
+    A, more = _assets(segs, oas, new, first)
+    more = more or first                     # وما تفتحه الأزرار بعد الصفحات
+    hits = list(_KEEP.values())
+    for keep, k in ((_BLK, "blk"), (_PIC, "pic")):   # لا تتراكم في الذاكرة
+        use = {x for h in hits for x in h[k]
+               if not (k == "pic" and "/.p/" + x in oas)}   # وصلت السحابة
+        for x in [x for x in keep if x not in use]:
+            keep.pop(x)
+    cts, csps, index, Q = [], [], [], []
+
+    def ref(T, x):
+        if x not in T:
+            T.append(x)
+        return T.index(x)
+    order = {x["u"][len(base):]: i for i, x in enumerate(want)}
+    for o in segs.values():
+        for rel, q, n, c, s in o["p"]:
+            index.append([rel, len(Q) + q, n, ref(cts, c), ref(csps, s)])
+        Q += o["q"]
+    index.sort(key=lambda e: order.get(e[0], 0))
+    head = {"f": 2, "app": mw._version(), "name": mw._company().strip(),
+            "cut": cut, "u": index, "c": cts, "s": csps, "q": Q,
+            "b": [d["q"] for d in D],
+            "a": {p: [a[1][0], a[2], a[1][1]] for p, a in A.items()}}
+    sig = _sha(_js(head))
+    root = new(zlib.compress(_js(dict(
+        head, v=v, T=link_fp.clock(), at=int(time.time() * 1000))
+        ).encode("utf-8"), 9))
+    names = {root[0]} | {q[0] for q in Q} | {d["q"][0] for d in D} \
+        | {a[1][0] for a in A.values()}
+    return {"gen": root[0], "make": {h: b for h, b in make.items()
+                                     if h in names}, "photos": photos,
+            "names": names, "sig": sig, "books": books, "v": v,
+            "pages": len(index), "more": more, "cut": cut,
+            "pics": sum(1 for p in A if not p.startswith("/font/")),
+            "map": {"gen": root[0], "names": sorted(names), "segs": segs,
+                    "dict": D, "as": A}}
+
+
+def forget():
+    """يُنسى ما رُسم — فتُجهَّز النسخة القادمة من أولها."""
+    _KEEP.clear()
+    _BLK.clear()
+    _PIC.clear()
 
 
 # ══════════════════════════ السحابة ══════════════════════════
@@ -358,37 +587,73 @@ def _tries(fn, n=3):
             time.sleep(AGAIN * (i + 1))
 
 
-def upload(blob, who):
-    """يرفع النسخة أجزاءً ثم يعتمدها: عندها وحدها تُحذف السابقة."""
-    b64 = base64.b64encode(blob).decode("ascii")
-    parts = [b64[i:i + PART] for i in range(0, len(b64), PART)] or [""]
-    gen = secrets.token_hex(8)
-    for i, p in enumerate(parts):
-        _tries(lambda i=i, p=p: _call("put", who["wk"], p.encode("ascii"),
-                                      timeout=120, id=who["id"], gen=gen, i=i))
-    _tries(lambda: _call("commit", who["wk"], {
-        "id": who["id"], "gen": gen, "n": len(parts), "size": len(b64),
-        "p": who["proof"], "share": who["share"], "salt": who["salt"],
-        "v": who["v"], "at": int(time.time() * 1000)}))
-    return gen, len(b64)
+class Lost(Exception):
+    """قطعةٌ حسبناها في السحابة وليست فيها — تُجهَّز النسخة من أولها."""
+
+
+def upload(w, b, had=None):
+    """يرفع القطع الجديدة ثم يعتمد النسخة: عندها وحدها يُحذف ما لم يعد فيها.
+
+    `had`: سجلّ التي في السحابة الآن (فيُرسل الفرق وحده) — أو None فيُسأل عن كل
+    قطعة. ويعيد حجمها كلها في السحابة."""
+    want, had = b["names"], had or {}
+    old = set(had.get("names") or ())
+    add = want - old
+    need = add
+    if not old or len(add) > 40 or _S["fails"]:
+        need = set(_tries(lambda: _call("have", w["wk"], {
+            "id": w["id"], "hs": sorted(add)}, timeout=60))["no"])
+    if need - set(b["make"]):
+        raise Lost
+    for pics in (False, True):               # الصفحات ثم الصور
+        batch, size = [], 0
+        L = sorted(h for h in need if (h in b["photos"]) == pics)
+        for i, h in enumerate(L):
+            x = f'["{h}","{base64.b64encode(b["make"][h]).decode("ascii")}"]'
+            if batch and size + len(x) > REQ:
+                _put(w, batch, pics)
+                batch, size = [], 0
+            batch.append(x)
+            size += len(x) + 1
+            if i == len(L) - 1:
+                _put(w, batch, pics)
+    body = {"id": w["id"], "gen": b["gen"], "p": w["proof"], "v": b["v"],
+            "share": w["share"], "salt": w["salt"]}
+    body.update({"base": had["gen"], "add": sorted(add),
+                 "drop": sorted(old - want)} if old else
+                {"all": sorted(want)})
+    j = _tries(lambda: _call("commit", w["wk"], body, timeout=60))
+    return j["size"], j.get("used") or 0
+
+
+def _put(w, batch, pics):
+    data = ("[" + ",".join(batch) + "]").encode("ascii")
+    _tries(lambda: _call("add", w["wk"], data, timeout=120, id=w["id"],
+                         k="p" if pics else ""))
 
 
 # ══════════════════════════ الحال ══════════════════════════
-def _state_path():
+def _state_path(name=STATE_FILE):
     from services.tenant_db import shared_dir
-    return Path(str(shared_dir())) / "cache" / STATE_FILE
+    return Path(str(shared_dir())) / "cache" / name
 
 
-def state():
+def state(name=STATE_FILE):
     try:
-        d = json.loads(_state_path().read_text(encoding="utf-8"))
+        d = json.loads(_state_path(name).read_text(encoding="utf-8"))
         return d if isinstance(d, dict) else {}
     except Exception:                                # noqa: BLE001
         return {}
 
 
-def _save(d):
-    p = _state_path()
+def _map(st):
+    """سجلّ قطع النسخة التي في السحابة — أو {}: ليس لها (إصدارٌ أقدم أو تلف)."""
+    m = state(MAP_FILE) if st.get("f") == 2 and st.get("gen") else {}
+    return m if m.get("gen") == st.get("gen") else {}
+
+
+def _save(d, name=STATE_FILE):
+    p = _state_path(name)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(p.name + ".tmp")
@@ -437,7 +702,7 @@ def _who(conn):
 
 def _same(w, st):
     """النسخة التي في السحابة لهذا الرابط بهذا الرمز وبهذه الأقفال نفسها؟"""
-    return bool(st.get("gen") and st.get("id") == w["id"]
+    return bool(st.get("gen") and st.get("f") == 2 and st.get("id") == w["id"]
                 and st.get("kh") == _sha(w["mk"])
                 and st.get("lock", "") == w["lock"])
 
@@ -482,7 +747,8 @@ def link_for(url, conn=None):
 
 
 def status():
-    """{"on","ready","at","seen","size","err"} — لنافذة الرابط."""
+    """{"on","ready","at","seen","size","used","pages","pics","err"} — لنافذة
+    الرابط. `size`: ما تستهلكه نسخة هذا الرابط · `used`: الروابط كلها معاً."""
     from database.database import db
     st = state()
     with db(readonly=True) as conn:
@@ -491,7 +757,8 @@ def status():
     return {"on": on, "want": bool(w), "ready": ok,
             "at": st.get("at") if ok else 0,
             "seen": st.get("seen") if ok else 0,
-            "size": st.get("size") if ok else 0, "err": _S["err"],
+            **{k: (st.get(k) or 0) if ok else 0
+               for k in ("size", "used", "pages", "pics")}, "err": _S["err"],
             "busy": _S["busy"]}
 
 
@@ -500,9 +767,10 @@ def _now():
     return time.time()
 
 
-def once(rest=REST):
-    """جولةٌ كاملة: يحذف نسخة رابطٍ لم يعد، ويرفع الجديدة إن تغيّر شيء.
+def once(rest=REST, now=False):
+    """جولةٌ كاملة: يحذف نسخة رابطٍ لم يعد، ويرفع ما تغيّر إن تغيّر شيء.
 
+    `now`: طلبها المستخدم — يُسأل عنها السحابة ولو سُئلت قبل قليل.
     يعيد ما فعله: off · del · up · same · seen · idle. ويرمي عند الانقطاع."""
     from database.database import db
     with db(readonly=True) as conn:
@@ -515,9 +783,9 @@ def once(rest=REST):
             pass
         st, did = {}, "del"
         _save(st)
+        _save({}, MAP_FILE)
     if w is None:
-        _KEEP.clear()
-        _BLK.clear()
+        forget()
         return did if did == "del" else "off"
     from services import models_web as mw
     v, mine = mw.data_version(), _same(w, st)
@@ -526,26 +794,42 @@ def once(rest=REST):
             if _books(conn, v) == st.get("books"):
                 st["v"] = v                          # حفظٌ لا يُعرض
                 _save(st)
-    if mine and st.get("v") == v:
-        if _now() - float(st.get("seen") or 0) < SEEN:
+    if mine and st.get("v") == v and not st.get("more"):
+        if not now and _now() - float(st.get("seen") or 0) < SEEN:
             return did
         return _touch(w, st) or once_again(w, rest)
-    return once_again(w, rest, st if mine else None)
+    return once_again(w, rest, st)
 
 
 def once_again(w, rest=REST, st=None):
-    """يُجهّز النسخة ويرفعها — وإن خرجت كما هي في السحابة يُكتفى بخبرها."""
-    plain, sig, books, v, n = build(w["token"], w["secret"], w["pin"], rest)
-    if st and st.get("sig") == sig:
-        st.update(v=v, books=books)
+    """يُجهّز النسخة ويرفع ما تغيّر منها — وإن خرجت كما هي في السحابة يُكتفى
+    بخبرها. ومرةً في اليوم تُطابَق كل قطعها بما في السحابة."""
+    st = st or {}
+    day = time.strftime("%Y-%m-%d")
+    # مفتاحٌ آخر (رمزٌ تغيّر): لا يُعاد شيءٌ من القديمة
+    had = _map(st) if st.get("id") == w["id"] \
+        and st.get("kh") == _sha(w["mk"]) else {}
+    b = build(w, had, rest, not had)
+    if had and st.get("sig") == b["sig"] and _same(w, st):
+        st.update(v=b["v"], books=b["books"], more=b["more"])
         if _touch(w, st):
+            _save(dict(b["map"], gen=st["gen"], names=had["names"]), MAP_FILE)
             return "same"
-    blob = seal(plain, w["mk"])
-    gen, size = upload(blob, dict(w, v=v))
+        had = {}
+    try:
+        size, used = upload(w, b, had if st.get("day") == day else None)
+    except (Lost, Refused) as e:
+        if isinstance(e, Refused) and str(e) not in ("base", "short"):
+            raise
+        b = build(w, None, rest, True)       # ضاع منها شيءٌ في السحابة: من أولها
+        size, used = upload(w, b)
     now = _now()
-    _save({"id": w["id"], "wk": w["wk"], "kh": _sha(w["mk"]), "gen": gen,
-           "sig": sig, "books": books, "v": v, "at": now, "seen": now,
-           "size": size, "pages": n, "lock": w["lock"]})
+    _save(b["map"], MAP_FILE)
+    _save({"f": 2, "id": w["id"], "wk": w["wk"], "kh": _sha(w["mk"]),
+           "gen": b["gen"], "sig": b["sig"], "books": b["books"], "v": b["v"],
+           "at": now, "seen": now, "size": size, "used": used,
+           "pages": b["pages"], "pics": b["pics"],
+           "cut": b["cut"], "lock": w["lock"], "more": b["more"], "day": day})
     return "up"
 
 
@@ -557,7 +841,7 @@ def _touch(w, st):
         return ""
     if j.get("gen") != st.get("gen"):
         return ""
-    st["seen"] = _now()
+    st.update(seen=_now(), used=j.get("used") or st.get("used") or 0)
     _save(st)
     return "seen"
 
@@ -568,34 +852,31 @@ def pending(now=None):
     now = _now() if now is None else now
     v = mw.data_version()
     if v != _S["v"]:
-        if not _S["first"]:
-            _S["first"] = now
-        _S["v"], _S["chg"] = v, now
+        _S["v"], _S["first"] = v, _S["first"] or now
     st = state()
-    if _S["force"]:
-        return True
-    if st.get("gen") and st.get("v") == v:
-        _S["first"] = 0.0
-        return now - float(st.get("seen") or 0) >= SEEN
-    if not st.get("gen"):
+    if _S["force"] or not st.get("gen") or st.get("f") != 2:
         return True                                  # أول نسخة
-    if now - _S["try"] < GAP:
-        return False
-    return now - _S["chg"] >= QUIET or now - _S["first"] >= MAX_WAIT
+    if st.get("v") == v:
+        _S["first"] = 0.0
+        return bool(st.get("more")) \
+            or now - float(st.get("seen") or 0) >= SEEN
+    return now - _S["try"] >= GAP and now - _S["first"] >= QUIET
 
 
 def _go(tid, rest=REST):
     from services import link_share
-    _S["force"], _S["try"] = False, _now()
+    asked, _S["force"], _S["try"] = _S["force"], False, _now()
     try:
         with link_share._on(tid):
-            did = once(rest)
+            did = once(rest, asked)
         _S.update(err="", fails=0, first=0.0)
         return did
     except Refused as e:
+        if str(e) == "full":
+            _S["noimg"] = _now() + 86400     # بلا صورٍ جديدة يوماً، والصفحات تُرفع
         _S["err"] = {"full": "مساحة السحابة ممتلئة", "wk": "النسخة لجهازٍ آخر",
                      "limit": "محاولات كثيرة اليوم"}.get(str(e), str(e))
-        _S["next"] = _now() + RETRY[-1]
+        _S["next"] = _now() + RETRY[-1 if str(e) != "full" else 0]
     except Exception as e:                           # noqa: BLE001
         _S["err"] = str(e) or type(e).__name__
         _S["next"] = _now() + RETRY[min(_S["fails"], len(RETRY) - 1)]

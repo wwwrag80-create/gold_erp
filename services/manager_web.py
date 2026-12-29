@@ -706,7 +706,7 @@ def offline_rule(conn, rest, query=None, unlocked=False):
     return True, ""
 
 
-def offline_list(conn, base, unlocked=False, v=None):
+def offline_list(conn, base, unlocked=False, v=None, docs=None, sets=None):
     """صفحات الرابط التي يحفظها جوال المدير وحده في الخلفية (5.11.6) —
     [{"u": الرابط، "f": بصمتها، "r": أقلّ مدّةٍ بين تحديثين بالثواني،
     "s": تُحدَّث كلها بعد هدوء الحركة بثلث دقيقة}].
@@ -901,7 +901,7 @@ def offline_list(conn, base, unlocked=False, v=None):
                 "SELECT e.id eid, e.source_table src, e.source_id sid"
                 " FROM journal_entries e"
                 " WHERE e.is_deleted=0 ORDER BY e.id DESC LIMIT ?",
-                (DOC_OFFLINE,)):
+                (docs or DOC_OFFLINE,)):
             u = _doc_href(base, r["src"], r["sid"], r["eid"])
             out.append({"u": u, "f": px.doc(r["eid"]), "r": 86400})
     except Exception:                            # noqa: BLE001
@@ -913,7 +913,7 @@ def offline_list(conn, base, unlocked=False, v=None):
             for r in conn.execute(
                     "SELECT w.id, w.work_order_no no FROM work_orders w"
                     " WHERE w.is_deleted=0 AND COALESCE(w.is_service,0)=0"
-                    " ORDER BY w.id DESC LIMIT ?", (SETS_OFFLINE,)):
+                    " ORDER BY w.id DESC LIMIT ?", (sets or SETS_OFFLINE,)):
                 out.append({"u": _link(base, "/sets", by="no", q=r["no"]),
                             "f": px.one("wo", r["id"]), "r": 86400})
         except Exception:                        # noqa: BLE001
@@ -2792,9 +2792,15 @@ def _set_detail(conn, base, no):
              + split)
     b = rows[0].get("batch") if rows else None
     if b:
+        # 5.12.138: رابط الدفعة واحدٌ من كل أطقمها (رقمها في قيدها) — فورقتها
+        # وصورها تُحفظ مرةً لا مرةً لكل طقم
+        src = conn.execute("SELECT source_id FROM journal_entries WHERE id=?"
+                           " AND source_table='work_orders'",
+                           (wo["entry_id"],)).fetchone()
+        sid = (src and src["source_id"]) or wo["id"]
         batch = (f'<div class="batch">{icon("supply", 18)}<span>دفعة التوريد:'
                  f' <b>{_e(b["label"])}</b></span><span class="sp"></span>'
-                 f'{_doc_links(base, "work_orders", wo["id"], wo["entry_id"])}'
+                 f'{_doc_links(base, "work_orders", sid, wo["entry_id"])}'
                  '</div>')
     else:
         batch = (f'<div class="batch">{icon("supply", 18)}<span>'
