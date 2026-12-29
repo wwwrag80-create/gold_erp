@@ -406,16 +406,18 @@ for _ in range(300):
 mw.peek = lambda: {"settings": {"mode": "funnel"}, "running": True, "url": f"https://fac.tail1.ts.net/m/{W3['token']}", "lan": "http://192.168.1.2/m/x"}
 dlg = ModelsLinkDialog(None, {"username": "admin", "is_super": 1})
 end = time.time() + 8
-while time.time() < end and "/m/#" not in dlg.url.text():
+while time.time() < end and not (dlg.url.text() and dlg.btn_perm.isEnabled()):
     app.processEvents()
     time.sleep(0.02)
-check("تعرض الرابط الدائم ورمزه المربّع", dlg.url.text() == f"{lc.site()}/m/#fac.tail1.ts.net/{W3['token']}" and dlg.qr.pixmap() is not None and not dlg.qr.pixmap().isNull(), dlg.url.text())
+check("تعرض رابط المدير نفسه لا يتغيّر، ورمزه المربّع", dlg.url.text() == f"https://fac.tail1.ts.net/m/{W3['token']}" and dlg.qr.pixmap() is not None and not dlg.qr.pixmap().isNull(), dlg.url.text())
 check("وحال النسخة: وقتها وحجمها", dlg.cloud.isChecked() and "آخر نسخة" in dlg.cloud_state.text() and "ميجا" in dlg.cloud_state.text(), dlg.cloud_state.text())
+dlg.btn_perm.click()
+check("والرابط الإضافي (لجوالٍ جديد والجهاز مطفأ) يُنسخ من زرّه", app.clipboard().text() == f"{lc.site()}/m/#fac.tail1.ts.net/{W3['token']}" and dlg.url.text().startswith("https://fac.tail1"), app.clipboard().text())
 dlg.cloud.setChecked(False)
 app.processEvents()
 with db(readonly=True) as c:
     off = not lc.cloud_on(c)
-check("وإلغاؤها من النافذة يُحفظ ويعود رابط الجهاز", off and dlg.url.text().startswith("https://fac.tail1.ts.net/"), dlg.url.text())
+check("وإلغاؤها من النافذة يُحفظ، ويُطفأ زرّ الرابط الإضافي", off and not dlg.btn_perm.isEnabled() and dlg.url.text().startswith("https://fac.tail1.ts.net/"), dlg.url.text())
 dlg.close()
 print(f"\n{len(OK)} ✔  {len(BAD)} ✘")
 sys.stdout.flush()

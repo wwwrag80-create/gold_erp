@@ -139,10 +139,11 @@ class AccountLinkDialog(QtWidgets.QDialog):
         cap = QtWidgets.QLabel(where or "رابط المدير")
         cap.setObjectName("cardSub")
         cap.setWordWrap(True)
-        # 5.12.135: يُنسخ الرابط الدائم — يفتح جهاز الحساب، أو آخر نسخةٍ منه
-        # وهو مطفأ. (والسؤال عن حاله يبقى لجهازه نفسه)
+        # 5.12.136: يُعرض ويُنسخ رابط الحساب نفسه لا يتغيّر. و«فتح» من هنا
+        # يفتح جهازه، أو آخر نسخةٍ منه وهو مطفأ
         from services.link_cloud import share_url
-        link = share_url(x["url"], x.get("mode") == "serve")
+        link = x["url"]
+        live = share_url(link, x.get("mode") == "serve")
         url = kit.LineEdit()
         url.setReadOnly(True)
         url.setText(link)
@@ -155,7 +156,7 @@ class AccountLinkDialog(QtWidgets.QDialog):
         state = QtWidgets.QLabel("")
         b_copy.clicked.connect(lambda *_: self.copy(link, b_copy))
         b_open.clicked.connect(lambda *_: QtGui.QDesktopServices.openUrl(
-            QtCore.QUrl(link)))
+            QtCore.QUrl(live)))
         g.addWidget(cap, 0, 0, 1, 3)
         g.addWidget(url, 1, 0)
         g.addWidget(b_copy, 1, 1)

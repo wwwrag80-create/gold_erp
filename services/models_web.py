@@ -266,6 +266,11 @@ def ts_status():
     m = _URL_RE.search(out)
     return {"installed": True, "running": state == "Running",
             "state": state, "dns": dns,
+            # 5.12.136: اسمه في ويندوز، وأسماء بقية أجهزة الحساب (المطفأ منها
+            # كذلك) — لاعتماد رابط كمبيوترٍ قديم (`link_adopt`)
+            "host": (d.get("Self") or {}).get("HostName") or "",
+            "peers": [str((x or {}).get("DNSName") or "").rstrip(".").lower()
+                      for x in (d.get("Peer") or {}).values()],
             "login_url": d.get("AuthURL") or (m.group(0) if m else "")}
 
 

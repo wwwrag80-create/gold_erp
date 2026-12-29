@@ -573,9 +573,6 @@ with db() as c:
     mw.set_mode(c, "funnel", "t")
     mw._set(c, mw.K_TS_DNS, "amal-pc.tail1234.ts.net")
 URL = f"https://amal-pc.tail1234.ts.net/m/{tok}"
-from services.link_cloud import share_url  # noqa: E402
-
-SHOWN = share_url(URL)                    # 5.12.135: الدائم — يفتحه وجهازه مطفأ
 _clock = [1000.0]
 
 
@@ -619,11 +616,10 @@ def gm(name="amal"):
 _local = link_share.local_links
 link_share.local_links = lambda tids: {}       # جهازٌ آخر غير جهاز الحساب
 got = gm()
-check("فيظهر في شاشة الحسابات عند المدير العام ومعه حاله", got["urls"] == [SHOWN]
+check("فيظهر في شاشة الحسابات عند المدير العام ومعه حاله", got["urls"] == [URL]
       and got["state"] == ["✔ يعمل الآن"] and "AMAL-PC" in got["head"], got)
 check("و«📋 نسخ الرابط» ينسخه كاملاً",
-      QtWidgets.QApplication.clipboard().text() == SHOWN
-      and SHOWN.endswith(f"/m/#amal-pc.tail1234.ts.net/{tok}"))
+      QtWidgets.QApplication.clipboard().text() == URL)
 check("وعموده في الجدول يقول أيُّ حسابٍ له رابط", scr.users_table.item(
     row_of("amal"), sas.LINK_COL).text() == "🔗 نسخ" and scr.users_table.item(
     row_of("wafa"), sas.LINK_COL).text() == "—")
@@ -634,12 +630,12 @@ link_share.local_links = _local
 got = link_share.local_links([amal_t, None])
 check("وحسابٌ على هذا الجهاز نفسه: رابطه معروفٌ بلا خادم",
       got.get(amal_t, {}).get("url") == URL, got)
-check("ولا يتكرّر الرابط الواحد", gm()["urls"] == [SHOWN])
+check("ولا يتكرّر الرابط الواحد", gm()["urls"] == [URL])
 link_share.local_links = lambda tids: {}
 with db() as c:
     tok2 = mw.regenerate(c, "t")
 check("«رابط جديد» يصل بدل القديم وحده", beat() and gm()["urls"] == [
-    share_url(f"https://amal-pc.tail1234.ts.net/m/{tok2}")])
+    f"https://amal-pc.tail1234.ts.net/m/{tok2}"])
 with db() as c:
     mw.set_enabled(c, False, "t")
 check("وإيقاف الرابط على جهاز الحساب يحذفه من عند المدير العام",

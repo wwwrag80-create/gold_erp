@@ -26,6 +26,8 @@ STEPS = (
     "ووافق على تفعيل Funnel، ثم اضغط «تفعيل الرابط» مرةً أخرى.<br>"
     "٣. انسخ الرابط وأرسله للمدير — <b>لن يتغيّر بعدها أبداً</b>، "
     "ويُفتح من الجهاز وهو يعمل، ومن آخر نسخةٍ سحابية وهو مطفأ.<br>"
+    "• انتقلت إلى كمبيوترٍ جديد؟ اضغط «📌 اعتماد رابطي القديم» والصقه — "
+    "فيبقى الرابط نفسه.<br>"
     "• في «الخاص»: ثبّت تطبيق Tailscale على جوال المدير بالحساب نفسه — "
     "فلا يُفتح الرابط إلا على أجهزته.")
 
@@ -64,9 +66,8 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         self._qr = {}
 
         note = QtWidgets.QLabel(
-            "رابطٌ ثابت يفتح لوحات البرنامج على جوال المدير: يُعرض مباشرةً من "
-            "هذا الجهاز وهو يعمل، <b>وإن كان مطفأً فآخر نسخةٍ سحابية</b> "
-            "(صغيرة ومشفّرة، نسخةٌ واحدة تتجدّد وحدها).")
+            "رابطٌ ثابت يفتح لوحات البرنامج على جوال المدير: من هذا الجهاز وهو"
+            " يعمل، <b>ومن آخر نسخةٍ سحابية مشفّرة وهو مطفأ</b>.")
         note.setWordWrap(True)
         note.setObjectName("cardSub")
 
@@ -153,6 +154,14 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         self.btn_reset.setVisible(bool(su.get("is_super")
                                        or su.get("role") == "super_admin"))
         g.addWidget(self.btn_reset, 2, 0, 1, 2)
+        # 5.12.136: كمبيوترٌ جديد — والرابط الذي مع المدير يبقى هو نفسه
+        self.btn_adopt = kit.PushButton("📌 اعتماد رابطي القديم")
+        self.btn_adopt.setObjectName("ghost")
+        self.btn_adopt.setToolTip(
+            "انتقلت إلى كمبيوترٍ جديد فتغيّر الرابط؟ الصق رابطك القديم هنا"
+            " فيصير هو رابط هذا الجهاز نفسه — بلا إرسال رابطٍ جديد لأحد")
+        self.btn_adopt.clicked.connect(self.adopt_old)
+        g.addWidget(self.btn_adopt, 2, 2, 1, 3)
         # 5.6.0: تسجيل العمليات من الرابط (بيع · مرتجع · قبض · صرف · قيد ·
         # توريد). 5.6.1: خيارٌ واحد — يُسمح أو لا يُسمح — بلا اشتراط رمز
         self.ops = kit.CheckBox("السماح بتسجيل العمليات من الرابط")
@@ -221,7 +230,19 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         self.cloud_state = QtWidgets.QLabel("")
         self.cloud_state.setObjectName("cardSub")
         self.cloud_state.setWordWrap(True)
-        g.addWidget(self.cloud_state, 9, 1, 1, 4)
+        # 5.12.136: رابطك المعروض لا يتغيّر أبداً — وهذا رابطٌ إضافي لجوالٍ
+        # لم يفتحه من قبل والجهاز مطفأ (صفحته في الموقع لا على هذا الجهاز)
+        self.btn_perm = kit.PushButton("📋 رابطٌ لجوالٍ جديد والجهاز مطفأ")
+        self.btn_perm.setObjectName("ghost")
+        self.btn_perm.setToolTip(
+            "رابطك نفسه يكفي كل جوالٍ فتحه مرةً والجهاز يعمل. وهذا الرابط"
+            " الإضافي يفتحه جوالٌ جديد ولو كان الجهاز مطفأً")
+        self.btn_perm.clicked.connect(self.copy_perm)
+        self.btn_perm.setEnabled(False)
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(self.cloud_state, 1)
+        row.addWidget(self.btn_perm)
+        g.addLayout(row, 9, 1, 1, 4)
         g.setColumnStretch(4, 1)
 
         acts = QtWidgets.QHBoxLayout()
@@ -366,8 +387,7 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         self._cloud_label()
 
     def _cloud_label(self):
-        """حال النسخة السحابية — وحين تصل أول نسخةٍ يصير الرابط المعروض هو
-        الدائم (يفتح والجهاز مطفأ)."""
+        """حال النسخة السحابية — والرابط المعروض يبقى كما هو."""
         try:
             from services import link_cloud
             s = link_cloud.status()
@@ -392,9 +412,32 @@ class ModelsLinkDialog(QtWidgets.QDialog):
             t = f"لم تُرسل بعد ({s['err']}) — تُعاد المحاولة وحدها"
         if self.cloud_state.text() != t:
             self.cloud_state.setText(t)
-        if self._raw and self._job is None \
-                and link_cloud.link_for(self._raw) != self.url.text():
-            self._show(self._raw, self.status.text())
+        self._perm_state()
+
+    def _perm(self):
+        """الرابط الإضافي — أو "" ما لم تصل أول نسخةٍ سحابية."""
+        try:
+            from services import link_cloud
+            u = link_cloud.link_for(self._raw) if self._raw else ""
+            return u if u != self._raw else ""
+        except Exception:
+            return ""
+
+    def _perm_state(self):
+        self.btn_perm.setEnabled(bool(self._perm()))
+
+    def copy_perm(self):
+        u = self._perm()
+        if u:
+            QtWidgets.QApplication.clipboard().setText(u)
+            self.btn_perm.setText("✔ نُسخ")
+            QtCore.QTimer.singleShot(1500, self._perm_text)
+
+    def _perm_text(self):
+        try:
+            self.btn_perm.setText("📋 رابطٌ لجوالٍ جديد والجهاز مطفأ")
+        except RuntimeError:                 # أُغلقت النافذة قبلها
+            pass
 
     def _keeper_now(self):
         """بعد التفعيل أو الإيقاف: الجهاز والبدء مع ويندوز يتبعان الرابط."""
@@ -492,12 +535,11 @@ class ModelsLinkDialog(QtWidgets.QDialog):
 
     def _show(self, url, html):
         self.status.setText(html)
+        QtCore.QTimer.singleShot(0, self._tall)
         self._raw = url
-        if url:
-            from services import link_cloud
-            url = link_cloud.link_for(url)
         self.url.setText(url or "")
-        self.url.setCursorPosition(0)        # يظهر أوله (الموقع) لا آخره
+        self.url.setCursorPosition(0)        # يظهر أوله لا آخره
+        self._perm_state()
         self.qr.clear()
         if url:
             try:
@@ -579,16 +621,14 @@ class ModelsLinkDialog(QtWidgets.QDialog):
             try:
                 from services.photo_qr import qr_png_bytes
                 res = box["res"] if isinstance(box["res"], dict) else {}
-                from services import link_cloud
-                for u in (link_cloud.link_for(res.get("url") or ""),
-                          res.get("url"), res.get("lan")):
+                for u in (res.get("url"), res.get("lan")):
                     if u and u not in self._qr:
                         self._qr[u] = qr_png_bytes(u, box_size=5)
             except Exception:                       # noqa: BLE001
                 pass
         self._job = (threading.Thread(target=work, daemon=True), box, done)
         for b in (self.btn_on, self.btn_off, self.btn_new,
-                  self.btn_check):
+                  self.btn_check, self.btn_adopt):
             b.setEnabled(False)
         self.status.setText(f"<span style='color:#776b5e'>{wait_text}</span>")
         self._job[0].start()
@@ -601,7 +641,7 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         self._job = None
         self._timer.stop()
         for b in (self.btn_on, self.btn_off, self.btn_new,
-                  self.btn_check):
+                  self.btn_check, self.btn_adopt):
             b.setEnabled(True)
         if "err" in box:
             self._show(None, f"<span style='color:#a4262c'>{box['err']}</span>")
@@ -659,6 +699,90 @@ class ModelsLinkDialog(QtWidgets.QDialog):
             err(self, e)
             return
         self.enable()
+
+    # ══════════ اعتماد الرابط القديم (5.12.136) ══════════
+    def _ask_old(self):
+        from services import link_adopt
+        clip = QtWidgets.QApplication.clipboard().text()
+        d = QtWidgets.QInputDialog(self)
+        d.setWindowTitle("اعتماد رابطي القديم")
+        d.setLayoutDirection(QtCore.Qt.RightToLeft)
+        d.setInputMode(QtWidgets.QInputDialog.TextInput)
+        d.setLabelText("الصق رابط المدير القديم كما هو في جوالك — فيصير هو"
+                       " رابط هذا الجهاز:")
+        d.setTextValue(clip.strip() if link_adopt.parse(clip) else "")
+        d.setOkButtonText("اعتماد")
+        d.setCancelButtonText("إلغاء")
+        for e in d.findChildren(QtWidgets.QLineEdit):
+            e.setLayoutDirection(QtCore.Qt.LeftToRight)
+            e.setAlignment(QtCore.Qt.AlignLeft)
+        d.resize(620, d.sizeHint().height())
+        return d.textValue() if d.exec_() == QtWidgets.QDialog.Accepted \
+            else None
+
+    def adopt_old(self):
+        from services import link_adopt
+        text = self._ask_old()
+        if not (text or "").strip():
+            return
+        if not link_adopt.parse(text):
+            err(self, "هذا ليس رابط المدير كاملاً.\n\nانسخه من جوالك كما هو: فيه"
+                      " ts.net ثم /m/ ثم الرمز.")
+            return
+        uname, keep = self.user.get("username"), self._raw
+
+        def work():
+            try:
+                return link_adopt.adopt(text, uname)
+            except ValueError as e:
+                return {"ok": False, "step": "refused", "message": str(e)}
+
+        def done(res):
+            if res.get("step"):              # لم يُمسّ شيء: الرابط الحالي كما كان
+                return self._show(keep, self._adopt_help(res))
+            i = self.mode.findData(res.get("mode"))
+            if i >= 0:
+                self.mode.setCurrentIndex(i)
+            from ui.link_quick_dialog import report_link
+            report_link(self.user)
+            self._cloud_kick()
+            self._keeper_now()
+            if not res.get("ok"):
+                return self._show_activate(res)
+            self._show(res["url"], (
+                "<span style='color:#1E6B33'><b>✔ اعتُمد رابطك القديم نفسه</b> —"
+                " هو الآن رابط هذا الجهاز، ولا حاجة لإرسال غيره لأحد.</span>"
+                "<br><span style='color:#776b5e'>أول فتحٍ له قد يتأخر دقائق"
+                " — وللتأكد اضغط «🔎 فحص الرابط».</span>"))
+        self._run(work, done, "جارٍ اعتماد رابطك القديم… (قد يستغرق نصف دقيقة)")
+
+    @staticmethod
+    def _adopt_help(res):
+        """سببٌ واحد وما يُفعل — ورابطك الحالي يبقى يعمل."""
+        s, page = res["step"], res.get("page")
+        name = res.get("name") or ""
+        open_ = f"<a href='{page}'>افتح أجهزتك في Tailscale</a>" if page else ""
+        todo = {
+            "taken": f"١. {open_}<br>٢. الكمبيوتر <b>القديم</b> ({name}): اضغط ⋯"
+                     " ثم Edit machine name، وألغِ علامة Auto-generate،"
+                     " واكتب <b>old-pc</b> ثم احفظ.<br>٣. ارجع هنا واضغط"
+                     " «📌 اعتماد رابطي القديم» مرةً أخرى.",
+            "fixed_name": f"١. {open_}<br>٢. <b>هذا</b> الكمبيوتر: اضغط ⋯ ثم"
+                          f" Edit machine name، واكتب <b>{name}</b> ثم احفظ."
+                          "<br>٣. ارجع هنا واضغط «📌 اعتماد رابطي القديم»"
+                          " مرةً أخرى.",
+            "account": "سجّل الخروج من Tailscale على هذا الجهاز، ثم ادخل"
+                       " بالحساب الذي كان على الكمبيوتر القديم، ثم أعد المحاولة."
+                       f"<br><span dir='ltr'>{res.get('want')} ≠"
+                       f" {res.get('have')}</span>",
+        }.get(s, "")
+        if res.get("login_url"):
+            todo = f"<a href='{res['login_url']}'>افتح تسجيل الدخول في Tailscale</a>"
+        if s == "set" and open_:
+            todo = f"{open_} وسمّ هذا الكمبيوتر <b>{name}</b>، ثم أعد المحاولة."
+        return (f"<span style='color:#a4262c'><b>{res.get('message')}</b></span>"
+                " <span style='color:#776b5e'>— رابطك الحالي يبقى كما هو.</span>"
+                + (f"<br>{todo}" if todo else ""))
 
     # ══════════ فحص الرابط ══════════
     def check(self):
