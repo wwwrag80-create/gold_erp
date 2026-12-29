@@ -22,7 +22,7 @@ input{font:inherit;font-size:18px;text-align:center;padding:11px;border:1px soli
 </main>
 <script>
 /*MC_JS*/
-(function(){var $=function(i){return document.getElementById(i);},A=location.origin+'/api/m',R=null,Q=0,W={},t0=Date.now(),up=null,done=false,bad=null,asked=false;
+(function(){var $=function(i){return document.getElementById(i);},A=location.origin+'/api/m',R=null,Q=0,W={},t0=Date.now(),up=null,done=false,bad=null,asked=false,sv=false;
 function say(em,t,s,bar){$('em').textContent=em;$('t').textContent=t;$('s').textContent=s||'';$('bar').hidden=!bar;}
 function btns(L){var b=$('bt');b.innerHTML='';L.forEach(function(x){var e=document.createElement(x.u?'a':'button');e.textContent=x.t;if(x.u)e.href=x.u;else e.onclick=x.f;e.className='btn'+(x.g?' gh':'');b.appendChild(e);});b.hidden=!L.length;}
 function db(){return new Promise(function(ok,no){var q=indexedDB.open('mc',1);q.onupgradeneeded=function(){q.result.createObjectStore('l',{keyPath:'id'});};
@@ -51,6 +51,7 @@ function cloud(typed){return ask({t:'pull'},function(d){$('bar').firstChild.styl
    if(up!==null)fail();});});}
 function fail(){if(done||bad===null)return;
  if(bad==='have')return goCopy();
+ if(bad==='none'&&sv)return goLive();                 // يعمل ولا نسخة له (إصدارٌ أقدم): يُفتح منه دائماً
  if(bad==='pin')return pin(W.salt);
  if(bad==='wait'){say('⏳','محاولاتٌ خاطئة كثيرة','انتظر ربع ساعة ثم أعد المحاولة.');}
  else if(bad==='none'){say('💤','جهاز البرنامج مطفأ','ولا توجد له نسخةٌ سحابية بعد — تُرفع وحدها بعد دقائق من تشغيل البرنامج. تُفتح هذه الصفحة وحدها حين يعمل.');}
@@ -61,7 +62,7 @@ function fail(){if(done||bad===null)return;
 function begin(){say('☁️','جارٍ فتح الرابط…','',true);
  navigator.serviceWorker.addEventListener('message',function(e){var d=e.data||{},w=W[d.q];if(!w)return;if(d.mc==='part'){if(w.on)w.on(d);return;}delete W[d.q];w.ok(d);});
  ready().then(function(){if(!navigator.serviceWorker.controller){location.reload();return;}
-  ask({t:'up'}).then(function(d){return d.up&&tried()?direct():!!d.up;}).then(function(x){up=x;if(done)return;if(up){goLive();return;}
+  ask({t:'up'}).then(function(d){sv=!!d.up;return sv&&tried()?direct():sv;}).then(function(x){up=x;if(done)return;if(up){goLive();return;}
    if(bad===''){goCopy();return;}if(bad!==null){fail();}});
   cloud();
   setTimeout(function(){if(done||up!==null)return;up=false;if(bad==='')goCopy();else fail();},7000);

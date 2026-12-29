@@ -64,13 +64,9 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         self._qr = {}
 
         note = QtWidgets.QLabel(
-            "رابطٌ ثابت يفتح شاشة دليل الموديلات كاملةً على جوال المدير: "
-            "كل موديل بصورته، وكم بالخزنة وكم عند المناديب، وكل باركود "
-            "بوزنه ومع من هو — والبضاعة الواردة بتاريخ. يُفتح على الجوال "
-            "<b>بتصميم الكمبيوتر</b>: خمس صور في الصف، والتكبير والتصغير "
-            "بالأصابع. يُعرض مباشرةً من هذا الجهاز، "
-            "<b>وإن كان مطفأً فآخر نسخةٍ سحابية</b> (مشفّرة وصغيرة، نسخةٌ "
-            "واحدة تتجدّد وحدها).")
+            "رابطٌ ثابت يفتح لوحات البرنامج على جوال المدير: يُعرض مباشرةً من "
+            "هذا الجهاز وهو يعمل، <b>وإن كان مطفأً فآخر نسخةٍ سحابية</b> "
+            "(صغيرة ومشفّرة، نسخةٌ واحدة تتجدّد وحدها).")
         note.setWordWrap(True)
         note.setObjectName("cardSub")
 
@@ -141,9 +137,8 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         # والأقفال») — لا تظهر هنا على جهاز المصنع. وتبقى خاناتها القديمة
         # مخفيّة (لا تُضاف للنافذة)
         sec = QtWidgets.QLabel(
-            "🔐 الرموز والأقفال (رمز دخول الرابط · رمز اللوحات المقفلة واختيارها"
-            " · رمز قفل التعديل والحذف · السماح بالتسجيل) يضبطها المدير من "
-            "الرابط نفسه: «الرموز والأقفال» في أعلى صفحاته — ولا تظهر هنا.")
+            "🔐 رموز الرابط وأقفاله يضبطها المدير من الرابط نفسه: «الرموز» في"
+            " أعلى صفحاته.")
         sec.setWordWrap(True)
         sec.setObjectName("cardSub")
         g.addWidget(sec, 1, 0, 1, 5)
@@ -338,6 +333,21 @@ class ModelsLinkDialog(QtWidgets.QDialog):
             err(self, e)
         self._always_label()
 
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        QtCore.QTimer.singleShot(0, self._tall)
+
+    def _tall(self):
+        """ارتفاعٌ على قدر الشروح — كانت حافة السطر الثاني تُقصّ (5.12.135)."""
+        try:
+            if self.isVisible() and not self.property("screenFit"):
+                need = self.layout().heightForWidth(self.width())
+                room = self.screen().availableGeometry().height() - 60
+                if self.height() < need <= room:
+                    self.resize(self.width(), need)
+        except Exception:                            # noqa: BLE001
+            pass
+
     def _always_label(self):
         try:
             from services import link_keeper
@@ -487,6 +497,7 @@ class ModelsLinkDialog(QtWidgets.QDialog):
             from services import link_cloud
             url = link_cloud.link_for(url)
         self.url.setText(url or "")
+        self.url.setCursorPosition(0)        # يظهر أوله (الموقع) لا آخره
         self.qr.clear()
         if url:
             try:

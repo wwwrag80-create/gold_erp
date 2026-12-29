@@ -273,7 +273,8 @@ check("لا صفحة فارغة: أي صفحةٍ محفوظة، وإلا صفح�
       "function anyPage(" in sw and "function wait(" in sw and "location.reload()" in sw)
 check("والرئيسية تُحفظ عند التثبيت", "addEventListener('install'" in sw and "keep(home,res)" in sw)
 check("البحث والجهاز مطفأ: من الفهرس المحفوظ بقواعد البحث نفسها",
-      "offline/index" in sw and "function look(" in sw and "nz(" in sw)
+      "function cu(" in sw and "cu('index')" in sw
+      and "function look(" in sw and "nz(" in sw)
 check("الصفحة المضغوطة تُحفظ صحيحة (بلا رأس الضغط)", "delete('Content-Encoding')" in sw)
 check("التسجيل والجهاز مطفأ: يُحفظ على الجوال بترتيبه ويُرسل وحده برقمه الفريد",
       "indexedDB.open('mw-out'" in sw and "function flush(" in sw

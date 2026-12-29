@@ -102,7 +102,11 @@ const kill = p => new Promise(r => { p.on('exit', () => r()); p.kill('SIGKILL');
       await pg.goto(base + '/boxes'); await until(async () => !COPY.test(pg.url()) || !/آخر نسخة/.test(await txt(pg)), 40000);
       check('ومن الجوال كذلك', !(await pg.evaluate(async () => (await (await caches.open('mc-v1')).keys()).length)), (await txt(pg)).slice(0, 200));
       check('ورسالةٌ تقول السبب', await until(async () => /جهاز البرنامج مطفأ/.test(await txt(pg)) && /ولا توجد له نسخة/.test(await txt(pg)), 20000), (await txt(pg)).slice(0, 300)); await shot(pg, '7-none');
-      await cmd('link on'); await push(); await ctx.close();
+      // جهازٌ يعمل ولا نسخة له (إصدارٌ أقدم: لا يردّ على سؤال الجوال نفسه): يُفتح منه في كل مرة
+      await cmd('link on'); await T('up=1&pc=' + cfg.port); await ctx.route(`https://${HOST}/m/up`, r => r.abort());
+      const old = []; for (let i = 0; i < 2; i++) { await pg.goto('about:blank'); await pg.goto(link); old.push(await at(pg, new RegExp('^' + LIVE))); }
+      check('وجهازٌ يعمل بلا نسخة: يُفتح منه ولو أُعيد الفتح في الحال', old.every(Boolean), pg.url());
+      await push(); await ctx.close();
     }
     if (PART === 'all' || PART === 'pin') {
       console.log('── رابطٌ عليه رمز دخول');
