@@ -256,15 +256,22 @@ spin(600)
 k = w.devicePixelRatioF()
 p = w.viewport().mapToGlobal(QtCore.QPoint(150, 300))
 x, y = int(p.x() * k), int(p.y() * k)
-for _i in range(6):                       # نافذةٌ لغيرنا فوق نافذتنا؟ تُبعد
-    h, c_, t_ = top_at(x, y)
-    if h == int(w.winId()):
-        break
-    note(f"نافذةٌ أخرى فوق مكان اللمس: {c_} «{t_}»")
-    user32.ShowWindow(W.HWND(h), 6)
-    w.raise_()
-    w.activateWindow()
-    spin(500)
+
+
+def clear(px, py):
+    """نافذةٌ لغيرنا فوق نافذتنا؟ تُبعد (شاشات ترحيب ويندوز على الخوادم)."""
+    for _i in range(6):
+        h, c_, t_ = top_at(px, py)
+        if h == int(w.winId()):
+            break
+        note(f"نافذةٌ أخرى فوق مكان اللمس: {c_} «{t_}»")
+        user32.ShowWindow(W.HWND(h), 6)
+        w.raise_()
+        w.activateWindow()
+        spin(500)
+
+
+clear(x, y)
 sent = touch(x, y, 0x10000 | 0x2 | 0x4)              # نزول
 for i in range(1, 16):
     spin(12)
@@ -294,14 +301,21 @@ spin(400)
 if sent and tm.active():
     p = w.viewport().mapToGlobal(w.visualItemRect(w.item(5, 1)).center())
     x, y = int(p.x() * k), int(p.y() * k)
-    probe.n.clear()
-    a = touch(x, y, 0x10000 | 0x2 | 0x4)
-    for _i in range(6):
-        spin(10)
-        touch(x, y, 0x20000 | 0x2 | 0x4)
-    b = touch(x, y, 0x40000)
-    spin(900)
-    note(f"نقرة: أُرسل={a},{b} · وصل={probe.n} · فوق={top_at(x, y)[1:]}")
+    for _t in range(3):
+        clear(x, y)
+        probe.n.clear()
+        log.clear()
+        a = touch(x, y, 0x10000 | 0x2 | 0x4)
+        for _i in range(6):
+            spin(10)
+            touch(x, y, 0x20000 | 0x2 | 0x4)
+        b = touch(x, y, 0x40000)
+        spin(900)
+        note(f"نقرة: أُرسل={a},{b} · وصل={probe.n} · فوق={top_at(x, y)[1:]}")
+        if probe.n.get(196):
+            break
+        # رفعُ الإصبع لم يصل النافذة أصلاً: أخذته نافذةٌ لويندوز ظهرت لحظتها
+        note("رفعُ الإصبع ذهب إلى نافذةٍ أخرى — تُعاد اللمسة")
     check("واللمسة نقرةٌ واحدة على الخانة نفسها", log == [("cell", 5, 1)],
           log)
     spin(700)
