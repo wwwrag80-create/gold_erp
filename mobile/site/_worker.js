@@ -408,7 +408,16 @@ const MC = {
   PART: 1000000, PARTS: 14, NEW_PER_IP: 12, NEW_PER_DAY: 200, TOTAL: 400e6, BAD: 10, BAD_MS: 15 * 60000,
   LINK: 110e6, PAGES: 460e6,                       // أكبر نسخةٍ لرابط · وبعد TOTAL لا صور، وبعد هذه لا شيء
   OLD_MS: 60 * DAY_MS, FULL_MS: 7 * DAY_MS,
+  // 5.12.139 — القاعدة المجانية تكتب 100 ألف سطرٍ في اليوم (UTC) ثم تتوقف حتى الغد: تتباعد النسخ قبل أن
+  // تبلغها [أسطرٌ كُتبت اليوم، ثوانٍ بين نسختين]، وما بعد ROWS يُؤجَّل
+  PACE: [[85000, 3600], [70000, 1800], [50000, 900]], ROWS: 92000, DAY_ROWS: 100000,
+  // نسخٌ عمرها أقل من أسبوع لا تأخذ مجتمعةً إلا نصيباً — فلا يملأ عابثٌ مساحة من سبق ولا يومه
+  YOUNG_MS: 7 * DAY_MS, YOUNG: 300e6, YOUNG_ROWS: 60000,
+  PER_MIN: 240,                                    // طلبات رفعٍ في الدقيقة من عنوانٍ واحد
 };
+// محاولاتٌ خاطئة متتالية ← كم يُقفل بعدها: رمزٌ من أربع خاناتٍ لا يُخمَّن ولو في سنين
+const MC_WAIT = [[40, 24 * 3600000], [30, 6 * 3600000], [20, 3600000], [MC.BAD, MC.BAD_MS]];
+const mcWait = (bad) => (MC_WAIT.find((x) => bad >= x[0]) || [0, 0])[1];
 const MC_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS mc_copy(id TEXT PRIMARY KEY, wk TEXT, p TEXT, share TEXT, salt TEXT, gen TEXT,
      n INTEGER DEFAULT 0, size INTEGER DEFAULT 0, v TEXT, at INTEGER DEFAULT 0, seen INTEGER, born INTEGER,
@@ -416,7 +425,31 @@ const MC_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS mc_part(id TEXT, gen TEXT, i INTEGER, d TEXT, t INTEGER, PRIMARY KEY(id, gen, i))`,
   `CREATE TABLE IF NOT EXISTS mc_blob(id TEXT, h TEXT, z INTEGER, t INTEGER, d TEXT, PRIMARY KEY(id, h))`,
   `CREATE TABLE IF NOT EXISTS mc_up(id TEXT PRIMARY KEY, z INTEGER)`,
+  // 5.12.139: القطعة سطرٌ واحد لا سطران (بلا فهرسٍ منفصل) — نصف الكتابة. وما في mc_blob يُقرأ حتى يُستبدل
+  `CREATE TABLE IF NOT EXISTS mc_piece(id TEXT, h TEXT, z INTEGER, t INTEGER, d TEXT, PRIMARY KEY(id, h)) WITHOUT ROWID`,
 ];
+// عمودٌ من القطعة ?2/اسمها — من أيّ الجدولين
+const mcCol = (c) => `COALESCE((SELECT ${c} FROM mc_piece WHERE id=?2 AND h=j.value), (SELECT ${c} FROM mc_blob WHERE id=?2 AND h=j.value))`;
+// ما كُتب اليوم من نسخ الروابط (all) ومن الجديدة منها (new) — تقديرٌ أعلى قليلاً من الواقع
+const mcDay = (now) => new Date(now).toISOString().slice(0, 10);
+async function mcRows(db, now) {
+  const d = mcDay(now), r = await db.prepare("SELECT k, n FROM fails WHERE k IN (?,?)").bind("mc|w|" + d, "mc|wn|" + d).all();
+  const o = { all: 0, young: 0 };
+  for (const x of r.results) o[x.k.startsWith("mc|wn|") ? "young" : "all"] = x.n;
+  return o;
+}
+const mcWrote = (db, now, n, young) => (young ? ["mc|w|", "mc|wn|"] : ["mc|w|"]).map((k) =>
+  db.prepare("INSERT INTO fails(k,n,exp) VALUES(?,?,?) ON CONFLICT(k) DO UPDATE SET n=n+excluded.n").bind(k + mcDay(now), n, now + 2 * DAY_MS));
+const mcGap = (w) => (MC.PACE.find((x) => w >= x[0]) || [0, 0])[1];
+// طلباتُ رفعٍ متلاحقة من عنوانٍ واحد — تُردّ قبل أن تمسّ القاعدة
+const mcHits = new Map();
+function mcFlood(ip, now) {
+  const m = Math.floor(now / 60000);
+  if (mcHits.size > 5000) mcHits.clear();
+  const x = mcHits.get(ip);
+  if (!x || x.m !== m) { mcHits.set(ip, { m, n: 1 }); return false; }
+  return ++x.n > MC.PER_MIN;
+}
 const MC_CORS = {
   "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "86400",
@@ -445,6 +478,8 @@ async function mcCopy(request, env, url) {
   if (!db) return mcNo("off", 503);
   const id = String(q.get("id") || "");
   const now = Date.now();
+  if (+(request.headers.get("Content-Length") || 0) > 4 * MC.PART) return mcNo("big", 413);
+  if ((a === "add" || a === "put") && mcFlood(request.headers.get("CF-Connecting-IP") || "-", now)) return mcNo("busy", 429);
   const one = (sql, ...p) => db.prepare(sql).bind(...p).first();
   const st = (sql, ...p) => db.prepare(sql).bind(...p);
   const raw = await request.text();
@@ -459,16 +494,20 @@ async function mcCopy(request, env, url) {
   if (a === "head") return row && row.gen ? mcJson({ ok: true, salt: row.salt || "", at: row.at, seen: row.seen }) : mcNo("none");
   if (a === "open" || a === "part" || a === "get") {
     if (!row || !row.gen) return mcNo("none");
-    const bad = now - row.bad_at < MC.BAD_MS ? row.bad : 0;
-    if (bad >= MC.BAD) return mcNo("wait");
+    const bad = now - row.bad_at < MC.FULL_MS ? row.bad : 0, left = row.bad_at + mcWait(bad) - now;
+    if (bad >= MC.BAD && left > 0) return mcNo("wait", 200, { left });
     if (!HEX64.test(String(b.p || "")) || !same(await sha256hex(b.p), row.p)) {
-      await st("UPDATE mc_copy SET bad=?, bad_at=? WHERE id=?", bad + 1, bad ? row.bad_at : now, key).run();
+      // الخطأ نفسه لا يُعدّ مرتين: جوالٌ يحمل الرمز القديم يسأل كل ربع دقيقة — والمخمِّن يحتاج كل مرةٍ رمزاً آخر
+      const fresh = await one("INSERT OR IGNORE INTO fails(k,n,exp) VALUES(?,1,?) RETURNING k",
+        "mcb|" + key + "|" + (await sha256hex(String(b.p || "").slice(0, 80))).slice(0, 20), now + MC.FULL_MS);
+      if (fresh) await st("UPDATE mc_copy SET bad=?, bad_at=? WHERE id=?", bad + 1, now, key).run();
       return mcNo("pin", 200, { salt: row.salt || "" });
     }
+    if (row.bad) await st("UPDATE mc_copy SET bad=0 WHERE id=?", key).run();
     if (!row.n && b.f !== 2) return mcNo("none");       // عاملٌ قديم على الجوال لا يقرأ القطع
     if (a === "get") {
       const L = (Array.isArray(b.hs) ? b.hs : []).slice(0, 200);
-      const r = await st("SELECT b.h h, b.d d FROM json_each(?) j JOIN mc_blob b ON b.id=? AND b.h=j.value", JSON.stringify(L), key).all();
+      const r = await st("SELECT h, d FROM (SELECT j.value h, " + mcCol("d") + " d FROM json_each(?1) j) WHERE d IS NOT NULL", JSON.stringify(L), key).all();
       return new Response(r.results.map((x) => x.h + " " + x.d).join("\n"), { status: 200, headers: { ...MC_CORS, ...NOCACHE, "Content-Type": "text/plain; charset=utf-8", "X-MC": "1" } });
     }
     if (a === "open") {
@@ -487,35 +526,42 @@ async function mcCopy(request, env, url) {
   if (row && !same(wh, row.wk)) return mcNo("wk", 403);
   if (a === "del") {
     if (!row) return mcNo("none");
-    await db.batch(["mc_part", "mc_blob", "mc_up", "mc_copy"].map((t) => st("DELETE FROM " + t + " WHERE id=?", key)));
+    await db.batch(["mc_part", "mc_blob", "mc_piece", "mc_up", "mc_copy"].map((t) => st("DELETE FROM " + t + " WHERE id=?", key)));
     return mcJson({ ok: true });
   }
   if (a === "seen") {
     if (!row || !row.gen) return mcNo("none");
     await st("UPDATE mc_copy SET seen=? WHERE id=?", now, key).run();
-    return mcJson({ ok: true, gen: row.gen, size: row.size, used: await mcUsed(db) });
+    const w = (await mcRows(db, now)).all;
+    return mcJson({ ok: true, gen: row.gen, size: row.size, used: await mcUsed(db), gap: mcGap(w), day: Math.round(w / MC.DAY_ROWS * 100) });
   }
+  const young = !row || now - (row.born || 0) < MC.YOUNG_MS;
   // ── النسخة قطعاً (5.12.138) ──
   const names = (L) => Array.isArray(L) && L.length <= 12000 && L.every((h) => HEX32.test(h));
   if (a === "have") {
     if (!names(b.hs)) return mcNo("have", 400);
     if (!row) return mcJson({ ok: true, no: b.hs });
-    const r = await st("SELECT j.value h FROM json_each(?) j LEFT JOIN mc_blob b ON b.id=? AND b.h=j.value WHERE b.h IS NULL", JSON.stringify(b.hs), key).all();
+    const r = await st("SELECT j.value h FROM json_each(?1) j WHERE NOT EXISTS (SELECT 1 FROM mc_piece WHERE id=?2 AND h=j.value) " +
+      "AND NOT EXISTS (SELECT 1 FROM mc_blob WHERE id=?2 AND h=j.value)", JSON.stringify(b.hs), key).all();
     return mcJson({ ok: true, no: r.results.map((x) => x.h) });
   }
   if (a === "add") {
-    if (raw[0] !== "[") return mcNo("part", 400);
+    if (raw[0] !== "[" || !Array.isArray(b)) return mcNo("part", 400);
+    const w = await mcRows(db, now);
+    if (w.all + b.length > MC.ROWS || (young && w.young + b.length > MC.YOUNG_ROWS)) return mcNo("busy", 429);
     if (!row) {
       const no = await mcNew(request, db, now);
       if (no) return mcNo(no, no === "full" ? 507 : 429);
       await st("INSERT OR IGNORE INTO mc_copy(id,wk,gen,seen,born) VALUES(?,?,'',?,?)", key, wh, now, now).run();
     }
-    const u = await one("SELECT (SELECT SUM(size) FROM mc_copy) a, (SELECT SUM(z) FROM mc_up) b, (SELECT z FROM mc_up WHERE id=?) me", key);
-    if ((u.a || 0) + (u.b || 0) > (q.get("k") === "p" ? MC.TOTAL : MC.PAGES) || (u.me || 0) > MC.LINK) return mcNo("full", 507);
+    const u = await one("SELECT (SELECT SUM(size) FROM mc_copy) a, (SELECT SUM(z) FROM mc_up) b, (SELECT z FROM mc_up WHERE id=?1) me, " +
+      "(SELECT SUM(c.size + COALESCE(u.z, 0)) FROM mc_copy c LEFT JOIN mc_up u ON u.id=c.id WHERE c.born>?2) y", key, now - MC.YOUNG_MS);
+    if ((u.a || 0) + (u.b || 0) > (q.get("k") === "p" ? MC.TOTAL : MC.PAGES) || (u.me || 0) > MC.LINK || (young && (u.y || 0) > MC.YOUNG)) return mcNo("full", 507);
     await db.batch([
-      st("INSERT OR REPLACE INTO mc_blob(id,h,z,t,d) SELECT ?1, json_extract(value,'$[0]'), length(json_extract(value,'$[1]')), ?3, json_extract(value,'$[1]') " +
+      st("INSERT OR REPLACE INTO mc_piece(id,h,z,t,d) SELECT ?1, json_extract(value,'$[0]'), length(json_extract(value,'$[1]')), ?3, json_extract(value,'$[1]') " +
         "FROM json_each(?2) WHERE length(json_extract(value,'$[0]'))=32 AND json_extract(value,'$[0]') NOT GLOB '*[^0-9a-f]*'", key, raw, now),
       st("INSERT INTO mc_up(id,z) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET z=z+excluded.z", key, raw.length),
+      ...mcWrote(db, now, b.length + 4, young),
     ]);
     return mcJson({ ok: true });
   }
@@ -524,19 +570,23 @@ async function mcCopy(request, env, url) {
     if (!row || !HEX64.test(String(b.p || "")) || !HEX64.test(String(b.share || "")) || !/^[0-9a-f]{0,64}$/.test(String(b.salt || "")) ||
         !names(L) || !names(drop) || !L.includes(b.gen)) return mcNo("commit", 400);
     if (!b.all && (row.n || !row.gen || row.gen !== b.base)) return mcNo("base", 409);
-    const sum = (H) => one("SELECT COUNT(*) n, SUM(b.z) s FROM json_each(?) j JOIN mc_blob b ON b.id=? AND b.h=j.value", JSON.stringify(H), key);
+    const sum = (H) => one("SELECT COUNT(z) n, SUM(z) s FROM (SELECT " + mcCol("z") + " z FROM json_each(?1) j)", JSON.stringify(H), key);
     const got = await sum(L);
     if (got.n !== L.length) return mcNo("short", 409);
     const size = (got.s || 0) + (b.all ? 0 : row.size - ((await sum(drop)).s || 0));
     if (size > MC.LINK) return mcNo("full", 507);
+    // المحاولات الخاطئة لا تُصفَّر مع كل نسخة (كل خمس دقائق) — إلا إن تغيّر الرمز نفسه
+    const ph = await sha256hex(b.p);
     await db.batch([
-      st("UPDATE mc_copy SET gen=?, n=0, size=?, p=?, share=?, salt=?, v=?, at=?, seen=?, bad=0 WHERE id=?",
-        b.gen, size, await sha256hex(b.p), b.share, String(b.salt || ""), String(b.v || "").slice(0, 60), now, now, key),
-      st("DELETE FROM mc_blob WHERE id=? AND h " + (b.all ? "NOT " : "") + "IN (SELECT value FROM json_each(?))", key, JSON.stringify(b.all || drop)),
+      st("UPDATE mc_copy SET gen=?1, n=0, size=?2, bad=CASE WHEN p IS ?3 THEN bad ELSE 0 END, p=?3, share=?4, salt=?5, v=?6, at=?7, seen=?7 WHERE id=?8",
+        b.gen, size, ph, b.share, String(b.salt || ""), String(b.v || "").slice(0, 60), now, key),
+      ...["mc_piece", "mc_blob"].map((t) => st("DELETE FROM " + t + " WHERE id=? AND h " + (b.all ? "NOT " : "") + "IN (SELECT value FROM json_each(?))", key, JSON.stringify(b.all || drop))),
       st("DELETE FROM mc_part WHERE id=?", key), st("DELETE FROM mc_up WHERE id=?", key),
+      ...mcWrote(db, now, drop.length + 6, young),
     ]);
     await mcClean(db, now, MC.OLD_MS);
-    return mcJson({ ok: true, gen: b.gen, size, used: await mcUsed(db) });
+    const w = (await mcRows(db, now)).all;
+    return mcJson({ ok: true, gen: b.gen, size, used: await mcUsed(db), gap: mcGap(w), day: Math.round(w / MC.DAY_ROWS * 100) });
   }
   if (a === "put") {
     const gen = String(q.get("gen") || ""), i = +(q.get("i") || 0);
@@ -546,7 +596,8 @@ async function mcCopy(request, env, url) {
       if (no) return mcNo(no, no === "full" ? 507 : 429);
       await st("INSERT OR IGNORE INTO mc_copy(id,wk,gen,seen,born) VALUES(?,?,'',?,?)", key, wh, now, now).run();
     }
-    const batch = [];
+    if ((await mcRows(db, now)).all > MC.ROWS) return mcNo("busy", 429);
+    const batch = mcWrote(db, now, 6, young);
     // رفعٌ انقطع من قبل: تُزال بقاياه — وتبقى النسخة المعتمدة
     if (i === 0) batch.push(st("DELETE FROM mc_part WHERE id=? AND gen<>? AND gen<>?", key, (row && row.gen) || "", gen));
     batch.push(st("INSERT OR REPLACE INTO mc_part(id,gen,i,d,t) VALUES(?,?,?,?,?)", key, gen, i, raw, now));
@@ -560,10 +611,10 @@ async function mcCopy(request, env, url) {
     const got = await one("SELECT COUNT(*) n, SUM(LENGTH(d)) s FROM mc_part WHERE id=? AND gen=? AND i<?", key, gen, n);
     if (!got || got.n !== n || got.s !== size) return mcNo("short", 409);
     await db.batch([
-      st("UPDATE mc_copy SET gen=?, n=?, size=?, p=?, share=?, salt=?, v=?, at=?, seen=?, bad=0 WHERE id=?",
-        gen, n, size, await sha256hex(b.p), b.share, String(b.salt || ""), String(b.v || "").slice(0, 60), now, now, key),
+      st("UPDATE mc_copy SET gen=?1, n=?2, size=?3, bad=CASE WHEN p IS ?4 THEN bad ELSE 0 END, p=?4, share=?5, salt=?6, v=?7, at=?8, seen=?8 WHERE id=?9",
+        gen, n, size, await sha256hex(b.p), b.share, String(b.salt || ""), String(b.v || "").slice(0, 60), now, key),
       st("DELETE FROM mc_part WHERE id=? AND (gen<>? OR i>=?)", key, gen, n),
-      st("DELETE FROM mc_blob WHERE id=?", key),
+      st("DELETE FROM mc_blob WHERE id=?", key), st("DELETE FROM mc_piece WHERE id=?", key),
     ]);
     await mcClean(db, now, MC.OLD_MS);
     return mcJson({ ok: true, gen });
@@ -599,6 +650,7 @@ async function mcClean(db, now, age, force) {
     db.prepare("INSERT INTO meta(k,v) VALUES('mc_clean',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(day),
     db.prepare("DELETE FROM mc_part WHERE id IN (SELECT id FROM mc_copy WHERE seen<?)").bind(now - age),
     db.prepare("DELETE FROM mc_blob WHERE id IN (SELECT id FROM mc_copy WHERE seen<?)").bind(now - age),
+    db.prepare("DELETE FROM mc_piece WHERE id IN (SELECT id FROM mc_copy WHERE seen<?)").bind(now - age),
     db.prepare("DELETE FROM mc_up WHERE id IN (SELECT id FROM mc_copy WHERE seen<?)").bind(now - age),
     db.prepare("DELETE FROM mc_copy WHERE seen<?").bind(now - age),
     db.prepare("DELETE FROM mc_part WHERE t<? AND NOT EXISTS (SELECT 1 FROM mc_copy c WHERE c.id=mc_part.id AND c.gen=mc_part.gen)").bind(now - DAY_MS),

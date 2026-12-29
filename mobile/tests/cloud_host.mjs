@@ -74,8 +74,8 @@ async function main(dir, port) {
       if (P.has("net")) net = P.get("net") === "on";
       if (P.has("cut")) cut = +P.get("cut");
       const all = (t) => { try { return DB.db.prepare(t).all(); } catch { return []; } };
-      const copies = all("SELECT * FROM mc_copy"), parts = all("SELECT id,gen,i,LENGTH(d) n FROM mc_part"), blobs = all("SELECT id,h,z,LENGTH(d) n FROM mc_blob");
-      const text = body.length ? all("SELECT * FROM mc_part").concat(all("SELECT * FROM mc_blob"), copies).some((r) => Object.values(r).some((v) => String(v).includes(body.toString()))) : null;
+      const copies = all("SELECT * FROM mc_copy"), parts = all("SELECT id,gen,i,LENGTH(d) n FROM mc_part"), blobs = all("SELECT id,h,z,LENGTH(d) n FROM mc_blob").concat(all("SELECT id,h,z,LENGTH(d) n FROM mc_piece"));
+      const text = body.length ? all("SELECT * FROM mc_part").concat(all("SELECT * FROM mc_blob"), all("SELECT * FROM mc_piece"), copies).some((r) => Object.values(r).some((v) => String(v).includes(body.toString()))) : null;
       s.writeHead(200, { "Content-Type": "application/json" });
       return s.end(JSON.stringify({ copies, parts, blobs, found: text, log: log.splice(0), writes: DB.writes }));
     }

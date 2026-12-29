@@ -46,14 +46,14 @@ function cloud(typed){return ask({t:'pull'},function(d){$('bar').firstChild.styl
   if(d.e==='none'&&NEW){var nw=NEW;NEW=null;return nw.then(function(x){return x?cloud():no(d,typed);});}
   no(d,typed);});}
 function no(d,typed){
-  bad=d.e;if(d.e==='pin'){if(up!==null||typed)pin(d.salt,typed?'الرمز غير صحيح':'');else W.salt=d.salt;return;}
+  bad=d.e;W.left=d.left;if(d.e==='pin'){if(up!==null||typed)pin(d.salt,typed?'الرمز غير صحيح':'');else W.salt=d.salt;return;}
   has().then(function(h){if(done)return;if(h&&d.e==='net'){if(up!==null)goCopy();else bad='have';return;}
    if(up!==null)fail();});}
 function fail(){if(done||bad===null)return;
  if(bad==='have')return goCopy();
  if(bad==='none'&&sv)return goLive();                 // يعمل ولا نسخة له (إصدارٌ أقدم): يُفتح منه دائماً
  if(bad==='pin')return pin(W.salt);
- if(bad==='wait'){say('⏳','محاولاتٌ خاطئة كثيرة','انتظر ربع ساعة ثم أعد المحاولة.');}
+ if(bad==='wait'){var mn=Math.max(1,Math.ceil((W.left||900000)/60000));say('⏳','محاولاتٌ خاطئة كثيرة','انتظر '+(mn<60?mn+' دقيقة':Math.ceil(mn/60)+' ساعة')+' ثم أعد المحاولة.');}
  else if(bad==='none'){say('💤','جهاز البرنامج مطفأ','ولا توجد له نسخةٌ سحابية بعد — تُرفع وحدها بعد دقائق من تشغيل البرنامج. تُفتح هذه الصفحة وحدها حين يعمل.');}
  else if(bad==='net'){say('📶','لا يوجد اتصال','تأكد من إنترنت الجوال — تُعاد المحاولة وحدها.');}
  else say('⚠️','تعذّر فتح النسخة','تُعاد المحاولة وحدها.');
@@ -70,6 +70,13 @@ function begin(){say('☁️','جارٍ فتح الرابط…','',true);
  }).catch(function(){location.replace(live()+sub());});}
 function plain(){  // متصفحٌ بلا عامل (تصفحٌ خفي · نافذةٌ داخل تطبيق): يُفتح الجهاز مباشرةً
  say('🌐','افتح الرابط في كروم أو سفاري','هذا المتصفح لا يستطيع عرض النسخة السحابية. إن كان جهاز البرنامج يعمل فافتحه منه مباشرةً.');btns([{t:'فتح من الجهاز',u:live()}]);}
+// رابطٌ لم يُفتح هنا من قبل، وعلى هذا الجوال رابطٌ آخر محفوظ (أو تطبيق ÀUR): يُسأل مرةً واحدة — فرابطٌ
+// من مجهولٍ على هذا الموقع نفسه لا يعمل بجوار ما حُفظ عليه إلا بموافقة صاحبه
+function fresh(){return st('readonly',function(s){return s.getAllKeys();}).then(function(L){
+  var sw=navigator.serviceWorker;return Promise.resolve((L||[]).length||sw&&sw.getRegistration('/app/').catch(function(){}));}).then(function(x){
+  if(!x)return;return new Promise(function(ok){
+   say('🔗','رابطٌ جديد على هذا الجوال','من جهاز «'+R.h.split('.')[0]+'». افتحه إن كان من برنامجك — ولا تفتح رابطاً أرسله لك مجهول.');
+   btns([{t:'فتح الرابط',f:function(){btns([]);ok();}}]);});});}
 function start(){var h=decodeURIComponent(location.hash.slice(1)),m=h.match(/^([a-z0-9][a-z0-9.-]*\.ts\.net)\/([A-Za-z0-9_-]{8,64})(\/s)?$/),pm=location.pathname.match(/^\/m\/c\/([0-9a-f]{32})/);
  if(!window.crypto||!crypto.subtle||!window.indexedDB)return m?(R={h:m[1],t:m[2],id:'x'},plain()):0;
  var get=m?MC.id(m[2]).then(function(id){return st('readonly',function(s){return s.get(id);}).then(function(o){
@@ -77,7 +84,7 @@ function start(){var h=decodeURIComponent(location.hash.slice(1)),m=h.match(/^([
   :st('readonly',function(s){return s.getAll();}).then(function(L){L=L||[];if(pm)L=L.filter(function(x){return x.id===pm[1];});if(L.length===1){R=L[0];return;}
    if(!L.length){say('🔗','افتح الرابط كما أرسله البرنامج','انسخه من «رابط المدير» في البرنامج كاملاً — ينقص هذا العنوانَ آخرُه.');throw 0;}
    say('📒','أيّ حساب؟','');btns(L.map(function(x){return {t:x.name||x.h.split('.')[0],f:function(){location.href='/m/#'+x.h+'/'+x.t+(x.s?'/s':'');location.reload();}};}));throw 0;});
- get.then(function(){return R.p||MC.proof(R.t,'');}).then(function(p){R.p=p;return st('readwrite',function(s){return s.put(R);});})
+ get.then(function(){return m&&!R.p?fresh():1;}).then(function(){return R.p||MC.proof(R.t,'');}).then(function(p){R.p=p;return st('readwrite',function(s){return s.put(R);});})
  .then(function(){if(!('serviceWorker' in navigator)||!window.caches)return plain();begin();}).catch(function(x){if(x!==0&&R)plain();else if(x!==0)say('⚠️','تعذّر الفتح','جرّب متصفحاً آخر (كروم أو سفاري).');});}
 window.addEventListener('pageshow',function(e){if(e.persisted)location.reload();});
 window.addEventListener('hashchange',function(){location.reload();});

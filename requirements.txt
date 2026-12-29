@@ -15,9 +15,10 @@ PyQt-Fluent-Widgets==1.11.3
 PyQtWebEngine==5.15.7
 
 # اختياري: صور الباركود وQR (النظام يعمل بدونها ويعرض الأرقام/النص بدلاً من الصور)
-python-barcode>=0.15
-qrcode>=7.4
-Pillow>=10.0
+# مثبّتة (5.12.139): ما يُفحص هنا هو ما يُبنى للعملاء — requirements-build.txt
+python-barcode==0.16.1
+qrcode==8.3.1
+Pillow==13.0.0
 
 # للتحزيم كملف exe فقط
 # pyinstaller>=6.0

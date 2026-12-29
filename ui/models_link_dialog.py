@@ -433,12 +433,16 @@ class ModelsLinkDialog(QtWidgets.QDialog):
             su = self.user or {}
             if su.get("is_super") or su.get("role") == "super_admin":
                 tip = (f"روابط كل الحسابات معاً: {s['used'] / 1e6:.1f} ميجا من"
-                       f" {link_cloud.FREE_MB}") if s["used"] else ""
+                       f" {link_cloud.FREE_MB}"
+                       f"\nالكتابة اليومية المجانية: {s['load']}% حتى الآن"
+                       ) if s["used"] else ""
                 if s["used"] > full * 0.75:
                     t += " · ⚠ السحابة تكاد تمتلئ"
             self.cloud_bar.setValue(max(int(s["size"] / full * 1000), 4))
             self.cloud_bar.setToolTip(tip)
             self.cloud_state.setToolTip(tip)
+            if s["gap"] > link_cloud.GAP:
+                t += f" · النسخ اليوم كل {s['gap'] // 60} دقيقة"
             if s["err"]:
                 t += " · تُعاد المحاولة وحدها"
         elif s["busy"] or not s["err"]:

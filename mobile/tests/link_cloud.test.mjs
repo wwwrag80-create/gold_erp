@@ -55,6 +55,19 @@ check("إثباتٌ خاطئ: لا نصف مفتاحٍ ولا بيانات", e.j
 check("وبعد عشرٍ يُقفل — ولو جاء الصحيح", (await call("open", { body: { id, p } })).j.e === "wait");
 NOW += 16 * 60000;
 check("ويعود بعد ربع ساعة", (await call("open", { body: { id, p } })).j.ok === true);
+{ // 5.12.139: نسخةٌ جديدة لا تُصفّر المحاولات، والقفل يطول، والرمز القديم على جوالٍ يسأل وحده لا يقفله
+  const g = hex("g29", 16), guess = (x) => call("open", { body: { id, p: hex("try" + x) } });
+  for (let i = 0; i < 6; i++) await guess(i);
+  await commit(g, P1);
+  for (let i = 6; i < 10; i++) await guess(i);
+  check("ونسخةٌ جديدة بين المحاولات لا تُصفّرها", (await guess(10)).j.e === "wait");
+  let tries = 10, t0 = NOW; while (NOW - t0 < 30 * 864e5) { NOW += 60000 * 5; if ((await guess("n" + NOW)).j.e === "pin") tries++; }
+  check("ومن يخمّن شهراً كاملاً لا يبلغ مئة محاولة (رمزٌ من أربع خانات: عشرة آلاف)", tries < 100, tries);
+  NOW += 25 * 3600e3;
+  check("والصحيح بعد انقضاء القفل يفتح ويبدأ العدّ من جديد", (await call("open", { body: { id, p } })).j.ok === true && n("SELECT bad FROM mc_copy") === 0);
+  for (let i = 0; i < 300; i++) await call("open", { body: { id, p: hex("oldpin") } });
+  check("وجوالٌ يحمل رمزاً قديماً يسأل 300 مرة: لا يقفل الرابط على غيره", (await call("open", { body: { id, p } })).j.ok === true);
+}
 check("والجزء كذلك يُطلب بالإثبات", (await call("part", { body: { id, p: hex("x"), gen: hex("g29", 16), i: 0 } })).j.e === "pin");
 await commit(hex("g29", 16), P1, { p: hex("proof2"), salt: "ab12" });
 check("تغيّر الرمز: القديم لا يفتح", (await call("open", { body: { id, p } })).j.e === "pin" && (await call("open", { body: { id, p } })).j.salt === "ab12" && (await call("open", { body: { id, p: hex("proof2") } })).j.ok);
@@ -74,7 +87,7 @@ console.log("── النسخة قطعاً (5.12.138): يُرفع ما تغيّ
   const add = (hs, o = {}) => call("add", { q: { id: o.id || id, k: o.k || "" }, wk: o.wk || wk, body: hs.map((h) => [H(h), blob(h)]) });
   const com = (gen, o) => call("commit", { wk: o.wk || wk, body: { id, gen: H(gen), p: o.p || p, share, salt: "", v: "v", ...o.b } });
   const op = (b = {}) => call("open", { body: { id, p, f: 2, ...b } }), get = async (hs, pp = p) => (await call("get", { body: { id, p: pp, f: 2, hs: hs.map(H) } }));
-  const blobs = () => DB.db.prepare("SELECT h FROM mc_blob WHERE id=? ORDER BY h").all(id).map((r) => r.h).join() , is = (...L) => blobs() === L.map(H).sort().join();
+  const blobs = () => DB.db.prepare("SELECT h FROM mc_blob WHERE id=?1 UNION ALL SELECT h FROM mc_piece WHERE id=?1 ORDER BY h").all(id).map((r) => r.h).join() , is = (...L) => blobs() === L.map(H).sort().join();
   check("قبل أي رفع: كلها ناقصة", (await call("have", { wk, body: { id, hs: [H("a"), H("b")] } })).j.no?.length === 2);
   await add(["r1", "a", "b"]); await add(["pic"], { k: "p" });
   check("ولم تُعتمد: لا تُفتح", (await op()).j.e === "none");
@@ -94,13 +107,13 @@ console.log("── النسخة قطعاً (5.12.138): يُرفع ما تغيّ
   check("الجديدة تُعتمد بالفرق ويُحذف ما لم يعد فيها في الحال", c2.j.ok && is("r2", "a", "c", "pic") && n("SELECT COUNT(*) FROM mc_up WHERE id='" + id + "'") === 0, [c2.j, blobs()]);
   check("وحجمها مضبوط", c2.j.size === ["r2", "a", "c", "pic"].reduce((z, x) => z + blob(x).length, 0), c2.j);
   check("وفرقٌ على نسخةٍ ليست الحالية يُرفض", (await com("r3", { b: { base: H("r1"), add: [H("r3")], drop: [] } })).j.e === "base");
-  for (let i = 0; i < 288; i++) { await add(["m" + i, "x" + i]); const prev = i ? ["m" + (i - 1), "x" + (i - 1)] : ["r2", "c"]; await com("m" + i, { b: { base: H(prev[0]), add: [H("m" + i), H("x" + i)], drop: prev.map(H) } }); }
+  for (let i = 0; i < 288; i++) { NOW += 5 * 60000; await add(["m" + i, "x" + i]); const prev = i ? ["m" + (i - 1), "x" + (i - 1)] : ["r2", "c"]; await com("m" + i, { b: { base: H(prev[0]), add: [H("m" + i), H("x" + i)], drop: prev.map(H) } }); }
   check("ويومٌ كامل كل خمس دقائق (288 نسخة): تبقى واحدة بحجمها", is("m287", "x287", "a", "pic") && (await op()).j.size === ["m287", "x287", "a", "pic"].reduce((z, x) => z + blob(x).length, 0), blobs());
   await add(["lost"]); await com("m287", { b: { all: ["m287", "x287", "a", "pic"].map(H) } });
   check("ومطابقة اليوم تُزيل ما انقطع رفعه", is("m287", "x287", "a", "pic"));
   check("ولا يكتب إلا جهازه", (await add(["q"], { wk: hex("other") })).j.e === "wk" && (await com("m287", { wk: hex("other"), b: { all: [H("m287")] } })).j.e === "wk");
   check("وأسماءٌ مختلقة لا تُحفظ", (await call("add", { q: { id }, wk, body: [["../x", "AA"], ["Z".repeat(32), "AA"]] })).j.ok && is("m287", "x287", "a", "pic") && (await com("m287", { b: { all: ["x"] } })).j.e === "commit");
-  DB.db.prepare("UPDATE mc_copy SET size=420000000 WHERE id=?").run(id);
+  DB.db.prepare("UPDATE mc_copy SET size=420000000, born=1 WHERE id=?").run(id);
   check("السحابة تكاد تمتلئ: الصور تقف والصفحات تُرفع", (await add(["p2"], { k: "p" })).j.e === "full" && (await add(["s2"])).j.ok);
   DB.db.prepare("UPDATE mc_copy SET size=100 WHERE id=?").run(id);
   await put(G("7"), P1, { id }); await commit(G("7"), P1, { id });
@@ -109,6 +122,34 @@ console.log("── النسخة قطعاً (5.12.138): يُرفع ما تغيّ
   check("ثم الأحدث: القطع محلّ المتصلة", is("r9") && n("SELECT COUNT(*) FROM mc_part WHERE id='" + id + "'") === 0 && (await op()).j.n === 0);
   await call("del", { q: { id }, wk });
   check("والحذف يمحوها كلها", blobs() === "" && (await op()).j.e === "none");
+}
+
+console.log("── الكتابة اليومية المجانية (5.12.139): تتباعد النسخ قبل أن تبلغ الحد، ولا تتوقف");
+{
+  const id = hex("pace", 32), H = (s) => hex(s, 32), day = new Date(NOW).toISOString().slice(0, 10);
+  const add = (hs, o = {}) => call("add", { q: { id: o.id || id }, wk: o.wk || wk, ip: o.ip || "4.4.4.4", body: hs.map((h) => [H(h), "AAAA"]) });
+  const com = (gen, b, o = {}) => call("commit", { wk: o.wk || wk, body: { id: o.id || id, gen: H(gen), p, share, salt: "", v: "v", ...b } });
+  const set = (x, y = 0) => { DB.db.prepare("DELETE FROM fails WHERE k LIKE 'mc|w%'").run(); for (const [k, v] of [["mc|w|", x], ["mc|wn|", y]]) DB.db.prepare("INSERT INTO fails(k,n,exp) VALUES(?,?,?)").run(k + day, v, NOW + 1e9); };
+  await add(["r1", "a", "b"]); let c = await com("r1", { all: ["r1", "a", "b"].map(H) });
+  check("في اليوم العادي: كل خمس دقائق", c.j.ok && c.j.gap === 0 && c.j.day < 5, c.j);
+  const w0 = n("SELECT n FROM fails WHERE k='mc|w|" + day + "'");
+  await add(["r2", "c"]); await com("r2", { base: H("r1"), add: ["r2", "c"].map(H), drop: ["r1", "b"].map(H) });
+  check("وما يُكتب يُعدّ", n("SELECT n FROM fails WHERE k='mc|w|" + day + "'") > w0 + 3);
+  const gaps = []; for (const x of [49000, 55000, 75000, 90000]) { set(x); gaps.push((await call("seen", { q: { id }, wk })).j.gap); }
+  check("وكلما اقترب من الحد تباعدت: 15 دقيقة ثم 30 ثم ساعة", gaps.join() === "0,900,1800,3600", gaps);
+  set(99000); check("وعند الحد تُؤجَّل إلى الغد — والنسخة الموجودة تُفتح", (await add(["r3"])).j.e === "busy" && (await call("open", { body: { id, p, f: 2 } })).j.ok);
+  set(60000, 60000); check("ونسخٌ جديدة كثيرة لا تستهلك يوم من سبق", (await add(["r3"])).j.e === "busy");
+  DB.db.prepare("UPDATE mc_copy SET born=? WHERE id=?").run(NOW - 30 * 864e5, id);
+  check("ومن مضى عليه أسبوع يُكمل", (await add(["r3"])).j.ok);
+  set(0); const id3 = hex("flood", 32); let last; for (let i = 0; i < 260; i++) last = await add(["f"], { id: id3, wk: hex("fw"), ip: "6.6.6.6" });
+  check("وسيلٌ من عنوانٍ واحد يُردّ، وغيره يعمل", last.j.e === "busy" && (await add(["f2"], { ip: "7.7.7.7" })).j.ok);
+  DB.db.prepare("UPDATE mc_copy SET size=310000000 WHERE id=?").run(id3); NOW += 60000;
+  check("ومساحة الجديدة لا تتجاوز نصيبها", (await add(["g"], { id: id3, wk: hex("fw") })).j.e === "full" && (await add(["g"])).j.ok);
+  DB.db.exec("INSERT INTO mc_blob(id,h,z,t,d) SELECT id,h,z,t,d FROM mc_piece WHERE id='" + id + "'; DELETE FROM mc_piece WHERE id='" + id + "'");
+  await add(["r4"]); c = await com("r4", { base: H("r2"), add: [H("r4")], drop: [H("r2")] });
+  check("ونسخةٌ رُفعت قبل التحديث تُقرأ وتُكمَّل كما هي", c.j.ok && (await call("get", { body: { id, p, f: 2, hs: ["a", "c", "r4"].map(H) } })).t.split("\n").length === 3 && (await call("have", { wk, body: { id, hs: ["a", "r2", "r4"].map(H) } })).j.no.join() === H("r2"), c.j);
+  for (const [i, k] of [[id, wk], [id3, hex("fw")]]) await call("del", { q: { id: i }, wk: k });
+  NOW += 864e5;
 }
 
 console.log("── الحدود");

@@ -52,6 +52,33 @@ class _Server(ThreadingHTTPServer):
     # 4.66: صفحة الدليل تطلب عشرات الصور معاً — وطابور الاتصالات الافتراضي
     # (5) يمتلئ تحت الضغط فيرفض ويندوز الزائد فوراً: صورٌ مكسورة «أحياناً»
     request_queue_size = 128
+    # 5.12.139: عنوان الرابط على الإنترنت معروفٌ لمن يمسح العناوين — واتصالٌ
+    # يُفتح ولا يُكمل طلبه كان يحجز خيطاً بلا نهاية (مئاتٌ منها تُثقل البرنامج)
+    MAX_BUSY = 240
+
+    def __init__(self, *a, **k):
+        self._room = threading.BoundedSemaphore(self.MAX_BUSY)
+        super().__init__(*a, **k)
+
+    def process_request(self, request, client_address):
+        if not self._room.acquire(blocking=False):
+            return self.shutdown_request(request)
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._room.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._room.release()
+
+    def handle_error(self, request, client_address):
+        pass                    # جوالٌ أغلق الصفحة قبل أن تصل: ليس عطلاً
+
+
 _docs = {}                       # token → {"no":…, "items":[…], "at":…}
 # 4.52: مساراتٌ إضافية تسجّلها خدماتٌ أخرى على الخادم نفسه والمنفذ نفسه
 # (رابط دليل الموديلات للمدير — `services.models_web`). المفتاح أول جزء
@@ -178,6 +205,10 @@ _ZIP_TYPES = {"text/html", "text/plain", "text/css", "text/javascript", "font/tt
 
 class _Handler(BaseHTTPRequestHandler):
     server_version = "JadeitePhotos/1.0"
+    sys_version = ""
+    timeout = 20                 # ثوانٍ لوصول الطلب — ثم يُغلق (5.12.139)
+    BODY_MAX = 300               # ولجسمه كاملاً (صورةٌ من جوالٍ بطيء)
+    SEND_MAX = 900               # ولإرسال الردّ إليه
 
     def log_message(self, *_a):
         pass                    # لا نلوّث سجل النظام بكل طلب صورة
@@ -218,6 +249,7 @@ class _Handler(BaseHTTPRequestHandler):
             data = gzip.compress(data, compresslevel=6)
             extra["Content-Encoding"] = "gzip"
             extra["Vary"] = "Accept-Encoding"
+        self._slow()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
@@ -234,6 +266,27 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
         except Exception:
             pass
+
+    def _slow(self):
+        """مهلةُ وصول الطلب قصيرة — أما الردّ فقد يكون الجوال بطيئاً."""
+        try:
+            self.connection.settimeout(self.SEND_MAX)
+        except OSError:
+            pass
+
+    def _body(self, n):
+        """جسم الطلب كاملاً — أو None: انقطع أو تجاوز مهلته."""
+        out, got, end = [], 0, time.monotonic() + self.BODY_MAX
+        while got < n:
+            try:
+                b = self.rfile.read1(min(n - got, 65536))
+            except OSError:
+                return None
+            if not b or time.monotonic() > end:
+                return None
+            out.append(b)
+            got += len(b)
+        return b"".join(out)
 
     def _route(self, method, body=None):
         """يمرّر الطلب لمعالجٍ مسجَّل — True إن وُجد له معالج."""
@@ -302,6 +355,7 @@ class _Handler(BaseHTTPRequestHandler):
         except OSError:
             return self._send(404, "غير موجود", "text/plain")
         with fh:
+            self._slow()
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(size))
@@ -332,7 +386,10 @@ class _Handler(BaseHTTPRequestHandler):
             limit = _post_limits.get(first, MAX_POST)
         if n < 0 or n > limit:
             return self._send(413, "<h3>الطلب أكبر من المسموح</h3>")
-        body = self.rfile.read(n) if n else b""
+        body = self._body(n)
+        if body is None:
+            self.close_connection = True
+            return
         if not self._route("POST", body):
             self._send(404, "<h3>غير موجود</h3>")
 

@@ -60,7 +60,7 @@ var MC=(function(){
  function call(api,a,b,ms){var ac=window_AC(),t=setTimeout(function(){if(ac)ac.abort();},ms||30000);
   return fetch(api+'?a='+a,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(b),cache:'no-store',credentials:'omit',signal:ac?ac.signal:undefined})
    .then(function(r){var raw=(a==='part'||a==='get')&&r.headers.get('Content-Type').indexOf('text/plain')===0;
-    return (raw?r.text():r.json()).then(function(x){clearTimeout(t);if(!raw&&!x.ok){var e=new Error(x.e||'?');e.mc=x.e||'?';e.salt=x.salt;throw e;}return x;});},
+    return (raw?r.text():r.json()).then(function(x){clearTimeout(t);if(!raw&&!x.ok){var e=new Error(x.e||'?');e.mc=x.e||'?';e.salt=x.salt;e.left=x.left;throw e;}return x;});},
    function(e){clearTimeout(t);throw e;});}
  function window_AC(){try{return new AbortController();}catch(_){return null;}}
  function un64(s){var b=atob(s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u;}

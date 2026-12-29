@@ -32,9 +32,9 @@ jobs:
       JADEITE_STOCK_GUARD: "on"
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
           cache: pip
@@ -87,7 +87,7 @@ jobs:
           python tools/check_account_profile.py
           python tools/check_plans.py
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: "22"
 
@@ -102,6 +102,8 @@ jobs:
           python tools/check_link_fresh.py
           python tools/check_link_year.py
           python tools/check_link_cloud.py
+          python tools/check_link_guard.py
+          python tools/check_build_libs.py
           python tools/check_link_adopt.py
           python tools/check_link_public.py
           python tools/check_day_feed.py

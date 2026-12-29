@@ -578,8 +578,7 @@ def edit_lock_action(data):
             return {"ok": False, "error": "لا رمز للقفل بعد — اضبطه من "
                     "«🔐 الرموز والأقفال» في الرابط"}
         if m._locked():
-            return {"ok": False, "error": "محاولات كثيرة — انتظر ربع ساعة ثم"
-                                          " حاول ثانيةً"}
+            return {"ok": False, "error": m._lock_text()}
         if not m._pin_ok(h, str(data.get("pin") or "").strip()):
             m._fail()
             return {"ok": False, "error": "الرمز غير صحيح"}
@@ -1986,8 +1985,10 @@ def route(method, rest, query, headers, body, base, csrf, pin_set=False):
     _YV.v = None
     if method == "POST":
         try:
-            data = json.loads((body or b"{}").decode("utf-8", "replace")
-                              or "{}")
+            data = _clean(json.loads((body or b"{}").decode(
+                "utf-8", "replace") or "{}"))
+        except RecursionError:
+            data = None
         except ValueError:
             form = parse_qs((body or b"").decode("utf-8", "replace"),
                             keep_blank_values=True)
@@ -2284,8 +2285,8 @@ def sec_action(data, base, csrf):
                     return _json({"ok": False, "error": "اضبط رمز المدير أولاً"})
                 if h and act in ("set", "clear", "dlock", "dopen", "dkinds"):
                     if m._locked():
-                        return _json({"ok": False, "error": "محاولات كثيرة — "
-                                      "انتظر ربع ساعة ثم حاول ثانيةً"})
+                        return _json({"ok": False,
+                                      "error": m._lock_text()})
                     if not m._pin_ok(h, cur):
                         m._fail()
                         return _json({"ok": False,
@@ -2376,6 +2377,7 @@ def reset_codes(username):
         _set(conn, K_SEC_RESET, datetime.now().strftime("%Y-%m-%d %H:%M"),
              username)
         m._audit(conn, username, "إعادة ضبط رموز رابط المدير من البرنامج")
+    m._fails.clear()                         # ويُفتح القفل بعد المحاولات معها
     return True
 
 
@@ -4857,8 +4859,8 @@ def _unlock(data, base, csrf):
         if not hs:
             return _resp(303, "", headers={"Location": nxt})
         if m._locked():
-            return _resp(429, unlock_page(base, csrf, nxt, "محاولات كثيرة — "
-                                          "انتظر ربع ساعة ثم حاول ثانيةً"))
+            return _resp(429, unlock_page(base, csrf, nxt,
+                                          m._lock_text()))
         pin = str(data.get("pin") or "").strip()
         if not any(m._pin_ok(h, pin) for h in hs):
             m._fail()
@@ -4871,8 +4873,7 @@ def _unlock(data, base, csrf):
     if not h:
         return _resp(303, "", headers={"Location": nxt})
     if m._locked():
-        return _resp(429, unlock_page(base, csrf, nxt, "محاولات كثيرة — "
-                                      "انتظر ربع ساعة ثم حاول ثانيةً"))
+        return _resp(429, unlock_page(base, csrf, nxt, m._lock_text()))
     if not m._pin_ok(h, str(data.get("pin") or "").strip()):
         m._fail()
         return _resp(401, unlock_page(base, csrf, nxt, "الرمز غير صحيح"))
@@ -5494,6 +5495,24 @@ _OPS_JS = r"""
 #  الترحيل — بدوالّ البرنامج نفسها، بعد تحقّقٍ صارم من كل خانة
 # ══════════════════════════════════════════════════════════════════
 
+def _clean(v, deep=0):
+    """ما أرسله الجوال (5.12.139): رقمٌ لا نهاية له أو أكبر مما تحفظه القاعدة،
+    وحرفٌ لا يُكتب ← فارغ، فيُردّ برسالة خانته لا بصفحة خطأ."""
+    if isinstance(v, float):
+        return v if -1e15 < v < 1e15 else None
+    if isinstance(v, int):
+        return v if -2 ** 53 <= v <= 2 ** 53 else None
+    if isinstance(v, str):
+        return v.encode("utf-8", "ignore").decode("utf-8").replace("\0", "")
+    if deep > 8:
+        return None
+    if isinstance(v, list):
+        return [_clean(x, deep + 1) for x in v]
+    if isinstance(v, dict):
+        return {_clean(k): _clean(x, deep + 1) for k, x in v.items()}
+    return v
+
+
 def _f(v, name, lo=0.0, hi=1e9):
     """رقمٌ آمن: لا نصّ ولا سالب ولا ما لا نهاية."""
     try:
@@ -5514,7 +5533,7 @@ def _id(v, name):
         i = int(v)
     except (TypeError, ValueError):
         raise ValueError(f"اختر {name}")
-    if i <= 0:
+    if not 0 < i < 2 ** 53:
         raise ValueError(f"اختر {name}")
     return i
 

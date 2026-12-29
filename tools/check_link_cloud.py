@@ -51,6 +51,7 @@ def check(name, cond, info=""):
 # ══ سحابةٌ مصغّرة في الذاكرة — بقواعد `mobile/site/_worker.js` نفسها ══
 class Cloud(BaseHTTPRequestHandler):
     copies, parts, log, sent, down, slow, full = {}, {}, [], [], False, 0, False
+    gap, day, crowd = 0, 0, False         # 5.12.139: السحابة تطلب التباعد حين تقترب من حدّ اليوم
 
     def log_message(self, *a):
         pass
@@ -72,6 +73,8 @@ class Cloud(BaseHTTPRequestHandler):
             out = {"ok": False, "e": "wk"}
         elif a == "have":
             out["no"] = [h for h in j["hs"] if h not in have]
+        elif a == "add" and c.crowd:
+            out = {"ok": False, "e": "busy"}
         elif a == "add" and c.full and q.get("k") == "p":
             out = {"ok": False, "e": "full"}
         elif a == "add":
@@ -100,6 +103,8 @@ class Cloud(BaseHTTPRequestHandler):
             del c.copies[i]
             for k in [k for k in c.parts if k[0] == i]:
                 del c.parts[k]
+        if out["ok"] and a in ("commit", "seen"):
+            out.update(gap=c.gap, day=c.day)
         b = json.dumps(out).encode()
         self.send_response(200 if out["ok"] else 403)
         self.send_header("Content-Length", str(len(b)))
@@ -435,6 +440,23 @@ g1 = lc.state()["gen"]
 check("والسابقة باقية", Cloud.copies[ID]["gen"] == g1)
 Cloud.down = False
 check("وعادت: تُرفع وحدها", spin(3700, 10) is not None and lc._S["err"] == "")
+Cloud.gap, Cloud.day = 1800, 74           # ازدحمت: نسخةٌ كل نصف ساعة
+reset()
+now[0] += lc.GAP
+post(13)
+spin(900)
+n0 = len(Cloud.log)
+for k in range(60):                       # ساعةٌ من العمل المتواصل
+    post(40 + k)
+    spin(60, 20, False)
+ups = Cloud.log[n0:].count("commit")
+check(f"وازدحام السحابة: تتباعد النسخ كما طلبت ({ups} في الساعة) ويظهر سببه", 1 <= ups <= 3 and lc.status()["gap"] == 1800 and lc.status()["load"] == 74, (ups, lc.status()))
+Cloud.crowd = True
+post(14)
+spin(4000, 20, False)
+check("وبلغت حدّ اليوم: السابقة باقية والسبب مفهوم", lc._S["err"] == "السحابة مشغولة الآن" and Cloud.copies[ID]["gen"], lc._S["err"])
+Cloud.crowd, Cloud.gap, Cloud.day = False, 0, 0
+check("وفي اليوم التالي تعود كل خمس دقائق", spin(7300, 10) is not None and lc._S["err"] == "" and lc.status()["gap"] <= lc.GAP, (lc._S["err"], lc.status()["gap"]))
 
 print("── 5) الرمز والأقفال والرابط الجديد: في الحال")
 with db() as c:

@@ -22,6 +22,8 @@ function copy1(id){return caches.open(C).then(function(c){return c.match(key(id)
  PK[id]={g:g,p:p};p.catch(function(){delete PK[id];});return p;});}
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
 var CSP="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'";
+// سياسة الصفحة من النسخة نفسها — ما لم تفتح باباً إلى موقعٍ آخر
+function safe(s){return s&&/^[a-z0-9':; -]+$/i.test(s)&&!/https?:|wss?:|blob:|filesystem:/i.test(s)?s:CSP;}
 function html(t,csp){return new Response(t,{status:200,headers:{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':csp||CSP,
  'Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','X-MC':'1'}});}
 function note(id,title,text){return html('<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
@@ -56,7 +58,7 @@ function show1(id,r,rel){return copy(id).then(function(pk){
    .replace(/<head>/i,function(m){return m+'<script>window.__mcv=1</script><style>.elockb,.mfoot,#inst,#instmsg,#mcup[hidden]{display:none!important}</style>';})
    .replace(/<body([^>]*)>/i,function(m){return m+bar;});
   var j='<script>'+PAGE_JS.replace('@ID@',id)+'</script>',i=t.lastIndexOf('</body>');t=i>=0?t.slice(0,i)+j+t.slice(i):t+j;
-  return html(t,x.s||CSP);});});}
+  return html(t,safe(x.s));});});}
 // ── بحث الأسماء (بقواعد البرنامج نفسها — كما في models_web._SW_JS) ──
 /*LOOK_JS*/
 function json(x){return new Response(JSON.stringify(x),{status:200,headers:{'Content-Type':'application/json; charset=utf-8','X-MC':'1'}});}
@@ -102,7 +104,7 @@ function up(R){var api=fetch(R.a+'?a=up&h='+encodeURIComponent(R.h),{cache:'no-s
 self.addEventListener('message',function(e){var d=e.data||{},src=e.source;
  function say(m){m.id=d.id;if(d.q)m.q=d.q;if(src)src.postMessage(m);}
  if(d.t==='pull'){e.waitUntil(pull(d.id,function(n,all){say({mc:'part',n:n,all:all});}).then(function(x){if(x===null)throw 0;say({mc:'ok',fresh:x});}).catch(
-  function(x){say({mc:'no',e:x&&x.mc||'net',salt:x&&x.salt});}));return;}
+  function(x){say({mc:'no',e:x&&x.mc||'net',salt:x&&x.salt,left:x&&x.left});}));return;}
  if(d.t==='up'){e.waitUntil(rec(d.id).then(function(R){return R?up(R):0;}).then(function(x){say({mc:'up',up:x});},function(){say({mc:'up',up:0});}));return;}
  if(d.t==='drop'){e.waitUntil(forget(d.id));return;}
  if(d.t!=='mc'||!d.id||Date.now()-(CK[d.id]||0)<(d.now?0:12000))return;CK[d.id]=Date.now();

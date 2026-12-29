@@ -623,7 +623,7 @@ def upload(w, b, had=None):
                  "drop": sorted(old - want)} if old else
                 {"all": sorted(want)})
     j = _tries(lambda: _call("commit", w["wk"], body, timeout=60))
-    return j["size"], j.get("used") or 0
+    return j
 
 
 def _put(w, batch, pics):
@@ -758,7 +758,8 @@ def status():
             "at": st.get("at") if ok else 0,
             "seen": st.get("seen") if ok else 0,
             **{k: (st.get(k) or 0) if ok else 0
-               for k in ("size", "used", "pages", "pics")}, "err": _S["err"],
+               for k in ("size", "used", "pages", "pics", "load")},
+            "gap": _gap(st), "err": _S["err"],
             "busy": _S["busy"]}
 
 
@@ -817,17 +818,18 @@ def once_again(w, rest=REST, st=None):
             return "same"
         had = {}
     try:
-        size, used = upload(w, b, had if st.get("day") == day else None)
+        j = upload(w, b, had if st.get("day") == day else None)
     except (Lost, Refused) as e:
         if isinstance(e, Refused) and str(e) not in ("base", "short"):
             raise
         b = build(w, None, rest, True)       # ضاع منها شيءٌ في السحابة: من أولها
-        size, used = upload(w, b)
+        j = upload(w, b)
     now = _now()
     _save(b["map"], MAP_FILE)
     _save({"f": 2, "id": w["id"], "wk": w["wk"], "kh": _sha(w["mk"]),
            "gen": b["gen"], "sig": b["sig"], "books": b["books"], "v": b["v"],
-           "at": now, "seen": now, "size": size, "used": used,
+           "at": now, "seen": now, "size": j["size"],
+           "used": j.get("used") or 0, **_pace(j),
            "pages": b["pages"], "pics": b["pics"],
            "cut": b["cut"], "lock": w["lock"], "more": b["more"], "day": day})
     return "up"
@@ -841,9 +843,25 @@ def _touch(w, st):
         return ""
     if j.get("gen") != st.get("gen"):
         return ""
-    st.update(seen=_now(), used=j.get("used") or st.get("used") or 0)
+    st.update(seen=_now(), used=j.get("used") or st.get("used") or 0,
+              **_pace(j))
     _save(st)
     return "seen"
+
+
+def _pace(j):
+    """5.12.139: السحابة المجانية تكتب قدراً محدوداً كل يوم لكل الحسابات معاً —
+    فإن اقتربت منه قالت: تباعَدوا (`gap` ثانية). `load`: كم بلغت اليوم %."""
+    return {"gap": min(int(j.get("gap") or 0), 3600),
+            "load": int(j.get("day") or 0)}
+
+
+def _gap(st):
+    """ثوانٍ بين نسختين: خمس دقائق — أو أكثر إن طلبت السحابة ذلك اليوم."""
+    try:
+        return max(GAP, min(int(st.get("gap") or 0), 3600))
+    except (TypeError, ValueError):
+        return GAP
 
 
 def pending(now=None):
@@ -859,8 +877,8 @@ def pending(now=None):
     if st.get("v") == v:
         _S["first"] = 0.0
         return bool(st.get("more")) \
-            or now - float(st.get("seen") or 0) >= SEEN
-    return now - _S["try"] >= GAP and now - _S["first"] >= QUIET
+            or now - float(st.get("seen") or 0) >= max(SEEN, _gap(st))
+    return now - _S["try"] >= _gap(st) and now - _S["first"] >= QUIET
 
 
 def _go(tid, rest=REST):
@@ -875,6 +893,7 @@ def _go(tid, rest=REST):
         if str(e) == "full":
             _S["noimg"] = _now() + 86400     # بلا صورٍ جديدة يوماً، والصفحات تُرفع
         _S["err"] = {"full": "مساحة السحابة ممتلئة", "wk": "النسخة لجهازٍ آخر",
+                     "busy": "السحابة مشغولة الآن",
                      "limit": "محاولات كثيرة اليوم"}.get(str(e), str(e))
         _S["next"] = _now() + RETRY[-1 if str(e) != "full" else 0]
     except Exception as e:                           # noqa: BLE001

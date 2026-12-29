@@ -94,7 +94,14 @@ const kill = p => new Promise(r => { p.on('exit', () => r()); p.kill('SIGKILL');
       check('والبحث عن الأسماء يعمل', f.length && /عميل النسخة/.test(f[0].label), f);
       const po = await pg.evaluate(async () => (await fetch(document.documentElement.dataset.base + '/api/post/receipt', { method: 'POST', body: '{}' })).json());
       check('والإرسال يُرفض بلطف', po.ok === false && /للعرض/.test(po.error));
-      check('ولا يسأل الصفحةُ جهازاً (لا ‎/ver)', await pg.evaluate(() => !performance.getEntriesByType('resource').some(r => /\/ver|imgver/.test(r.name)))); await ctx.close();
+      check('ولا يسأل الصفحةُ جهازاً (لا ‎/ver)', await pg.evaluate(() => !performance.getEntriesByType('resource').some(r => /\/ver|imgver/.test(r.name))));
+      { // 5.12.139: رابطٌ آخر على الجوال نفسه لا يعمل بجوار المحفوظ إلا بموافقة صاحبه
+        const other = new URL(pg.url()).origin + '/m/#stranger.tail9.ts.net/abcdefgh12345678', ids = () => pg.evaluate(() => new Promise(ok => { const q = indexedDB.open('mc', 1); q.onsuccess = () => { const r = q.result.transaction('l').objectStore('l').getAllKeys(); r.onsuccess = () => ok(r.result.length); }; }));
+        await pg.goto('about:blank'); await pg.goto(other);
+        check('رابطٌ من جهازٍ آخر: يُسأل صاحب الجوال أولاً ولا يُحفظ', await until(async () => /رابطٌ جديد على هذا الجوال/.test(await txt(pg)) && /stranger/.test(await txt(pg)), 8000) && await ids() === 1, await txt(pg)); await shot(pg, '6-stranger');
+        await pg.click('#bt button'); check('وبموافقته يُفتح كالمعتاد', await until(async () => await ids() === 2, 8000), await txt(pg));
+        await pg.goto('about:blank'); await pg.goto(link); check('ورابطه هو يُفتح بلا سؤال', await at(pg, COPY, 20000), await txt(pg)); }
+      await ctx.close();
 
     }
     if (PART === 'all' || PART === 'swap') {
@@ -165,7 +172,7 @@ const kill = p => new Promise(r => { p.on('exit', () => r()); p.kill('SIGKILL');
       const st = cfg.url + '/stmt?acc=' + cfg.acc + '&per=all';
       await pg.goto(cfg.url); await until(() => pg.evaluate(async b => !!(await (await caches.open('mw-pages-v1')).match(b + '/offline/cloud')) && !!navigator.serviceWorker.controller, cfg.url), 40000);
       check('مفتاح النسخة وصل الجوال مع قائمة صفحاته', await pg.evaluate(async b => !!(await (await caches.open('mw-pages-v1')).match(b + '/offline/cloud')), cfg.url));
-      await until(() => pg.evaluate(async u => !!(await (await caches.open('mw-pages-v1')).match(u)), st), 40000);
+      await until(() => pg.evaluate(async u => !!(await (await caches.open('mw-pages-v1')).match(u)), cfg.url + '/stmt?acc=' + cfg.acc), 40000);
       await pg.goto(st); const n0 = ((await txt(pg)).match(/777/g) || []).length;
       await pg.goto('about:blank'); await until(() => new Date().getSeconds() < 3 || true, 10); await nap(61000 - (Date.now() % 60000));   // دقيقةٌ جديدة: الوقت بالدقائق
       await cmd('acc cash صندوق الليل'); await cmd('post'); const s = await push(); await pcOff();

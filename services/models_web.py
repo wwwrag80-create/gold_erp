@@ -81,7 +81,12 @@ IMG_CHECK_S = 20                     # الصفحة المفتوحة تتحقّ�
 LOCK_AFTER, LOCK_WINDOW = 10, 15 * 60
 
 _lock = threading.Lock()
-_fails = []                          # أوقات محاولات رمز الدخول الخاطئة
+_fails = []                          # محاولات الرموز الخاطئة (وقتها، أيّ رمز)
+_tried = threading.local()           # آخر رمزٍ قورن في هذا الخيط
+# 5.12.139: كانت عشر محاولاتٍ كل ربع ساعة بلا نهاية — ورمزٌ من أربع خاناتٍ
+# يُخمَّن بها في أيام. الآن يطول القفل كلما تكررت، ويعود من أوله بعد الصحيح
+_LOCKS = ((40, 24 * 3600, "إلى الغد"), (30, 6 * 3600, "ست ساعات"),
+          (20, 3600, "ساعة"), (LOCK_AFTER, LOCK_WINDOW, "ربع ساعة"))
 _thumbs = OrderedDict()              # (المسار, التعديل, العرض) → بايتات
 _thumb_bytes = [0]
 # 4.66: تصغير الصور ثقيل — ثلاثٌ معاً على الأكثر، والبقية تنتظر دورها بدل
@@ -169,7 +174,12 @@ def _pin_ok(stored, pin):
         salt, _h = stored.split("$", 1)
     except ValueError:
         return False
-    return hmac.compare_digest(_hash_pin(pin, salt), stored)
+    ok = hmac.compare_digest(_hash_pin(pin, salt), stored)
+    _tried.h = stored
+    if ok:
+        with _lock:
+            _fails[:] = [x for x in _fails if x[1] != stored]
+    return ok
 
 
 def _audit(conn, username, text):
@@ -711,15 +721,24 @@ def _cookies(headers):
 
 
 def _locked():
+    """كم يُنتظر بعد محاولاتٍ خاطئة («ربع ساعة» · «ساعة» …) — أو «»."""
     now = time.time()
     with _lock:
-        _fails[:] = [t for t in _fails if now - t < LOCK_WINDOW]
-        return len(_fails) >= LOCK_AFTER
+        _fails[:] = [x for x in _fails if now - x[0] < 7 * 86400]
+        for n, wait, text in _LOCKS:
+            if len(_fails) >= n:
+                return text if now - _fails[-1][0] < wait else ""
+    return ""
+
+
+def _lock_text():
+    w = _locked() or "ربع ساعة"
+    return f"محاولات كثيرة — انتظر {w} ثم حاول ثانيةً"
 
 
 def _fail():
     with _lock:
-        _fails.append(time.time())
+        _fails.append((time.time(), getattr(_tried, "h", "")))
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -1686,6 +1705,13 @@ def _locate_tenant(token):
     hit = _LOCATED.get(tok)
     if hit and time.monotonic() - hit[1] < 60:
         return hit[0]
+    # 5.12.139: رموزٌ وهمية من ماسحٍ على الإنترنت لا تفتح القواعد كل مرة، ولا
+    # تتراكم في الذاكرة: عشرون بحثاً في الدقيقة تكفي أي جوالٍ حقيقي
+    now = time.monotonic()
+    for k in [k for k, x in list(_LOCATED.items()) if now - x[1] >= 60]:
+        _LOCATED.pop(k, None)
+    if len(_LOCATED) >= 20:
+        return None
     found = None
     try:
         dbs = tenant_db.list_tenant_dbs(config.BASE_DIR)
@@ -1721,7 +1747,10 @@ def handle(method, parts, query, headers, body):
         return _resp(200, '{"ok":1}', "application/json",
                      {"Cache-Control": "no-store",
                       "Access-Control-Allow-Origin": "*"})
-    r = _route(method, parts, query, headers, body)
+    try:
+        r = _route(method, parts, query, headers, body)
+    except (OverflowError, UnicodeEncodeError):   # عنوانٌ مكتوبٌ باليد
+        return _resp(404, "غير موجود")
     try:
         h = r.get("headers") or {}
         b = r.get("body")
@@ -1889,8 +1918,7 @@ def _handle_once(method, parts, query, headers, body):
         if not pin_hash:
             return _resp(303, "", headers={"Location": base})
         if _locked():
-            return _resp(429, login_page(base, "محاولات كثيرة — انتظر ربع"
-                                               " ساعة ثم حاول ثانيةً"),
+            return _resp(429, login_page(base, _lock_text()),
                          headers=_NO_SAVE)
         form = parse_qs((body or b"").decode("utf-8", "replace"))
         pin = (form.get("pin") or [""])[-1].strip()
