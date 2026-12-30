@@ -759,17 +759,23 @@ class SuperAdminScreen(QtWidgets.QWidget):
     def _set_cloud(self, tid, on):
         """5.12.141: النسخة السحابية لرابط حسابٍ واحد — وباقي خطته كما هي.
 
-        تُقرأ خطته من الخادم أولاً: القائمة على الشاشة قد تكون أقدم منها."""
-        from services import cloud_auth, plan
-        p = self._admin(cloud_auth.list_plans).get(tid)
-        if not p:
-            raise ValueError("لا خطة محفوظة لهذا الحساب — اضبطها من «⚙ النوع"
-                             " والشاشات والاشتراك والأجهزة»")
-        self._admin(lambda: cloud_auth.set_plan(
-            tid, p["type"], plan.with_cloud(p, on), p["expires_at"],
-            p["max_devices"]))
+        تُقرأ خطته من الخادم أولاً: القائمة على الشاشة قد تكون أقدم منها.
+        ويعيد: هل حُفظ؟ (وإلا قيل السبب)"""
+        try:
+            from services import cloud_auth, plan
+            p = self._admin(cloud_auth.list_plans).get(tid)
+            if not p:
+                raise ValueError("لا خطة محفوظة لهذا الحساب — اضبطها من «⚙"
+                                 " النوع والشاشات والاشتراك والأجهزة»")
+            self._admin(lambda: cloud_auth.set_plan(
+                tid, p["type"], plan.with_cloud(p, on), p["expires_at"],
+                p["max_devices"]))
+        except Exception as e:                         # noqa: BLE001
+            err(QtWidgets.QApplication.activeWindow() or self, e)
+            return False
         self.plans[tid] = dict(p, no_cloud=not on)
         self._note_cloud(tid, on)
+        return True
 
     @staticmethod
     def _note_cloud(tid, on):

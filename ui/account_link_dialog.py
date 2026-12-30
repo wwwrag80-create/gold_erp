@@ -121,14 +121,10 @@ class AccountLinkDialog(QtWidgets.QDialog):
         self.show_links(links or [], need_sql)
 
     def _cloud_toggled(self, on):
-        try:
-            self._on_cloud(on)
-        except Exception as e:                         # noqa: BLE001
+        if not self._on_cloud(on):       # قيل السبب — والعلامة كما كانت
             self.cloud.blockSignals(True)
             self.cloud.setChecked(not on)
             self.cloud.blockSignals(False)
-            from ui.widgets.common import err
-            err(self, e)
             return
         self._cloud = on
         self.cloud_note.setText(

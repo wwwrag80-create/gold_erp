@@ -120,7 +120,8 @@ LINKS = [{"url": "https://fac.tail1.ts.net/m/abcdefgh12345", "mode": "funnel",
 SET = []
 dlg = ald.AccountLinkDialog(None, "محل الواحة", lambda: (LINKS, False),
                             links=LINKS, probe=lambda *a, **k: True,
-                            cloud=False, on_cloud=SET.append)
+                            cloud=False,
+                            on_cloud=lambda on: SET.append(on) or True)
 dlg.show()
 end = time.time() + 1
 while time.time() < end:
@@ -149,18 +150,49 @@ check("و«فتح»: بالسحابة رابطٌ يفتح والجهاز مطف�
       and WENT[0] != WENT[1] and SET == [True, False, True], (WENT, SET))
 
 
-def boom(_on):
+from ui import super_admin_screen as sas  # noqa: E402
+
+SAID, KEPT = [], {}
+sas.err = lambda _p, e: SAID.append(str(e))
+_lp, _sp = cloud_auth.list_plans, cloud_auth.set_plan
+
+
+class Screen(sas.SuperAdminScreen):
+    def __init__(self):
+        self.plans = {}
+
+    def _admin(self, fn):
+        return fn()
+
+
+def no_net(*a):
     raise ValueError("لا اتصال")
 
 
-SAID = []
-import ui.widgets.common as wc  # noqa: E402
-
-wc.err = lambda *a, **k: SAID.append(str(a[-1]))
-dlg._on_cloud = boom
+sc = Screen.__new__(Screen)
+QtWidgets.QWidget.__init__(sc)
+sc.plans = {}
+one = plan.normalize({"type": "shop", "screens": CASES["زرّ الحذف مخفي"],
+                      "expires_at": "2027-05-05", "max_devices": 2})
+dlg._on_cloud = lambda on: sc._set_cloud("F-1", on)
+now = dlg.cloud.isChecked()
+cloud_auth.list_plans = no_net
+dlg.cloud.click()
+cloud_auth.list_plans = lambda: {}
 dlg.cloud.click()
 check("وإن تعذّر الحفظ تعود العلامة كما كانت ويُقال السبب",
-      dlg.cloud.isChecked() and SAID == ["لا اتصال"], SAID)
+      dlg.cloud.isChecked() == now and SAID[:1] == ["لا اتصال"]
+      and len(SAID) == 2 and "لا خطة" in SAID[1], SAID)
+cloud_auth.list_plans = lambda: {"F-1": one}
+cloud_auth.set_plan = lambda *a: KEPT.update(a=a)
+_nc, cloud_auth.note_cloud = cloud_auth.note_cloud, no_net
+dlg.cloud.click()
+cloud_auth.note_cloud = _nc
+cloud_auth.list_plans, cloud_auth.set_plan = _lp, _sp
+check("وما حفظه الخادم لا يُقال «فشل» وإن تعذّر حفظه على هذا الجهاز",
+      dlg.cloud.isChecked() != now and len(SAID) == 2
+      and KEPT["a"][0] == "F-1" and KEPT["a"][3:] == ("2027-05-05", 2)
+      and plan.normalize({"screens": KEPT["a"][2]})["no_delete"], (SAID, KEPT))
 dlg.close()
 
 print("── 3) جهاز العميل")
