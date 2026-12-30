@@ -532,10 +532,11 @@ class Meter(QtWidgets.QWidget):
 
         def line(x, y, ww, hh, txt, px, col, bold=False):
             r = QtCore.QRectF(x, y, ww, hh)
-            f = fit_font(font(px, bold), txt, ww, 8)
-            p.setFont(f)
+            f = font(px, bold)
+            r.translate(0, ink_shift(f, hh))
+            p.setFont(fit_font(f, txt, ww, 8))
             p.setPen(col)
-            p.drawText(r, int(R), txt)
+            p.drawText(r, int(R) | QtCore.Qt.TextDontClip, txt)
 
         soft, faint = _c("#F6E9C6", 235), _c("#E8DAB4", 185)
         if self._tone == "cash":

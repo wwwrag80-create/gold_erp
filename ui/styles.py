@@ -96,6 +96,9 @@ QPlainTextEdit {
   selection-color: @ink2; font-weight: 500; }
 QLineEdit, QDoubleSpinBox, QSpinBox, QComboBox, QDateEdit {
   min-height: 22px; }
+/* 5.12.145: الارتفاع نفسه والحشو أقلّ — القائمة تقصّ نصّها على داخل حشوها،
+   فكانت نقطتا الياء تختفيان («الرئيسى») */
+QComboBox { padding: 3px 10px; min-height: 28px; }
 QLineEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus, QComboBox:focus,
 QDateEdit:focus, QTextEdit:focus, QPlainTextEdit:focus {
   border: 2px solid @goldBright; background: @focusBg; }
