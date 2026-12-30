@@ -28,6 +28,7 @@ from database.database import db
 from models import mfg_dept_summary as ms
 from services import karat_view as kv
 from services import numfmt as _nf
+from services import year_db
 from ui.widgets.common import date_edit, dstr, err, make_table
 from ui.widgets.wrap_row import WrapRow
 
@@ -265,6 +266,7 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
         self._sys = {}
         self._sys_d = {}
         self._show_other = False
+        self._other = None
 
         # ── الفترة ──
         self.mode = kit.ComboBox()
@@ -401,7 +403,8 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
             self.d_from.setDate(QtCore.QDate.fromString(d1, "yyyy-MM-dd"))
             self.d_to.setDate(QtCore.QDate.fromString(d2, "yyyy-MM-dd"))
         try:
-            with db(readonly=True) as conn:
+            # 5.12.145: شهرٌ من سنةٍ لها قاعدتها يُقرأ منها — للاطلاع
+            with year_db.reader(d2) as (conn, self._other):
                 wl_rows, wl_total = ms.ledger_losses(conn, d1, d2)
                 sysv = ms.system(conn, d1, d2)
                 man = ms.manual(conn, d1, d2)
@@ -499,7 +502,8 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
                         cell.setFont(f)
                 else:
                     it = self.t_bal.item(1, c)
-                    it.setFlags(it.flags() | QtCore.Qt.ItemIsEditable)
+                    if not self._other:
+                        it.setFlags(it.flags() | QtCore.Qt.ItemIsEditable)
                     it.setBackground(real_bg)
                     it.setToolTip("اكتب الرصيد الواقعي (نقرتان أو اكتب مباشرة)")
         finally:
@@ -660,7 +664,8 @@ class MfgDeptSummaryScreen(QtWidgets.QWidget):
         from ui.mfg_costs_screen import MONTHS
         from ui.widgets.common import title_label
         self._months = MONTHS
-        today = QtCore.QDate.currentDate()
+        from services import work_year
+        today = work_year.qref()        # الشهر الجاري في السنة المفتوحة
         self.month = kit.ComboBox()
         for i, m in enumerate(MONTHS, 1):
             self.month.addItem(m, i)

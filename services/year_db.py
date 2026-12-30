@@ -28,6 +28,7 @@
 **السجلّ** `years.json` في مجلّد المصنع: السنوات المستقلة، وسنة عمل كل
 مستخدم — يُقرأ قبل فتح أي قاعدة.
 """
+import contextlib
 import json
 import os
 import pathlib
@@ -44,6 +45,7 @@ KEEP_TABLES = {
     "accounts", "app_settings", "entities", "entity_types", "employees",
     "fatoora_buyers", "wage_agreements", "users", "cloud_assets",
     "schema_baseline", "schema_migrations",
+    "salary_rates",                      # الراتب الأساسي بشهر بدايته
 }
 # 5.12.81: عدّادات الترقيم (`doc_sequences`) لا تنتقل — كل سنةٍ مستقلة تبدأ
 # أرقام مستنداتها من 1 (S-00001 · RV-00001 …) كما طلب صاحب النظام؛ ورقم
@@ -214,6 +216,45 @@ def db_for_date(day):
         return None
     fr = [f for f in fresh_years() if year_start(f) <= d]
     return fr[-1] if fr else None
+
+
+@contextlib.contextmanager
+def reader(day):
+    """(اتصال قراءة، السنة) للقاعدة التي فيها يومٌ بعينه (5.12.145).
+
+    `السنة` None: اليوم في القاعدة المفتوحة. وإلا فهو من سنةٍ لها قاعدتها:
+    اتصالٌ لا يكتب فيها — شهرٌ مضى يُعرض بأرقامه وإن انتقل البرنامج إلى
+    السنة الجديدة، ولا يُسجَّل فيه شيءٌ من غير سنته."""
+    from services import tenant_db
+    own = db_for_date(day)
+    if own == tenant_db.effective_year():
+        from database.database import db
+        with db(readonly=True) as conn:
+            yield conn, None
+        return
+    c = _ro(year_db_path(own) if own else main_db_path())
+    try:
+        yield c, db_label(own, day)
+    finally:
+        c.close()
+
+
+@contextlib.contextmanager
+def conn_for(day, conn):
+    """`conn` نفسه إن كان اليوم في القاعدة المفتوحة، وإلا اتصال قراءةٍ من
+    قاعدة سنته — لقالب طباعةٍ يُعطى تاريخاً من سنةٍ أخرى."""
+    if other_year(day) is None:
+        yield conn
+        return
+    with reader(day) as (c, _y):
+        yield c
+
+
+def other_year(day):
+    """سنةُ يومٍ ليس في القاعدة المفتوحة — أو None إن كان فيها."""
+    from services import tenant_db
+    own = db_for_date(day)
+    return None if own == tenant_db.effective_year() else db_label(own, day)
 
 
 def next_start_after(db_year):

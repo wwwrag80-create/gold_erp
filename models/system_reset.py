@@ -23,7 +23,7 @@ DATA_TABLES = [
     "fixing_ops", "purchases",
     "shrinkage_ops",
     "payroll_ledger", "employees",
-    "mfg_targets", "mfg_salaries",
+    "mfg_targets", "mfg_salaries", "salary_rates",
     "worker_production", "worker_production_rates",
     "model_order_lines", "model_orders",
     "entities", "accounts",

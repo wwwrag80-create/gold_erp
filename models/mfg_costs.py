@@ -11,11 +11,18 @@
 فيظهر في كشف المصروف سطرٌ باسم كل عامل، وفي كشف حساب العامل راتبه
 دائناً مع سُلفه مدينةً والصافي آلياً.
 
-**عمود «عليه (مدين)»** رصيدُ العامل في كشف حسابه إلى هذه اللحظة:
-راتبُه المُرحَّل دائن وسنداتُ صرفه مدينة. فإن بقي الرصيد مديناً فقد
-أخذ أكثر مما استحقّ والفرق باقٍ عليه، وإن كان دائناً فلا شيء عليه
-ويُترك العمود فارغاً. وهو أصدق من «مسحوبات الشهر» وحدها، لأنه يحمل
-باقي الشهور السابقة أيضاً.
+**عمود «الرصيد»** رصيدُ العامل في كشف حسابه **آخرَ الشهر المعروض**:
+راتبُه المُرحَّل دائن وسنداتُ صرفه مدينة — بالسالب ما عليه وبالموجب ما
+له. وهو أصدق من «مسحوبات الشهر» وحدها، لأنه يحمل باقي الشهور السابقة.
+
+**كل شهرٍ بأرقامه (5.12.145)** — لا يغيّر شهراً مضى ما يُسجَّل بعده:
+
+  · الرصيد والمستحق إلى آخر الشهر المعروض (كانا «إلى هذه اللحظة» فيتغيّر
+    الشهر الماضي مع كل سند صرفٍ جديد).
+  · الراتب المرحّل يُعرض كما رُحّل بكل أعمدته (`snap`) — لا يُحسب من جديد
+    من التارجت وإنتاج العمال، فلا يخالف قيدَه.
+  · الأساسي راتبُ ذلك الشهر (`salary_rates`): التغيير من شهره وما بعده.
+  · الأسماء أهلُ ذلك الشهر: من أُضيف أو تُرك بعده لا يغيّره.
 
 ولا يُطرح شيء من الصافي عند الترحيل: السحب قُيّد يوم وقوعه بسند
 صرف، فطرحُه من الصافي المُرحَّل يخصمه مرتين. الصافي استحقاقُه
@@ -23,7 +30,9 @@
 − ما عليه، للعرض والطباعة لا للترحيل.
 """
 import calendar
+import sqlite3
 
+from models import salary_rates
 from models.accounts import acc_id
 from services.accounting_engine import post_entry
 from services.audit import log_action
@@ -77,6 +86,13 @@ CREATE TABLE IF NOT EXISTS mfg_salaries(
   net_salary REAL DEFAULT 0,
   is_posted INTEGER DEFAULT 0,
   entry_id INTEGER,
+  hours REAL,
+  overtime_hours REAL,
+  absence REAL,
+  deduction REAL,
+  staff_kind TEXT,
+  target_manual INTEGER,
+  snap INTEGER DEFAULT 0,
   updated_at TEXT DEFAULT (datetime('now','localtime')),
   UNIQUE(period, employee_id)
 );
@@ -97,6 +113,7 @@ def ensure_schema(conn):
         if stmt:
             conn.execute(stmt)
 
+    salary_rates.ensure_schema(conn)
     # ترقية ذاتية: أضف الأعمدة الناقصة لكل جدول في المخطط
     for m in re.finditer(r"CREATE TABLE IF NOT EXISTS (\w+)\((.*?)\n\)",
                          SCHEMA, re.S):
@@ -290,6 +307,71 @@ def balance_now(conn, employee_id):
     return round(cash, 2) if abs(cash) > 0.004 else 0.0
 
 
+def month_end(period):
+    return _period_range(period)[1]
+
+
+# قيد راتب شهرٍ يُحسب لشهره لا بتاريخه: راتب ديسمبر يُنزَل في 2 يناير وهو
+# من ديسمبر. وإقفال السنة وافتتاحها يصفّران الرصيد ويعيدانه — فلا يُحسبان
+_SAL_PERIOD = ("COALESCE((SELECT s.period FROM mfg_salaries s"
+               " WHERE s.entry_id=e.id LIMIT 1),"
+               " (SELECT p.period FROM payroll_ledger p WHERE"
+               " p.entry_id=e.id AND p.kind='accrual' LIMIT 1))")
+
+
+def account_of(conn, employee_id):
+    """حساب الموظف الشخصي — القائمُ أولاً ثم من حُذفت بطاقته."""
+    r = conn.execute(
+        "SELECT account_id FROM entities WHERE employee_id=?"
+        " AND account_id IS NOT NULL ORDER BY is_deleted, id DESC LIMIT 1",
+        (employee_id,)).fetchone()
+    return r["account_id"] if r else None
+
+
+def balance_at(conn, employee_id, period):
+    """رصيده في كشف حسابه آخرَ الشهر `period` — موجبٌ عليه، سالبٌ له.
+
+    5.12.145: كان الرصيد «الآن» لأي شهرٍ يُعرض، فيتغيّر الشهر الماضي مع كل
+    سند صرفٍ أو راتبٍ بعده. وفي الشهر الجاري هو الرصيد الآن نفسه."""
+    acc = account_of(conn, employee_id)
+    if not acc:
+        return 0.0
+    r = conn.execute(
+        "SELECT COALESCE(SUM(l.cash_debit-l.cash_credit),0) c"
+        " FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id"
+        " WHERE e.is_deleted=0 AND l.account_id=?"
+        " AND COALESCE(e.source_table,'') NOT IN ('year_close','year_open')"
+        f" AND COALESCE({_SAL_PERIOD}, substr(e.entry_date,1,7))<=?",
+        (acc, period)).fetchone()
+    v = round(float(r["c"] or 0), 2)
+    return v if abs(v) > 0.004 else 0.0
+
+
+def month_statement(conn, employee_id, period):
+    """أسطر كشف حسابه إلى آخر الشهر — ختامُها `balance_at` نفسه."""
+    from models import journal
+    acc = account_of(conn, employee_id)
+    if not acc:
+        raise ValueError("لا حساب لهذا العامل في الدليل")
+    own = {r["id"]: r["p"] for r in conn.execute(
+        f"SELECT e.id, {_SAL_PERIOD} p FROM journal_entries e JOIN"
+        " journal_lines l ON l.entry_id=e.id WHERE l.account_id=?"
+        " AND e.is_deleted=0", (acc,)) if r["p"]}
+    out, bal = [], 0.0
+    for x in journal.statement(conn, acc, "1900-01-01", "9999-12-31"):
+        if x.get("src") in ("year_close", "year_open") or \
+                x.get("op") == "رصيد سابق":
+            continue
+        if (own.get(x.get("eid")) or str(x.get("date"))[:7]) > period:
+            continue
+        x = dict(x)
+        bal = round(bal + float(x.get("cd") or 0) - float(x.get("cc") or 0),
+                    2)
+        x["cbal"] = bal
+        out.append(x)
+    return out
+
+
 def bal_text(v):
     """الرصيد رقماً بإشارته (4.50): عليه ← سالب «-1,200.00» · له ← موجب
     «500.00» · والصفر فراغ.
@@ -375,6 +457,11 @@ def compute_salary_row(r):
         except (TypeError, ValueError):
             return d
 
+    if r.get("rec") and r.get("is_posted"):
+        # راتبٌ مرحّل لم يُعدَّل: أرقامه المسجَّلة كما هي — لا تُحسب من جديد
+        owed = round(_f("owed"), 2)
+        return dict(r["rec"], draws=round(_f("draw_cash") + _f("draw_bank"),
+                                          2), owed=owed, due=round(-owed, 2))
     basic = _f("basic_salary")
     ot_hours = _f("overtime_hours")
     rate = _f("overtime_rate", DEFAULT_OVERTIME_RATE)
@@ -397,8 +484,7 @@ def compute_salary_row(r):
     draws = round(_f("draw_cash") + _f("draw_bank"), 2)
     # **المستحق = الصافي − ما عليه في الدفتر** لا − مسحوبات الشهر:
     # العامل قد يدخل الشهر وعليه باقٍ من شهرٍ سابق، أو له رصيد.
-    # وكشفُ حسابه يجمع ذلك كلَّه إلى هذه اللحظة، فهو أصدق أساسٍ
-    # لسؤال «كم أدفع له الآن؟».
+    # وكشفُ حسابه يجمع ذلك كلَّه إلى آخر الشهر (`balance_at`).
     # و«owed» رصيدُه بإشارته (4.48): موجبٌ عليه، سالبٌ له. فإن رُحِّل
     # راتبُ الشهر فقد دخل الرصيدَ نفسه — والمستحق حينها ما له فيه
     # وحده، لا الصافي مرةً ثانية.
@@ -527,9 +613,13 @@ _SECT_KEY = "mfg_staff_sections"
 
 
 def load_sections(conn):
-    """{"target": {"add": [...], "hide": [...]}, "salary": {...}}"""
+    """{"target": {"add": [...], "hide": [...], "off": {...}}, …}
+
+    `off` (5.12.145): أشهرُ من أُزيل — {المعرّف: [[من، إلى]…]} و`إلى` الشهر
+    الذي أُعيد فيه (None: ما زال مُزالاً). فالإزالة من شهرٍ لا تُنقص ما قبله،
+    والإعادة لا تزيد أشهرَ غيابه. و`hide` بلا مدّةٍ مُزالٌ من كل الأشهر."""
     import json
-    out = {k: {"add": [], "hide": []} for k in SECTIONS}
+    out = {k: {"add": [], "hide": [], "off": {}} for k in SECTIONS}
     try:
         from models import fiscal
         raw = fiscal.get_setting(conn, _SECT_KEY, "")
@@ -539,6 +629,10 @@ def load_sections(conn):
                 out[k][part] = sorted({int(x) for x in
                                        (d.get(k, {}).get(part) or [])
                                        if str(x).lstrip("-").isdigit()})
+            out[k]["off"] = {
+                int(x): [[str(a or ""), (str(b) if b else None)]
+                         for a, b in v]
+                for x, v in (d.get(k, {}).get("off") or {}).items()}
     except Exception:
         pass
     return out
@@ -549,10 +643,22 @@ def save_sections(conn, d, username=None):
     from models import fiscal
     clean = {k: {"add": sorted({int(x) for x in d.get(k, {}).get("add", [])}),
                  "hide": sorted({int(x) for x in
-                                 d.get(k, {}).get("hide", [])})}
+                                 d.get(k, {}).get("hide", [])}),
+                 "off": {str(int(x)): v for x, v in
+                         (d.get(k, {}).get("off") or {}).items() if v}}
              for k in SECTIONS}
     fiscal.set_setting(conn, _SECT_KEY, json.dumps(clean), username)
     return clean
+
+
+def _off_in(sec, employee_id, period):
+    """أهو مُزالٌ من الجدول في هذا الشهر؟ — وبلا شهرٍ: أهو مُزالٌ الآن؟"""
+    if employee_id in sec["hide"]:
+        return True
+    spans = sec["off"].get(employee_id) or []
+    if not period:
+        return any(b is None for _a, b in spans)
+    return any(a <= period and (b is None or period < b) for a, b in spans)
 
 
 def _default_ids(conn, section):
@@ -563,7 +669,8 @@ def _default_ids(conn, section):
     return {e["id"] for e in people}
 
 
-def _people_by_ids(conn, ids):
+def _people_by_ids(conn, ids, gone=False):
+    """`gone`: ومن حُذفت بطاقته أيضاً (راتبٌ مسجَّل لشهرٍ مضى)."""
     ids = [int(i) for i in ids]
     if not ids:
         return []
@@ -574,7 +681,8 @@ def _people_by_ids(conn, ids):
             " en.account_id account_id FROM employees e"
             " LEFT JOIN entities en ON en.employee_id=e.id"
             "   AND en.is_deleted=0"
-            f" WHERE e.is_deleted=0 AND e.id IN ({ph})", ids))
+            f" WHERE e.id IN ({ph})" + ("" if gone else
+                                        " AND e.is_deleted=0"), ids))
     except Exception:
         return []
 
@@ -593,62 +701,147 @@ def _posted_in(conn, period, employee_id):
     return _posted(conn, r) or _payroll_accrued(conn, employee_id, period)
 
 
+def _recorded(conn, section, period):
+    """({من له صفٌّ محفوظ لهذا الشهر}، {من صفُّه فيه أرقام}، {من نزل راتبه})."""
+    table, amount = (
+        ("mfg_targets", "COALESCE(month_days,0)<>0 OR COALESCE(hours,0)<>0 OR"
+         " COALESCE(overtime_hours,0)<>0 OR COALESCE(absence,0)<>0 OR"
+         " COALESCE(actual_output,0)<>0 OR COALESCE(target_amount,0)<>0")
+        if section == "target" else
+        ("mfg_salaries", "COALESCE(net_salary,0)<>0"))
+    rows, paid = [], set()
+    for sql in (f"SELECT employee_id, ({amount}) has, 0 paid FROM {table}"
+                " WHERE period=?",
+                "SELECT employee_id, 0 has, 1 paid FROM mfg_salaries"
+                " WHERE period=? AND is_posted=1",
+                "SELECT employee_id, 0 has, 1 paid FROM payroll_ledger"
+                " WHERE period=? AND kind='accrual' AND is_deleted=0"):
+        try:
+            got = conn.execute(sql, (period,)).fetchall()
+        except sqlite3.OperationalError:      # جدولٌ لم يُنشأ بعد
+            continue
+        rows += [r for r in got if not r["paid"]]
+        paid |= {r["employee_id"] for r in got if r["paid"]}
+    return ({r["employee_id"] for r in rows},
+            {r["employee_id"] for r in rows if r["has"]},
+            {i for i in paid if _posted_in(conn, period, i)})
+
+
+def _joined(conn):
+    """{المعرّف: شهرُ انضمامه} — تاريخ التعيين إن كُتب، وإلا إنشاء البطاقة."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(employees)")}
+    hire = "NULLIF(hire_date,'')" if "hire_date" in cols else "NULL"
+    return {r["id"]: str(r["d"] or "")[:7] for r in conn.execute(
+        f"SELECT id, COALESCE({hire}, created_at) d FROM employees")}
+
+
 def section_people(conn, section, period=None):
     """من يظهر في الجدول: أهلُه افتراضاً + المضاف − المُزال.
 
-    ومن أُزيل بعد أن نزل راتب شهرٍ له يبقى ظاهراً **في ذلك الشهر
-    وحده** — فكشفُ شهرٍ مضى لا تنقص منه رواتبُ نزلت فعلاً.
-    """
-    sec = load_sections(conn).get(section, {"add": [], "hide": []})
-    hide = set(sec["hide"])
-    ids = (_default_ids(conn, section) | set(sec["add"])) - hide
-    if section == "salary" and period:
-        ids |= {i for i in hide if _posted_in(conn, period, i)}
-    return sort_people(_people_by_ids(conn, ids))
+    5.12.145 — **أهلُ ذلك الشهر** لا أهلُ اليوم: من نزل راتبه في شهرٍ أو له
+    أرقامٌ محفوظة فيه يبقى فيه ولو أُزيل أو تُرك العمل بعده؛ ومن انضمّ
+    بعد شهرٍ مسجَّل لا يُضاف إليه؛ والمُزال من شهرٍ باقٍ في ما قبله."""
+    sec = load_sections(conn).get(section) or {"add": [], "hide": [],
+                                               "off": {}}
+    ids = _default_ids(conn, section) | set(sec["add"])
+    ids = {i for i in ids if not _off_in(sec, i, period)}
+    keep = paid = set()
+    if period:
+        saved, full, paid = _recorded(conn, section, period)
+        late = ids - saved - paid
+        if saved and late:
+            joined = _joined(conn)
+            ids -= {i for i in late if joined.get(i, "") > period}
+        paid = paid if section == "salary" else full & paid
+        # ومن تُرك عمله وله أرقامٌ محفوظة لم تُرحَّل: يبقى في الشهر الماضي،
+        # ولا يعود إلى الشهر الجاري فيُعرض للإنزال
+        if period < salary_rates.this_period():
+            keep = {i for i in full if not _off_in(sec, i, period)}
+    return sort_people(_people_by_ids(conn, (ids | keep) - paid)
+                       + _people_by_ids(conn, paid, gone=True))
 
 
-def available_people(conn, section):
+def available_people(conn, section, period=None):
     """من يمكن إضافته للجدول: المُزالون أولاً ثم بقية الموظفين."""
     from models import payroll
-    sec = load_sections(conn).get(section, {"add": [], "hide": []})
-    shown = {e["id"] for e in section_people(conn, section)}
-    hidden = set(sec["hide"])
+    sec = load_sections(conn).get(section, {"add": [], "hide": [], "off": {}})
+    shown = {e["id"] for e in section_people(conn, section, period)}
     out = []
     for e in payroll.list_employees(conn, active_only=True):
         if e["id"] in shown:
             continue
         out.append({"id": e["id"], "name": e["name"],
-                    "hidden": e["id"] in hidden,
+                    "hidden": _off_in(sec, e["id"], period),
                     "kind": (e["staff_kind"] or "employee")})
     out.sort(key=lambda x: (not x["hidden"], x["kind"] != "worker",
                             x["name"]))
     return out
 
 
-def remove_person(conn, section, employee_id, username):
-    """يُزيل الشخص من جدولٍ — لا يمسّ حسابه ولا قيوده."""
+def remove_person(conn, section, employee_id, username, period=None):
+    """يُزيل الشخص من جدولٍ — لا يمسّ حسابه ولا قيوده. ومع `period` يُزال
+    من ذلك الشهر وما بعده، وما قبله كما سُجّل."""
     d = load_sections(conn)
     sec = d[section]
     eid = int(employee_id)
-    sec["add"] = [i for i in sec["add"] if i != eid]
-    if eid in _default_ids(conn, section) and eid not in sec["hide"]:
-        sec["hide"].append(eid)
+    if period:
+        if not _off_in(sec, eid, period):
+            spans = [x for x in sec["off"].get(eid, [])
+                     if x[1] is not None and x[1] <= period]
+            sec["off"][eid] = spans + [[period, None]]
+    else:
+        sec["off"].pop(eid, None)
+        sec["add"] = [i for i in sec["add"] if i != eid]
+        if eid in _default_ids(conn, section) and eid not in sec["hide"]:
+            sec["hide"].append(eid)
     save_sections(conn, d, username)
     log_action(conn, username, "update", "mfg_staff", eid,
-               f"إزالة من جدول {SECTIONS[section]} (الحساب باقٍ)")
+               f"إزالة من جدول {SECTIONS[section]}"
+               + (f" من {period}" if period else "") + " (الحساب باقٍ)")
 
 
-def add_person(conn, section, employee_id, username):
-    """يعيد المُزال أو يضيف موظفاً للجدول."""
+def add_person(conn, section, employee_id, username, period=None):
+    """يعيد المُزال أو يضيف موظفاً للجدول — ومع `period` من ذلك الشهر:
+    أشهرُ غيابه تبقى بلا صفٍّ له."""
     d = load_sections(conn)
     sec = d[section]
     eid = int(employee_id)
-    sec["hide"] = [i for i in sec["hide"] if i != eid]
+    if period:
+        if eid in sec["hide"]:           # مُزالٌ من كل الأشهر قبل 5.12.145
+            sec["hide"] = [i for i in sec["hide"] if i != eid]
+            sec["off"][eid] = [["", period]]
+        spans = []
+        for a, b in sec["off"].get(eid, []):
+            if a <= period and (b is None or period < b):
+                if a < period:
+                    spans.append([a, period])
+            elif a > period:
+                continue                 # إزالةٌ لأشهرٍ بعده: عاد قبلها
+            else:
+                spans.append([a, b])
+        sec["off"][eid] = spans
+    else:
+        sec["off"].pop(eid, None)
+        sec["hide"] = [i for i in sec["hide"] if i != eid]
     if eid not in _default_ids(conn, section) and eid not in sec["add"]:
         sec["add"].append(eid)
+        table = "mfg_targets" if section == "target" else "mfg_salaries"
+        if period and eid not in sec["off"] and not conn.execute(
+                f"SELECT 1 FROM {table} WHERE employee_id=? AND period<?"
+                " LIMIT 1", (eid, period)).fetchone():
+            sec["off"][eid] = [["", period]]     # لا يُضاف لما قبله
     save_sections(conn, d, username)
+    if period and eid not in {e["id"] for e in
+                              section_people(conn, section, period)}:
+        # انضمّ بعد هذا الشهر وأضافه المستخدم إليه صراحةً: صفٌّ باسمه
+        ensure_schema(conn)
+        table = "mfg_targets" if section == "target" else "mfg_salaries"
+        conn.execute(f"INSERT INTO {table}(period,employee_id) VALUES(?,?)"
+                     " ON CONFLICT(period,employee_id) DO NOTHING",
+                     (period, eid))
     log_action(conn, username, "update", "mfg_staff", eid,
-               f"إضافة إلى جدول {SECTIONS[section]}")
+               f"إضافة إلى جدول {SECTIONS[section]}"
+               + (f" من {period}" if period else ""))
 
 
 def _salary_people(conn, period=None):
@@ -690,9 +883,111 @@ def refresh_posted(conn, period, rows):
     return rows
 
 
+# بنود الراتب المرحّل التي تُحفظ معه (`snap`) — مع الأعمدة الأصلية
+SNAP = ("hours", "overtime_hours", "absence", "deduction", "staff_kind")
+
+
+def _col(row, key, default=None):
+    """قيمة عمودٍ قد لا يوجد في قاعدةٍ لم تُرقَّ بعد."""
+    return row[key] if row is not None and key in row.keys() else default
+
+
+def _entry_net(conn, saved):
+    """صافي راتبه في قيده — الحقيقةُ التي في الدفتر (أو None)."""
+    acc = account_of(conn, saved["employee_id"])
+    r = conn.execute(
+        "SELECT ROUND(SUM(l.cash_credit-l.cash_debit),2) v, COUNT(*) n"
+        " FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id"
+        " WHERE e.id=? AND e.is_deleted=0 AND l.account_id=?",
+        (saved["entry_id"], acc or 0)).fetchone()
+    return round(float(r["v"]), 2) if r and r["n"] else None
+
+
+def _target_saved(conn, period, employee_id):
+    r = conn.execute("SELECT * FROM mfg_targets WHERE period=? AND"
+                     " employee_id=?", (period, employee_id)).fetchone()
+    return dict(r) if r else {}
+
+
+def recorded_salary(conn, saved, target=None):
+    """بنود راتبٍ **مرحّل** كما رُحّل — ومجموعُها صافي قيده.
+
+    ما رُحّل قبل 5.12.145 لم تُحفظ ساعاتُه وغيابه معه: تُقرأ من تارجت شهره،
+    فإن وافق صافيها قيدَه فهي هي. وإن خالفه (عُدّل التارجت أو الإنتاج بعد
+    الترحيل) فأقربُ بنودٍ تساوي القيد — فالقيد هو المرجع لا الحساب الجديد."""
+    v = {k: float(_col(saved, k) or 0) for k in (
+        "basic_salary", "gold_loss", "gold_deduction", "deduction_manual",
+        "target_amount", "bonus", "hours", "overtime_hours", "absence")}
+    v["overtime_rate"] = float(_col(saved, "overtime_rate")
+                               or DEFAULT_OVERTIME_RATE)
+    v["staff_kind"] = _col(saved, "staff_kind")
+    net = _entry_net(conn, saved)
+    if net is None:
+        net = round(float(saved["net_salary"] or 0), 2)
+
+    def total(x):
+        return compute_salary_row(x)["net_salary"]
+
+    if not _col(saved, "snap"):
+        t = target or {}
+        if not any(v[k] for k in ("basic_salary", "target_amount", "bonus")):
+            # رُحّل بصافيه وحده (بلا بنودٍ محفوظة)
+            v.update(basic_salary=net, overtime_hours=0.0, absence=0.0,
+                     deduction_manual=0.0, gold_deduction=0.0)
+        else:
+            hrs = float(t.get("overtime_hours") or 0)
+            gone = float(t.get("absence") or 0)
+            v["hours"] = float(t.get("hours") or 0)
+            diff = float(t.get("difference") or 0)
+            tries = [(h, a, g) for g in (v["target_amount"], 0.0, diff)
+                     for h, a in ((hrs, gone), (0.0, gone), (hrs, 0.0),
+                                  (0.0, 0.0))]
+            for h, a, g in tries:
+                x = dict(v, overtime_hours=h, absence=a, target_amount=g)
+                if abs(total(x) - net) < 0.011:
+                    v = x
+                    break
+            else:
+                v.update(overtime_hours=hrs, absence=gone)
+        gap = round(net - total(v), 2)
+        if abs(gap) >= 0.005:
+            c = compute_salary_row(v)
+            ot = round(c["overtime"] + gap, 2)
+            if ot >= 0 and v["overtime_rate"]:
+                v["overtime_hours"] = ot / v["overtime_rate"]
+            else:
+                v["deduction_manual"] = round(c["deduction"] - gap, 2)
+    c = compute_salary_row(v)
+    return dict(v, rec={"overtime": c["overtime"],
+                        "deduction": (round(float(saved["deduction"]), 2)
+                                      if _col(saved, "snap") and
+                                      _col(saved, "deduction") is not None
+                                      else c["deduction"]),
+                        "net_salary": net})
+
+
+def _accrued_amount(conn, employee_id, period):
+    """راتبٌ نزل من شاشة «إنزال رواتب الموظفين» الملغاة — مبلغه المسجَّل."""
+    try:
+        r = conn.execute(
+            "SELECT amount FROM payroll_ledger WHERE employee_id=? AND"
+            " period=? AND kind='accrual' AND is_deleted=0 ORDER BY id DESC",
+            (employee_id, period)).fetchone()
+    except Exception:
+        return None
+    return round(float(r["amount"] or 0), 2) if r else None
+
+
 def list_salaries(conn, period):
-    """صفوف الرواتب مرتبطة ديناميكياً بالتارجت وسندات الصرف."""
-    ensure_schema(conn)
+    """صفوف رواتب الشهر.
+
+    المرحّل كما رُحّل (`recorded_salary`)؛ والمعلّق مرتبطٌ بالتارجت وإنتاج
+    العمال وسندات الصرف **لذلك الشهر**، وأساسيّه راتبُ ذلك الشهر
+    (`salary_rates`)، ورصيدُه إلى آخره (`balance_at`)."""
+    try:
+        ensure_schema(conn)
+    except Exception:            # noqa: BLE001 — قاعدة سنةٍ أخرى للاطلاع
+        pass
     targets = {t["employee_id"]: t for t in list_targets(conn, period)}
     # 5.12.15: «الفاقد/ذهب» = خياسه في «إنتاج العمال» لمن له سطرٌ باسمه
     from models.entities import normalize_name
@@ -704,10 +999,10 @@ def list_salaries(conn, period):
             (period, e["id"])).fetchone()
         t = targets.get(e["id"], {})
         w = withdrawals(conn, e["id"], period)
+        basic = salary_rates.at(conn, e["id"], period)
         r = {
             "employee_id": e["id"], "name": e["name"],
-            "basic_salary": (saved["basic_salary"] if saved
-                             else (e["basic_salary"] or 0)),
+            "basic_salary": basic, "basic_was": basic,
             "hours": t.get("hours", 0),
             # ساعات **الإضافي** من التارجت — لا ساعات الدوام كلها
             "overtime_hours": t.get("overtime_hours", 0),
@@ -716,72 +1011,163 @@ def list_salaries(conn, period):
             "absence": t.get("absence", 0),
             # الخصم يُحسب من الراتب لا يُجلب من التارجت
             "deduction": 0.0,
-            "deduction_manual": (saved["deduction_manual"]
-                                 if saved and "deduction_manual"
-                                 in saved.keys() else 0),
+            "deduction_manual": _col(saved, "deduction_manual") or 0,
             "gold_loss": saved["gold_loss"] if saved else 0,
             "gold_deduction": saved["gold_deduction"] if saved else 0,
-            # التارجت في كشف الرواتب هو **الحوافز** من شاشة التارجت (الفعلي
-            # − المفترض) — فهو ما يستحقه العامل زيادةً أو يُخصم منه.
-            "target_amount": (saved["target_amount"] if saved
-                              and saved["target_amount"]
-                              else t.get("difference", 0)),
             "bonus": saved["bonus"] if saved else 0,
             "draw_cash": w["cash"], "draw_bank": w["bank"],
-            # رصيدُه في الدفتر الآن: المدين وحده يُعرض
-            "owed": balance_now(conn, e["id"]),
-            "is_posted": (_posted(conn, saved)
-                          or _payroll_accrued(conn, e["id"], period)),
+            # رصيدُه في الدفتر آخرَ الشهر — بإشارته
+            "owed": balance_at(conn, e["id"], period),
+            "is_posted": False,
             # عاملُ تصنيع أم موظفٌ إداري — ومنه حسابُ مصروف راتبه
             "staff_kind": (e["staff_kind"] or "employee"),
-            "is_extra": (e["staff_kind"] or "employee") != "worker",
         }
-        p = prod.get(normalize_name(e["name"] or ""))
-        if p is not None:
-            r["gold_loss"] = p["loss"]
-            r["loss_from_prod"] = True
+        r.update(_target_cell(saved, t))
+        amount = None if _posted(conn, saved) else \
+            _accrued_amount(conn, e["id"], period)
+        if _posted(conn, saved):
+            rec = recorded_salary(conn, saved,
+                                  t or _target_saved(conn, period, e["id"]))
+            r.update({k: v for k, v in rec.items()
+                      if k != "staff_kind" or v}, is_posted=True,
+                     basic_was=rec["basic_salary"])
+            r["live"] = {"overtime_hours": float(t.get("overtime_hours")
+                                                 or 0),
+                         "absence": float(t.get("absence") or 0)} \
+                if t else None
+        elif amount is not None:
+            r.update(basic_salary=amount, basic_was=amount, is_posted=True,
+                     overtime_hours=0, absence=0, target_amount=0,
+                     deduction_manual=0, gold_deduction=0, bonus=0,
+                     rec={"overtime": 0.0, "deduction": 0.0,
+                          "net_salary": amount})
+        else:
+            p = prod.get(normalize_name(e["name"] or ""))
+            if p is not None:
+                r["gold_loss"] = p["loss"]
+                r["loss_from_prod"] = True
+        r["is_extra"] = r["staff_kind"] != "worker"
         r.update(compute_salary_row(r))
         rows.append(r)
     return rows
 
 
+def _target_cell(saved, t):
+    """عمود «التارجت» = **الحوافز** من شاشة التارجت (الفعلي − المفترض)، إلا
+    ما كتبه المستخدم بيده.
+
+    5.12.145: كان المحفوظ مع الشهر يغلب دائماً — فتعديل الإنتاج بعد حفظ
+    الجدول لا يصل إليه، ويختلف العمودان في الشهر نفسه. الآن يُعرف المكتوب
+    باليد (`target_manual`) من المنقول."""
+    auto = t.get("difference", 0) or 0
+    if saved is None:
+        return {"target_amount": auto, "target_manual": 0}
+    v, m = float(saved["target_amount"] or 0), _col(saved, "target_manual")
+    if m is None:            # قبل 5.12.145: ما خالف الحوافز كُتب باليد
+        m = int(bool(v) and abs(v - float(auto)) >= 0.005)
+    return {"target_amount": v if m else auto, "target_manual": int(m)}
+
+
+def _write_row(conn, period, r, posted):
+    """يحفظ صفّ الشهر بكل بنوده — ومع الترحيل تُثبَّت كما هي (`snap`)."""
+    calc = compute_salary_row(r)
+    vals = {
+        "basic_salary": r.get("basic_salary") or 0,
+        "overtime_rate": r.get("overtime_rate") or DEFAULT_OVERTIME_RATE,
+        "gold_loss": r.get("gold_loss") or 0,
+        "gold_deduction": r.get("gold_deduction") or 0,
+        "deduction_manual": r.get("deduction_manual") or 0,
+        "target_amount": r.get("target_amount") or 0,
+        "target_manual": int(r.get("target_manual") or 0),
+        "bonus": r.get("bonus") or 0, "net_salary": calc["net_salary"],
+        "hours": r.get("hours") or 0,
+        "overtime_hours": r.get("overtime_hours") or 0,
+        "absence": r.get("absence") or 0, "deduction": calc["deduction"],
+        "staff_kind": r.get("staff_kind"), "snap": int(bool(posted))}
+    cols = list(vals)
+    conn.execute(
+        f"INSERT INTO mfg_salaries(period,employee_id,{','.join(cols)},"
+        "updated_at) VALUES(?,?" + ",?" * len(cols)
+        + ",datetime('now','localtime')) ON CONFLICT(period,employee_id) DO"
+        " UPDATE SET " + ", ".join(f"{c}=excluded.{c}" for c in cols)
+        + ", updated_at=datetime('now','localtime')",
+        [period, r["employee_id"]] + [vals[c] for c in cols])
+
+
+def _own_entry(conn, period, employee_id):
+    """راتبُه نزل من هذه الشاشة بقيدٍ يُعدَّل منها."""
+    return _posted(conn, conn.execute(
+        "SELECT is_posted, entry_id FROM mfg_salaries WHERE period=? AND"
+        " employee_id=? AND entry_id IS NOT NULL",
+        (period, employee_id)).fetchone())
+
+
+def _new_basic(conn, period, r, username):
+    """أساسيٌّ كُتب في الجدول: راتبُه من هذا الشهر وما بعده (5.12.145)."""
+    eid, new = r["employee_id"], round(float(r.get("basic_salary") or 0), 2)
+    was = r.get("basic_was")
+    if was is None:
+        was = salary_rates.at(conn, eid, period)
+    r["basic_was"] = new
+    if abs(new - float(was or 0)) < 0.005:
+        return False
+    return salary_rates.set_from(conn, eid, period, new, username)
+
+
 def save_salaries(conn, period, rows, username, edited=()):
     """يحفظ صفوف الشهر. ومن في `edited` (معرّفات من عُدّل صفُّه) وكان
     راتبه مرحّلاً يتبعه قيدُه بالصافي الجديد (`repost_salary`). أما من
-    لم يُلمَس صفُّه فلا يُعاد قيده ولو اختلف حسابُه الآن — شهرٌ مضى لا
+    لم يُلمَس صفُّه فلا يُعاد قيده ولا يُكتب فوق أرقامه — شهرٌ مضى لا
     يتغيّر رقمه لأن صفاً آخر عُدّل بجواره."""
     ensure_schema(conn)
     n = 0
+    edited = {int(i) for i in edited or ()}
     for r in rows:
         eid = r.get("employee_id")
         if not eid:
             continue
-        calc = compute_salary_row(r)
-        conn.execute(
-            "INSERT INTO mfg_salaries(period,employee_id,basic_salary,"
-            "overtime_rate,gold_loss,gold_deduction,deduction_manual,"
-            "target_amount,bonus,net_salary,updated_at)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,datetime('now','localtime'))"
-            " ON CONFLICT(period,employee_id) DO UPDATE SET"
-            " basic_salary=excluded.basic_salary,"
-            " overtime_rate=excluded.overtime_rate,"
-            " gold_loss=excluded.gold_loss,"
-            " gold_deduction=excluded.gold_deduction,"
-            " deduction_manual=excluded.deduction_manual,"
-            " target_amount=excluded.target_amount,"
-            " bonus=excluded.bonus, net_salary=excluded.net_salary,"
-            " updated_at=datetime('now','localtime')",
-            (period, eid, r.get("basic_salary") or 0,
-             r.get("overtime_rate") or DEFAULT_OVERTIME_RATE,
-             r.get("gold_loss") or 0, r.get("gold_deduction") or 0,
-             r.get("deduction_manual") or 0,
-             r.get("target_amount") or 0, r.get("bonus") or 0,
-             calc["net_salary"]))
+        posted = _posted_in(conn, period, eid)
+        if posted and (int(eid) not in edited
+                       or not _own_entry(conn, period, eid)):
+            continue
+        if posted:
+            r.pop("rec", None)       # عُدّل صفُّه: صافيه الجديد لا المسجَّل
+        _new_basic(conn, period, r, username)
+        _write_row(conn, period, r, posted)
         n += 1
     log_action(conn, username, "update", "mfg_salaries", None,
                f"رواتب عمال {period}: {n} عامل")
-    for eid in {int(i) for i in edited or ()}:
+    for eid in edited:
         repost_salary(conn, period, eid, username)
+    return n
+
+
+def freeze_posted(conn):
+    """مرّةً لكل راتبٍ رُحّل قبل 5.12.145: تُثبَّت بنوده كما في قيده، وتُقرأ
+    رواتب الأشهر السابقة سجلّاً (`salary_rates.seed`). يعيد عددها."""
+    ensure_schema(conn)
+    salary_rates.ready(conn)
+    n = 0
+    for s in conn.execute("SELECT * FROM mfg_salaries WHERE is_posted=1 AND"
+                          " COALESCE(snap,0)=0 AND entry_id IS NOT NULL"
+                          ).fetchall():
+        if not _posted(conn, s):
+            continue
+        t = _target_saved(conn, s["period"], s["employee_id"])
+        if t:
+            t.update(compute_target_row(t))
+        v = recorded_salary(conn, s, t)
+        rec = v.pop("rec")
+        if not v.get("staff_kind"):
+            e = conn.execute("SELECT staff_kind FROM employees WHERE id=?",
+                             (s["employee_id"],)).fetchone()
+            v["staff_kind"] = (e["staff_kind"] if e else None) or "employee"
+        v.update(rec)
+        v.pop("overtime")
+        conn.execute("UPDATE mfg_salaries SET "
+                     + ", ".join(f"{k}=?" for k in v) + ", snap=1 WHERE id=?",
+                     list(v.values()) + [s["id"]])
+        n += 1
     return n
 
 
@@ -871,6 +1257,12 @@ def post_salaries(conn, period, username, entry_date=None, rows=None,
                         date, username)
         ids.append(res["entry_id"])
         r["is_posted"] = True
+        # الشهر يُحفظ كما نزل: بكل بنوده لا بصافيه وحده
+        r.pop("rec", None)
+        if abs(compute_salary_row(r)["net_salary"]
+               - float(r["net_salary"])) < 0.005:
+            _new_basic(conn, period, r, username)
+            _write_row(conn, period, r, True)
         total += res["net"]
     log_action(conn, username, "create", "mfg_salaries", ids[0],
                f"ترحيل رواتب {period}: {len(pending)} موظف بقيدٍ لكلٍّ"
@@ -987,8 +1379,9 @@ def redate_salaries(conn, period, entry_date, username):
     return n
 
 
-EDIT_KEYS = ("basic_salary", "overtime_rate", "deduction_manual",
-             "gold_loss", "gold_deduction", "target_amount", "bonus")
+EDIT_KEYS = ("basic_salary", "overtime_hours", "overtime_rate", "absence",
+             "deduction_manual", "gold_loss", "gold_deduction",
+             "target_amount", "bonus")
 
 
 def edit_posted_salary(conn, period, employee_id, values, username,
@@ -1010,14 +1403,21 @@ def edit_posted_salary(conn, period, employee_id, values, username,
     if not r.get("is_posted"):
         raise ValueError("راتب هذا العامل لم يُرحَّل بعد — عدّله في"
                          " الجدول ثم أنزل الرواتب")
+    if not _own_entry(conn, period, eid):
+        raise ValueError("راتب هذا الشهر نزل من شاشة «إنزال رواتب الموظفين»"
+                         " السابقة — يُعدَّل قيدُه من كشف حسابه")
+    r.pop("rec", None)
     for k in EDIT_KEYS:
         if k in values:
             r[k] = float(values[k] or 0)
     # الخصم اليدوي يحلّ محل المحسوب كما في الجدول
     if "deduction_manual" in values:
         r["deduction"] = r["deduction_manual"]
+    if "target_amount" in values:
+        r["target_manual"] = 1
     r.update(compute_salary_row(r))
-    save_salaries(conn, period, [r], username)
+    _new_basic(conn, period, r, username)
+    _write_row(conn, period, r, True)
     res = repost_salary(conn, period, eid, username, entry_date=entry_date)
     log_action(conn, username, "update", "mfg_salaries", eid,
                f"تعديل راتب مرحّل {period} — {r['name']}: صافي"

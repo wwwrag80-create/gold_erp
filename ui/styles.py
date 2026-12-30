@@ -331,6 +331,17 @@ QLabel#chipValueS { color: @ink; font-size: 17px; font-weight: bold; }
 QFrame#chipSum QLabel#chipTitleS, QFrame#chipSum QLabel#chipValueS,
 QFrame#chipSum QLabel#chipTitle, QFrame#chipSum QLabel#chipValue,
 QFrame#chipSum QLabel#chipSub { color: @sumInk; }
+/* ══ الأشرطة الفنية (5.12.145) ══ أرضيتها داكنةٌ في المظهرين */
+QLabel#toneBadge { font-size: 15px; font-weight: bold; }
+QWidget#artRow, QWidget#artRow > QLabel, QWidget#artRowK {
+  background: transparent; }
+QFrame#artCell { background: transparent; border: none; }
+QFrame#artCell QLabel { background: transparent; }
+QFrame#artCell QLabel#chipTitle { font-size: 13px; }
+QFrame#artCell QLabel#chipValue { font-size: 21px; }
+QFrame#artCell QLabel#chipSub { font-size: 12px; }
+QFrame#artCell[click="yes"]:hover { background: rgba(255,240,190,22);
+  border-radius: 8px; }
 /* أعيرة حساب الذهب في السندات (5.12.114) — أربع خاناتٍ في سطرٍ واحد */
 QLabel#karatChip { color: @muted; background: @surface; font-size: 13px;
   border: 1px solid @line; border-radius: 6px; padding: 2px; }

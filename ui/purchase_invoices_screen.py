@@ -19,8 +19,11 @@
 ومرتجعها "sale" (يخرج كالبيع) — و`trade='purchase'` يفرّقها عن البيع.
 """
 from ui.sales_screen import SalesScreen
+from database.database import db
+from models import invoices, wo_moves
+from services import karat_view as kv
+from services import numfmt as _nf
 from ui.widgets import op_tone
-from models import invoices
 from ui.widgets.common import dstr
 
 DRAFT_KEY = "purchase_invoices"
@@ -37,6 +40,7 @@ class PurchaseInvoicesScreen(SalesScreen):
     PLAN_KINDS = {"sale_return": "فاتورة مشتريات", "sale": "مرتجع مشتريات"}
     HELD_KINDS = {"sale_return": "مشتريات", "sale": "مرتجع مشتريات"}
     PARTY = "المورد"
+    STRIP_ART = "buy"
     SECTION_TITLE = "المشتريات ومرتجع المشتريات"
 
     def __init__(self, user):
@@ -72,11 +76,47 @@ class PurchaseInvoicesScreen(SalesScreen):
             return op_tone.OUT, "مرتجع مشتريات"
         return op_tone.IN, "فاتورة مشتريات"
 
+    def _note_kind(self):
+        return self._is_purchase_return()
+
     def _held_note(self, wo):
-        """«كم جلس الطقم عند من بِيع له» سؤالُ المرتجع من العميل — لا شأن
-        للشراء من المورد به (5.12.133)."""
+        """مرتجع المشتريات (5.12.145): الإشعار نفسه — ممن اشترينا الطقم،
+        ومتى، وكم له عندنا. وإن اشتُري من غير المورد المختار يُنبَّه.
+        وما لم يُشترَ (توريدٌ من عندنا) يُقال ذلك بتاريخ دخوله.
+        وفاتورة الشراء نفسها بلا إشعار (5.12.133)."""
         self._clear_held()
-        return None
+        if not self._is_purchase_return() or not self.isVisible():
+            return None
+        day = dstr(self.date)
+        try:
+            with db(readonly=True) as conn:
+                h = wo_moves.last_buy(conn, wo, day)
+                e = None if h else conn.execute(
+                    "SELECT entry_date FROM journal_entries WHERE id=?",
+                    (wo["entry_id"],)).fetchone()
+        except Exception:                        # noqa: BLE001
+            return None
+        no = wo["work_order_no"]
+        if not h:
+            if not e:
+                return None
+            # LRM حول التاريخ: بدونه يُقلب في السطر العربي
+            return self._show_held(
+                f"الطقم {no}: لم يُشترَ من جهة — دخل الخزنة بالتوريد"
+                f" بتاريخ \u200e{str(e[0])[:10]}\u200e", True)
+        n = h["days"]
+        since = ("اليوم نفسه" if n <= 0 else f"وله عندنا {wo_moves.days_ar(n)}")
+        txt = (f"الطقم {no}: اشتريناه من «{h['party']}» {since} — بفاتورة"
+               f" المشتريات {h['invoice_no']} بتاريخ"
+               f" \u200e{h['date']}\u200e")
+        if h["wage"]:
+            txt += f" بأجر {_nf.f2(kv.rate(h['wage']))}"
+        cust = self.customer.currentData()
+        other = bool(cust and h["party_id"]
+                     and int(cust) != int(h["party_id"]))
+        if other:
+            txt += f"\n⚠ اشتُري من «{h['party']}» لا من المورد المختار"
+        return self._show_held(txt, other)
 
     def _parties(self, rows):
         # الجهة الداخلية (خزينة التصنيع) تحويلٌ لا شراء — مكانها المبيعات

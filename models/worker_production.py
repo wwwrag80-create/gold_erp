@@ -220,6 +220,26 @@ def by_name(conn, period):
     return out
 
 
+def rename(conn, old, new):
+    """عاملٌ أُعيدت تسميته: أسطر أشهره السابقة تتبع اسمه (5.12.145) — كانت
+    تبقى بالاسم القديم فيضيع شغله وخياسه من التارجت والرواتب."""
+    from models.entities import normalize_name
+    k, new = normalize_name(old or ""), " ".join(str(new or "").split())
+    if not k or not new or k == normalize_name(new) or not _exists(conn):
+        return 0
+    if any(normalize_name(r["name"] or "") == k for r in conn.execute(
+            "SELECT name FROM employees WHERE is_deleted=0")):
+        return 0                          # غيره بالاسم نفسه: لا يُعرف لمن
+    n = 0
+    for r in conn.execute("SELECT id, name FROM"
+                          " worker_production").fetchall():
+        if normalize_name(r["name"] or "") == k:
+            conn.execute("UPDATE worker_production SET name=? WHERE id=?",
+                         (new, r["id"]))
+            n += 1
+    return n
+
+
 def section_losses(conn, periods):
     """خياس كل قسمٍ في شهورٍ (لملخص قسم التصنيع): [{القسم، ذهب باقي،
     المرجع، الخياس الموجب، خياس القسم، عدد العمال}]."""

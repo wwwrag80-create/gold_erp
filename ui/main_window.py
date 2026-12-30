@@ -666,7 +666,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.title_tools.setVisible(False)
         sb.addWidget(self.title_tools)
         # 5.2.2: شارة العملية بجانب العنوان — «فاتورة بيع» خضراء، «مرتجع بيع» حمراء
-        self.tone_badge = QtWidgets.QLabel("")
+        # 5.12.145: مينا ملوّن في إطارٍ ذهبي وسهمٌ مرسوم (`art_strip`)
+        from ui.widgets.art_strip import ToneBadge
+        self.tone_badge = ToneBadge()
         self.tone_badge.setObjectName("toneBadge")
         self.tone_badge.setVisible(False)
         sb.addWidget(self.tone_badge)
@@ -3845,14 +3847,16 @@ class MainWindow(QtWidgets.QMainWindow):
                 badge.setVisible(False)
                 return
             fg, bg, edge = c
-            sb.setStyleSheet(f"QFrame#subbar {{ background: {bg};"
-                             f" border-bottom: 3px solid {edge}; }}")
+            top = theme.palette(theme.current_theme())["surface"]
+            sb.setStyleSheet(
+                "QFrame#subbar { background: qlineargradient(x1:0, y1:0,"
+                f" x2:0, y2:1, stop:0 {top}, stop:.45 {bg}, stop:1 {bg});"
+                " border-bottom: 3px solid qlineargradient(x1:0, y1:0,"
+                f" x2:1, y2:0, stop:0 {edge}, stop:.3 #B98E25,"
+                " stop:.42 #FFF0BF, stop:.54 #B98E25,"
+                f" stop:.75 {edge}, stop:1 {edge}); }}")
             self.crumb.setStyleSheet(f"color: {fg};")
-            badge.setText(("⬇  " if tone == op_tone.IN else "⬆  ") + label)
-            badge.setStyleSheet(
-                f"QLabel#toneBadge {{ background: {edge}; color: #FFFFFF;"
-                " font-weight: bold; font-size: 14px; border-radius: 12px;"
-                " padding: 3px 14px; }")
+            badge.show_tone(tone, label)
             badge.setVisible(bool(label))
         except RuntimeError:
             pass

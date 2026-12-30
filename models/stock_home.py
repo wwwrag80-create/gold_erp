@@ -250,6 +250,108 @@ def bind(conn, wo_id, account_id):
                  (account_id, wo_id))
 
 
+# ══ الشراء يدخل الحساب المختار (5.12.145) ══
+# طلب صاحب النظام: «خله يدخل دائماً في الحساب الذي أختاره». كان الطقم الذي
+# بِيع ثم اشتُري ثانيةً يعود إلى حسابه السابق لا إلى المكتوب في الفاتورة.
+
+def bought_into(conn, wo):
+    """أيدخل هذا الطقم حسابَ فاتورة الشراء؟ — نعم، ويصير بيته. إلا ما بقي
+    جزءٌ منه في الخزنة: الطقم الواحد في حسابٍ واحد، فيلحق باقيه."""
+    from models import wo_moves as _wm
+    if wo["is_bulk"]:
+        return False
+    return _wm.numeric() or _wm.state(conn, wo)["rem"] <= _wm.EPS
+
+
+def follow_purchase(conn, invoice_id, account_id):
+    """أطقم فاتورة شراءٍ تتبع حسابها المختار — ما دامت آخرَ حركةٍ لها (ما
+    بِيع بعدها خرج من حسابٍ معلوم فيبقى عليه). يعيد عدد ما انتقل."""
+    from models import wo_moves as _wm
+    n = 0
+    for r in conn.execute(
+            "SELECT it.id, it.work_order_id wid, w.stock_account_id home,"
+            " it.stock_account_id acc FROM invoice_items it"
+            " JOIN work_orders w ON w.id=it.work_order_id"
+            " WHERE it.invoice_id=? AND w.is_bulk=0"
+            " AND COALESCE(w.is_service,0)=0", (invoice_id,)).fetchall():
+        if r["acc"] is None and r["home"] == account_id:
+            continue
+        if r["acc"] not in (None, r["home"]) or \
+                not _wm.is_last(conn, r["wid"], invoice_id) or \
+                not _alone(conn, r["wid"], invoice_id):
+            continue
+        moved = r["acc"] is not None and r["acc"] != account_id
+        conn.execute("UPDATE invoice_items SET stock_account_id=NULL"
+                     " WHERE id=?", (r["id"],))
+        bind(conn, r["wid"], account_id)
+        n += moved
+    return n
+
+
+def pin_sold(conn, invoice_id, account_id):
+    """قبل نقل حساب مشترياتٍ أو مرتجع: طقمٌ بِيع بعدها يُثبَّت سطره على
+    حسابه القديم (منه خرج). يعيد باركوداتها."""
+    from models import wo_moves as _wm
+    out = []
+    for r in conn.execute(
+            "SELECT it.id, it.work_order_id wid, w.work_order_no no"
+            " FROM invoice_items it JOIN work_orders w"
+            " ON w.id=it.work_order_id WHERE it.invoice_id=?"
+            " AND it.stock_account_id IS NULL AND w.is_bulk=0"
+            " AND COALESCE(w.is_service,0)=0", (invoice_id,)).fetchall():
+        if not _wm.is_last(conn, r["wid"], invoice_id):
+            conn.execute("UPDATE invoice_items SET stock_account_id=?"
+                         " WHERE id=?", (account_id, r["id"]))
+            out.append(r["no"])
+    return out
+
+
+def _alone(conn, wo_id, invoice_id):
+    """لم يبقَ منه شيءٌ في الخزنة قبل هذه الفاتورة."""
+    from models import wo_moves as _wm
+    if _wm.numeric():
+        return True
+    wo = conn.execute("SELECT * FROM work_orders WHERE id=?",
+                      (wo_id,)).fetchone()
+    mv = [m for m in _wm.moves_of(conn, wo_id) if m["id"] != invoice_id]
+    if not mv:
+        return True
+    return _wm.replay(mv, _wm.birth(wo), _wm._full(wo) or 0.0)[0] <= _wm.EPS
+
+
+def back_to_purchase(conn, inv):
+    """شراءٌ محذوف استُعيد: أطقمُه تعود إلى الحساب الذي في قيده."""
+    for r in conn.execute(
+            "SELECT work_order_id wid, COALESCE(stock_account_id, ?) a"
+            " FROM invoice_items WHERE invoice_id=?",
+            (inv["source_account_id"], inv["id"])).fetchall():
+        if r["a"]:
+            bind(conn, r["wid"], int(r["a"]))
+
+
+def leave_purchase(conn, invoice_id, wo_ids=None):
+    """شراءٌ حُذف (أو حُذف سطرُه): الطقم يعود إلى الحساب الذي خرج منه قبله
+    — فمرتجعُ بيعه الأول يدخل حيث كان."""
+    inv = conn.execute("SELECT * FROM invoices WHERE id=?",
+                       (invoice_id,)).fetchone()
+    if not inv or inv["kind"] != "sale_return" or \
+            (dict(inv).get("trade") or "sale") != "purchase":
+        return
+    ids = [r[0] for r in conn.execute(
+        "SELECT work_order_id FROM invoice_items WHERE invoice_id=?",
+        (invoice_id,))] if wo_ids is None else wo_ids
+    for wid in ids:
+        r = conn.execute(
+            "SELECT COALESCE(it.stock_account_id, i.source_account_id) a"
+            " FROM invoice_items it JOIN invoices i ON i.id=it.invoice_id"
+            " WHERE it.work_order_id=? AND i.is_deleted=0 AND i.id<>?"
+            " AND i.kind IN ('sale','sale_return')"
+            " ORDER BY i.invoice_date DESC, i.id DESC LIMIT 1",
+            (wid, invoice_id)).fetchone()
+        if r and r["a"]:
+            bind(conn, wid, int(r["a"]))
+
+
 def service_wo(conn, username="system"):
     """الطقم الخدمي «أجر» — يُنشأ مرةً عند أول سطر أجر."""
     r = conn.execute("SELECT * FROM work_orders WHERE is_service=1"

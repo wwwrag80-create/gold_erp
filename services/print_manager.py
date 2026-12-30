@@ -2613,7 +2613,11 @@ def _tpl_mfg(conn, _id=0, period=None, targets=None, salaries=None,
 
     else:
         title = "ملخص تكاليف قسم التصنيع"
-        data = mfg_costs.summary(conn, period) if period else []
+        data = []
+        if period:
+            from services import year_db
+            with year_db.conn_for(mfg_costs.month_end(period), conn) as _c:
+                data = mfg_costs.summary(_c, period)
         rows = [[n, _w(c, 2), _w(g, 2)] for n, c, g in data[:-1]]
         tot = ([data[-1][0], _w(data[-1][1], 2), _w(data[-1][2], 2)]
                if data else None)
@@ -2703,8 +2707,11 @@ def _tpl_mfg_dept_summary(conn, _id=0, date_from=None, date_to=None,
     from models import mfg_dept_summary as ms
     today = _qd(QtCore.QDate.currentDate())
     d1, d2 = date_from, date_to
-    sysv = ms.system(conn, d1, d2)
-    man = ms.manual(conn, d1, d2) or {k: 0.0 for k in ms.COLS}
+    from services import year_db
+    with year_db.conn_for(d2, conn) as conn:
+        sysv = ms.system(conn, d1, d2)
+        man = ms.manual(conn, d1, d2) or {k: 0.0 for k in ms.COLS}
+        wl_rows, wl_total = ms.ledger_losses(conn, d1, d2)
     man["closing"] = ms.closing_of(man)
     unit = _kunit()
 
@@ -2793,7 +2800,6 @@ def _tpl_mfg_dept_summary(conn, _id=0, date_from=None, date_to=None,
 
     # (5.12.19) فواقد الورشة من الدفتر: حساباتها على أعمدةٍ متجاورة كما في
     # الشاشة، وتحتها شريط الإجمالي — بلا لوحة خياس الإنتاج
-    wl_rows, wl_total = ms.ledger_losses(conn, d1, d2)
     n_wl = (sysv.get("counts") or {}).get("losses", 0)
     ncol = ms.wl_columns(len(wl_rows))
     per = max(1, -(-len(wl_rows) // ncol)) if wl_rows else 1

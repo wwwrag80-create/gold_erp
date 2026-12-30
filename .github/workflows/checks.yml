@@ -295,6 +295,17 @@ jobs:
       - name: "4.939926) تعديل دفعةٍ مرحّلة (الموديل والوزن) يظهر في شاشة الموديلات وفي كل مكان (5.12.144)"
         run: python tools/check_models_follow.py
 
+      - name: "4.939927) الطقم المشترى يدخل الحساب المختار دائماً · تنبيه مرتجع المشتريات: ممّن ومتى وكم له (5.12.145)"
+        run: |
+          python tools/check_purchase_account.py
+          python tools/check_purchase_return_note.py
+
+      - name: "4.939928) الرواتب: كل شهرٍ بأرقامه المسجّلة، والراتب الجديد من شهر تغييره فصاعداً (5.12.145)"
+        run: python tools/check_salary_months.py
+
+      - name: "4.939929) الأشرطة الفنية في السندات والمبيعات والمشتريات — أرقامها ومقاساتها وكلفتها (5.12.145)"
+        run: python tools/check_art_strips.py
+
       - name: "4.93993) الأرصدة الافتتاحية المخزنية — «نوع الإدخال» مختصر · تفصيلي (5.12.102)"
         run: python tools/check_opening_brief.py
 

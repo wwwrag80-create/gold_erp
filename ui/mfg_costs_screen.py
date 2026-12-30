@@ -21,6 +21,7 @@ from models import mfg_costs
 from ui.widgets.common import (ask, big_label, dstr, err, info, make_table,
                                posted, title_label)
 from services import numfmt as _nf
+from services import work_year, year_db
 from ui.widgets.wrap_row import WrapRow
 
 MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو",
@@ -58,10 +59,9 @@ SALARY_COLS = [
     ("target_amount", "التارجت", False),
     ("bonus", "المكافأة", False),
     ("net_salary", "الصافي", True),
-    # **عليه (مدين)**: رصيدُ العامل في كشف حسابه إلى هذه اللحظة —
-    # يُعرض إن كان مديناً (أخذ أكثر مما استحقّ)، ويُترك فارغاً إن
-    # كان دائناً. وهو أصدق من «مسحوبات الشهر» لأنه يحمل باقي
-    # الشهور السابقة أيضاً. والمستحق = الصافي − عليه.
+    # **الرصيد**: رصيدُ العامل في كشف حسابه آخرَ الشهر المعروض
+    # (5.12.145) — لا يغيّر شهراً مضى سندٌ بعده. وهو أصدق من «مسحوبات
+    # الشهر» لأنه يحمل باقي الشهور السابقة أيضاً.
     # الاثنان للعرض والطباعة وحدهما: **الصافي** هو ما يُنزَل في
     # حساب كل عامل عند الترحيل.
     # 4.48: الرصيد بطرفه — «مدين» عليه · «دائن» له
@@ -87,7 +87,9 @@ class SalaryEditDialog(QtWidgets.QDialog):
     """تعديل راتب عاملٍ مرحّل (4.81): بنوده وصافيه يُحسب أمامه، وتاريخ
     قيده — ثم يُعاد قيده هو وحده (`mfg_costs.edit_posted_salary`)."""
 
-    FIELDS = (("basic_salary", "الأساسي"), ("overtime_rate", "معامل الإضافي"),
+    FIELDS = (("basic_salary", "الأساسي"),
+              ("overtime_hours", "ساعات الإضافي"),
+              ("overtime_rate", "معامل الإضافي"), ("absence", "أيام الغياب"),
               ("deduction_manual", "الخصم"), ("gold_loss", "الفاقد/ذهب"),
               ("gold_deduction", "خصم/ذهب"), ("target_amount", "التارجت"),
               ("bonus", "المكافأة"))
@@ -95,6 +97,8 @@ class SalaryEditDialog(QtWidgets.QDialog):
     def __init__(self, parent, row, entry_date=None):
         super().__init__(parent)
         self.row = dict(row)
+        # المسجَّل مع القيد يُعرض كما هو، ويُحسب من جديد عند أول تعديل
+        self._rec = self.row.pop("rec", None)
         self.setWindowTitle(f"تعديل راتب {row.get('name', '')}")
         self.setLayoutDirection(QtCore.Qt.RightToLeft)
         self.setMinimumWidth(380)
@@ -108,14 +112,20 @@ class SalaryEditDialog(QtWidgets.QDialog):
             if k == "deduction_manual" and not v:
                 v = row.get("deduction")      # المحسوب من الغياب
             sp.setValue(float(v or 0))
-            sp.valueChanged.connect(self._preview)
+            sp.valueChanged.connect(functools.partial(self._changed, k))
             self.spins[k] = sp
             form.addRow(f"{label}:", sp)
-        info_lbl = QtWidgets.QLabel(
-            f"ساعات الإضافي {_nf.f2(float(row.get('overtime_hours') or 0))}"
-            f" · الغياب {_nf.f2(float(row.get('absence') or 0))} (من التارجت)")
-        info_lbl.setObjectName("cardSub")
-        form.addRow(info_lbl)
+        self._was = {k: sp.value() for k, sp in self.spins.items()}
+        live = row.get("live") or {}
+        if any(abs(float(live.get(k) or 0) - float(row.get(k) or 0)) >= 0.01
+               for k in live):
+            # التارجت عُدّل بعد الإنزال: يُرى الفرق ولا يتغيّر المسجَّل وحده
+            info_lbl = QtWidgets.QLabel(
+                "في التارجت الآن: ساعات الإضافي "
+                f"{_nf.f2(float(live.get('overtime_hours') or 0))} · الغياب "
+                f"{_nf.f2(float(live.get('absence') or 0))}")
+            info_lbl.setObjectName("cardSub")
+            form.addRow(info_lbl)
         self.d = kit.DateEdit()
         self.d.setCalendarPopup(True)
         self.d.setDisplayFormat("yyyy-MM-dd")
@@ -137,17 +147,32 @@ class SalaryEditDialog(QtWidgets.QDialog):
         lay.addWidget(box)
         self._preview()
 
+    def _changed(self, key, *_):
+        # الخصم يتبع الأساسي والغياب كما في الجدول — ويُكتب فوقه بعدهما
+        if key in ("basic_salary", "absence"):
+            r = dict(self.row, **self.values())
+            r["deduction_manual"] = 0
+            sp = self.spins["deduction_manual"]
+            sp.blockSignals(True)
+            sp.setValue(mfg_costs.compute_salary_row(r)["deduction"])
+            sp.blockSignals(False)
+        self._preview()
+
     def values(self):
-        return {k: sp.value() for k, sp in self.spins.items()}
+        """ما تغيّر وحده — وما لم يُلمس يبقى كما سُجّل بدقّته."""
+        return {k: sp.value() for k, sp in self.spins.items()
+                if abs(sp.value() - self._was[k]) >= 0.005}
 
     def date(self):
         return dstr(self.d)
 
     def _preview(self, *_):
-        r = dict(self.row)
-        r.update(self.values())
-        r["deduction"] = r["deduction_manual"]
-        net = mfg_costs.compute_salary_row(r)["net_salary"]
+        v = self.values()
+        if not v and self._rec:
+            net = self._rec["net_salary"]
+        else:
+            net = mfg_costs.compute_salary_row(
+                dict(self.row, **v))["net_salary"]
         self.net.setText(f"{_nf.f2(float(net))} ريال")
 
 
@@ -244,7 +269,8 @@ class MfgCostsScreen(QtWidgets.QWidget):
         self.salary_rows = []
         self._loading = False
 
-        today = QtCore.QDate.currentDate()
+        self._other = None              # سنةُ شهرٍ في قاعدةٍ غير المفتوحة
+        today = work_year.qref()        # الشهر الجاري في السنة المفتوحة
         self.month = kit.ComboBox()
         for i, m in enumerate(MONTHS, 1):
             self.month.addItem(m, i)
@@ -299,11 +325,13 @@ class MfgCostsScreen(QtWidgets.QWidget):
         btn_up.setMaximumWidth(90)
         btn_up.setToolTip("تحريك العامل المحدَّد لأعلى — الترتيب يُحفظ")
         btn_up.clicked.connect(lambda: self.move_staff(-1))
+        self._write_btns = [btn_post, btn_add, btn_drop, btn_up]
         btn_dn = kit.PushButton("▼ أسفل")
         btn_dn.setObjectName("ghost")
         btn_dn.setMaximumWidth(90)
         btn_dn.setToolTip("تحريك العامل المحدَّد لأسفل — الترتيب يُحفظ")
         btn_dn.clicked.connect(lambda: self.move_staff(1))
+        self._write_btns.append(btn_dn)
 
         # ══ شريطان قصيران لا شريطٌ واحد طويل ══
         # كان الشريط الواحد يحتاج ~1300 بكسل فيُجبر الشاشة كلها على
@@ -583,15 +611,16 @@ class MfgCostsScreen(QtWidgets.QWidget):
                     it.setTextAlignment(QtCore.Qt.AlignCenter)
                     if key == "owed":
                         it.setToolTip(
-                            "رصيده في كشف حسابه الآن: بالسالب ما عليه، "
-                            "وبالموجب ما له — نقرٌ مزدوج يفتح الكشف")
+                            "رصيده في كشف حسابه إلى آخر هذا الشهر: بالسالب"
+                            " ما عليه، وبالموجب ما له — نقرٌ مزدوج يفتح"
+                            " الكشف")
                         if float(v or 0) > 0.004:      # عليه: بالأحمر
                             it.setForeground(QtGui.QBrush(
                                 QtGui.QColor("#a4262c")))
                     if key == "status":
                         it.setToolTip(
-                            "مرحّل: لراتبه قيدٌ مستقل باسمه — وتعديلُ "
-                            "راتبه هنا يُعدّل قيده عند الحفظ"
+                            "مرحّل: أرقامه كما نزلت بقيده ولا تتغيّر —"
+                            " وتعديلها بزرّ «✎ تعديل»"
                             if r.get("is_posted") else
                             "لم يُنزَل راتب هذا الشهر بعد")
                         if r.get("is_posted"):
@@ -602,9 +631,23 @@ class MfgCostsScreen(QtWidgets.QWidget):
                     if ro:
                         it.setFlags(it.flags() & ~QtCore.Qt.ItemIsEditable)
                         it.setBackground(QtCore.Qt.lightGray)
+                    # 5.12.145: راتبٌ مرحّل — أرقامه المسجَّلة لا تُكتب في
+                    # الجدول؛ نقرٌ مزدوج أو «✎ تعديل» يفتح نافذته
+                    if table is self.s_table and not ro and key != "name" \
+                            and r.get("is_posted"):
+                        it.setFlags(it.flags() & ~QtCore.Qt.ItemIsEditable)
+                        it.setToolTip("كما نزل بقيده — نقرٌ مزدوج يفتح"
+                                      " نافذة تعديله")
+                    if key == "target_amount" and r.get("target_manual") \
+                            and not r.get("is_posted"):
+                        it.setToolTip("كُتب بيدك — امسح الخانة ليعود من"
+                                      " التارجت")
+                    if self._other:
+                        it.setFlags(it.flags() & ~QtCore.Qt.ItemIsEditable)
                     # 5.12.15: من «إنتاج العمال» — يُعدَّل هناك لا هنا
                     if (key == "actual_output" and r.get("from_prod")) or (
-                            key == "gold_loss" and r.get("loss_from_prod")):
+                            key == "gold_loss" and r.get("loss_from_prod")
+                            and not r.get("is_posted")):
                         it.setFlags(it.flags() & ~QtCore.Qt.ItemIsEditable)
                         it.setBackground(QtGui.QColor("#F7EFD9"))
                         it.setToolTip(
@@ -639,7 +682,8 @@ class MfgCostsScreen(QtWidgets.QWidget):
             if "edit" in keys:
                 ce = keys.index("edit")
                 for i, r in enumerate(rows):
-                    if r.get("is_posted") and r.get("employee_id"):
+                    if r.get("is_posted") and r.get("employee_id") \
+                            and not self._other:
                         b = kit.CellButton(
                             "✎ تعديل", "تعديل راتبه وتاريخ قيده — يُعاد"
                             " قيده هو وحده")
@@ -661,6 +705,8 @@ class MfgCostsScreen(QtWidgets.QWidget):
     def _read(self, table, cols, rows):
         """يقرأ القيم المُدخلة من الجدول إلى الصفوف."""
         for i, r in enumerate(rows):
+            if rows is self.salary_rows and r.get("is_posted"):
+                continue                  # المسجَّل بدقّته لا بما يُعرض منه
             for j, (key, _, ro) in enumerate(cols):
                 if ro or key == "name":
                     continue
@@ -711,24 +757,36 @@ class MfgCostsScreen(QtWidgets.QWidget):
         self._mark_dirty("s")
         cur_row = self.s_table.currentRow()
         if 0 <= cur_row < len(self.salary_rows):
-            person = self.salary_rows[cur_row]
-            self._edited.add(person.get("employee_id"))
-            if person.get("is_posted"):
-                self.save_state.setText(
-                    "✎ راتبٌ مرحّل عُدّل — يُعدَّل قيدُه عند الحفظ")
+            self._edited.add(self.salary_rows[cur_row].get("employee_id"))
         self._read(self.s_table, SALARY_COLS, self.salary_rows)
         for i, r in enumerate(self.salary_rows):
             # الكتابة في خانة الخصم تعني خصماً يدوياً يتجاوز المعادلة
-            if edited == "deduction" and i == self.s_table.currentRow():
-                r["deduction_manual"] = r.get("deduction") or 0
-            # تعديل الأساسي أو الغياب يُعيد الحساب التلقائي
-            elif edited in ("basic_salary", "absence"):
-                r["deduction_manual"] = 0
+            if i == cur_row:
+                r.pop("rec", None)       # عُدّل: لا يبقى على أرقام قيده
+                if edited == "deduction":
+                    r["deduction_manual"] = r.get("deduction") or 0
+                # تعديل الأساسي يُعيد الحساب التلقائي — لصاحب الصف وحده
+                # (5.12.145: كان يمسح الخصم المكتوب لكل العمال)
+                elif edited == "basic_salary":
+                    r["deduction_manual"] = 0
+                elif edited == "target_amount":
+                    auto = self._auto_target(r)
+                    it = self.s_table.item(i, self.s_table.currentColumn())
+                    if not (it.text() if it else "").strip():
+                        r["target_amount"] = auto     # خانةٌ مُسحت
+                    r["target_manual"] = int(
+                        abs(float(r["target_amount"] or 0) - auto) >= 0.005)
             r.update(mfg_costs.compute_salary_row(r))
         cur = (self.s_table.currentRow(), self.s_table.currentColumn())
         self._fill(self.s_table, SALARY_COLS, self.salary_rows)
         self.s_table.setCurrentCell(*cur)
         self._update_total()
+
+    def _auto_target(self, row):
+        """حوافزه من شاشة التارجت — ما يملأ العمود ما لم يُكتب باليد."""
+        return next((float(t.get("difference") or 0)
+                     for t in self.target_rows
+                     if t.get("employee_id") == row.get("employee_id")), 0.0)
 
     def _rename_worker(self):
         """اسمٌ يُكتب في الخانة يُعاد تسميته في **دليل الحسابات**.
@@ -842,6 +900,7 @@ class MfgCostsScreen(QtWidgets.QWidget):
             self.s_date.setDate(self._month_end())
         except Exception:
             pass
+        self.save_state.setText("")
         if getattr(self, "prod", None) is not None:
             self.prod.period_changed()
         self.reload()
@@ -891,8 +950,9 @@ class MfgCostsScreen(QtWidgets.QWidget):
             sec, _t, _rows = self._section()
             if not self.autosave():
                 return
+            per = self.period()
             with db(readonly=True) as conn:
-                people = mfg_costs.available_people(conn, sec)
+                people = mfg_costs.available_people(conn, sec, per)
             label = mfg_costs.SECTIONS[sec]
             if not people:
                 raise ValueError(f"كل العمال والموظفين ظاهرون في جدول "
@@ -910,7 +970,7 @@ class MfgCostsScreen(QtWidgets.QWidget):
             pick = people[items.index(txt)]
             with db() as conn:
                 mfg_costs.add_person(conn, sec, pick["id"],
-                                     self.user["username"])
+                                     self.user["username"], period=per)
             self.reload()
             self.save_state.setText(f"✔ أُضيف «{pick['name']}» لجدول "
                                     f"{label}")
@@ -928,8 +988,10 @@ class MfgCostsScreen(QtWidgets.QWidget):
             label = mfg_costs.SECTIONS[sec]
             extra = ("\nلا ينزل له راتبٌ ما دام مُزالاً."
                      if sec == "salary" else "")
-            if not ask(self, f"إزالة «{row.get('name')}» من جدول {label}؟"
-                             f"{extra}\n\nلا يُحذف حسابه ولا قيوده — "
+            if not ask(self, f"إزالة «{row.get('name')}» من جدول {label} من"
+                             f" شهر {self.period_label()} وما بعده؟"
+                             f"{extra}\nوالأشهر التي قبله كما هي."
+                             "\n\nلا يُحذف حسابه ولا قيوده — "
                              "ويعود بزرّ «➕ إضافة / إعادة» متى شئت "
                              "(بعد عودته من الإجازة مثلاً)."):
                 return
@@ -937,7 +999,8 @@ class MfgCostsScreen(QtWidgets.QWidget):
                 return
             with db() as conn:
                 mfg_costs.remove_person(conn, sec, row.get("employee_id"),
-                                        self.user["username"])
+                                        self.user["username"],
+                                        period=self.period())
             self.reload()
             self.save_state.setText(f"✔ أُزيل «{row.get('name')}» من جدول "
                                     f"{label}")
@@ -954,24 +1017,21 @@ class MfgCostsScreen(QtWidgets.QWidget):
         """
         try:
             keys = [c[0] for c in SALARY_COLS]
-            if col is not None and keys[col] not in ("owed", "due", "name"):
-                return
             r = row if row is not None else self.s_table.currentRow()
+            if col is not None and keys[col] not in ("owed", "due", "name"):
+                if 0 <= r < len(self.salary_rows) and not self._other and \
+                        self.salary_rows[r].get("is_posted"):
+                    self._edit_row(self.salary_rows[r]["employee_id"])
+                return
             if not (0 <= r < len(self.salary_rows)):
                 raise ValueError("اختر عاملاً من الجدول أولاً")
             person = self.salary_rows[r]
-            from models import journal
-            with db(readonly=True) as conn:
-                ent = conn.execute(
-                    "SELECT account_id, name FROM entities"
-                    " WHERE employee_id=? AND is_deleted=0",
-                    (person.get("employee_id"),)).fetchone()
-                if not ent or not ent["account_id"]:
-                    raise ValueError("لا حساب لهذا العامل في الدليل")
-                rows = journal.statement(conn, ent["account_id"],
-                                         "1900-01-01", dstr(self.s_date))
+            with year_db.reader(self._day()) as (conn, _y):
+                rows = mfg_costs.month_statement(
+                    conn, person.get("employee_id"), self.period())
             dlg = QtWidgets.QDialog(self)
-            dlg.setWindowTitle(f"كشف حساب: {ent['name']}")
+            dlg.setWindowTitle(f"كشف حساب: {person.get('name')} — إلى آخر"
+                               f" {self.period_label()}")
             dlg.resize(820, 480)
             t = make_table()
             cols = ["التاريخ", "العملية", "الجهة/البيان", "مدين",
@@ -996,7 +1056,7 @@ class MfgCostsScreen(QtWidgets.QWidget):
             shade_balance(t, (5,))       # 5.7.5: عمود الرصيد مظلّل
             bal = float(rows[-1].get("cbal") or 0) if rows else 0.0
             lbl = big_label(
-                f"الرصيد الآن: {_num(abs(bal))} ريال  "
+                f"الرصيد آخر {self.period_label()}: {_num(abs(bal))} ريال  "
                 + ("عليه (مدين)" if bal > 0.004 else
                    "له (دائن)" if bal < -0.004 else "صفر"))
             lay = QtWidgets.QVBoxLayout(dlg)
@@ -1075,21 +1135,26 @@ class MfgCostsScreen(QtWidgets.QWidget):
             return
         try:
             per = self.period()
-            with db() as conn:
+            if not year_db.other_year(self._day()):
+                with db() as conn:
+                    mfg_costs.freeze_posted(conn)
+            with year_db.reader(self._day()) as (conn, other):
                 self.target_rows = mfg_costs.list_targets(conn, per)
                 self.salary_rows = mfg_costs.list_salaries(conn, per)
+                pd = mfg_costs.posted_date(conn, per)
+            self._set_other(other)
             self._loaded_period = per
             self._dirty = {"t": False, "s": False}
             self._edited = set()
             # شهرٌ نزلت رواتبه: يظهر تاريخ قيوده لا آخرُ الشهر (4.82)
             try:
-                with db(readonly=True) as conn:
-                    pd = mfg_costs.posted_date(conn, per)
                 if pd:
                     self.s_date.setDate(
                         QtCore.QDate.fromString(pd, "yyyy-MM-dd"))
-                    self.save_state.setText(f"✔ نزلت رواتبه بتاريخ {pd}")
-                self.btn_redate.setEnabled(bool(pd))
+                    if not other:
+                        self.save_state.setText(
+                            f"✔ نزلت رواتبه بتاريخ {pd}")
+                self.btn_redate.setEnabled(bool(pd) and not other)
             except Exception:
                 pass
             self._fill(self.t_table, TARGET_COLS, self.target_rows)
@@ -1099,11 +1164,25 @@ class MfgCostsScreen(QtWidgets.QWidget):
         except Exception as e:
             err(self, e)
 
+    def _day(self):
+        """آخر يومٍ في الشهر المعروض — به تُعرف قاعدة سنته."""
+        return mfg_costs.month_end(self.period())
+
+    def _set_other(self, year):
+        """شهرٌ من سنةٍ لها قاعدتها: بأرقامه المسجَّلة للاطلاع وحده — كان
+        يُقرأ من السنة المفتوحة فيظهر بلا رواتبه ولا سنداته (5.12.145)."""
+        self._other = year
+        for b in self._write_btns:
+            b.setEnabled(not year)
+        if year:
+            self.save_state.setText(f"📅 من سنة {year} — للاطلاع؛ والتعديل"
+                                    " بعد الانتقال إليها من «📅» بالأعلى")
+
     def _fill_summary(self):
         """ملخص القسم: الاسم · المبلغ · الذهب، مع صف إجمالي."""
         from ui.widgets.common import fill
         try:
-            with db() as conn:
+            with year_db.reader(self._day()) as (conn, _y):
                 rows = mfg_costs.summary(conn, self.period())
         except Exception:
             rows = []

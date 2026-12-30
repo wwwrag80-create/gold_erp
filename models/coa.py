@@ -231,6 +231,9 @@ def rename_account(conn, account_id, new_name, username):
                     "UPDATE employees SET name=? WHERE id="
                     " (SELECT employee_id FROM entities WHERE id=?)",
                     (clean, ent["id"]))
+                if ent["entity_type"] in ("employee", "worker"):
+                    from models import worker_production
+                    worker_production.rename(conn, ent["name"], clean)
             except Exception:
                 pass
 

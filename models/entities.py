@@ -1240,8 +1240,15 @@ def update_entity(conn, entity_id, username, name=None, phone=None,
         conn.execute("UPDATE entities SET direct_pay=? WHERE id=?",
                      (1 if direct_pay else 0, entity_id))
     if t in STAFF_TYPES and e["employee_id"]:
+        # 5.12.145: الراتب الجديد من الشهر الجاري وما بعده — والأشهر الماضية
+        # براتبها؛ وإنتاجُه المسجَّل يتبع اسمه
+        from models import salary_rates, worker_production
+        salary_rates.card_changed(conn, e["employee_id"],
+                                  e["basic_salary"], sal, username)
         conn.execute("UPDATE employees SET name=?, basic_salary=? WHERE id=?",
                      (name, sal, e["employee_id"]))
+        if name != e["name"]:
+            worker_production.rename(conn, e["name"], name)
     log_action(conn, username, "update", "entities", entity_id,
                f"تعديل بيانات {TYPE_LABELS[t]}: {e['name']}"
                + (f" ← {name}" if name != e["name"] else ""))

@@ -286,6 +286,9 @@ def reverse_entry(conn, entry_id: int, username: str) -> str:
                              " WHERE ref_table='invoices' AND ref_id=?",
                              (sid,))
                 _mark(conn, "invoices", sid, username)
+                # 5.12.145: وشراءٌ حُذف: طقمُه إلى الحساب الذي كان فيه
+                from models import stock_home
+                stock_home.leave_purchase(conn, sid)
                 # الحالة من سلسلة الحركة لا من نوع الفاتورة المحذوفة: حذف
                 # بيعٍ قديم لطقمٍ رُدّ ثم بِيع ثانيةً لا يعيده للخزنة (4.75)
                 from models import wo_moves

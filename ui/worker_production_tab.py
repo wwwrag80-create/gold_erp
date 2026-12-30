@@ -14,6 +14,7 @@ from ui import kit
 from database.database import db
 from models import worker_production as wp
 from services import numfmt as _nf
+from services import year_db
 from ui.widgets.common import ask, err
 from ui.widgets.wrap_row import WrapRow
 
@@ -153,6 +154,8 @@ class WorkerProductionTab(QtWidgets.QWidget):
         self.table = VerticalEnterTable()
         self._setup_table()
         self.table.cellChanged.connect(self._edited)
+        self._triggers = self.table.editTriggers()
+        self._write_btns = (btn_add, btn_del, btn_up, btn_dn)
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(0, 4, 0, 0)
@@ -271,12 +274,19 @@ class WorkerProductionTab(QtWidgets.QWidget):
     def load(self):
         per, sec = self.period(), self.section
         try:
-            with db(readonly=True) as conn:
+            from models.mfg_costs import month_end
+            with year_db.reader(month_end(per)) as (conn, other):
                 st = wp.settings(conn, per, sec)
                 data, carried = wp.rows(conn, per, sec)
         except Exception as e:
             err(self, e)
             return
+        # 5.12.145: شهرٌ من سنةٍ لها قاعدتها — للاطلاع، فلا يُحفظ في غيرها
+        for w in (self.rate1, self.rate2, self.karat, *self._write_btns):
+            w.setEnabled(not other)
+        self.table.setEditTriggers(
+            QtWidgets.QAbstractItemView.NoEditTriggers if other
+            else self._triggers)
         self._loading = True
         try:
             for s, v in ((self.rate1, st["rate1"]), (self.rate2, st["rate2"]),
@@ -291,7 +301,8 @@ class WorkerProductionTab(QtWidgets.QWidget):
             self._loading = False
         self._loaded = (per, sec)
         self._dirty = False
-        self.state.setText("أسماء الشهر السابق" if carried else "")
+        self.state.setText(f"من سنة {other} — للاطلاع" if other else
+                           "أسماء الشهر السابق" if carried else "")
 
     def _fill(self, data):
         t = self.table

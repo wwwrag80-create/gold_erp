@@ -165,8 +165,8 @@ with db() as c:
     invoices.create_sale(c, A, [{"work_order_id": W["V1"]}], D, "t")
     invoices.create_purchase(c, S, [
         {"work_order_id": W["V1"], "wage_override": 5}], D, "t",
-        source_account_id=X)
-check("وطقمٌ له حسابه من قبل: يُعرض ما دخله الذهب فعلاً",
+        source_account_id=G)
+check("وطقمٌ له حسابه من قبل: يدخل المختار ويُعرض (5.12.145)",
       last(S)[1] == WORKED, last(S))
 
 print("── 4) المبيعات ومرتجعها كما كانت")

@@ -31,6 +31,9 @@ from ui.widgets.common import (busy, cell, confirm_post, posted, ask,
                                TitledSections, wspin, zspin,
                                pick_image_file, show_image_file,
                                view_or_add_model_image)
+from ui.widgets.art_strip import (NUM_INK, SUB_INK, TEXT_INK, TITLE_INK,
+                                  ArtGroup, ArtStrip, Digits, GoldLine,
+                                  fit_font, ink_height, ink_shift, less)
 from ui.widgets.table_fit import fit_columns, two_line_header
 from ui.widgets.model_pic import ModelPic, thumb, thumb_file
 from services import numfmt as _nf
@@ -542,6 +545,37 @@ class _NoteLabel(QtWidgets.QLabel):
         self.setVisible(bool(text))
 
 
+class _Elided(QtWidgets.QLabel):
+    """سطرٌ لا يفرض عرضه (فلا يعود شريط السحب الأفقي): يصغر خطّه قليلاً،
+    ثم يُختصر بنقطٍ إن ضاق عنه المكان — وكاملُه في التلميح."""
+
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
+                           QtWidgets.QSizePolicy.Preferred)
+        self.setMinimumWidth(0)
+        self.ink = None              # لونه على شريطٍ داكن في المظهرين
+        self.less = 0                # كم يصغر خطّه حين يتراصّ الشريط
+
+    def paintEvent(self, _e):
+        r = QtCore.QRectF(self.contentsRect())
+        if r.width() < 44:           # لا يسع كلمة: كاملُه في التلميح
+            return
+        p = QtGui.QPainter(self)
+        f = less(self.font(), self.less)
+        r.translate(0, ink_shift(f, r.height()))
+        f = fit_font(f, self.text(), r.width(),
+                     max(9, self.fontInfo().pixelSize() - 3))
+        p.setFont(f)
+        p.setPen(QtGui.QColor(self.ink) if self.ink else
+                 self.palette().color(QtGui.QPalette.WindowText))
+        p.drawText(r, int(self.alignment() | QtCore.Qt.AlignVCenter
+                          | QtCore.Qt.TextDontClip),
+                   QtGui.QFontMetrics(f).elidedText(
+                       self.text(), QtCore.Qt.ElideRight, int(r.width())))
+        p.end()
+
+
 class _Panel(QtWidgets.QFrame):
     """لوحةُ رقمٍ واحد في سطر: عنوانٌ صغير، ثم سطرُ شرح، ثم الرقم كبيراً.
 
@@ -554,36 +588,78 @@ class _Panel(QtWidgets.QFrame):
         # مدمجة (سطرٌ للعنوان والرقم): الجدول فوقها يأخذ المساحة كلّها،
         # والشاشة كلّها أمام العين بلا تمريرٍ صعوداً ونزولاً
         super().__init__()
-        self.setObjectName("chip")
-        # 5.1.2: العنوان وتحته الشرح، والرقم بجانبهما بارتفاعهما — كان
-        # الشرح سطراً ثالثاً تحت الرقم. فاللوحات أقصر والجدول فوقها أطول،
-        # والشرح إن ضاق عنه المكان كاملٌ في التلميح
-        g = QtWidgets.QGridLayout(self)
-        g.setHorizontalSpacing(8)
-        g.setVerticalSpacing(0)
-        g.setContentsMargins(10, 2, 10, 2)
-        t = self.title = QtWidgets.QLabel(title)
+        # 5.12.145: على الشريط الفني — العنوان ثم الرقم بذهبٍ مصقول ثم
+        # الشرح، والخانة بعرضها كاملاً لكلٍّ منها فلا ينكسر العنوان
+        self.setObjectName("artCell")
+        g = self.grid = QtWidgets.QGridLayout(self)
+        g.setSpacing(0)
+        g.setContentsMargins(10, 0, 10, 0)
+        t = self.title = _Elided(title)
         t.setObjectName("chipTitle")
-        # 5.0.5: العنوان ينكسر سطرين في الشاشة الضيّقة بدل أن يفرض عرضه
-        # على صفّ اللوحات كلّه فيظهر شريط السحب الأفقي
-        t.setWordWrap(True)
-        t.setMinimumWidth(70)
-        self.value = QtWidgets.QLabel("—")
+        t.ink = TITLE_INK
+        self.value = Digits("—")
         self.value.setObjectName("chipValue")
-        self.sub = QtWidgets.QLabel(sub, self)
+        # الرقم الطويل يصغر في خانته — لا يفرض عرضه على صفّ اللوحات
+        self.value.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
+                                 QtWidgets.QSizePolicy.Preferred)
+        self.value.setMinimumWidth(60)
+        self.sub = _Elided(sub, self)
         self.sub.setObjectName("chipSub")
-        # الشرح لا يفرض عرضه على صفّ اللوحات (فلا يعود شريط السحب الأفقي)
-        self.sub.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
-                               QtWidgets.QSizePolicy.Preferred)
-        self.sub.setMinimumWidth(0)
+        self.sub.ink = SUB_INK
         self.sub.setToolTip(sub)
-        g.addWidget(t, 0, 0)
-        g.addWidget(self.sub, 1, 0)
-        g.addWidget(self.value, 0, 1, 2, 1, QtCore.Qt.AlignVCenter)
-        g.setColumnStretch(0, 1)
+        g.setRowStretch(0, 1)
+        g.setRowStretch(4, 1)
+        g.setColumnStretch(1, 1)
+        self._mode = None
+        self.set_mode("full")
         self.sub.setVisible(bool(sub))
         self.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
-                           QtWidgets.QSizePolicy.Maximum)
+                           QtWidgets.QSizePolicy.Preferred)
+
+    def set_mode(self, mode):
+        """«full» ثلاثة أسطرٍ براحتها · «tight» الثلاثة متراصّة · «row»
+        سطران (الشرح بجوار الرقم) — بقدر ما يترك جدول البنود."""
+        if mode == self._mode:
+            return
+        self._mode = mode
+        g, row = self.grid, mode == "row"
+        for x in (self.title, self.value, self.sub):
+            g.removeWidget(x)
+        g.addWidget(self.title, 1, 0, 1, 2)
+        if row:
+            g.addWidget(self.value, 2, 0)
+            g.addWidget(self.sub, 2, 1)
+        else:
+            g.addWidget(self.value, 2, 0, 1, 2)
+            g.addWidget(self.sub, 3, 0, 1, 2)
+        g.setHorizontalSpacing(8 if row else 0)
+        self.value.setSizePolicy(
+            QtWidgets.QSizePolicy.Preferred if row
+            else QtWidgets.QSizePolicy.Ignored,
+            QtWidgets.QSizePolicy.Preferred)
+        for x, h in zip((self.title, self.value, self.sub), self._heights()):
+            x.less = 0 if mode == "full" else 1
+            if mode == "full":
+                x.setMinimumHeight(0)
+                x.setMaximumHeight(16777215)
+            else:
+                x.setFixedHeight(h)
+
+    def _heights(self):
+        """ارتفاع كل سطرٍ متراصّاً: حروفُه نفسها بخطّ هذا الجهاز."""
+        out = []
+        for x, ref in ((self.title, TEXT_INK), (self.value, NUM_INK),
+                       (self.sub, TEXT_INK)):
+            x.ensurePolished()
+            out.append(ink_height(less(x.font(), 1), ref))
+        return out
+
+    def need(self, mode):
+        """ارتفاع الخانة في كل هيئة."""
+        if mode == "full":
+            return sum(w.sizeHint().height() for w in
+                       (self.title, self.value, self.sub))
+        return sum(self._heights()[:2 if mode == "row" else 3])
 
     def set_title(self, title):
         self.title.setText(title)
@@ -602,6 +678,8 @@ class _ClickPanel(_Panel):
 
     def __init__(self, title, sub=""):
         super().__init__(title, sub)
+        self.setProperty("click", "yes")
+        self.setAttribute(QtCore.Qt.WA_StyledBackground, True)
         self.setCursor(QtCore.Qt.PointingHandCursor)
         self.setToolTip("انقر لإضافة خصم: نقدي (ريال) أو وزن (جرام)")
 
@@ -717,6 +795,7 @@ class SalesScreen(QtWidgets.QWidget):
     PLAN_KINDS = {"sale": "فاتورة مبيعات", "sale_return": "مرتجع مبيعات"}
     HELD_KINDS = {"sale": "مبيعات", "sale_return": "مرتجع"}
     PARTY = "العميل"
+    STRIP_ART = "sale"        # المشهد المرسوم في طرف شريط الخلاصة
     SECTION_TITLE = "المبيعات والمرتجعات والتحويلات الداخلية — فوترة ZATCA"
 
     def __init__(self, user):
@@ -938,7 +1017,7 @@ class SalesScreen(QtWidgets.QWidget):
     def _build_entry(self):
         # العنوان قصير — وشرح المفاتيح تلميحٌ عند الوقوف عليه لا سطرٌ
         # يزاحم الجدول
-        box = QtWidgets.QGroupBox("② إدخال الطقم")
+        box = self.entry_box = ArtGroup("② إدخال الطقم", self.page_tone()[0])
         box.setProperty("dense", True)
         box.setToolTip("Enter ينتقل للخانة التالية · الأسهم ← → تتنقّل · "
                        "وعند خانة الأجر يقف: Enter مرةً ثانية يضيف السطر")
@@ -1252,11 +1331,16 @@ class SalesScreen(QtWidgets.QWidget):
         v.setSpacing(5)
         v.addWidget(self.items_table, 1)
         v.addWidget(hint)
-        panels = QtWidgets.QHBoxLayout()
-        for p in (self.p_weight, self.p_wages, self.p_disc,
-                  self.p_gold_bal, self.p_cash_bal):
-            panels.addWidget(p, 1)
-        v.addLayout(panels)
+        # 5.12.145: الخلاصة شريطٌ فني واحد — إطارٌ ذهبي وأرقامٌ مصقولة
+        # وطقمٌ مرسوم في طرفه (يختفي إن ضاق العرض، فالأرقام أولاً)
+        self.strip = ArtStrip(self.page_tone()[0], self.STRIP_ART)
+        for i, p in enumerate((self.p_weight, self.p_wages, self.p_disc,
+                               self.p_gold_bal, self.p_cash_bal)):
+            if i:
+                self.strip.lay.addWidget(GoldLine())
+            self.strip.lay.addWidget(p, 1)
+        self.strip.beside(self.items_table)
+        v.addWidget(self.strip)
         v.addWidget(self.live_note)
         v.addWidget(self.edit_banner)
         return box
@@ -1518,7 +1602,11 @@ class SalesScreen(QtWidgets.QWidget):
 
     def _apply_tone(self, notify=True):
         from ui.widgets import op_tone
-        op_tone.style_combo(self.kind, self.page_tone()[0])
+        tone = self.page_tone()[0]
+        op_tone.style_combo(self.kind, tone)
+        if getattr(self, "strip", None) is not None:
+            self.strip.set_tone(tone)
+            self.entry_box.set_tone(tone)
         if notify:
             op_tone.notify_window(self)
 
@@ -2227,7 +2315,7 @@ class SalesScreen(QtWidgets.QWidget):
             return
         if self._wo is not None and self._wo["work_order_no"] == no:
             # الطقم نفسه أُعيد إدخاله: يعود إشعاره إن أُغلق (4.88)
-            if (self._is_return() and not self._wo["is_bulk"]
+            if (self._note_kind() and not self._wo["is_bulk"]
                     and not self._held_shown()):
                 self._held_note(self._wo)
             return
@@ -2244,7 +2332,7 @@ class SalesScreen(QtWidgets.QWidget):
             return
         self._wo = wo
         self._fill_from_wo(wo)
-        if self._is_return() and not wo["is_bulk"]:
+        if self._note_kind() and not wo["is_bulk"]:
             self._held_note(wo)
         else:
             self._clear_held()
@@ -2253,6 +2341,11 @@ class SalesScreen(QtWidgets.QWidget):
         fw = QtWidgets.QApplication.focusWidget()
         if fw is not None and hasattr(fw, "selectAll"):
             fw.selectAll()
+
+    def _note_kind(self):
+        """العملية التي يظهر معها إشعار «مدة بقاء الطقم»: مرتجع البيع هنا
+        — ومرتجع المشتريات في شاشتها."""
+        return self._is_return()
 
     def _held_note(self, wo):
         """المرتجع (4.87): إشعارٌ بكم جلس الطقم عند الجهة منذ بِيع لها —
@@ -2293,6 +2386,10 @@ class SalesScreen(QtWidgets.QWidget):
         if other:
             txt += (f"\n⚠ بِيع لـ«{h['party']}» لا "
                     f"لل{self.PARTY[2:]} المختار")
+        return self._show_held(txt, other)
+
+    def _show_held(self, txt, other):
+        """إشعارٌ ثابت على الشاشة — أصفر إن كانت الجهة غير المختارة."""
         bar = kit.notify(self, txt, "warning" if other else "info",
                          title="مدة بقاء الطقم", ms=-1)
         if bar is None:
@@ -3764,6 +3861,9 @@ class SalesScreen(QtWidgets.QWidget):
     # ══════════════════════════════════════════════════════════════
 
     def render_items(self):
+        n, self._n_shown = getattr(self, "_n_shown", 0), len(self.items)
+        if self._n_shown > n:
+            self.strip.shine.go()        # لمعةٌ واحدة: سُجّل طقمٌ في الشريط
         cid = self.customer.currentData()
         internal = cid is not None and self._is_internal(cid)
         rows = []

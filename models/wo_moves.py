@@ -617,6 +617,95 @@ def last_out(conn, wo, as_of=None):
             "party_id": r[1] if r else None, "days": days, "out": out}
 
 
+def last_buy(conn, wo, as_of=None, _back=True):
+    """ممن اشترينا الطقم ومتى — لمرتجع المشتريات (5.12.145).
+
+    آخر شراءٍ أدخله حتى `as_of`: من «المشتريات/مرتجع المشتريات» أو من
+    «المشتريات الضريبية» — وإن دخل هذه السنة رصيداً فمن سنته السابقة.
+    يعيد {"invoice_no", "date", "party", "party_id", "days", "wage"} أو
+    None (لم يُشترَ من جهة)."""
+    import datetime as _dt
+    from services import year_db
+    d = str(as_of or year_db.ref_today().isoformat())[:10]
+    got = []
+    try:
+        r = conn.execute(
+            "SELECT i.invoice_no, i.invoice_date, i.customer_id, e.name,"
+            " it.wage_per_gram FROM invoice_items it"
+            " JOIN invoices i ON i.id=it.invoice_id"
+            " LEFT JOIN entities e ON e.id=i.customer_id"
+            " WHERE it.work_order_id=? AND i.is_deleted=0"
+            " AND i.kind='sale_return' AND i.trade='purchase'"
+            " AND i.invoice_date<=? ORDER BY i.invoice_date DESC, i.id DESC"
+            " LIMIT 1", (wo["id"], d)).fetchone()
+        if r:
+            got.append(tuple(r))
+    except sqlite3.OperationalError:     # قاعدةٌ أقدم من شاشة المشتريات
+        pass
+    try:
+        r = conn.execute(
+            "SELECT p.doc_no, p.doc_date, p.supplier_id, e.name,"
+            " l.wage_per_gram FROM set_purchase_lines l"
+            " JOIN set_purchases p ON p.id=l.doc_id"
+            " LEFT JOIN entities e ON e.id=p.supplier_id"
+            " WHERE l.work_order_id=? AND p.kind='purchase'"
+            " AND p.is_deleted=0 AND p.doc_date<=?"
+            " ORDER BY p.doc_date DESC, p.id DESC LIMIT 1",
+            (wo["id"], d)).fetchone()
+        if r:
+            got.append(tuple(r))
+    except sqlite3.OperationalError:
+        pass
+    if not got:
+        return _bought_before(conn, wo, d) if _back else None
+    no, day, pid, name, wage = max(got, key=lambda x: str(x[1]))
+    try:
+        days = (_dt.date.fromisoformat(d)
+                - _dt.date.fromisoformat(str(day)[:10])).days
+    except ValueError:
+        return None
+    return {"invoice_no": no or "", "date": str(day)[:10],
+            "party": name or "—", "party_id": pid, "days": days,
+            "wage": float(wage or 0)}
+
+
+def _bought_before(conn, wo, d):
+    """شراءُ طقمٍ دخل هذه السنة رصيداً — من قاعدة سنته، الأحدث أولاً."""
+    from models import model_years as my
+    from services import year_db
+    try:
+        if not my.has_earlier(conn):
+            return None
+        _here, root, year = my._where(conn)
+        early = list(my._earlier(root, year))
+    except Exception:                            # noqa: BLE001
+        return None
+    for _y, path in sorted(early, key=lambda x: x[0], reverse=True):
+        try:
+            c = year_db._ro(path)
+        except Exception:                        # noqa: BLE001
+            continue
+        try:
+            for w in c.execute(
+                    "SELECT * FROM work_orders WHERE work_order_no=? AND"
+                    " is_deleted=0 AND COALESCE(is_bulk,0)=0",
+                    (wo["work_order_no"],)):
+                h = last_buy(c, w, d, _back=False)
+                if h:
+                    # الجهة هنا بمعرّفها في هذه السنة (بالاسم نفسه)
+                    r = conn.execute(
+                        "SELECT id FROM entities WHERE name=? AND"
+                        " is_deleted=0 ORDER BY id LIMIT 1",
+                        (h["party"],)).fetchone()
+                    h["party_id"] = r[0] if r else None
+                    return h
+        except sqlite3.Error:
+            continue
+        finally:
+            c.close()
+    return None
+
+
 def days_ar(n):
     """المدة بالعربية: «يومٌ واحد» · «يومان» · «5 أيام» · «23 يوماً» —
     ومن الشهر فأكثر تُضاف الأشهر: «47 يوماً (شهر و17 يوماً)»."""

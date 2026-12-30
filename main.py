@@ -411,6 +411,8 @@ def prepare_steps():
             try:
                 from models import mfg_costs
                 mfg_costs.split_combined(conn, "system")
+                # 5.12.145: كل راتبٍ مرحّل ببنوده كما في قيده
+                mfg_costs.freeze_posted(conn)
             except Exception:
                 pass
             # حارس المخزون (5.3.2): خطّ الأساس — الفرق القائم بين الدفتر

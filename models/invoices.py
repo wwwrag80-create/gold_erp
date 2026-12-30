@@ -407,7 +407,11 @@ def _fetch_cart_lines(conn, cart, kind, skip_ids=None, invoice_date=None,
                     "karat": int(c.get("karat") or 0),
                     # بيت الطقم: منه يخرج وإليه يعود (stock_home) —
                     # والرقم التجميعي من حساب الإيطالي (5.2.0)
-                    "acc": stock_home.line_account(conn, wo),
+                    # والشراء يدخل الحساب المختار في فاتورته (5.12.145)
+                    "acc": (None if trade == PURCHASE
+                            and kind == "sale_return"
+                            and stock_home.bought_into(conn, wo)
+                            else stock_home.line_account(conn, wo)),
                     "note": str(c.get("note") or "").strip(),
                     # 5.5: الفاتورة الضريبية بالأطقم — سعر الطقم وعدد قطعه
                     # وسطر الأصل في الإشعار الدائن (يُتجاهل في غيرها)
@@ -1594,6 +1598,7 @@ def is_last_movement(conn, work_order_id, invoice_id):
 
 
 _VAT_NOTE = {True: "تشغيل الضريبة", False: "إلغاء الضريبة"}
+_KEPT_NOTE = "بقي في «{}» لأنه بِيع منه بعدها: {}"
 
 
 def _apply_vat_totals(conn, invoice_id, vat):
@@ -1726,7 +1731,7 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
     # واحد كما كان.
     _old_src = inv["source_account_id"] or acc_id(conn, DEFAULT_SOURCE)
     _src = _old_src
-    _moved_src = None
+    _moved_src, _kept = None, []
     if source_account_id:
         _src = resolve_source(conn, source_account_id)
         if int(_src) != int(_old_src):
@@ -1737,6 +1742,9 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
             conn.execute("UPDATE invoices SET source_account_id=?"
                          " WHERE id=?", (_src, invoice_id))
             if inv["kind"] == "sale_return":
+                # 5.12.145: ما بِيع بعدها خرج من الحساب القديم — يبقى عليه،
+                # وإلا دخل حساباً وخرج من آخر
+                _kept = stock_home.pin_sold(conn, invoice_id, int(_old_src))
                 # أطقمٌ صار حساب هذا المرتجع بيتَها تتبعه إلى الجديد
                 conn.execute(
                     "UPDATE work_orders SET stock_account_id=? WHERE id IN"
@@ -1746,6 +1754,10 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
                     (_src, invoice_id, _old_src))
             _moved_src = (account_name(conn, _old_src),
                           account_name(conn, _src))
+    # 5.12.145: وأطقم الشراء تتبع حساب فاتورتها المختار
+    _pur_in = trade_of(inv) == PURCHASE and inv["kind"] == "sale_return"
+    _settled = (stock_home.follow_purchase(conn, invoice_id, int(_src))
+                if _pur_in else 0)
     _karat = int(scrap_karat or 0) if is_scrap_account(conn, _src) else 0
     if _karat != int(inv["scrap_karat"] or 0) or _moved_src:
         conn.execute("UPDATE invoices SET scrap_karat=? WHERE id=?",
@@ -2015,6 +2027,8 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
             stale.append(prev["wno"])
         conn.execute("DELETE FROM invoice_items WHERE id=?",
                      (prev["id"],))
+        if _pur_in and not prev["is_service"] and not prev["is_bulk"]:
+            stock_home.leave_purchase(conn, invoice_id, [wid])
         dw -= ow
         dg -= og
         removed.append(prev["wno"])
@@ -2029,7 +2043,8 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
         # وكذلك نقلُ حساب المصدر وحده، وتبديلُ الطرف وحده.
         if _vat_moved:
             _apply_vat_totals(conn, invoice_id, vat)
-        if _moved_src or _moved_cust or _disc_moved or _vat_moved:
+        if _moved_src or _moved_cust or _disc_moved or _vat_moved \
+                or _settled:
             _aw = _rebuild_invoice_entry(conn, invoice_id)
             _sync_scrap_moves(conn, invoice_id, _scrap_acc(conn, _aw, _src),
                               _karat, _scrap_weight(conn, _aw), kind)
@@ -2049,6 +2064,11 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
             _notes.append(f"التاريخ {_moved[0]} ← {_moved[1]}")
         if _moved_src:
             _notes.append(f"الحساب {_moved_src[0]} ← {_moved_src[1]}")
+            if _kept:
+                _notes.append(_KEPT_NOTE.format(_moved_src[0],
+                                                "، ".join(_kept[:5])))
+        elif _settled:
+            _notes.append("الأطقم إلى الحساب المختار")
         if _desc_moved:
             _notes.append("البيان")
         if _disc_moved:
@@ -2141,6 +2161,8 @@ def update_invoice(conn, invoice_id, cart, username, apply_vat=None,
         _notes.append("الخصم")
     if _vat_moved:
         _notes.append(_VAT_NOTE[vat])
+    if _kept:
+        _notes.append(_KEPT_NOTE.format(_moved_src[0], "، ".join(_kept[:5])))
     _mv = f" · التاريخ {_moved[0]} ← {_moved[1]}" if _moved else ""
     if _vat_moved:
         _mv += f" · {_VAT_NOTE[vat]}"

@@ -277,6 +277,9 @@ def _restore(conn, entry_id, username):
                                    else reg, username, wo_id=r["wid"])
             conn.execute("UPDATE scrap_moves SET is_deleted=0"
                          " WHERE ref_table='invoices' AND ref_id=?", (sid,))
+            if _buy and inv["kind"] == "sale_return":
+                from models import stock_home
+                stock_home.back_to_purchase(conn, inv)
             # الربط قبل ضبط السلسلة: موضع مستند الإلغاء فيها بموضع أصله
             relinked = reversal.relink(conn, eid)
     elif src == "vouchers":

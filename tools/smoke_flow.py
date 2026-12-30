@@ -3623,12 +3623,24 @@ def main():
         _eeid = conn.execute(
             "SELECT employee_id FROM entities WHERE id=?",
             (_emp,)).fetchone()["employee_id"]
-    # 4.54: «رواتب العمال والإدارة» — كل موظفٍ يظهر في الرواتب افتراضاً
+    # 4.54: «رواتب العمال والإدارة» — كل موظفٍ يظهر في الرواتب افتراضاً.
+    # 5.12.145: من شهر انضمامه وما بعده؛ وشهرٌ مضى مسجَّل لا يزيد عليه
+    # اسمٌ لم يكن فيه — إلا إن أضافه المستخدم إليه بزرّ «إضافة»
+    from models import salary_rates as _srt
+    with db(readonly=True) as conn:
+        _past = {r["employee_id"] for r in _mc2.list_salaries(conn, _per)}
+        _nowp = _srt.this_period()
+        _nowr = {r["employee_id"] for r in _mc2.list_salaries(conn, _nowp)}
+    check("الموظف الجديد يظهر في شهره افتراضاً، ولا يُزاد على شهرٍ مضى",
+          _eeid in _nowr and (_eeid not in _past or _nowp <= _per),
+          f"{_nowp}: {sorted(_nowr)} · {_per}: {sorted(_past)}")
+    with db() as conn:
+        _mc2.add_person(conn, "salary", _eeid, "admin", period=_per)
     with db(readonly=True) as conn:
         _after = {r["employee_id"]: r
                   for r in _mc2.list_salaries(conn, _per)}
         _tg = {r["employee_id"] for r in _mc2.list_targets(conn, _per)}
-    check("الموظف الإداري يظهر في جدول الرواتب افتراضاً (لا التارجت)",
+    check("الموظف الإداري المضاف يظهر في جدول الرواتب (لا التارجت)",
           _eeid in _after and _after[_eeid]["is_extra"]
           and not _after[_weid]["is_extra"] and _eeid not in _tg
           and _weid in _tg, f"{len(_after)} صفاً")
@@ -9071,6 +9083,9 @@ def main():
     # قيدٌ جامع بصيغة ما قبل 4.78 يُقسم بلا تغيير رصيد
     _per108b = "2026-07"
     with db() as conn:
+        for _k in (_w108a, _w108b):     # شهرٌ مسجَّل قبل انضمامهما
+            _mc108.add_person(conn, "salary", _e108[_k]["employee_id"],
+                              "admin", period=_per108b)
         _mc108.save_salaries(conn, _per108b,
                              _mc108.list_salaries(conn, _per108b), "admin")
         _ls108, _ids108 = [], []
@@ -9636,7 +9651,7 @@ def main():
         # 4.88: ثابتٌ حتى «إضافة سطر» أو طقمٍ آخر أو مغادرة الشاشة
         import inspect as _isp115
         check("وإشعار المدة ثابت يُغلق بإضافة السطر ومغادرة الشاشة",
-              "ms=-1" in _isp115.getsource(_S115._held_note)
+              "ms=-1" in _isp115.getsource(_S115._show_held)
               and "_clear_held" in _isp115.getsource(_S115._clear_entry)
               and "_clear_held" in _isp115.getsource(_S115.hideEvent))
     except ImportError:
