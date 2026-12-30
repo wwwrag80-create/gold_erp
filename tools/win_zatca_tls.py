@@ -16,6 +16,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 
@@ -64,6 +65,15 @@ from services.fatoora import onboard, profile as pf  # noqa: E402
 keys = pathlib.Path(tempfile.mkdtemp())
 pf.keys_dir = lambda: keys
 res = onboard.quick_test()
+for _ in range(3):
+    # خادم الهيئة التجريبي يحدّ الطلبات (429) حين تسأله أجهزة الفحص معاً:
+    # تُعاد الدورة كاملةً بعد المهلة التي يطلبها — ولا تُعدّ ناجحةً بلا نجاحها
+    if res["ok"] or not any("طلباتٌ كثيرة" in str(s["detail"])
+                            for s in res["steps"] if not s["ok"]):
+        break
+    print("   sandbox is rate limiting (429) - waiting 70s")
+    time.sleep(70)
+    res = onboard.quick_test()
 for s in res["steps"]:
     print("  ", "OK " if s["ok"] else "BAD", s["title"], "|", s["detail"])
 ok = not in_store() and "unable to get local issuer" in before \
