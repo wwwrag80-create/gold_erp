@@ -125,6 +125,7 @@ QLabel#karatChip[has="yes"] {{ background: {t['goldPale']}; }}
 QLabel#karatChip[has="sum"] {{ background: {t['goldSel']}; }}
 QLabel#welcomeName, QLabel#startCount {{ color: {t['goldDim']}; }}
 QLabel#welcomeHint {{ color: {t['muted']}; }}
+QLabel#modelPic {{ color: {t['muted']}; border-color: {t['line2']}; }}
 QTreeView {{ background: {t['surface']}; color: {t['ink']};
   alternate-background-color: {t['surface2']};
   border: 1px solid transparent; }}
@@ -151,7 +152,9 @@ def root_qss(t):
     return f"""
         {each()} {{ color: {t['ink']}; background-color: {t['surface']};
             border: 1px solid {t['line2']};
-            border-bottom: 1px solid {t['goldEdge2']}; }}
+            border-bottom: 1px solid {t['goldEdge2']};
+            selection-background-color: {t['goldRing']};
+            selection-color: {t['ink']}; }}
         {each(':hover')} {{ background-color: {t['focusBg']};
             border: 1px solid {t['goldEdge2']};
             border-bottom: 1px solid {t['goldEdge2']}; }}
