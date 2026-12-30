@@ -7,3 +7,19 @@
     python jewel.py sale sale.png 128    # sale أو buy
 
 ثم تُحفظ WebP (جودة 88) في `assets/art`.
+
+مجسّمات أسماء الشاشات (5.12.146) — 45 مجسّماً في `assets/art/screens`:
+
+    python screens.py <مجلد> 96            # كلها
+    python screens.py <مجلد> 96 vault bank # بعضها
+
+(WebP جودة 90). أي شاشةٍ جديدة: دالة `s_<اسم>` هنا، واسمها في `SCREENS` من
+`ui/widgets/title_plaque.py` — و`tools/check_title_plaque.py` يطلبها.
+
+الإطار والرخام (5.12.146) — `assets/art/frame`:
+
+    python frame.py bead <مجلد>/bead.png 96 48   # وكذلك thin وorn
+    python3 stone.py dark <مجلد>/stone.png       # وlight → marble.png
+    python3 pack_frame.py <مجلد>                 # يضبط السطوع ويحفظ
+
+(`stone.py` و`pack_frame.py` ببايثون النظام: يلزمهما numpy وPillow لا Blender.)

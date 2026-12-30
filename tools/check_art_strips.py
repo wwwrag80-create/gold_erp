@@ -197,13 +197,54 @@ for tone, title, pic, st in (
             empty=False))):
     m = art.Meter(tone, title, pic)
     m.set_state(**st)
-    for w, h in ((300, 60), (420, 60), (520, 72), (640, 78), (940, 96)):
+    for w, h in ((300, 63), (420, 63), (520, 76), (640, 88), (940, 100)):
         b, pm = clipped(m, w, h)
         check(f"{title} {w}×{h}: كل سطرٍ في مكانه", not b, b)
         if OUT:
             pm.save(str(OUT / f"meter_{tone}_{w}.png"))
+print("── الإطار المصوَّر والرخام (5.12.146)")
+lost = [n for n in ("bead", "thin", "orn", "stone", "marble")
+        if art.scene(f"frame/{n}") is None]
+check("صور الإطار والرخام في البرنامج وتُقرأ", not lost
+      and (art.ART / "frame" / "chip.png").is_file(), lost)
+
+
+def alpha(px, x, y):
+    return px.toImage().pixelColor(x, y).alpha()
+
+
+odd = []
+for w_, h_, t_, dpr_ in ((1270, 80, 7.2, 1.0), (300, 50, 4.6, 1.25),
+                         (120, 22, 2.4, 1.0), (660, 250, 5.4, 2.0),
+                         (90, 30, 3.2, 1.5), (40, 14, 3.2, 1.0)):
+    px = art.framed(w_, h_, dpr_, t_, "bead", True)
+    W_, H_ = px.width(), px.height()
+    e = int(t_ * dpr_ / 2)
+    if ((W_, H_) != (round(w_ * dpr_), round(h_ * dpr_))
+            or alpha(px, 0, 0) > 60
+            or min(alpha(px, W_ // 2, e), alpha(px, W_ // 2, H_ - 1 - e),
+                   alpha(px, e, H_ // 2), alpha(px, W_ - 1 - e, H_ // 2))
+            < 200
+            or (h_ > 40 and alpha(px, W_ // 2, H_ // 2) > 40)):
+        odd.append((w_, h_, t_, dpr_))
+check("الإطار كاملٌ على أضلاعه الأربعة في كل مقاسٍ وتكبير، ووسطه شفاف",
+      not odd, odd)
+t0 = time.perf_counter()
+for i in range(10):
+    art.plate(QtCore.QSize(1270 - i, 80), 2.0, "in", "sale", art_w=180)
+ms = (time.perf_counter() - t0) * 100
+check("واللوحة تُركَّب في أجزاءٍ من الثانية (تكبير 200%)", ms < 120,
+      f"{ms:.0f}ms")
+real = art.ART
+art.ART = pathlib.Path(T) / "none"
+keep, art._pix = art._pix, {}
+pm = art.plate(QtCore.QSize(500, 80), 1.0, "gold", "gold18", art_w=150)
+check("وإن غابت الصور رُسم الإطار بالخطوط بلا خطأ",
+      not pm.isNull() and alpha(pm, 250, 1) > 200)
+art.ART, art._pix = real, keep
+
 check("ارتفاعه بحسب الشاشة", [art.meter_height(x) for x in
-                              (600, 700, 800, 1000)] == [60, 72, 84, 96])
+                              (600, 700, 800, 1000)] == [63, 76, 88, 100])
 
 print("── 4) المبيعات والمشتريات ومرتجعاتها")
 for cls, ent, pic, kinds in (

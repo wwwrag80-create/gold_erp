@@ -378,6 +378,10 @@ def _refresh_roots():
     """تُستبدل بالفعلية حين تتوفّر المكتبة."""
 
 
+def root_more(qss=""):
+    """بلا مكتبة Fluent لا أوراق على النافذة تُزاد."""
+
+
 def install_root(widget):
     """النافذة تحمل أوراق المكتبة لكل ما فيها — بلا عمل في الوضع الكلاسيكي."""
 
@@ -572,7 +576,17 @@ if ACTIVE:
 
     def _root_qss():
         base = "\n".join(_ss.getStyleSheet(src) for src in _ROOT_SOURCES)
-        return base + "\n" + _root_extra() + "\n" + _root_shape()
+        return "\n".join((base, _root_extra(), _root_shape(), _MORE[0]))
+
+    # 5.12.146: ما يُضاف **فوق** أوراق النافذة (لوحات عناوين الأقسام في
+    # «فنية»). من يضع ورقةً على الحاوية مباشرةً يمسح تنسيق خاناتها كلها
+    _MORE = [""]
+
+    def root_more(qss=""):
+        """يضع الزيادة أو يرفعها — ولا يعيد التنسيق إن لم تتغيّر."""
+        if qss != _MORE[0]:
+            _MORE[0] = qss
+            _refresh_roots()
 
     def install_root(widget):
         """يجعل النافذة حاملةً أوراق المكتبة لكل ما فيها."""

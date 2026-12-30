@@ -2,6 +2,7 @@ from lib3d import *  # noqa: F403
 import numpy as np
 out=sys.argv[-2]; sm=int(sys.argv[-1])
 s=reset(960,400,sm)
+studio(s)
 # ورقةٌ مزخرفة مجرّدة (ليست عملةً حقيقية): زخرفة «جيوشيه» خضراء
 def note():
     w,h=1024,480; y,x=np.mgrid[0:h,0:w].astype(np.float32); X=(x-w/2)/w*2; Y=(y-h/2)/h*2

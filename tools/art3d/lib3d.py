@@ -21,6 +21,12 @@ def reset(w,h,samples=96):
     m=e.new(.18); m.color=(.05,.04,.03,1); m=e.new(.42); m.color=(.16,.14,.13,1)
     bg.inputs[1].default_value=.9
     return s
+def studio(s,sky=.52):
+    """تصوير المجوهرات (5.12.146): محيطٌ أغمق وتباينٌ أعلى — المعدن يلمع بما
+    يعكسه من فرقٍ بين الضوء والظلّ."""
+    s.view_settings.look='Very High Contrast'
+    for nd in s.world.node_tree.nodes:
+        if nd.type=='BACKGROUND': nd.inputs[1].default_value=sky
 def area(loc,target,size,power,color=(1,1,1),sy=None):
     d=bpy.data.lights.new('a','AREA'); d.energy=power; d.color=color; d.size=size
     if sy: d.shape='RECTANGLE'; d.size_y=sy
@@ -39,7 +45,7 @@ def metal(name,col,rough=.2,bump=.0,scale=8):
         r=nt.nodes.new('ShaderNodeMapRange'); r.inputs['To Min'].default_value=rough*.7; r.inputs['To Max'].default_value=rough*1.35
         nt.links.new(t.outputs['Fac'],r.inputs['Value']); nt.links.new(r.outputs[0],p.inputs['Roughness'])
     return m
-GOLD={18:(.90,.58,.22),21:(.93,.55,.14),22:(.95,.54,.105),24:(1.0,.54,.07)}
+GOLD={18:(.92,.56,.21),21:(.94,.53,.13),22:(.96,.52,.10),24:(1.0,.52,.065)}
 def smooth(o,seg=5,w=.05):
     b=o.modifiers.new('b','BEVEL'); b.width=w; b.segments=seg; b.limit_method='ANGLE'; b.angle_limit=math.radians(28)
     for f in o.data.polygons: f.use_smooth=True

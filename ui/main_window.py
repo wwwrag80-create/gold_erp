@@ -652,6 +652,13 @@ class MainWindow(QtWidgets.QMainWindow):
         title_box.addWidget(self.page_path)
         title_box.addWidget(self.crumb)
         sb.addWidget(self.btn_nav)
+        # 5.12.146: لوحة اسم الشاشة الفنية — مكان الأيقونة والاسم حين
+        # تُختار «فنية» من «⚙ عرض»، ومخفيّةٌ في «عادية»
+        from ui.widgets.title_plaque import TitlePlaque
+        self.title_plaque = TitlePlaque(self.crumb, self.page_path)
+        self.title_plaque.setVisible(False)
+        sb.addWidget(self.title_plaque)
+        self._sub_row = sb
         sb.addWidget(self.page_icon)
         sb.addLayout(title_box)
         # 5.12.50: أزرارٌ تخصّ الشاشة بجوار اسمها (وجها «دليل · صور» في
@@ -723,7 +730,7 @@ class MainWindow(QtWidgets.QMainWindow):
             subbar, sb, row2,
             [(self.screen_tools, lambda: sb.indexOf(self.btn_close)),
              (self.page_tabs, lambda: sb.indexOf(self.btn_close))],
-            self.btn_close)
+            self.btn_close, self.title_plaque)
 
         # شاشة الترحيب (الفهرس 0): مساحة يتوسّطها شعار المصنع. جُرّبت
         # مكانها شاشةُ أرقامٍ حيّة فلم تُرَد — والشعار أوضح وأسرع،
@@ -1465,15 +1472,28 @@ class MainWindow(QtWidgets.QMainWindow):
         icon = getattr(self, "page_icon", None)
         if path is None or icon is None:
             return
+        # 5.12.146: «فنية» — الاسم والمسار والمجسّم في لوحةٍ واحدة
+        art = self._title_look()
         if node is None:
             path.setVisible(False)
             icon.setVisible(False)
+            if art:
+                from ui.widgets.title_plaque import HOME
+                self.title_plaque.show_screen(
+                    HOME if self._current_row == 0 else "",
+                    self.crumb.text().strip() or "الرئيسية")
             return
         parent = node.parent()
         trail = ["الرئيسية"]
         if parent is not None and parent.text(0):
             trail.append(parent.text(0))
         path.setText("  ‹  ".join(trail))
+        if art:
+            path.setVisible(False)
+            icon.setVisible(False)
+            self.title_plaque.show_screen(
+                node.data(0, NAV_KEY_ROLE), self.crumb.text(), path.text())
+            return
         path.setVisible(True)
         try:
             from ui.widgets.nav_icons import icon_for
@@ -1487,6 +1507,22 @@ class MainWindow(QtWidgets.QMainWindow):
             icon.setVisible(True)
         else:
             icon.setVisible(False)
+
+    def _title_look(self):
+        """لوحةٌ فنية أو الاسم العادي — والهامش يُبقي ارتفاع الشريط نفسه."""
+        from ui.widgets import art_strip
+        plaque = getattr(self, "title_plaque", None)
+        if plaque is None:
+            return False
+        on = art_strip.art_on()
+        self.crumb.setVisible(not on)
+        plaque.setVisible(on)
+        pad = 5 if on else 7
+        if self._sub_row.contentsMargins().top() != pad:
+            self._sub_row.setContentsMargins(16, pad, 16, pad)
+        from ui.widgets.title_plaque import HEADS
+        kit.root_more(HEADS if on else "")
+        return on
 
     def _apply_nav_icons(self):
         """أيقونةٌ لكل بندٍ في القائمة بلون الهوية — وتُعاد مع تبديل المظهر."""
@@ -1956,7 +1992,8 @@ class MainWindow(QtWidgets.QMainWindow):
         # التحديث مؤجَّل لدورة أحداث لاحقة: يظهر التبديل فورياً
         # ثم تُحمَّل البيانات — فلا تتجمّد الواجهة أثناء الاستعلام.
         # والشاشة المبنيّة الآن حُمّلت قبل ظهورها: لا تُقرأ مرتين.
-        QtCore.QTimer.singleShot(0, lambda: self._mount_screen_tools(screen))
+        # (أدوات الشاشة ومقاس شريطها معها قبل أول رسمة — 5.12.146)
+        self._tools_in(screen)
         if hasattr(screen, "refresh") and not fresh:
             self._schedule_refresh()
         elif fresh:
@@ -2603,6 +2640,23 @@ class MainWindow(QtWidgets.QMainWindow):
         except RuntimeError:
             pass
 
+    def _tools_in(self, screen):
+        """أدوات الشاشة ثم مقاس الشريط **قبل** أن يُرسم: كان يظهر باسم
+        الشاشة الجديدة وأدوات السابقة لحظةً ثم يستقرّ (5.12.146)."""
+        self._mount_screen_tools(screen)
+        fit = getattr(self, "_subbar_fit", None)
+        if fit is not None:
+            fit.fit()
+            self._subbar.layout().activate()
+
+    @staticmethod
+    def _show_added(w):
+        """المضاف إلى صفٍّ ظاهر يُظهره Qt في الدورة التالية، فيُحسب الشريط
+        بدونه ثم يقفز (5.12.146). وما أخفته شاشته عمداً يبقى مخفياً."""
+        if w.parentWidget() is not None and w.isHidden() and not \
+                w.testAttribute(QtCore.Qt.WA_WState_ExplicitShowHide):
+            w.show()
+
     def _mount_screen_tools(self, screen):
         """يعرض أزرار الشاشة العامة في الشريط العلوي.
 
@@ -2621,6 +2675,7 @@ class MainWindow(QtWidgets.QMainWindow):
             widgets = fn() if callable(fn) else []
             for w in widgets or []:
                 self._tools_lay.addWidget(w)
+                self._show_added(w)
             self.screen_tools.setVisible(bool(widgets))
         except Exception:
             try:
@@ -2646,6 +2701,7 @@ class MainWindow(QtWidgets.QMainWindow):
             widgets = fn() if callable(fn) else []
             for w in widgets or []:
                 lay.addWidget(w)
+                self._show_added(w)
             self.title_tools.setVisible(bool(widgets))
         except Exception:
             try:
@@ -2730,6 +2786,7 @@ class MainWindow(QtWidgets.QMainWindow):
             pass
         if self.stack.currentIndex() == 0:
             self.crumb.setText(name)
+            self._set_page_head(None)
         lbl = getattr(self, "_sb_fac", None)
         if lbl is not None:
             set_forms(lbl, [f"🏢 {name}"] if name else None)
@@ -2823,6 +2880,8 @@ class MainWindow(QtWidgets.QMainWindow):
             if notes:
                 self.btn_notes.setToolTip(
                     "شرح الشاشة — انقر لعرضه كاملاً\n\n" + notes[0])
+            self._subbar_fit.fit()
+            self._subbar.layout().activate()
         except Exception:
             pass
 
@@ -3476,7 +3535,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._art_acts = {}
         for key, label in (
                 (False, "عادية — كما كانت"),
-                (True, "فنية — إطارٌ ذهبي ورسومٌ للذهب والنقد")):
+                (True, "فنية — لوحةٌ لاسم كل شاشة ورسومٌ للذهب والنقد")):
             a = m_art.addAction(label)
             a.setCheckable(True)
             a.triggered.connect(lambda _c=False, k=key: self._set_art(k))
@@ -3606,11 +3665,14 @@ class MainWindow(QtWidgets.QMainWindow):
             a.setChecked(k == on)
 
     def _set_art(self, on):
-        """السندات والمبيعات والمشتريات ومرتجعاتها — والمفتوح في الحال."""
+        """اسم كل شاشة، والسندات والمبيعات والمشتريات ومرتجعاتها — والمفتوح
+        في الحال، و«عادية» تعيد كل شيءٍ في كل مكان كما كان."""
         from ui.widgets import art_strip
         try:
             art_strip.set_art(on, self.user.get("username", ""))
-            self._apply_page_tone(self.screens[self._current_row])
+            cur = self.screens[self._current_row]
+            self._apply_page_tone(cur)
+            self._set_page_head(self._items.get(cur))
         except Exception as e:                       # noqa: BLE001
             err(self, e)
         self._sync_art()
@@ -3871,28 +3933,29 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         c = op_tone.colors(tone) if tone else None
         try:
+            from ui.widgets import art_strip
+            art = art_strip.art_on()
+            if art:
+                # 5.12.146: السطح نفسه في كل الشاشات، ولوحة الاسم بلون العملية
+                from ui.widgets.title_plaque import bar_css
+                self.title_plaque.set_op(tone if c else None)
+                css = bar_css(theme.palette(theme.current_theme()), c)
+                if sb.styleSheet() != css:
+                    sb.setStyleSheet(css)
             if c is None:
-                sb.setStyleSheet("")
+                if not art:
+                    sb.setStyleSheet("")
                 self.crumb.setStyleSheet("")
                 badge.setVisible(False)
                 return
             fg, bg, edge = c
             self.crumb.setStyleSheet(f"color: {fg};")
-            from ui.widgets import art_strip
-            if not art_strip.art_on():
+            if not art:
                 sb.setStyleSheet(f"QFrame#subbar {{ background: {bg};"
                                  f" border-bottom: 3px solid {edge}; }}")
                 badge.show_plain(tone, label, edge)
                 badge.setVisible(bool(label))
                 return
-            top = theme.palette(theme.current_theme())["surface"]
-            sb.setStyleSheet(
-                "QFrame#subbar { background: qlineargradient(x1:0, y1:0,"
-                f" x2:0, y2:1, stop:0 {top}, stop:.45 {bg}, stop:1 {bg});"
-                " border-bottom: 3px solid qlineargradient(x1:0, y1:0,"
-                f" x2:1, y2:0, stop:0 {edge}, stop:.3 #B98E25,"
-                " stop:.42 #FFF0BF, stop:.54 #B98E25,"
-                f" stop:.75 {edge}, stop:1 {edge}); }}")
             badge.show_tone(tone, label)
             badge.setVisible(bool(label))
         except RuntimeError:

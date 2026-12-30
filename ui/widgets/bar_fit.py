@@ -122,9 +122,12 @@ class HeaderFit(QtCore.QObject):
 class SubbarFit(QtCore.QObject):
     """شريط الشاشة: سطرٌ واحد ما اتّسع، وسطران حين يضيق."""
 
-    def __init__(self, bar, row, second, movable, back):
-        """`movable`: [(عنصر، بعد أي عنصر يعود إلى السطر الأول)]"""
+    def __init__(self, bar, row, second, movable, back, plaque=None):
+        """`movable`: [(عنصر، بعد أي عنصر يعود إلى السطر الأول)]
+
+        `plaque`: لوحة اسم الشاشة — مجسّمها يختفي قبل أن يُشقّ الشريط سطرين."""
         super().__init__(bar)
+        self.plaque = plaque
         self.bar, self.row, self.second = bar, row, second
         self.movable = list(movable)
         self.back = back
@@ -155,6 +158,8 @@ class SubbarFit(QtCore.QObject):
                     continue
                 total += _hint(w)
             elif it.layout() is not None:
+                if it.isEmpty():
+                    continue
                 total += it.layout().sizeHint().width()
             else:
                 total += it.minimumSize().width()
@@ -190,14 +195,32 @@ class SubbarFit(QtCore.QObject):
             return
         self._busy = True
         try:
-            full = self.back.property("fullText") or self.back.text()
-            if self.back.text() != full:
-                self.back.setText(full)
-            avail = self.bar.width()
-            need = self._natural()
-            if need > avail and ":" in full and not self.back.isHidden():
-                self.back.setText(full.split(":")[0].rstrip())
-                need = self._natural()
+            # 5.12.146: يُحسب ما يلزم أولاً ثم يُغيَّر **ما اختلف وحده**. كان
+            # النص يُعاد كاملاً ثم يُختصر في كل مرة، وكل تغييرٍ يطلب حساباً
+            # جديداً — فيدور بلا توقّف ما دام «رجوع» مختصراً
+            back, now = self.back, self.back.text()
+            full = back.property("fullText") or now
+            text, avail, need = full, self.bar.width(), self._natural()
+            adv = back.fontMetrics().horizontalAdvance
+            if not back.isHidden():
+                need += adv(full) - adv(now)
+                if need > avail and ":" in full:
+                    text = full.split(":")[0].rstrip()
+                    need += adv(text) - adv(full)
+            plaque = self.plaque
+            if plaque is not None and not plaque.isHidden():
+                need += plaque.width_for(False) - _hint(plaque)
+                over = need - avail
+                if over > 0:
+                    need = max(avail, need - plaque.spare())
+                if need > avail:
+                    # سطران: ما بقي في الأول قد يتّسع للمجسّم
+                    over -= sum(_hint(w) + self.row.spacing()
+                                for w, _a in self.movable
+                                if not w.isHidden())
+                plaque.give_way(over)
+            if now != text:
+                back.setText(text)
             two = need > avail
             self._split(two)
             self.second.setVisible(two and any(

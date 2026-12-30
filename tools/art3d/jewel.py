@@ -1,6 +1,7 @@
 from lib3d import *  # noqa: F403
 mode,out,sm=sys.argv[-3],sys.argv[-2],int(sys.argv[-1])
 s=reset(960,400,sm)
+studio(s)
 G=metal('g',(.95,.56,.13),.13,.05,9); G2=metal('g2',(.95,.60,.2),.26,.25,26)
 def torus(loc,rot,R,r,mat=G,sx=1,sz=1):
     bpy.ops.mesh.primitive_torus_add(major_radius=R,minor_radius=r,major_segments=160,minor_segments=28,location=loc,rotation=[math.radians(x) for x in rot]); o=bpy.context.object
