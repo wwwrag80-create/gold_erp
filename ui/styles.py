@@ -277,7 +277,6 @@ QFrame#ratioBar QLabel { font-size: 11pt; font-weight: bold; color: @hdrFg; }
 
 /* ══ الشاشة الرئيسية والبطاقات ══ */
 QWidget#welcomeRoot { background: @bg; }
-QLabel#modelPic { color: #8a8070; border-color: #c8bfae; }
 QLabel#welcomeName { font-size: 23pt; font-weight: bold; color: @goldHi;
   padding-top: 14px; }
 QLabel#welcomeSub { font-size: 12pt; color: @muted; }

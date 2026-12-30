@@ -91,7 +91,7 @@ class ModelPic(QtWidgets.QLabel):
         self.setAlignment(QtCore.Qt.AlignCenter)
         self.setObjectName("modelPic")
         self.setCursor(QtCore.Qt.PointingHandCursor)
-        # اللون من ورقة البرنامج (`styles`) فيتبع «فنية» (5.12.148)
+        # اللون من ورقة البرنامج (`theme.apply`) فيتبع «فنية» (5.12.148)
         self.setStyleSheet("QLabel#modelPic{border-width:1px;"
                            "border-style:solid;border-radius:4px;"
                            "font-size:8pt}")

@@ -327,6 +327,8 @@ def apply(app, theme=None, scale=None):
     f.setStyleStrategy(QtGui.QFont.PreferAntialias)
     app.setFont(f)
     css = build(styles.TEMPLATE, tk, s)
+    # خانة «لا صورة» بلونها المعتاد — و«فنية» تكتبها بحبرها بعده
+    css += "\nQLabel#modelPic { color: #8a8070; border-color: #c8bfae; }\n"
     if name == "dark":
         # دليل الحسابات والموديلات في المظهر الداكن: الصفّ الثاني من كل صفين
         # كان أبيض بحروفٍ بيضاء (لون ويندوز الفاتح) فلا يُقرأ
