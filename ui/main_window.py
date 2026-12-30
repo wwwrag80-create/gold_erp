@@ -3471,6 +3471,19 @@ class MainWindow(QtWidgets.QMainWindow):
             gt.addAction(a)
             a.triggered.connect(lambda _c=False, k=key: self._set_theme(k))
 
+        # ══ 5.12.145: لوحات السندات وشريط الفواتير — فنية أو كما كانت ══
+        m_art = menu.addMenu("🖼 اللوحات والأشرطة")
+        self._art_acts = {}
+        for key, label in (
+                (False, "عادية — كما كانت"),
+                (True, "فنية — إطارٌ ذهبي ورسومٌ للذهب والنقد")):
+            a = m_art.addAction(label)
+            a.setCheckable(True)
+            a.triggered.connect(lambda _c=False, k=key: self._set_art(k))
+            self._art_acts[key] = a
+        m_art.aboutToShow.connect(self._sync_art)
+        self._sync_art()
+
         # 5.12.97: على شاشة لمسٍ وحدها — متى تظهر لوحة المفاتيح
         from ui.widgets import touch as _touch
         if _touch.active():
@@ -3584,6 +3597,23 @@ class MainWindow(QtWidgets.QMainWindow):
         btn.setMenu(menu)
         self._view_menu = menu          # مرجع يمنع جمعه مبكّراً
         return btn
+
+    # ══ 5.12.145: «اللوحات والأشرطة» — فنية أو عادية ══
+    def _sync_art(self):
+        from ui.widgets import art_strip
+        on = art_strip.art_on()
+        for k, a in getattr(self, "_art_acts", {}).items():
+            a.setChecked(k == on)
+
+    def _set_art(self, on):
+        """السندات والمبيعات والمشتريات ومرتجعاتها — والمفتوح في الحال."""
+        from ui.widgets import art_strip
+        try:
+            art_strip.set_art(on, self.user.get("username", ""))
+            self._apply_page_tone(self.screens[self._current_row])
+        except Exception as e:                       # noqa: BLE001
+            err(self, e)
+        self._sync_art()
 
     # ══ 5.12.110: «نوع الفواتير المعتمد» ══
     def _sync_doc_layout(self):
@@ -3847,6 +3877,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 badge.setVisible(False)
                 return
             fg, bg, edge = c
+            self.crumb.setStyleSheet(f"color: {fg};")
+            from ui.widgets import art_strip
+            if not art_strip.art_on():
+                sb.setStyleSheet(f"QFrame#subbar {{ background: {bg};"
+                                 f" border-bottom: 3px solid {edge}; }}")
+                badge.show_plain(tone, label, edge)
+                badge.setVisible(bool(label))
+                return
             top = theme.palette(theme.current_theme())["surface"]
             sb.setStyleSheet(
                 "QFrame#subbar { background: qlineargradient(x1:0, y1:0,"
@@ -3855,7 +3893,6 @@ class MainWindow(QtWidgets.QMainWindow):
                 f" x2:1, y2:0, stop:0 {edge}, stop:.3 #B98E25,"
                 " stop:.42 #FFF0BF, stop:.54 #B98E25,"
                 f" stop:.75 {edge}, stop:1 {edge}); }}")
-            self.crumb.setStyleSheet(f"color: {fg};")
             badge.show_tone(tone, label)
             badge.setVisible(bool(label))
         except RuntimeError:

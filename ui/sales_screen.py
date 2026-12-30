@@ -31,6 +31,7 @@ from ui.widgets.common import (busy, cell, confirm_post, posted, ask,
                                TitledSections, wspin, zspin,
                                pick_image_file, show_image_file,
                                view_or_add_model_image)
+from ui.widgets import art_strip
 from ui.widgets.art_strip import (NUM_INK, SUB_INK, TEXT_INK, TITLE_INK,
                                   ArtGroup, ArtStrip, Digits, GoldLine,
                                   fit_font, ink_height, ink_shift, less)
@@ -554,10 +555,14 @@ class _Elided(QtWidgets.QLabel):
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
                            QtWidgets.QSizePolicy.Preferred)
         self.setMinimumWidth(0)
+        self.plain = False           # اللوحة العادية: `QLabel` كما هو
         self.ink = None              # لونه على شريطٍ داكن في المظهرين
         self.less = 0                # كم يصغر خطّه حين يتراصّ الشريط
 
-    def paintEvent(self, _e):
+    def paintEvent(self, e):
+        if self.plain:
+            super().paintEvent(e)
+            return
         r = QtCore.QRectF(self.contentsRect())
         if r.width() < 44:           # لا يسع كلمة: كاملُه في التلميح
             return
@@ -618,13 +623,18 @@ class _Panel(QtWidgets.QFrame):
 
     def set_mode(self, mode):
         """«full» ثلاثة أسطرٍ براحتها · «tight» الثلاثة متراصّة · «row»
-        سطران (الشرح بجوار الرقم) — بقدر ما يترك جدول البنود."""
+        سطران (الشرح بجوار الرقم) — بقدر ما يترك جدول البنود. و«plain»
+        اللوحة العادية كما كانت قبل الأشرطة."""
         if mode == self._mode:
             return
-        self._mode = mode
+        was, self._mode = self._mode, mode
         g, row = self.grid, mode == "row"
         for x in (self.title, self.value, self.sub):
             g.removeWidget(x)
+        if "plain" in (was, mode):
+            self._dress(mode == "plain")
+        if mode == "plain":
+            return
         g.addWidget(self.title, 1, 0, 1, 2)
         if row:
             g.addWidget(self.value, 2, 0)
@@ -644,6 +654,36 @@ class _Panel(QtWidgets.QFrame):
                 x.setMaximumHeight(16777215)
             else:
                 x.setFixedHeight(h)
+
+    def _dress(self, plain):
+        """العادية: العنوان وتحته الشرح، والرقم بجانبهما بارتفاعهما في
+        بطاقةٍ بيضاء (5.1.2) — والفنية: ثلاثة أسطرٍ على الشريط."""
+        P = QtWidgets.QSizePolicy
+        g, t, v, s = self.grid, self.title, self.value, self.sub
+        self.setObjectName("chip" if plain else "artCell")
+        # العنوان ينكسر سطرين في الشاشة الضيّقة بدل أن يفرض عرضه (5.0.5)
+        t.setWordWrap(plain)
+        t.setMinimumWidth(70 if plain else 0)
+        t.setSizePolicy(P.Preferred if plain else P.Ignored, P.Preferred)
+        v.setSizePolicy(P.Preferred if plain else P.Ignored, P.Preferred)
+        v.setMinimumWidth(0 if plain else 60)
+        self.setSizePolicy(P.Preferred, P.Maximum if plain else P.Preferred)
+        for x in (t, v, s):
+            x.plain, x.less = plain, 0
+            x.setMinimumHeight(0)
+            x.setMaximumHeight(16777215)
+        for r in (0, 4):
+            g.setRowStretch(r, 0 if plain else 1)
+        g.setColumnStretch(0, 1 if plain else 0)
+        g.setColumnStretch(1, 0 if plain else 1)
+        g.setContentsMargins(10, 2 if plain else 0, 10, 2 if plain else 0)
+        g.setVerticalSpacing(0)
+        if plain:
+            g.setHorizontalSpacing(8)
+            g.addWidget(t, 0, 0)
+            g.addWidget(s, 1, 0)
+            g.addWidget(v, 0, 1, 2, 1, QtCore.Qt.AlignVCenter)
+        art_strip.repolish(self, t, v, s)
 
     def _heights(self):
         """ارتفاع كل سطرٍ متراصّاً: حروفُه نفسها بخطّ هذا الجهاز."""
@@ -835,6 +875,9 @@ class SalesScreen(QtWidgets.QWidget):
         # 5.12.100: «نوع الفاتورة: عادية · تفصيلية» يغيّر الشاشة نفسها
         self.inv_layout.changed.connect(self._apply_layout_kind)
         self._apply_layout_kind(render=False)
+        # 5.12.145: فنية أو عادية كما كانت — من «⚙ عرض»، وفي الحال
+        art_strip.bus().changed.connect(self._apply_look)
+        self._apply_look()
         self.tabs = TitledSections(self.SECTION_TITLE)
         self.tabs.addTab(issue, "إصدار فاتورة")
         self.tabs.addTab(self._build_held(), "⏸ المعلّقات")
@@ -1599,6 +1642,11 @@ class SalesScreen(QtWidgets.QWidget):
         if self._is_return():
             return op_tone.OUT, "مرتجع بيع"
         return op_tone.IN, "فاتورة بيع"
+
+    def _apply_look(self):
+        plain = not art_strip.art_on()
+        self.entry_box.set_plain(plain)
+        self.strip.set_plain(plain)
 
     def _apply_tone(self, notify=True):
         from ui.widgets import op_tone

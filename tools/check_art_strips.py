@@ -5,7 +5,9 @@
 من الشاشات نفسها: الشريط يعرض ما في الخانات وما سُجّل في السند بالضبط،
 والسبيكة بعيارها، ولونه يتبع العملية، والصور موجودةٌ في البرنامج — ولا
 يفرض عرضاً على الشاشة (لا تمدّد ولا سحب)، ولا تُقصّ كتابته في أي مقاسٍ،
-ويُرسم مرةً واحدة ثم من الذاكرة، ويسكت مع إطفاء التأثيرات.
+ويُرسم مرةً واحدة ثم من الذاكرة، ويسكت مع إطفاء التأثيرات. وهو اختيارٌ من
+«⚙ عرض ← 🖼 اللوحات والأشرطة»: فنية لمن يفعّلها، أو عادية كما كانت — والتبديل
+في الحال يعيد الشاشة نقطةً بنقطة ولا يمسّ ما كُتب.
 """
 import os
 import pathlib
@@ -62,6 +64,10 @@ def pump(s=.05):
     while time.time() < e:
         app.processEvents()
         time.sleep(.004)
+
+
+check("الافتراضي عادية كما كانت — والفنية لمن يفعّلها", not art.art_on())
+art.set_art(True)
 
 
 def pick(cb, v):
@@ -309,6 +315,86 @@ for name in ("dark", "light"):
     pump(.1)
     V.grab()
 check("المظهران بلا خطأ", not ERR, ERR)
+
+print("── 7) «⚙ عرض ← 🖼 اللوحات والأشرطة»: فنية أو عادية، في الحال")
+from database.database import db as _db  # noqa: E402
+from models import fiscal  # noqa: E402
+from ui import main_window as mwin  # noqa: E402
+
+for n in ("info", "warn", "err", "ask"):
+    if hasattr(mwin, n):
+        setattr(mwin, n, lambda *a, _n=n, **k: ERR.append((_n, a)) or True)
+mwin.MainWindow._warn_guard_off = lambda self, *a, **k: None
+effects.set_enabled(False)
+win = mwin.MainWindow(dict(USER, is_super=True))
+win.resize(1366, 768)
+win.show()
+pump(.4)
+menu = next(b.menu() for b in win.findChildren(QtWidgets.QToolButton)
+            if b.text() == "⚙ عرض" and b.menu())
+sub = {a.text(): a.menu() for a in menu.actions() if a.menu()}.get(
+    "🖼 اللوحات والأشرطة")
+acts = {a.text().split(" —")[0]: a for a in (sub.actions() if sub else [])}
+check("الخيار في القائمة: عادية · فنية", sorted(acts) == ["عادية", "فنية"],
+      list(acts))
+
+
+def shot():
+    pump(.15)
+    app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    pump(.15)
+    return win.grab().toImage().convertToFormat(QtGui.QImage.Format_RGB32)
+
+
+tops = lambda: len([w for w in app.topLevelWidgets() if w.isVisible()])  # noqa
+base = tops()
+for name in ("سندات قبض/صرف", "مبيعات/مرتجعات", "المشتريات/مرتجع المشتريات"):
+    ok = win.goto_by_name(name)
+    pump(.4)
+    scr = win.screens[win._current_row]
+    scr = getattr(scr, "real", scr)
+    if hasattr(scr, "g_weight"):
+        scr.g_weight.setValue(18.75)
+        scr.c_amount.setValue(3200)
+    else:
+        scr.p_weight.set_value("67.05 جم 18", "3 طقم")
+    win.setFocus()
+    seen = []
+    for key in ("فنية", "عادية", "فنية", "عادية"):
+        acts[key].trigger()
+        seen.append(shot())
+    check(f"{name}: الفنية غير العادية، وكلٌّ يعود كما كان", ok
+          and seen[0] != seen[1] and seen[0] == seen[2]
+          and seen[1] == seen[3])
+    parts = ([scr.gold_box, scr.cash_box] if hasattr(scr, "gold_box")
+             else [scr.entry_box, scr.strip])
+    check(f"{name}: عادية كما كانت (بلا شريطٍ ولا إطار)",
+          all(p.plain for p in parts) and win.tone_badge.plain
+          and (not scr.g_strip.isVisible() and scr.g_equiv.isVisible()
+               and scr.gold_box.title() == "🟡 الذهب"
+               and scr.g_weight.value() == 18.75
+               and scr.c_amount.value() == 3200
+               if hasattr(scr, "gold_box") else
+               scr.p_weight.objectName() == "chip"
+               and scr.p_weight.value.text() == "67.05 جم 18"
+               and not any(x.isVisible() for x in
+                           scr.strip.findChildren(art.GoldLine))))
+    if OUT:
+        seen[0].save(str(OUT / f"win_{len(OK)}_art.png"))
+        seen[1].save(str(OUT / f"win_{len(OK)}_plain.png"))
+sub.aboutToShow.emit()
+check("والعلامة على المختار وحده", acts["عادية"].isChecked()
+      and not acts["فنية"].isChecked())
+acts["فنية"].trigger()
+with _db(readonly=True) as c:
+    kept = fiscal.get_setting(c, art.PREF, None)
+check("ويُحفظ فيبقى بعد إعادة التشغيل", kept == "1" and
+      acts["فنية"].isChecked() and not acts["عادية"].isChecked(), kept)
+fresh = vs.VouchersScreen(USER)
+check("والشاشة التي تُفتح بعده تتبعه", not fresh.gold_box.plain
+      and fresh.gold_box.title() == "الذهب")
+check("ولا نافذةَ تظهر مع التبديل، ولا خطأ", tops() == base and not ERR,
+      (base, tops(), ERR))
 
 print("\n" + (f"✔ {len(OK)} فحصاً" if not BAD else
               f"✘ {len(BAD)} من {len(OK) + len(BAD)}: {BAD}"))

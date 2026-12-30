@@ -11,6 +11,7 @@ from models import editing, entities, inventory, vouchers
 from models.accounts import acc_id, list_postable
 from services import drafts, gold_math, karat_view as kv, plan
 from ui.widgets import plan_tabs
+from ui.widgets import art_strip
 from ui.widgets.art_strip import ArtGroup, Meter, meter_height
 from ui.widgets.draft_keeper import keep as keep_draft
 from services.accounting_engine import account_balance
@@ -157,10 +158,8 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         # الأعيرة من BOX_CODE فيظهر أي عيار يُضاف مستقبلاً تلقائياً
         for k in sorted(inventory.BOX_CODE):
             self.g_karat.addItem(f"عيار {k}", k)
-        # 5.12.145: المكافئ يُقرأ في الشريط الفني فوق الخانات
+        # 5.12.145: مع اللوحة الفنية يُقرأ المكافئ في شريطها فوق الخانات
         self.g_equiv = big_label(f"المكافئ بـ{kv.label()}: 0.00 جم")
-        self.g_equiv.setParent(self)
-        self.g_equiv.setVisible(False)
         self.g_strip = Meter("gold", "الوزن المكتوب", "gold21")
         self.c_strip = Meter("cash", "المبلغ المكتوب", "cash")
         self.g_weight.valueChanged.connect(self.recalc_equiv)
@@ -177,19 +176,13 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         # بلا تمرير ══
         # 5.12.145: كل لوحةٍ في إطارٍ ذهبي، وفي أعلاها شريطٌ فني يُسجَّل
         # فيه ما يُكتب (السبيكة بعيارها · النقد) وما صار في السند
-        gold_box = ArtGroup("الذهب")
-        gold_box.setProperty("dense", True)
-        gg = QtWidgets.QGridLayout(gold_box)
-        gg.setContentsMargins(8, 8, 8, 8)
-        gg.setVerticalSpacing(5)
-        gg.addWidget(self.g_strip, 0, 0, 1, 4)
-        gg.addWidget(_sub("الوزن الفعلي (جم)"), 1, 0)
-        gg.addWidget(_sub("العيار"), 1, 1)
-        gg.addWidget(_sub("البيان"), 1, 2)
-        gg.addWidget(self.g_weight, 2, 0)
-        gg.addWidget(self.g_karat, 2, 1)
-        gg.addWidget(self.g_note, 2, 2)
-        gg.addWidget(btn_add_gold, 2, 3)
+        # — أو عاديةً كما كانت، من «⚙ عرض» (`_apply_look` يضع الخانات)
+        gold_box = self.gold_box = ArtGroup("الذهب")
+        QtWidgets.QGridLayout(gold_box)
+        self._gold_w = (_sub("الوزن الفعلي (جم)"), _sub("العيار"),
+                        _sub("البيان"), btn_add_gold)
+        for w in (self.g_strip, self.g_equiv):
+            w.setParent(gold_box)      # لا قطعةَ بلا أبٍ فتظهر نافذة
         # 5.12.81: حساب الذهب — صندوق الكسر افتراضاً، أو مخزن ذهبٍ آخر
         # (الأمانات · حسابٌ جديد) فلا تُمسّ صناديق الكسر
         from ui.tax_trade_kit import add_button as _addb
@@ -224,7 +217,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
                 lb.setToolTip(f"الوزن الفعلي عيار {k} في الحساب المختار")
                 self.g_kt[k] = lb
             _kl.addWidget(lb, 1)
-        _ga = QtWidgets.QWidget()
+        _ga = self._gold_row = QtWidgets.QWidget()
         _ga.setObjectName("artRow")
         _gl = QtWidgets.QHBoxLayout(_ga)
         _gl.setContentsMargins(0, 0, 0, 0)
@@ -232,12 +225,6 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         _gl.addWidget(QtWidgets.QLabel("حساب الذهب:"))
         _gl.addWidget(self.g_acc, 1)
         _gl.addWidget(self.g_acc_add)
-        gg.addWidget(_ga, 3, 0, 1, 4)
-        gg.addWidget(self.g_kt_box, 4, 0, 1, 4)
-        gg.setRowStretch(5, 1)
-        gg.setColumnStretch(0, 2)
-        gg.setColumnStretch(1, 1)
-        gg.setColumnStretch(2, 3)
 
         # تسديد النقد
         self.c_amount = mspin()
@@ -264,25 +251,16 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         self.c_note.setPlaceholderText("بيان السطر (اختياري)")
         btn_add_cash = kit.PushButton("➕ إضافة سطر نقد")
         btn_add_cash.clicked.connect(self.add_cash_row)
-        cash_box = ArtGroup("النقد", "cash")
-        cash_box.setProperty("dense", True)
-        cg = QtWidgets.QGridLayout(cash_box)
-        cg.setContentsMargins(8, 8, 8, 8)
-        cg.setVerticalSpacing(5)
-        cg.addWidget(self.c_strip, 0, 0, 1, 3)
-        cg.addWidget(_sub("المبلغ (ريال)"), 1, 0)
-        cg.addWidget(_sub("البيان"), 1, 1)
-        cg.addWidget(self.c_amount, 2, 0)
-        cg.addWidget(self.c_note, 2, 1)
-        cg.addWidget(btn_add_cash, 2, 2)
-        _ca = QtWidgets.QWidget()
+        cash_box = self.cash_box = ArtGroup("النقد", "cash")
+        QtWidgets.QGridLayout(cash_box)
+        self._cash_w = (_sub("المبلغ (ريال)"), _sub("الصندوق / البنك"),
+                        _sub("البيان"), btn_add_cash)
+        _ca = self._cash_row = QtWidgets.QWidget()
         _ca.setObjectName("artRow")
         _cl = QtWidgets.QHBoxLayout(_ca)
         _cl.setContentsMargins(0, 0, 0, 0)
         _cl.setSpacing(4)
         _cl.addWidget(QtWidgets.QLabel("الصندوق / البنك:"))
-        _cl.addWidget(self.c_target_box, 1)
-        cg.addWidget(_ca, 3, 0, 1, 3)
         # 5.12.114: كم نقدٍ في الحساب المختار — تحته، بإشارته
         self.c_acc_bal = QtWidgets.QLabel("")
         self.c_acc_bal.setObjectName("karatChip")
@@ -291,10 +269,10 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
                                   " + موجودٌ فيه · − مكشوف")
         self.c_target.currentIndexChanged.connect(
             lambda *_: self._show_cash_acc())
-        cg.addWidget(self.c_acc_bal, 4, 0, 1, 3)
-        cg.setRowStretch(5, 1)         # خاناته متلاصقةٌ في أعلى لوحته
-        cg.setColumnStretch(0, 2)
-        cg.setColumnStretch(1, 3)
+        for w in (self.c_strip, self._cash_row, self._cash_w[1]):
+            w.setParent(cash_box)
+        self._apply_look()
+        art_strip.bus().changed.connect(self._apply_look)
         self.c_amount.valueChanged.connect(lambda *_: self._sync_strips())
 
         # جدول أسطر السند
@@ -448,6 +426,69 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         eq = gold_math.to_base_karat(self.g_weight.value(), karat)
         self.g_equiv.setText(f"المكافئ بـ{kv.label()}: {_nf.f2(kv.g(eq), sep=False)} جم")
         self._sync_strips()
+
+    # ══ لوحتا الذهب والنقد: فنية أو عادية كما كانت (5.12.145) ══
+    def _apply_look(self):
+        """يضع خانات اللوحتين بالشكل المختار في «⚙ عرض» — القطع نفسها،
+        فما كُتب فيها يبقى كما هو عند التبديل."""
+        art = art_strip.art_on()
+        for box, name, old in ((self.gold_box, "الذهب", "🟡 الذهب"),
+                               (self.cash_box, "النقد", "💵 النقد")):
+            g = box.layout()
+            while g.count():
+                g.takeAt(0)
+            for i in range(6):
+                g.setRowStretch(i, 0)
+                g.setColumnStretch(i, 0)
+            m = 8 if art else -1           # −1: ما يقوله التنسيق
+            g.setContentsMargins(m, m, m, m)
+            g.setVerticalSpacing(5 if art else -1)
+            box.setTitle(name if art else old)
+            box.setProperty("dense", art)
+            box.set_plain(not art)
+        gg, cg = self.gold_box.layout(), self.cash_box.layout()
+        weight, karat, note, add = self._gold_w
+        n = 1 if art else 0                # أول صفوف الخانات
+        for col, (lb, w) in enumerate(((weight, self.g_weight),
+                                       (karat, self.g_karat),
+                                       (note, self.g_note))):
+            gg.addWidget(lb, n, col)
+            gg.addWidget(w, n + 1, col)
+        amount, box_lb, note, cadd = self._cash_w
+        cg.addWidget(amount, n, 0)
+        cg.addWidget(self.c_amount, n + 1, 0)
+        if art:
+            gg.addWidget(self.g_strip, 0, 0, 1, 4)
+            gg.addWidget(add, 2, 3)
+            cg.addWidget(self.c_strip, 0, 0, 1, 3)
+            cg.addWidget(note, 1, 1)
+            cg.addWidget(self.c_note, 2, 1)
+            cg.addWidget(cadd, 2, 2)
+            self._cash_row.layout().addWidget(self.c_target_box, 1)
+            cg.addWidget(self._cash_row, 3, 0, 1, 3)
+            cg.addWidget(self.c_acc_bal, 4, 0, 1, 3)
+        else:
+            gg.addWidget(self.g_equiv, 2, 0, 1, 2)
+            gg.addWidget(add, 2, 2)
+            cg.addWidget(box_lb, 0, 1)
+            cg.addWidget(self.c_target_box, 1, 1)
+            cg.addWidget(note, 0, 2)
+            cg.addWidget(self.c_note, 1, 2)
+            cg.addWidget(self.c_acc_bal, 2, 1)
+            cg.addWidget(cadd, 2, 2)
+        gg.addWidget(self._gold_row, 3, 0, 1, 4 if art else 3)
+        gg.addWidget(self.g_kt_box, 4, 0, 1, 4 if art else 3)
+        gg.setRowStretch(5, 1)
+        cg.setRowStretch(5 if art else 3, 1)    # الخانات متلاصقةٌ في أعلاها
+        for col, k in enumerate((2, 1, 3)):
+            gg.setColumnStretch(col, k)
+        for col, k in enumerate((2, 3) if art else (2, 2, 3)):
+            cg.setColumnStretch(col, k)
+        for w, on in ((self.g_strip, art), (self.c_strip, art),
+                      (self._cash_row, art), (box_lb, not art),
+                      (self.g_equiv, not art)):
+            w.setVisible(on)
+        art_strip.repolish(self.gold_box, self.cash_box)
 
     # ══ الشريطان الفنيان (5.12.145) ══
     def _sync_strips(self, shine=None):

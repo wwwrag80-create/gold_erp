@@ -11,6 +11,9 @@
 * **الإطار والزخرفة** (خطوط «الجيوشيه» كنقش الساعات) يُرسمان بالشيفرة مرةً
   لكل مقاسٍ ثم يُحفظان صورةً — فلا كلفةَ بعد أول رسم. واللمعة تمرّ مرةً
   واحدة عند تغيّر العملية أو إضافة سطر، وتُطفأ مع «التأثيرات الحديثة».
+* **اختيارٌ لمن يريده** (`art_on` — «⚙ عرض ← 🖼 اللوحات والأشرطة»): «فنية»
+  أو «عادية» كما كانت الشاشات قبلها، والمفتوح منها يتحوّل في الحال
+  (`set_plain` في كل قطعة).
 * **الحجم ثابتٌ من العرض المتاح**: لا يفرض عرضاً على شاشته، فلا تمدّد ولا
   سحبٌ يميناً ويساراً؛ وما ضاق عنه المكان (الصورة أولاً) يختفي.
 """
@@ -44,6 +47,46 @@ def _c(name, a=255):
     q = QtGui.QColor(name)
     q.setAlpha(int(a))
     return q
+
+
+# ══ فنية أو عادية كما كانت (من «⚙ عرض») ══
+PREF = "ui_art_strips"
+
+
+class _Bus(QtCore.QObject):
+    changed = QtCore.pyqtSignal()
+
+
+_BUS = []
+
+
+def bus():
+    """إشارة «تغيّر شكل اللوحات» — تسمعها الشاشات المفتوحة."""
+    if not _BUS:
+        _BUS.append(_Bus())
+    return _BUS[0]
+
+
+def art_on():
+    """اللوحات الفنية لمن يفعّلها — والافتراضي العادية كما كانت."""
+    from ui.widgets.common import load_pref
+    return str(load_pref(PREF, "0")).strip() == "1"
+
+
+def set_art(on, username=None):
+    from ui.widgets.common import save_pref
+    ok = save_pref(PREF, "1" if on else "0", username)
+    bus().changed.emit()
+    return ok
+
+
+def repolish(*widgets):
+    """يعيد قراءة قواعد التنسيق بعد تغيّر اسم القطعة أو خاصيّتها."""
+    for w in widgets:
+        w.style().unpolish(w)
+        w.style().polish(w)
+        w.updateGeometry()
+        w.update()
 
 
 def scene(name):
@@ -215,7 +258,8 @@ class _Shine(QtCore.QObject):
         self.an.finished.connect(self._end)
 
     def go(self):
-        if self.w.isVisible() and effects_on():
+        if not getattr(self.w, "plain", False) and self.w.isVisible() \
+                and effects_on():
             self.an.stop()
             self.an.start()
 
@@ -252,6 +296,7 @@ class ArtStrip(QtWidgets.QFrame):
         super().__init__(parent)
         self.setObjectName("artStrip")
         self.setAttribute(QtCore.Qt.WA_StyledBackground, False)
+        self.plain = False
         self._tone, self._art, self._art_min = tone, art, art_min
         self._cache, self._key = None, None
         self._table, self._fitted, self._pad = None, None, 6
@@ -261,6 +306,29 @@ class ArtStrip(QtWidgets.QFrame):
         self.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
                            QtWidgets.QSizePolicy.Fixed)
         self._margins()
+
+    # ── عادية: اللوحات في صفّها بلا إطارٍ ولا شريط ──────────────
+    def set_plain(self, on):
+        if on == self.plain:
+            return
+        self.plain, self._fitted = on, None
+        for i in range(self.lay.count()):
+            w = self.lay.itemAt(i).widget()
+            if isinstance(w, GoldLine):
+                w.setVisible(not on)
+        for c in self.cells():
+            c.set_mode("plain" if on else "full")
+        self.lay.setSpacing(5 if on else 0)
+        self.setMinimumHeight(0)
+        self.setMaximumHeight(16777215)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
+                           QtWidgets.QSizePolicy.Maximum if on
+                           else QtWidgets.QSizePolicy.Fixed)
+        self._margins()
+        self.updateGeometry()
+        self.update()
+        if self._table is not None:
+            self._fit()
 
     # ── مكانه بجوار الجدول ───────────────────────────────────────
     def beside(self, table):
@@ -280,7 +348,7 @@ class ArtStrip(QtWidgets.QFrame):
 
     def _fit(self):
         cells = self.cells()
-        if not cells or not self.height():
+        if self.plain or not cells or not self.height():
             return
         row = self._table.verticalHeader().defaultSectionSize()
         # ما للجدول والشريط معاً ثابتٌ في المقاس الواحد — فلا يتأرجح القرار
@@ -317,6 +385,9 @@ class ArtStrip(QtWidgets.QFrame):
         return int((self.height() - 7) * RATIO) + 12
 
     def _margins(self):
+        if self.plain:
+            self.lay.setContentsMargins(0, 0, 0, 0)
+            return
         # ركنا الإطار المزخرفان لا تقع عليهما كتابة
         self.lay.setContentsMargins(20 + self.art_width(), self._pad,
                                     20, self._pad)
@@ -326,6 +397,8 @@ class ArtStrip(QtWidgets.QFrame):
         self._margins()
 
     def paintEvent(self, _e):
+        if self.plain:
+            return
         dpr = self.devicePixelRatioF()
         aw = self.art_width()
         key = (self.width(), self.height(), dpr, self._tone, self._art, aw)
@@ -364,6 +437,7 @@ class Digits(QtWidgets.QLabel):
     def __init__(self, text="", tone="gold"):
         super().__init__(text)
         self._tone = tone
+        self.plain = False
         self.less = 0                # كم يصغر خطّه حين يتراصّ الشريط
         self.setAttribute(QtCore.Qt.WA_StyledBackground, False)
 
@@ -371,7 +445,10 @@ class Digits(QtWidgets.QLabel):
         self._tone = tone
         self.update()
 
-    def paintEvent(self, _e):
+    def paintEvent(self, e):
+        if self.plain:
+            super().paintEvent(e)
+            return
         p = QtGui.QPainter(self)
         p.setRenderHints(QtGui.QPainter.Antialiasing
                          | QtGui.QPainter.TextAntialiasing, True)
@@ -584,8 +661,15 @@ class ArtGroup(QtWidgets.QGroupBox):
 
     def __init__(self, title="", tone="gold", parent=None):
         super().__init__(title, parent)
-        self._tone = tone
+        self._tone, self.plain = tone, False
         self._cache, self._key = None, None
+
+    def set_plain(self, on):
+        """حاويةٌ عادية يرسمها التنسيق نفسه — كما كانت."""
+        if on != self.plain:
+            self.plain = on
+            self._cache = self._key = None
+            self.update()
 
     def set_tone(self, tone):
         if tone != self._tone:
@@ -642,7 +726,10 @@ class ArtGroup(QtWidgets.QGroupBox):
         p.end()
         return pm
 
-    def paintEvent(self, _e):
+    def paintEvent(self, e):
+        if self.plain:
+            super().paintEvent(e)
+            return
         dpr, dark = self.devicePixelRatioF(), self._dark()
         key = (self.width(), self.height(), dpr, dark, self._tone,
                self.title(), self.font().key(),
@@ -663,12 +750,26 @@ class ToneBadge(QtWidgets.QLabel):
 
     def __init__(self, parent=None):
         super().__init__("", parent)
-        self._t = "in"
+        self._t, self.plain = "in", False
         self._cache, self._key = None, None
         self.shine = _Shine(self)
         self.setAlignment(QtCore.Qt.AlignCenter)
 
+    def show_plain(self, tone, label, edge):
+        """الشارة العادية: لونٌ واحد وسهمٌ من الحروف — كما كانت."""
+        self.plain, self._t = True, tone
+        self.setText(("⬇  " if tone == "in" else "⬆  ") + label)
+        self.setStyleSheet(
+            f"QLabel#toneBadge {{ background: {edge}; color: #FFFFFF;"
+            " font-weight: bold; font-size: 14px; border-radius: 12px;"
+            " padding: 3px 14px; }")
+        self.updateGeometry()
+
     def show_tone(self, tone, label):
+        if self.plain:
+            self.plain = False
+            self.setStyleSheet("")
+            self.setText("")
         new = (tone, label) != (self._t, self.text())
         self._t = tone if tone in self.COLORS else "in"
         self.setText(label)
@@ -677,6 +778,8 @@ class ToneBadge(QtWidgets.QLabel):
             self.shine.go()
 
     def sizeHint(self):
+        if self.plain:
+            return super().sizeHint()
         fm = QtGui.QFontMetrics(self._font())
         return QtCore.QSize(fm.horizontalAdvance(self.text()) + 66,
                             max(38, fm.height() + 12))
@@ -747,7 +850,10 @@ class ToneBadge(QtWidgets.QLabel):
         p.end()
         return pm
 
-    def paintEvent(self, _e):
+    def paintEvent(self, e):
+        if self.plain:
+            super().paintEvent(e)
+            return
         dpr = self.devicePixelRatioF()
         key = (self.width(), self.height(), dpr, self._t, self.text(),
                self.font().key())

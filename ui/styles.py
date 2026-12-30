@@ -338,7 +338,7 @@ QFrame#chipSum QLabel#chipSub { color: @sumInk; }
 QLabel#toneBadge { font-size: 15px; font-weight: bold; }
 QWidget#artRow, QWidget#artRow > QLabel, QWidget#artRowK {
   background: transparent; }
-QFrame#artCell { background: transparent; border: none; }
+QFrame#artStrip, QFrame#artCell { background: transparent; border: none; }
 QFrame#artCell QLabel { background: transparent; }
 QFrame#artCell QLabel#chipTitle { font-size: 13px; }
 QFrame#artCell QLabel#chipValue { font-size: 21px; }
