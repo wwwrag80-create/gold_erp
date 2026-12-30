@@ -62,6 +62,14 @@ if fresh:
                                     {"work_order_id": W["8101"]}],
                              (D - datetime.timedelta(days=5)).isoformat(), "t",
                              apply_vat=False)
+        # 5.12.142: ومشترياتٌ من مورد — لقسم «المشتريات» في تحليل المبيعات
+        V = add_entity(c, "مورد النسخة", "supplier", username="t",
+                       vat_number="300000000000003")
+        invoices.create_purchase(c, V, [{"work_order_id": inventory
+                                         .create_return_stub(
+                                             c, "8190", 7.25, 0, 0, .5, 9,
+                                             "t")["id"]}],
+                                 D.isoformat(), "t", apply_vat=False)
         invoices.create_sale(c, B, [{"work_order_id": W["8102"]}],
                              (D - datetime.timedelta(days=3)).isoformat(), "t",
                              apply_vat=False)
@@ -158,9 +166,9 @@ while True:
                     "https://" + os.environ["MW_DNS"] + f"/m/{tok}"))),
                 encoding="utf-8")
             tmp.replace(str(OUT) + ".last")
-        elif what.startswith("pin"):
+        elif what.startswith("pin "):      # «pin -» يزيله · «pin» أدناه: 1234
             with db() as c:
-                mw.set_pin(c, what[3:].strip())
+                mw.set_pin(c, what[3:].strip().strip("-"))
             print("pin", flush=True)
         elif what in ("link off", "link on"):
             with db() as c:

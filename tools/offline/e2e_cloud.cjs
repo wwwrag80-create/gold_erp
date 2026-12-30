@@ -85,6 +85,13 @@ const kill = p => new Promise(r => { p.on('exit', () => r()); p.kill('SIGKILL');
         await pg.goto(docs.find(h => /invoice_models/.test(h))); await shot(pg, '4c-invoice'); }
       const side = await pg.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       check('ولا سحب جانبي', side <= 0, side);
+      // 5.12.142: قسما «تحليل المبيعات» — البحث بالاسم واختيار الجهة والجهاز مطفأ
+      for (const [p, q, name, weight, sec] of [['/analytics', 'عميل النس', 'عميل النسخة', 'إجمالي المبيعات', 'المبيعات'], ['/analytics/buy', 'مورد', 'مورد النسخة', '7.25', 'المشتريات']]) {
+        await see(p); const on = await pg.locator('.anseg a.on').innerText(); await pg.locator('#ancust').pressSequentially(q);
+        const it = pg.locator('.ac.cust').getByText(name).last(); const seen = await until(() => it.isVisible(), 6000); if (seen) await it.click();
+        const got = await until(async () => { const x = await txt(pg); return x.includes(weight) && x.includes('إجمالي') && (await pg.locator('.ancol').count()) === 4; }, 6000);
+        check(`تحليل المبيعات — قسم «${sec}»: اختيار «${name}» يفتح لوحاته الأربع`, on.trim() === sec && seen && got, { on, seen, u: pg.url(), t: (await txt(pg)).slice(0, 300) });
+        await shot(pg, sec === 'المبيعات' ? '4d-an' : '4e-an-buy'); }
       const links = await pg.evaluate(() => [].map.call(document.querySelectorAll('a[href]'), a => a.href)); let dead = [];
       await pg.goto(base); const nav = await pg.evaluate(() => [...new Set([].map.call(document.querySelectorAll('a[href]'), a => a.href))].filter(h => h.startsWith(location.origin) && !/logout/.test(h)));
       for (const h of nav) { await pg.goto(h); if (!/آخر نسخة|نسخةٌ للعرض|للعرض|الجوال/.test(await txt(pg))) dead.push(h); }
@@ -162,7 +169,7 @@ const kill = p => new Promise(r => { p.on('exit', () => r()); p.kill('SIGKILL');
       await pg.goto(lp); check('فيُطلب الرمز الجديد', await until(() => pg.isVisible('#pin'), 20000), await txt(pg));
       await pg.fill('#pin', '9753'); await pg.click('#pf button'); check('ويفتح به', await at(pg, COPY, 20000));
       await pg.goto(base + '/logout'); check('و«خروج» يمسحها من الجوال ويطلب الرمز', await until(async () => await pg.isVisible('#pin') && !(await mine(pg)).length, 20000)); await ctx.close();
-      pc = await run('python3', ['tools/offline/server.py', CFG, String(cfg.port)], env, /ready /); await cmd('pin'); await push();
+      pc = await run('python3', ['tools/offline/server.py', CFG, String(cfg.port)], env, /ready /); await cmd('pin -'); await push();
     }
     if (PART === 'all' || PART === 'old') {
       console.log('── جوالٌ فتح الرابط من قبل (نسخته عليه)، ثم تغيّرت الدفاتر وهو مغلق، ثم انطفأ الجهاز');
