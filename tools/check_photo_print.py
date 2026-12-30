@@ -231,7 +231,8 @@ def last():
 from ui.sales_analytics_screen import SalesAnalyticsScreen  # noqa: E402
 import ui.sales_analytics_screen as _sa  # noqa: E402
 _sa.err = common.err
-w = SalesAnalyticsScreen(USER)
+_scr = SalesAnalyticsScreen(USER)
+w = _scr.sales                  # 5.12.142: قسم المبيعات
 w.customer_id = A
 w.d_from.setDate(datetime.date.fromisoformat(D0))
 w.d_to.setDate(D)

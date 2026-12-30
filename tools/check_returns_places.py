@@ -92,7 +92,8 @@ check("ولوحة المبيعات كما كانت (بلا مكان)", "في ا�
 print("── 3) جدول المرتجعات في البرنامج")
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 from ui.sales_analytics_screen import SalesAnalyticsScreen  # noqa: E402
-w = SalesAnalyticsScreen({"username": "t"})
+_scr = SalesAnalyticsScreen({"username": "t"})
+w = _scr.sales                  # 5.12.142: قسم المبيعات
 w.customer_id = A
 w.d_from.setDate(datetime.date.fromisoformat(D0))
 w.d_to.setDate(D)

@@ -42,7 +42,7 @@ _ALL_ACCOUNTS = ("workshop_losses", "purchases")
 # الأعمدة · مفاتيح الربط · آخر دخول…) يتغيّر كل حينٍ ولا يظهر في صفحة
 _CFG = re.compile(
     r"^(factory_|invoice_|customer_board|mw_|italian_|bulk_|credit_guard"
-    r"|ecl_|party_groups|walkin|fiscal_|late_pay_days|mfg_|sales_analytics"
+    r"|ecl_|party_groups|walkin|fiscal_|late_pay_days|mfg_|sales_analytics|purchase_analytics"
     r"|supply_entry|opening_entry|view_|show_|print_|doc_|fatoora\.profile)")
 _CFG_NO = re.compile(r"^mw_(ops_pin|edit_pin|desk_pin|sec_reset)")
 

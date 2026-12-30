@@ -2507,7 +2507,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 while p is not None and p is not real \
                         and not isinstance(p, TitledSections):
                     p = p.parentWidget()
-                if p is real:              # الأعلى: لا أقسامَ فوقها
+                if p is real and sec.docks:   # الأعلى: لا أقسامَ فوقها
                     return sec
         except (RuntimeError, AttributeError):
             pass

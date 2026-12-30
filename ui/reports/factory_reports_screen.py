@@ -21,6 +21,7 @@ class FactoryReportsScreen(QtWidgets.QWidget):
 
         self.khazina = KhazinaReportScreen(user)
         self.analytics = SalesAnalyticsScreen(user)
+        self.analytics.sections.docks = False   # شريطه مع لوحته لا في الرأس
         self.income = IncomeStatementScreen(user)
         self._screens = [self.khazina, self.analytics, self.income]
 

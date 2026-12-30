@@ -199,6 +199,9 @@ jobs:
       - name: 4.84) المشتريات ومرتجعها — المورد دائن/مدين · ضريبة المدخلات · التقارير (5.12.74)
         run: python tools/check_purchase_invoices.py
 
+      - name: قسم المشتريات في تحليل مبيعات العملاء
+        run: python tools/check_purchase_analysis.py
+
       - name: 4.85) صورة السطر في المبيعات والمشتريات الضريبية — الشاشة والحفظ والطباعة (5.12.79)
         run: python tools/check_tax_line_photos.py
 

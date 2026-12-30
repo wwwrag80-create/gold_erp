@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 """لوحة تحليل مبيعات العملاء — أداة رقابة إدارية.
 
+5.12.142: قسمان في رأس الشاشة — «المبيعات» كما هي، و«المشتريات» باللوحات
+والأزرار نفسها على شاشة «المشتريات/مرتجع المشتريات». والقسمان **صنفٌ واحد**
+(`AnalysisSection`) لا نسختان: ما يُضاف لأحدهما يظهر في الآخر، ولكلٍّ اختياره
+(الجهة · الفترة · العيار · الفرز) يبقى كما تُرك عند التنقل بينهما.
+
 أربع لوحات علوية (المبيعات · المرتجعات · المباع الفعلي · التحصيل)
 لعميل مختار خلال فترة، وتحت كل لوحة جدولها التفصيلي المستقل (الباركود والوزن المقيد) مع زر إخفاء/إظهار لطيّه أو فرده، وزر لطباعة
 تقرير العميل. وزر «فرز» يعرض أرقام باركود اللوحات المختارة بلا تكرار
@@ -11,21 +16,20 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from ui import kit
 
 from database.database import db
-from models import entities, sales_analytics as sa
+from models import sales_analytics as sa
 from services import gold_math
 
-from ui.widgets.common import (big_label, date_edit, dstr, err, fill,
-                               karat_combo, load_pref, make_table,
-                               reload_combo, save_pref, search_combo,
-                               title_label)
+from ui.widgets.common import (TitledSections, big_label, date_edit, dstr,
+                               err, fill, karat_combo, load_pref, make_table,
+                               reload_combo, save_pref, search_combo)
 from ui.widgets.table_tools import enhance as _enhance
 from services import numfmt as _nf
 from services import work_year as _wy
 from ui.widgets.wrap_row import WrapRow
 
-PANELS = [("sales", "إجمالي المبيعات"), ("returns", "إجمالي المرتجعات"),
-          ("net_sold", "إجمالي المباع الفعلي"), ("collection", "إجمالي التحصيل")]
-MERGE_PREF = "sales_analytics_merged"
+PANELS = sa.SIDES[sa.SALE]["panels"]
+# تخطيط الجداول (عرض الأعمدة) لكل قسمٍ وحده
+_TABLE_KEY = {sa.SALE: "sales_analytics", sa.BUY: "purchase_analytics"}
 WO_UNIQUE = "الباركود (بلا تكرار)"
 
 
@@ -43,9 +47,10 @@ class _StayOpenMenu(QtWidgets.QMenu):
 class PanelColumn(QtWidgets.QFrame):
     """لوحة إحصائية يعلوها المربع الرئيسي وأسفلها جدولها التفصيلي."""
 
-    def __init__(self, key, title):
+    def __init__(self, key, title, side=sa.SALE):
         super().__init__()
         self.key = key
+        self.side = side
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.setSpacing(4)
@@ -77,7 +82,8 @@ class PanelColumn(QtWidgets.QFrame):
             self.photos.setMinimumHeight(34)
             self.photos.setToolTip(
                 "ورقة صور الموديلات، وتحت كل صورة أرقام باركودها — لأرقام جدول"
-                " هذه اللوحة وحدها، ومعها اسم العميل واسم اللوحة وإجماليها")
+                f" هذه اللوحة وحدها، ومعها اسم {sa.SIDES[side]['party']} واسم"
+                " اللوحة وإجماليها")
             lay.addWidget(self.photos)
         else:
             # لوحة التحصيل نقدٌ بلا أرقام باركود: مكانٌ فارغ بالارتفاع نفسه
@@ -92,7 +98,7 @@ class PanelColumn(QtWidgets.QFrame):
         lay.addWidget(self.toggle)
 
         self.table = make_table()
-        _enhance(self.table, key="sales_analytics")
+        _enhance(self.table, key=_TABLE_KEY[side])
         self.table.setColumnCount(2)
         self.table.setHorizontalHeaderLabels(["الباركود", "الوزن المقيد"])
         lay.addWidget(self.table, 1)
@@ -129,8 +135,7 @@ class PanelColumn(QtWidgets.QFrame):
                         f = it.font()
                         f.setBold(True)
                         it.setFont(f)
-                        it.setToolTip("الرقمان التجميعيان 00010 و0010 معاً:"
-                                      " ما صُرف منهما ناقص ما رجع منهما")
+                        it.setToolTip(sa.SIDES[self.side]["bulk_tip"])
         if self._bulk_row is not None:
             if not getattr(self, "_fit_hooked", False):
                 self._fit_hooked = True
@@ -158,17 +163,22 @@ class PanelColumn(QtWidgets.QFrame):
         it.setFont(f)
 
 
-class SalesAnalyticsScreen(QtWidgets.QWidget):
-    def __init__(self, user):
+class AnalysisSection(QtWidgets.QWidget):
+    """قسمٌ واحد: المبيعات (`sa.SALE`) أو المشتريات (`sa.BUY`)."""
+
+    def __init__(self, user, side=sa.SALE):
         super().__init__()
         self.user = user
+        self.side = side
+        self.words = words = sa.SIDES[side]
+        self.panels = words["panels"]
         self.customer_id = None
 
         # شريط الرصيد المتبقي — بارز أسفل الشاشة
-        self.remaining = big_label("اختر عميلاً لعرض رصيده")
+        self.remaining = big_label(words["wait"])
         self.remaining.setObjectName("cardValue")
 
-        self.customer = search_combo("اكتب اسم العميل…")
+        self.customer = search_combo(words["pick"])
         self.customer.currentIndexChanged.connect(self.on_customer)
         self.d_from = date_edit()
         self.d_from.setDate(_wy.qref().addMonths(-6))
@@ -184,18 +194,17 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
         menu = QtWidgets.QMenu(btn_run)
         menu.addAction("تفصيلي — اللوحات وأرقام الباركود والأوزان",
                        lambda: self.run_mode("detail"))
-        menu.addAction("تقرير — المصروف والمرتجع والصافي بأرقامها فقط",
-                       lambda: self.run_mode("report"))
+        menu.addAction(words["report_menu"], lambda: self.run_mode("report"))
         btn_run.setMenu(menu)
         self.btn_run = btn_run
         # «فرز» (4.72): لوحةٌ أو أكثر تُعرض أرقام باركودها بلا تكرار —
         # كل رقمٍ سطرٌ واحد بمجموع وزنه. الاختيار يُحفظ للمرة القادمة
-        saved = str(load_pref(MERGE_PREF, "") or "")
+        saved = str(load_pref(sa.MERGE_PREF[side], "") or "")
         self.merged = {k for k in saved.split(",") if k in sa.MERGEABLE}
         self.btn_sort = kit.PushButton()
         sort_menu = _StayOpenMenu(self.btn_sort)
         self._sort_actions = {}
-        titles = dict(PANELS)
+        titles = dict(self.panels)
         for key in sa.MERGEABLE:
             a = sort_menu.addAction(titles[key])
             a.setCheckable(True)
@@ -208,11 +217,11 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
         sort_menu.addAction("إلغاء الفرز", lambda: self.set_merged(()))
         self.btn_sort.setMenu(sort_menu)
         self._sort_label()
-        btn_print = kit.PushButton("🖨 طباعة تقرير العميل")
+        btn_print = kit.PushButton(f"🖨 طباعة تقرير {words['party']}")
         btn_print.clicked.connect(self.print_report)
 
         filt = WrapRow()
-        filt.addWidget(QtWidgets.QLabel("العميل:"))
+        filt.addWidget(QtWidgets.QLabel(f"{words['party']}:"))
         filt.addWidget(self.customer, 2)
         filt.addWidget(QtWidgets.QLabel("من:"))
         filt.addWidget(self.d_from)
@@ -226,8 +235,8 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
 
         self.columns = {}
         cols = QtWidgets.QHBoxLayout()
-        for key, title in PANELS:
-            c = PanelColumn(key, title)
+        for key, title in self.panels:
+            c = PanelColumn(key, title, side)
             self.columns[key] = c
             if c.photos is not None:
                 c.photos.clicked.connect(
@@ -235,7 +244,7 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
             cols.addWidget(c)
 
         lay = QtWidgets.QVBoxLayout(self)
-        lay.addWidget(title_label("لوحة تحليل مبيعات العملاء — رقابة إدارية"))
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.addLayout(filt)
         lay.addLayout(cols, 1)
         lay.addWidget(self.remaining)
@@ -251,10 +260,9 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
             c.toggle.setVisible(not report)
             c.filler.setVisible(report)
             c.toggle.setText("إخفاء الجدول")
-        self.columns["sales"].set_title(
-            "المصروف (المبيعات)" if report else "إجمالي المبيعات")
-        self.columns["net_sold"].set_title(
-            "المباع الصافي" if report else "إجمالي المباع الفعلي")
+        titles = dict(self.panels)
+        for key, title in self.words["report"].items():
+            self.columns[key].set_title(title if report else titles[key])
         # التقرير بلا جداول أرقام باركود — فلا شيء يُفرز
         self.btn_sort.setEnabled(not report)
         self.reload_panels()
@@ -279,15 +287,15 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
     def _merge_changed(self):
         self._sort_label()
         u = self.user if isinstance(self.user, dict) else {}
-        save_pref(MERGE_PREF, ",".join(k for k in sa.MERGEABLE
-                                       if k in self.merged),
+        save_pref(sa.MERGE_PREF[self.side],
+                  ",".join(k for k in sa.MERGEABLE if k in self.merged),
                   u.get("username"))
         self.reload_panels()
 
     def _sort_label(self):
         n = len(self.merged)
         self.btn_sort.setText(f"فرز ({n}) ▾" if n else "فرز ▾")
-        titles = dict(PANELS)
+        titles = dict(self.panels)
         self.btn_sort.setToolTip(
             "أرقام الباركود بلا تكرار في: "
             + "، ".join(titles[k] for k in sa.MERGEABLE if k in self.merged)
@@ -327,12 +335,12 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
             return
         try:
             with db(readonly=True) as conn:
-                p = sa.all_panels(conn, self.customer_id,
-                                  dstr(self.d_from), dstr(self.d_to))
-                details = {k: sa.panel_details(conn, k, self.customer_id,
-                                               dstr(self.d_from), dstr(self.d_to),
-                                               merged=k in self.merged)
-                           for k, _ in PANELS}
+                p = sa.all_panels(conn, self.customer_id, dstr(self.d_from),
+                                  dstr(self.d_to), self.side)
+                details = {k: sa.panel_details(
+                    conn, k, self.customer_id, dstr(self.d_from),
+                    dstr(self.d_to), merged=k in self.merged, side=self.side)
+                    for k, _ in self.panels}
                 # 5.11.3: المرتجعات — أين كل رقمٍ الآن (الخزنة أم عند جهة)
                 places = ({} if self.mode == "report" else sa.wo_places(
                     conn, [d["wo"] for d in details["returns"]]))
@@ -351,26 +359,12 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
             self.columns["collection"].set_value(
                 f"ذهب {_nf.f2(self._g(coll['gold']))} · "
                 f"نقد {_nf.f2(coll['cash'])}")
-            # الرصيد المتبقي = رصيد حساب العميل في الدليل
+            # الرصيد المتبقي = رصيد حساب الجهة في الدليل
             with db(readonly=True) as conn:
-                acc = conn.execute(
-                    "SELECT account_id FROM entities WHERE id=?",
-                    (self.customer_id,)).fetchone()
-                g = c = 0.0
-                if acc and acc["account_id"]:
-                    r = conn.execute(
-                        "SELECT COALESCE(SUM(l.gold_debit-l.gold_credit),0) g,"
-                        " COALESCE(SUM(l.cash_debit-l.cash_credit),0) c"
-                        " FROM journal_lines l"
-                        " JOIN journal_entries e ON e.id=l.entry_id"
-                        " WHERE e.is_deleted=0 AND l.account_id=?",
-                        (acc["account_id"],)).fetchone()
-                    g, c = round(r["g"], 2), round(r["c"], 2)
-            self.remaining.setText(
-                f"الرصيد المتبقي على العميل — ذهب: {_nf.f2(self._g(g))} جم "
-                f"عيار {k}   |   نقد: {_nf.f2(c)} ريال      "
-                f"({'مدين/عليه' if (g > 0 or c > 0) else 'دائن/له'})")
-            for key, _ in PANELS:
+                g, c = sa.balance(conn, self.customer_id)
+            text, state = sa.balance_text(self._g(g), c, k, self.side)
+            self.remaining.setText(f"{text}      ({state})" if state else text)
+            for key, _ in self.panels:
                 if key == "returns":
                     rows = [(d["wo"], f"{_nf.f2(self._g(d['weight']))}",
                              places.get(str(d["wo"]), "—"))
@@ -420,10 +414,9 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
     def print_report(self):
         from services import print_manager
         if self.customer_id is None:
-            err(self, ValueError("اختر العميل أولاً"))
+            err(self, ValueError(self.words["ask"]))
             return
         try:
-            from services import print_manager
             # القالب يحاكي الشاشة: اللوحات المخفية لا تُطبع، والجداول
             # المطوية تُطبع بإجمالياتها فقط بلا تفاصيل، والمفروزة تُطبع
             # بأرقامها بلا تكرار — على ورقةٍ عمودية.
@@ -433,7 +426,7 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
                 visible=self._visible_panels(),
                 expanded=self._expanded_panels(),
                 merged=self._merged_panels(),
-                karat=self._k(), mode=self.mode)
+                karat=self._k(), mode=self.mode, side=self.side)
         except Exception as e:
             err(self, e)
 
@@ -441,7 +434,7 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
         """ورقة صور لوحةٍ واحدة: العميل واللوحة وإجماليها، ثم صور موديلات
         أرقام باركود جدولها وحده بأوزانها (كما تظهر: مفروزةً أو لا)."""
         if self.customer_id is None:
-            err(self, ValueError("اختر العميل أولاً"))
+            err(self, ValueError(self.words["ask"]))
             return
         try:
             # 5.12.7: نافذة خيارات طباعة الصور أولاً (العدد · في الصفحة
@@ -452,14 +445,15 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
                 self, "panel_photos", self.customer_id, panel=key,
                 date_from=dstr(self.d_from), date_to=dstr(self.d_to),
                 merged=key in self.merged, karat=self._k(),
-                title=col.title.text(), total=col.value.text())
+                title=col.title.text(), total=col.value.text(),
+                side=self.side)
         except Exception as e:
             err(self, e)
 
     def _visible_panels(self):
         """اللوحات الظاهرة حالياً — ليطبعها القالب وحدها."""
         out = []
-        for key, _t in PANELS:
+        for key, _t in self.panels:
             c = self.columns.get(key)
             try:
                 if c is not None and c.isVisible():
@@ -471,7 +465,7 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
     def _expanded_panels(self):
         """اللوحات التي جدولها مفرود — لتُطبع بتفاصيلها."""
         out = []
-        for key, _t in PANELS:
+        for key, _t in self.panels:
             c = self.columns.get(key)
             try:
                 if c is not None and c.table.isVisible():
@@ -482,8 +476,50 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
 
     def refresh(self):
         with db(readonly=True) as conn:
-            custs = [e for e in entities.list_entities(conn)
-                     if e["entity_type"] == "customer" and not e["is_internal"]]
-            reload_combo(self.customer, custs, lambda r: r["name"])
+            reload_combo(self.customer, sa.parties(conn, self.side),
+                         lambda r: r["name"])
         if self.customer.count():
             self.customer_id = self.customer.currentData()
+        # من عُرضت لوحاته تتحدّث أرقامها بما سُجّل بعدها (5.12.142) — كانت
+        # تبقى كما هي عند العودة إلى الشاشة حتى يُضغط «تحديث اللوحات»
+        self.reload_panels()
+
+
+class SalesAnalyticsScreen(QtWidgets.QWidget):
+    """الشاشة: قسم المبيعات وقسم المشتريات (5.12.142)."""
+
+    def __init__(self, user):
+        super().__init__()
+        self.user = user
+        self.sections = TitledSections(sa.SIDES[sa.SALE]["title"])
+        self.sales = AnalysisSection(user, sa.SALE)
+        # قسم المشتريات يُبنى عند أول فتحٍ له — فلا تبطؤ الشاشة بما لم يُطلب
+        self.purchases = None
+        self._buy_page = QtWidgets.QWidget()
+        page = QtWidgets.QVBoxLayout(self._buy_page)
+        page.setContentsMargins(0, 0, 0, 0)
+        self.sections.addTab(self.sales, sa.SIDES[sa.SALE]["tab"])
+        self.sections.addTab(self._buy_page, sa.SIDES[sa.BUY]["tab"])
+        self.sections.currentChanged.connect(self._section_changed)
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.addWidget(self.sections)
+
+    def current(self):
+        """القسم الظاهر الآن."""
+        if self.sections.currentIndex() != 1:
+            return self.sales
+        if self.purchases is None:
+            self.purchases = AnalysisSection(self.user, sa.BUY)
+            self._buy_page.layout().addWidget(self.purchases)
+        return self.purchases
+
+    def _section_changed(self, _i):
+        try:
+            cur = self.current()
+            self.sections.title.setText(cur.words["title"])
+            cur.refresh()
+        except Exception as e:
+            err(self, e)
+
+    def refresh(self):
+        self.current().refresh()

@@ -2340,7 +2340,8 @@ def _tpl_statement(conn, account_id, date_from=None, date_to=None,
 
 def _tpl_customer_analytics(conn, customer_id, date_from=None,
                             date_to=None, visible=None, expanded=None,
-                            karat=None, mode="detail", merged=None):
+                            karat=None, mode="detail", merged=None,
+                            side="sale"):
     """قالب طبق الأصل من شاشة تحليل المبيعات (WYSIWYG) — ورقة عمودية.
 
     يحاكي الشاشة تماماً: اللوحة المخفية لا تُطبع، والجدول المطويّ
@@ -2352,6 +2353,8 @@ def _tpl_customer_analytics(conn, customer_id, date_from=None,
     للعميل «مصروف» و«مرتجع» و«مباع صافي» و«سداد» — وهي لغته التي
     يوقّع عليها، لا لغة التحليل الإداري الداخلي.
 
+    `side` (5.12.142): قسم الشاشة — المبيعات أو المشتريات بالقالب نفسه.
+
     `karat` عيار عرض الأوزان: القيد بمكافئ 18 دائماً، والورقة تخرج
     بعيار العميل المتفق عليه.
     """
@@ -2361,7 +2364,10 @@ def _tpl_customer_analytics(conn, customer_id, date_from=None,
                        (customer_id,)).fetchone()
     if not ent:
         raise ValueError("العميل غير موجود")
-    p = sa.all_panels(conn, customer_id, date_from, date_to)
+    side = sa.side_of(side)
+    words = sa.SIDES[side]
+    names = words["print"]
+    p = sa.all_panels(conn, customer_id, date_from, date_to, side)
     report = mode == "report"
     if report:
         # «تقرير» (4.50): المعادلة بالأرقام وحدها — المصروف − المرتجع
@@ -2375,11 +2381,12 @@ def _tpl_customer_analytics(conn, customer_id, date_from=None,
     # نفس ترتيب الشاشة: المصروف · المرتجع · المباع الصافي · السداد
     coll = p["collection"]
     panels = [
-        ("المصروف", f"{_w(_g(p['sales']['weight']))} جم", "sales"),
-        ("المرتجع", f"{_w(_g(p['returns']['weight']))} جم", "returns"),
-        ("المباع الصافي", f"{_w(_g(p['net_sold']['weight']))} جم",
+        (names["sales"], f"{_w(_g(p['sales']['weight']))} جم", "sales"),
+        (names["returns"], f"{_w(_g(p['returns']['weight']))} جم",
+         "returns"),
+        (names["net_sold"], f"{_w(_g(p['net_sold']['weight']))} جم",
          "net_sold"),
-        ("السداد",
+        (names["collection"],
          f"ذهب {_w(_g(coll['gold']))}<br/>نقد {_w(coll['cash'], 2)}",
          "collection"),
     ]
@@ -2413,7 +2420,7 @@ def _tpl_customer_analytics(conn, customer_id, date_from=None,
             f'<div class="ca-value num">{value}</div></td>')
         # الجدول المطويّ يُطبع بإجمالياته فقط بلا تفاصيله
         rows = (sa.panel_details(conn, key, customer_id, date_from, date_to,
-                                 merged=key in mrg)
+                                 merged=key in mrg, side=side)
                 if key in exp else [])
         # 5.0.4: المباع الفعلي بالباركود ووزنه (الصافي) وحده — كالشاشة
         if key == "collection":
@@ -2461,15 +2468,7 @@ def _tpl_customer_analytics(conn, customer_id, date_from=None,
                     if detail_cells else "")
 
     # الرصيد المتبقي = رصيد حساب العميل في الدليل (لا الفترة وحدها)
-    rem_g = rem_c = 0.0
-    if ent["account_id"]:
-        rb = conn.execute(
-            "SELECT COALESCE(SUM(l.gold_debit-l.gold_credit),0) g,"
-            " COALESCE(SUM(l.cash_debit-l.cash_credit),0) c"
-            " FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id"
-            " WHERE e.is_deleted=0 AND l.account_id=?",
-            (ent["account_id"],)).fetchone()
-        rem_g, rem_c = round(rb["g"], 2), round(rb["c"], 2)
+    rem_g, rem_c = sa.balance(conn, customer_id)
 
     # كل رصيد وحالته: الذهب قد يكون عليه والنقد له في آنٍ واحد، فحالة
     # واحدة مشتركة للاثنين تكون خاطئة في نصف الحالات.
@@ -2498,7 +2497,7 @@ def _tpl_customer_analytics(conn, customer_id, date_from=None,
         + '</tr></table>')
 
     body = f'''
-    <div class="party">اسم العميل:
+    <div class="party">اسم {words['party']}:
       <span class="party-name">{ent['name']}</span></div>
     <div class="party" style="margin-top:4px">نطاق التاريخ:
       <span class="num">{date_from or 'جميع التواريخ المسجلة'}</span>
@@ -2511,7 +2510,7 @@ def _tpl_customer_analytics(conn, customer_id, date_from=None,
     </table><br/>
     <table class="ca-wrap"><tr>{''.join(head_cells)}</tr>{panel_tables}</table>
     '''
-    return (_header("تقرير المبيعات", ent["name"],
+    return (_header(words["doc"], ent["name"],
                     _qd(QtCore.QDate.currentDate()))
             + body + _footer(""))
 
@@ -3194,7 +3193,7 @@ def _body(conn, doc_type, doc_id, **kw):
             conn, doc_id, kw.get("date_from"), kw.get("date_to"),
             kw.get("visible"), kw.get("expanded"),
             _karat_kw(kw), kw.get("mode") or "detail",
-            kw.get("merged")))
+            kw.get("merged"), kw.get("side") or "sale"))
     if doc_type in ("mfg_target", "mfg_salary", "mfg_summary"):
         return en(_tpl_mfg(conn, doc_id, kw.get("period"),
                            kw.get("targets"), kw.get("salaries"),
@@ -3247,7 +3246,8 @@ def _body(conn, doc_type, doc_id, **kw):
             kw.get("date_to"), kw.get("merged", False),
             kw.get("karat", 18), kw.get("title", ""),
             kw.get("total", ""), kw.get("per_page", 4),
-            kw.get("with_bg", False), kw.get("min_count", 1)))
+            kw.get("with_bg", False), kw.get("min_count", 1),
+            kw.get("side") or "sale"))
     if doc_type == "model_photos":
         return en(_tpl_model_photos(conn, doc_id,
                                     kw.get("min_count", 3),
@@ -5184,7 +5184,7 @@ def _esc(v):
 
 def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
                       merged=False, karat=18, title="", total="",
-                      per_page=4, with_bg=False, min_count=1):
+                      per_page=4, with_bg=False, min_count=1, side="sale"):
     """صور موديلات لوحةٍ من «تحليل مبيعات العملاء» (5.11).
 
     في رأس الورقة: اسم العميل واسم اللوحة وإجماليها كما على الشاشة والفترة؛
@@ -5196,8 +5196,9 @@ def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
     from models import sales_analytics as sa
     from services import gold_math
     today = _qd(QtCore.QDate.currentDate())
+    side = sa.side_of(side)
     rows = sa.panel_details(conn, panel, customer_id, date_from, date_to,
-                            merged=bool(merged))
+                            merged=bool(merged), side=side)
     name = conn.execute("SELECT name FROM entities WHERE id=?",
                         (customer_id,)).fetchone()
     name = name["name"] if name else "—"
@@ -5236,7 +5237,8 @@ def _tpl_panel_photos(conn, customer_id, panel, date_from=None, date_to=None,
         n_in = sum(1 for v in places.values() if v == "في الخزنة")
         where = (f'<div>الآن: <b>{en(n_in)}</b> في الخزنة · <b>'
                  f'{en(len(places) - n_in)}</b> عند جهات</div>')
-    head = (f'<div class="phead"><div>العميل: <b>{_esc(name)}</b></div>'
+    head = (f'<div class="phead"><div>{sa.SIDES[side]["party"]}: <b>'
+            f'{_esc(name)}</b></div>'
             f'<div>اللوحة: <b>{_esc(title or panel)}</b></div>'
             f'<div>الإجمالي: <b>{en(_esc(total))}</b></div>'
             + (f'<div>الفترة: <b>{span}</b></div>' if span else "")
@@ -8020,7 +8022,7 @@ def _html(conn, doc_type, doc_id, **kw):
             conn, doc_id, kw.get("date_from"), kw.get("date_to"),
             kw.get("visible"), kw.get("expanded"),
             _karat_kw(kw), kw.get("mode") or "detail",
-            kw.get("merged"))
+            kw.get("merged"), kw.get("side") or "sale")
     elif doc_type in ("mfg_target", "mfg_salary", "mfg_summary"):
         html = _tpl_mfg(conn, doc_id, kw.get("period"),
                         kw.get("targets"), kw.get("salaries"),

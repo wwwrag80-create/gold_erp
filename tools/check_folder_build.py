@@ -147,9 +147,10 @@ for _l, f in main.prepare_steps():
 from PyQt5 import QtWidgets  # noqa: E402
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 from ui.sales_analytics_screen import SalesAnalyticsScreen  # noqa: E402
-w = SalesAnalyticsScreen({"username": "t"})
-w.resize(1300, 700)
-w.show()
+_scr = SalesAnalyticsScreen({"username": "t"})
+_scr.resize(1300, 700)
+_scr.show()
+w = _scr.sales                  # 5.12.142: قسم المبيعات
 app.processEvents()
 btns = {k: c.photos for k, c in w.columns.items()}
 check("زرٌّ في المبيعات والمرتجعات والمباع الفعلي — ظاهرٌ وعريض",

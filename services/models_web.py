@@ -954,14 +954,15 @@ function stale(c){return c.text().then(function(t){
  var h=bare(c.headers);h.set('X-MW-From','phone');
  return new Response(t,{status:200,headers:h});});}
 var IDP=['acc','code','c','who','q','l','k','b','tab','edit','party','cat'];
-function near(u,own){return caches.open(P).then(function(c){
+function near(u,own){var ID=/\/doc\/(panel_photos|customer_analytics)\//.test(u.pathname)?IDP.concat('p','s'):IDP;   // ولا ورقة قسمٍ مكان الآخر
+ return caches.open(P).then(function(c){
  // صفحةٌ لم تُحفظ بعينها (فترةٌ أخرى مثلاً): أقربُ محفوظٍ من الصفحة نفسها —
  // أكثرُها اشتراكاً في خياراتها (الحساب نفسه)، وإلا الرئيسية
  return c.match(u.href).then(function(x){if(x)return x;
   return c.keys().then(function(ks){var best=null,bs=-1,want=u.searchParams;
    ks.forEach(function(k){var v=new URL(k.url);if(v.pathname!==u.pathname)return;var sc=0;
     // 5.12.122: كشفُ حسابٍ آخر أو لوحةٌ أخرى ليس «أقرب» — لا يُعرض مكان المطلوب
-    if(IDP.some(function(q){var a=v.searchParams.get(q);return a!==null&&a!==want.get(q);}))return;
+    if(ID.some(function(q){var a=v.searchParams.get(q),b=want.get(q);return a!==b&&(a!==null||((q==='s'||q==='p')&&ID!==IDP));}))return;
     v.searchParams.forEach(function(val,key){if(want.get(key)===val)sc+=2;else sc-=1;});
     if(sc>bs||(sc===bs&&best&&k.url.length<best.length)){bs=sc;best=k.url;}});
    return best?c.match(best):null;});})
@@ -982,9 +983,10 @@ function look(w,u,ix){var n=nz((u.searchParams.get('q')||'').slice(0,60)),st=[],
    if(cd.indexOf(n)===0||nm.indexOf(n)===0||core.indexOf(n)===0)st.push(r);
    else if(nm.indexOf(n)>=0||cd.indexOf(n)>=0)hs.push(r);});
   return st.concat(hs).slice(0,30).map(function(r){return {id:r.id,code:r.code,name:r.name,label:r.label,sub:r.sub,group:r.group};});}
- (ix.party||[]).forEach(function(r){if(w==='cust'&&r.type!=='customer')return;var nm=nz(r.label);
+ var sb=u.searchParams.get('s')==='buy';                 // جهات قسم المشتريات في التحليل (5.12.142)
+ (ix.party||[]).forEach(function(r){if(w==='cust'&&(sb?!r.b:r.type!=='customer'))return;var nm=nz(r.label);
   if(nm.indexOf(n)===0||String(r.code).indexOf(n)===0)st.push(r);else if(nm.indexOf(n)>=0)hs.push(r);});
- var L=st.concat(hs);L=w==='cust'?L.slice(0,60).filter(function(r){return r.c;}).slice(0,14):L.slice(0,14);
+ var L=st.concat(hs);L=w==='cust'&&!sb?L.slice(0,60).filter(function(r){return r.c;}).slice(0,14):L.slice(0,14);
  return L.map(function(r){return {id:r.id,label:r.label,acc:r.acc,type:r.type,sub:r.sub};});}
 function json(x){return new Response(JSON.stringify(x),{status:200,headers:{'Content-Type':'application/json; charset=utf-8','X-MW-From':'phone'}});}
 var down=0;

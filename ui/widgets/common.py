@@ -581,6 +581,9 @@ class TitledSections(QtWidgets.QWidget):
     وعناوينهما في سطر عنوان الشاشة نفسه — لا شريطَ تبويبٍ فوق الصفحة
     يقتطع من جدول البنود. واجهتها واجهة `QTabWidget` فيما يلزم."""
     currentChanged = QtCore.pyqtSignal(int)
+    # قسمٌ داخل شاشةٍ تجمع تقارير (`FactoryReportsScreen`): شريطه يبقى معه —
+    # وإلا ظهر في رأس الصفحة والتقرير الظاهر غيره (5.12.142)
+    docks = True
 
     def __init__(self, title, parent=None):
         super().__init__(parent)
@@ -595,7 +598,8 @@ class TitledSections(QtWidgets.QWidget):
         self.bar.currentChanged.connect(self._switch)
         row = QtWidgets.QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(title_label(title))
+        self.title = title_label(title)
+        row.addWidget(self.title)
         row.addStretch(1)
         row.addWidget(self.bar, 0, QtCore.Qt.AlignBottom)
         self._row = row

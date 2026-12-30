@@ -7634,7 +7634,7 @@ def main():
           and "R84-2" not in _hr84 and "السداد" not in _hr84
           and "R84-2" in _hd84, f"{_n84}")
     try:
-        from ui.sales_analytics_screen import SalesAnalyticsScreen as _S84
+        from ui.sales_analytics_screen import AnalysisSection as _S84
         check("«تحديث اللوحات» بخيارين: تفصيلي · تقرير",
               hasattr(_S84, "run_mode"))
     except ImportError:
@@ -9643,7 +9643,7 @@ def main():
         print("  … تُخطّى فحوص الواجهة (PyQt5 غير متاح)")
 
     try:
-        from ui.sales_analytics_screen import SalesAnalyticsScreen as _S103
+        from ui.sales_analytics_screen import AnalysisSection as _S103
         check("الشاشة: زرّ «فرز» يختار لوحةً أو أكثر",
               hasattr(_S103, "set_merged") and hasattr(_S103, "_merged_panels"))
     except ImportError:

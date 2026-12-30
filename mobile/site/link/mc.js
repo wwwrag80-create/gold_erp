@@ -146,7 +146,9 @@ var MC=(function(){
  function near(pk,rel){if(pk.has(rel))return rel;var w=new URL('https://x/m'+rel),best=null,bs=-1e9,p=w.pathname.slice(2),I=IDP,e1;
   // لوحة الضريبية: سجلّها (التسجيل فيها يحتاج الجهاز) · دفعة الأطقم بقيدها · صور بندٍ لا تُعرض مكان بندٍ آخر
   if(/^\/tax[sp]$/.test(p)&&!w.search&&pk.has(p+'?tab=reg'))return p+'?tab=reg';
-  if(/^\/doc\/panel_photos\//.test(p))I=IDP.concat('p');
+  if(/^\/doc\/panel_photos\//.test(p))I=IDP.concat('p','s');
+  // تحليل المبيعات: اختيار الجهة يرسل العيار والفترة معه — والهوية الجهة وحدها، ولا ورقة قسمٍ مكان الآخر (5.12.142)
+  if(/^\/analytics/.test(p))I=['c'];if(/^\/doc\/customer_analytics\//.test(p))I=['s'];
   if(/^\/doc\/work_orders\//.test(p)&&(e1=w.searchParams.get('e'))){pk.hd.u.forEach(function(e){if(/^\/doc\/work_orders\//.test(e[0])&&new URL('https://x/m'+e[0]).searchParams.get('e')===e1)best=e[0];});return best;}
   pk.hd.u.forEach(function(e){var v=new URL('https://x/m'+e[0]);if(v.pathname!==w.pathname)return;
    if(I.some(function(q){var a=v.searchParams.get(q),b=w.searchParams.get(q);return a!==b&&(a!==null||(b!==null&&b!==''));}))return;

@@ -104,13 +104,17 @@ def _has_trade(conn):
         return False
 
 
-def live(conn, alias="i"):
+def live(conn, alias="i", trade="sale"):
     """« AND …» تُلحق بأي استعلامٍ يعدّ المبيعات أو المرتجع: تُبقي الفواتير
     التجارية وحدها — لا الملغاة بعكس ولا مستندات العكس.
-    5.12.74: ولا فواتير المشتريات ومرتجعها — شراءٌ من مورد ليس بيعاً."""
+    5.12.74: ولا فواتير المشتريات ومرتجعها — شراءٌ من مورد ليس بيعاً.
+    5.12.142: `trade='purchase'` عكسها: فواتير المشتريات ومرتجعها وحدها."""
     out = f" AND NOT ({cancelled_sql(conn, alias)})"
     if _has_trade(conn):
-        out += f" AND COALESCE({alias}.trade,'sale')='sale'"
+        out += (f" AND COALESCE({alias}.trade,'sale')="
+                + ("'purchase'" if trade == "purchase" else "'sale'"))
+    elif trade == "purchase":
+        out += " AND 0"                  # قاعدةٌ أقدم من شاشة المشتريات
     return out
 
 

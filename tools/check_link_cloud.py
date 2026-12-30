@@ -176,6 +176,8 @@ with db() as c:
     SALE = invoices.create_sale(c, A, [{"work_order_id": wid}], D, "t", apply_vat=False)
     SALE = SALE if isinstance(SALE, int) else c.execute("SELECT MAX(id) FROM invoices").fetchone()[0]
     ACC = c.execute("SELECT account_id FROM entities WHERE id=?", (A,)).fetchone()[0]
+    # 5.12.142: العميل نفسه اشترينا منه — فله صفحةٌ في قسمي «تحليل المبيعات»
+    invoices.create_purchase(c, A, [{"work_order_id": inventory.create_return_stub(c, "9300", 7, 0, 0, .5, 9, "t")["id"]}], D, "t", apply_vat=False)
 
 
 def post(n=5):
@@ -257,6 +259,8 @@ check("وصورة الفاتورة خارجها وفي مكانها رابطها
 import html  # noqa: E402
 
 LNK = sorted({html.unescape(x) for r in K.rels for x in re.findall(r'(?:href|action)="' + re.escape(lc.BASE) + r'([^"#]*)', page(r))})
+# اختيار الجهة في «تحليل المبيعات» يرسل النموذج كاملاً: العيار والفترة وطريقة العرض
+ANF = [f"/analytics{s}?c={A}&mf=1&from=2020-01-01&to={D}&k=18&mode=detail" for s in ("", "/buy")]
 check("وخطّ المستندات معها", any(a.startswith("/font/") for a in A_))
 check("والسحابة بعدها على آخرها: لا شيء يُرسل", lc.once(0) == "idle")
 
@@ -307,9 +311,9 @@ const ks=Object.keys(F.p);let e='',s='';try{const u=b(F.p[gen]);u[60]^=1;await M
 const L=JSON.parse(process.argv[4]),dead=L.filter(u=>MC.near(pk,u)===null&&!/^\\/(img|font|\\.p|ops|sec|backup|logout|api|vis|manifest|icon)|^\\/tax[sp]\\?tab=|edit=/.test(u));
 const DS=globalThis.DecompressionStream;globalThis.DecompressionStream=undefined;const p2=await MC.load2(await hd(),got).page('/boxes','/m/x');globalThis.DecompressionStream=DS;
 const o=await (await MC.load(await MC.unseal(b(F.old),k))).page('/boxes','/m/x');
-console.log(JSON.stringify({id:await MC.id(t),pr:await MC.proof(t,ph),k,ph:await MC.pinHash('4826',ph.split('$')[0]),n:pk.hd.u.length,b:p.b,same:p.b===p2.b,e,s,a:a.c+Buffer.from(a.b.slice(0,4)).toString(),q:q.b.length,dead:dead,links:L.length,wrong:MC.near(pk,"/doc/panel_photos/1?p=nothing"),tax:MC.near(pk,"/taxs"),none:await pk.asset('/img/none'),o:o.b}));})();"""
+console.log(JSON.stringify({id:await MC.id(t),pr:await MC.proof(t,ph),k,ph:await MC.pinHash('4826',ph.split('$')[0]),n:pk.hd.u.length,b:p.b,same:p.b===p2.b,e,s,a:a.c+Buffer.from(a.b.slice(0,4)).toString(),q:q.b.length,dead:dead,links:L.length,wrong:MC.near(pk,"/doc/panel_photos/1?p=nothing"),tax:MC.near(pk,"/taxs"),an:JSON.parse(process.argv[5]).map(u=>MC.near(pk,u)),doc:MC.near(pk,"/doc/customer_analytics/"+process.argv[6]+"?s=buy&k=21"),nob:MC.near(pk,"/analytics/buy?c=99999&k=18"),none:await pk.asset('/img/none'),o:o.b}));})();"""
     (pathlib.Path(T) / "t.cjs").write_text(code, encoding="utf-8")
-    r = subprocess.run([node, str(pathlib.Path(T) / "t.cjs"), json.dumps([TOK, pin, W["share"], G0, pic]), str(pathlib.Path(T) / "b.json"), json.dumps(LNK)], capture_output=True, timeout=60)
+    r = subprocess.run([node, str(pathlib.Path(T) / "t.cjs"), json.dumps([TOK, pin, W["share"], G0, pic]), str(pathlib.Path(T) / "b.json"), json.dumps(LNK), json.dumps(ANF), str(A)], capture_output=True, timeout=60)
     try:
         j = json.loads(r.stdout.decode())
     except ValueError:
@@ -320,6 +324,9 @@ console.log(JSON.stringify({id:await MC.id(t),pr:await MC.proof(t,ph),k,ph:await
     check("والصور: الموديل بأي كتابةٍ لاسمه، وصورة الفاتورة", j.get("a") in ("image/webpRIFF",) and j.get("q") > 100 and j.get("none") is None, j.get("a"))
     check(f"وكل زرٍّ في صفحاتها ({j.get('links')}) يفتح صفحته: صور الفاتورة وتقرير العميل وصوره — إلا ما يُسجَّل من الجهاز", j.get("dead") == [] and any("/doc/invoice_models/" in x for x in LNK) and any("/doc/panel_photos/" in x for x in LNK), str(j.get("dead"))[:900])
     check("وصور بندٍ لا تُعرض مكان بندٍ آخر، ولوحة الضريبية تفتح سجلّها", j.get("wrong") is None and j.get("tax") == "/taxs?tab=reg", (j.get("wrong"), j.get("tax")))
+    check("واختيار الجهة في «تحليل المبيعات» يفتح صفحتها في قسمها — المبيعات والمشتريات — وورقتها، ولا يفتح غيرها",
+          j.get("an") == [f"/analytics?c={A}", f"/analytics/buy?c={A}"] and "s=buy" in (j.get("doc") or "") and j.get("nob") is None,
+          (j.get("an"), j.get("doc"), j.get("nob")))
     check("والنسخة المتصلة من برنامجٍ أقدم تبقى تُفتح", j.get("o") == "a/m/x<nav>x</nav>z", j.get("o"))
 
 print("── 4) متى تُرسل")

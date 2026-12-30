@@ -10,7 +10,8 @@ function look(w,u,ix){var n=nz((u.searchParams.get('q')||'').slice(0,60)),st=[],
    if(cd.indexOf(n)===0||nm.indexOf(n)===0||core.indexOf(n)===0)st.push(r);
    else if(nm.indexOf(n)>=0||cd.indexOf(n)>=0)hs.push(r);});
   return st.concat(hs).slice(0,30).map(function(r){return {id:r.id,code:r.code,name:r.name,label:r.label,sub:r.sub,group:r.group};});}
- (ix.party||[]).forEach(function(r){if(w==='cust'&&r.type!=='customer')return;var nm=nz(r.label);
+ var sb=u.searchParams.get('s')==='buy';                 // جهات قسم المشتريات في التحليل (5.12.142)
+ (ix.party||[]).forEach(function(r){if(w==='cust'&&(sb?!r.b:r.type!=='customer'))return;var nm=nz(r.label);
   if(nm.indexOf(n)===0||String(r.code).indexOf(n)===0)st.push(r);else if(nm.indexOf(n)>=0)hs.push(r);});
- var L=st.concat(hs);L=w==='cust'?L.slice(0,60).filter(function(r){return r.c;}).slice(0,14):L.slice(0,14);
+ var L=st.concat(hs);L=w==='cust'&&!sb?L.slice(0,60).filter(function(r){return r.c;}).slice(0,14):L.slice(0,14);
  return L.map(function(r){return {id:r.id,label:r.label,acc:r.acc,type:r.type,sub:r.sub};});}

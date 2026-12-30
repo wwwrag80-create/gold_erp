@@ -753,6 +753,7 @@ def offline_list(conn, base, unlocked=False, v=None, docs=None, sets=None):
                             ("ages", _link(base, "/doc/model_profit/0"), 900),
                             ("sets", _link(base, "/sets"), 300),
                             ("analytics", _link(base, "/analytics"), 300),
+                            ("analytics", _link(base, AN_BUY), 300),
                             ("stmt", _link(base, "/stmt"), 300)):
         if ok(key):
             agg(url, every)
@@ -844,6 +845,13 @@ def offline_list(conn, base, unlocked=False, v=None, docs=None, sets=None):
                 " WHERE i.is_deleted=0 ORDER BY c"):
             out.append({"u": _link(base, "/analytics", c=r["c"]),
                         "f": fp.get(r["a"], "0"), "r": 600})
+        # 5.12.142: وتحليل المشتريات لكل من اشترينا منه
+        from models import sales_analytics as _sa
+        bought = _sa.bought_from(conn)
+        for r in _sa.parties(conn, _sa.BUY) if bought else ():
+            if r["id"] in bought:
+                out.append({"u": _link(base, AN_BUY, c=r["id"]),
+                            "f": fp.get(r["account_id"], "0"), "r": 600})
     # 5.11.7: فهرس البحث (أسماء الحسابات والجهات) — يعمل البحث بلا جهاز
     out.append({"u": base + "/offline/index", "f": "", "r": 60})
     # 5.11.8: التسجيل والجهاز مطفأ — صفحاته، وبيانات كل طقمٍ للبيع والمرتجع،
@@ -1005,11 +1013,14 @@ def offline_index(conn):
                 " WHERE is_active=1 ORDER BY code")]
     internal = {r[0] for r in conn.execute(
         "SELECT id FROM entities WHERE COALESCE(is_internal,0)=1")}
+    from models import sales_analytics as _sa
+    buy = {r["id"] for r in _sa.parties(conn, _sa.BUY)}
     parties = [{"id": r["id"], "label": r["name"], "acc": r["account_id"],
                 "type": r["entity_type"], "code": r["code"],
                 "sub": f"{_type_label(r['entity_type'])} · {r['code']}",
                 "c": 1 if (r["entity_type"] == "customer"
-                           and r["id"] not in internal) else 0}
+                           and r["id"] not in internal) else 0,
+                "b": 1 if r["id"] in buy else 0}
                for r in conn.execute(
                    "SELECT e.id, e.name, e.entity_type, e.account_id, a.code"
                    " FROM entities e JOIN accounts a ON a.id=e.account_id"
@@ -2146,7 +2157,9 @@ def route(method, rest, query, headers, body, base, csrf, pin_set=False):
         if head == "stmt":
             return _resp(200, stmt_page(conn, base, csrf, query))
         if head == "analytics":
-            return _resp(200, analytics_page(conn, base, csrf, query))
+            return _resp(200, analytics_page(
+                conn, base, csrf, query,
+                "purchase" if rest[1:2] == ["buy"] else "sale"))
         if head == "ops":
             return _resp(200, ops_page(conn, base, csrf, rest[1:], query,
                                        has_ops_pin(conn)))
@@ -2551,7 +2564,8 @@ def api(conn, rest, query):
     if what == "party":
         return search_parties(conn, q)
     if what == "cust":
-        return search_customers(conn, q)
+        return search_customers(conn, q, side="purchase"
+                                if query.get("s") == "buy" else "sale")
     if what == "wo":
         inv = str(query.get("inv") or "")
         return wo_info(conn, query.get("no"), query.get("mode") or "sale",
@@ -2613,8 +2627,8 @@ def home(conn, base, csrf):
         tile("customers", "العملاء — المبيعات والسداد",
              "اختر الجهة ونشاطهم: عملاء · موردون · غيرهم",
              _link(base, tab="customers")),
-        tile("analytics", AN_TITLE, "المبيعات · المرتجعات · المباع الفعلي ·"
-             " التحصيل — لكل عميل كشاشة البرنامج", _link(base, "/analytics")),
+        tile("analytics", AN_TITLE, "قسمان: المبيعات لكل عميل · المشتريات لكل"
+             " مورد — كشاشة البرنامج", _link(base, "/analytics")),
         tile("pnl", pnl, "لوحة الأرباح كما في البرنامج",
              _link(base, tab="pnl")),
         # 5.8.5: الشاشتان الضريبيتان — خلف رمز لوحة تسجيل العمليات
@@ -4223,10 +4237,8 @@ def stmt_page(conn, base, csrf, query):
 
 AN_TITLE = "تحليل مبيعات العملاء"
 AGES_TITLE = "أعمار وربحية الموديل"          # 5.12.90 (services/ages_web.py)
-AN_PANELS = (("sales", "إجمالي المبيعات"), ("returns", "إجمالي المرتجعات"),
-             ("net_sold", "إجمالي المباع الفعلي"),
-             ("collection", "إجمالي التحصيل"))
-AN_MERGE_PREF = "sales_analytics_merged"     # اختيار «فرز» في البرنامج
+AN_BUY = "/analytics/buy"       # 5.12.142: قسم المشتريات — مسارٌ وحده
+AN_KEYS = ("sales", "returns", "net_sold", "collection")
 _NC = ' class="n"'
 
 _AN_CSS = """
@@ -4243,6 +4255,13 @@ font-size:13px;color:var(--ink)}
 .anf .msort label{flex-direction:row;align-items:center;gap:5px;
 background:#F8F3E8;border:1px solid var(--line);border-radius:9px;
 padding:6px 9px;color:var(--ink);cursor:pointer}
+.anseg{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 14px}
+.anseg a{display:flex;align-items:center;justify-content:center;gap:9px;
+padding:12px 10px;border-radius:16px;background:#fff;border:1px solid
+var(--line);text-decoration:none;color:var(--brown);font-size:16px}
+.anseg a .ic{color:var(--gold)}
+.anseg a.on{background:var(--brown);border-color:var(--brown);color:#fff}
+.anseg a.on .ic{color:#f0d78f}
 .ancols{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;
 align-items:start}
 .ancols.rep{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -4278,7 +4297,7 @@ _AN_JS = r"""
 (function(){var i=document.getElementById('ancust');if(!i)return;
  var h=document.getElementById('anc');
  MW.ac(i,'/api/cust',function(r,typing){if(r){h.value=r.id;i.form.submit();}
-  else if(typing){h.value='';}});
+  else if(typing){h.value='';}},function(){return i.getAttribute('data-s')?{s:'buy'}:{};});
  document.querySelectorAll('.antog').forEach(function(b){
   b.addEventListener('click',function(){var c=b.closest('.ancol'),
    t=c.querySelector('.anbody'),vis=t.style.display==='none';
@@ -4309,8 +4328,14 @@ def _an_default_from():
         date(y, m, min(t.day, calendar.monthrange(y, m)[1])).isoformat())
 
 
-def search_customers(conn, q, limit=14):
-    """عملاء التحليل كقائمة البرنامج: العملاء الخارجيون وحدهم."""
+def search_customers(conn, q, limit=14, side="sale"):
+    """جهات التحليل كقائمة البرنامج: العملاء الخارجيون وحدهم — وفي قسم
+    المشتريات الموردون ومن سُجّلت له فاتورة مشتريات (5.12.142)."""
+    if side == "purchase":
+        from models import sales_analytics as sa
+        ids = {r["id"] for r in sa.parties(conn, side)}
+        return [r for r in search_parties(conn, q, limit=100000)
+                if r["id"] in ids][:limit]
     out = search_parties(conn, q, limit=60, types=("customer",))
     if not out:
         return []
@@ -4321,16 +4346,23 @@ def search_customers(conn, q, limit=14):
     return [r for r in out if r["id"] not in internal][:limit]
 
 
-def analytics_page(conn, base, csrf, query):
+def analytics_page(conn, base, csrf, query, side="sale"):
+    """5.12.142: القسمان كالبرنامج — `side`: المبيعات أو المشتريات."""
     from models import fiscal
     from models import sales_analytics as sa
     from services import gold_math
     from services import karat_view as kv
     cid = str(query.get("c") or "")
+    buy = side == sa.BUY
+    words = sa.SIDES[side]
+    path = AN_BUY if buy else "/analytics"
     cust = conn.execute(
         "SELECT id, name, account_id FROM entities WHERE id=? AND"
-        " is_deleted=0 AND entity_type='customer'",
+        " is_deleted=0" + ("" if buy else " AND entity_type='customer'"),
         (int(cid),)).fetchone() if cid.isdigit() else None
+    if buy and cust and cust["id"] not in {
+            r["id"] for r in sa.parties(conn, side)}:
+        cust = None
     d1 = _date(query.get("from")) or _an_default_from()
     d2 = _date(query.get("to")) or _today().isoformat()
     if d2 < d1:
@@ -4347,9 +4379,10 @@ def analytics_page(conn, base, csrf, query):
     if query.get("mf"):
         merged = {x for x in sa.MERGEABLE if query.get("m_" + x)}
     else:
-        saved = str(fiscal.get_setting(conn, AN_MERGE_PREF, "") or "")
+        saved = str(fiscal.get_setting(conn, sa.MERGE_PREF[side], "") or "")
         merged = {x for x in saved.split(",") if x in sa.MERGEABLE}
-    titles = dict(AN_PANELS)
+    panels = words["panels"]
+    titles = dict(panels)
     sort = "".join(
         f'<label><input type="checkbox" name="m_{x}" value="1"'
         f'{" checked" if x in merged else ""}>{_e(titles[x])}</label>'
@@ -4357,11 +4390,12 @@ def analytics_page(conn, base, csrf, query):
     kopts = "".join(f'<option value="{x}"{" selected" if x == k else ""}>'
                     f'عيار {x}</option>' for x in KARATS)
     form = (
-        f'<form class="panel anf" method="get" action="{_e(base)}/analytics">'
+        f'<form class="panel anf" method="get" action="{_e(base)}{path}">'
         f'<input type="hidden" name="c" id="anc" value="'
         f'{_e(cust["id"] if cust else "")}"><input type="hidden" name="mf"'
-        f' value="1"><label class="ac cust">العميل<input id="ancust" '
-        f'autocomplete="off" placeholder="اكتب اسم العميل…" value="'
+        f' value="1"><label class="ac cust">{words["party"]}<input id="ancust" '
+        f'{"data-s=buy " if buy else ""}'
+        f'autocomplete="off" placeholder="{words["pick"]}" value="'
         f'{_e(cust["name"] if cust else "")}"></label>'
         f'<label>من<input type="date" name="from" value="{_e(d1)}"></label>'
         f'<label>إلى<input type="date" name="to" value="{_e(d2)}"></label>'
@@ -4369,25 +4403,31 @@ def analytics_page(conn, base, csrf, query):
         f'<label>العرض<select name="mode"><option value="detail"'
         f'{"" if report else " selected"}>تفصيلي — اللوحات وأرقام الباركود '
         f'والأوزان</option><option value="report"'
-        f'{" selected" if report else ""}>تقرير — المصروف والمرتجع والصافي '
-        f'بأرقامها فقط</option></select></label>'
+        f'{" selected" if report else ""}>{words["report_menu"]}'
+        f'</option></select></label>'
         f'<div class="msort"><span>فرز (بلا تكرار):</span>{sort}</div>'
         f'<button class="btn">{icon("moves", 16)}تحديث اللوحات</button>'
         f'</form>')
     head = (f'<div class="ptitle"><h2>{icon("analytics", 22)}{AN_TITLE}'
             f'</h2><span class="hint">رقابة إدارية — كشاشة البرنامج '
-            f'تماماً</span></div>')
+            'تماماً</span></div><div class="anseg">' + "".join(
+                f'<a class="{"on" if s == side else ""}" href="'
+                f'{_e(_link(base, u))}">{icon(ic, 22)}'
+                f'<b>{sa.SIDES[s]["tab"]}</b></a>'
+                for s, u, ic in ((sa.SALE, "/analytics", "sale"),
+                                 (sa.BUY, AN_BUY, "purchase"))) + '</div>')
     if cust is None:
         return frame(base, "analytics", AN_TITLE, head + form + (
-            '<div class="empty">اكتب اسم العميل أعلاه واختره — تظهر '
-            'لوحاته الأربع وجداولها</div>'), csrf, css=_AN_CSS, js=_AN_JS)
+            f'<div class="empty">اكتب اسم {words["party"]} أعلاه واختره — '
+            'تظهر لوحاته الأربع وجداولها</div>'), csrf, css=_AN_CSS,
+            js=_AN_JS)
 
     def g(v):
         return gold_math.from_base_karat(float(v or 0), k)
-    p = sa.all_panels(conn, cust["id"], d1, d2)
+    p = sa.all_panels(conn, cust["id"], d1, d2, side)
     details = {key: sa.panel_details(conn, key, cust["id"], d1, d2,
-                                     merged=key in merged)
-               for key, _t in AN_PANELS}
+                                     merged=key in merged, side=side)
+               for key, _t in panels}
     # 5.11.3: المرتجعات — أين كل رقمٍ الآن: في الخزنة أم عند جهة
     places = ({} if report else
               sa.wo_places(conn, [d["wo"] for d in details["returns"]]))
@@ -4403,14 +4443,13 @@ def analytics_page(conn, base, csrf, query):
                      f"{_m(p['sales']['wages'])}",
             "returns": f"{p['returns']['count']} فاتورة · أجور "
                        f"{_m(p['returns']['wages'])}",
-            "net_sold": ("المصروف − المرتجع" if report else
+            "net_sold": (words["net_note"] if report else
                          f"{p['net_sold']['count']} باركود"),
-            "collection": f"{coll['count']} سند قبض"}
+            "collection": f"{coll['count']} {words['voucher']}"}
     if report:
-        titles.update({"sales": "المصروف (المبيعات)",
-                       "net_sold": "المباع الصافي"})
+        titles.update(words["report"])
     cols = []
-    for key, _t in AN_PANELS:
+    for key, _t in panels:
         if report and key == "collection":
             continue
         if key == "collection":
@@ -4432,8 +4471,8 @@ def analytics_page(conn, base, csrf, query):
                 rows = [r + (places.get(str(r[0]), "—"),) for r in rows]
         trs = "".join(
             f'<tr class="{"it" if r[0] == sa.ITALIAN_LABEL else "op" if r[0] == sa.OPENING_LABEL else ""}"'
-            + (' title="الرقمان التجميعيان 00010 و0010 معاً: ما صُرف منهما'
-               ' ناقص ما رجع منهما"' if r[0] == sa.ITALIAN_LABEL else "")
+            + (f' title="{words["bulk_tip"]}"'
+               if r[0] == sa.ITALIAN_LABEL else "")
             + '>' + "".join(
                 f'<td class="{"at in" if v == "في الخزنة" else "at out"}">'
                 f'{_e(v)}</td>' if (key == "returns" and j == 2 and v != "—")
@@ -4452,7 +4491,8 @@ def analytics_page(conn, base, csrf, query):
             # 5.11.3: «عرض الصور» — صور موديلات أرقام جدول هذه اللوحة وحده
             purl = _link(base, f"/doc/panel_photos/{cust['id']}", **{
                 "p": key, "from": d1, "to": d2, "k": k,
-                "m": "1" if key in merged else "", "t": vals[key]})
+                "m": "1" if key in merged else "", "t": vals[key],
+                "s": "buy" if buy else ""})
             photos = (f'<a class="btn sm gold anph" href="{_e(purl)}">'
                       f'🖼 عرض الصور</a>')
         body = ("" if report else
@@ -4464,32 +4504,24 @@ def analytics_page(conn, base, csrf, query):
             f'{_e(titles[key])}</div><div class="v">{_e(vals[key])}</div>'
             f'<div class="s">{_e(subs[key])}</div></div>{body}</section>')
     # الرصيد المتبقي = رصيد حساب العميل في الدليل (كالبرنامج)
-    gb = cb = 0.0
-    if cust["account_id"]:
-        r = conn.execute(
-            "SELECT COALESCE(SUM(l.gold_debit-l.gold_credit),0) g,"
-            " COALESCE(SUM(l.cash_debit-l.cash_credit),0) c FROM journal_lines"
-            " l JOIN journal_entries e ON e.id=l.entry_id WHERE"
-            " e.is_deleted=0 AND l.account_id=?",
-            (cust["account_id"],)).fetchone()
-        gb, cb = round(r["g"], 2), round(r["c"], 2)
-    side = "مدين/عليه" if (gb > 0 or cb > 0) else "دائن/له"
-    rem = (f'<div class="anrem">الرصيد المتبقي على العميل — ذهب: '
-           f'{_m(g(gb))} جم عيار {k} &nbsp;|&nbsp; نقد: {_m(cb)} ريال '
-           f'<small>({side})</small></div>')
-    visible = [key for key, _t in AN_PANELS
+    gb, cb = sa.balance(conn, cust["id"])
+    text, state = sa.balance_text(g(gb), cb, k, side, fmt=_m)
+    rem = (f'<div class="anrem">{_e(text)}'
+           + (f' <small>({state})</small>' if state else "") + '</div>')
+    visible = [key for key, _t in panels
                if not (report and key == "collection")]
     plink = _link(base, f"/doc/customer_analytics/{cust['id']}", **{
         "from": d1, "to": d2, "k": k, "mode": mode,
         "m": ",".join(x for x in sa.MERGEABLE if x in merged),
         "vis": ",".join(visible),
-        "exp": "" if report else ",".join(visible)})
+        "exp": "" if report else ",".join(visible),
+        "s": "buy" if buy else ""})
     bar = (f'<div class="ptitle" style="margin-top:4px"><h2 style="font-size:'
            f'17px">{icon("customers", 20)}{_e(cust["name"])}</h2><span '
            f'class="hint">{_e(d1)} ← {_e(d2)} · عيار {k} · '
            f'{"تقرير" if report else "تفصيلي"}</span><span class="sp"></span>'
            f'<a class="btn gold" id="anprint" href="{_e(plink)}">🖨 طباعة '
-           f'تقرير العميل</a><a class="btn gh" href="'
+           f'تقرير {words["party"]}</a><a class="btn gh" href="'
            f'{_e(_link(base, "/stmt", acc=cust["account_id"]))}">'
            f'{icon("stmt", 16)}كشف حسابه</a></div>')
     inner = (head + form + bar
@@ -4547,7 +4579,7 @@ DOC_JS = BUS_JS + r"""
 def _an_print_kw(query):
     """خيارات طباعة تقرير العميل من الرابط — كما تمرّرها شاشة البرنامج."""
     from models import sales_analytics as sa
-    keys = [k for k, _t in AN_PANELS]
+    keys = list(AN_KEYS)
 
     def lst(name, allowed):
         return [x for x in str(query.get(name) or "").split(",")
@@ -4562,12 +4594,15 @@ def _an_print_kw(query):
             "expanded": lst("exp", keys),
             "merged": lst("m", sa.MERGEABLE),
             "karat": k if k in KARATS else None,
-            "mode": "report" if query.get("mode") == "report" else "detail"}
+            "mode": "report" if query.get("mode") == "report" else "detail",
+            "side": sa.side_of(query.get("s"))}
 
 
 def _an_photo_kw(query):
     """«عرض الصور» للوحةٍ من التحليل (5.11.3) — كزرّ البرنامج تماماً."""
+    from models import sales_analytics as sa
     q = query or {}
+    side = sa.side_of(q.get("s"))
     panel = str(q.get("p") or "")
     if panel not in ("sales", "returns", "net_sold"):
         panel = "sales"
@@ -4581,8 +4616,8 @@ def _an_photo_kw(query):
             "karat": k if k in KARATS else 18,
             # 5.12.57: «المتبقي عند فلان» من كشف الحساب — وإلا اسم اللوحة
             "title": str(q.get("ti") or "").strip()[:80]
-            or dict(AN_PANELS).get(panel, ""),
-            "total": str(q.get("t") or "")[:60]}
+            or dict(sa.SIDES[side]["panels"]).get(panel, ""),
+            "total": str(q.get("t") or "")[:60], "side": side}
 
 
 # الورقة ← جدول مستندها (وما ليس فيها قيدٌ برقمه الداخلي: يومية · افتتاحي)
