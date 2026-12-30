@@ -42,11 +42,17 @@ def _dumps(state):
         return None          # حالةٌ لا تُسلسَل: لا تُحفظ ولا تمحو شيئاً
 
 
+def alive():
+    """حرّاس الشاشات القائمة — لا التي أُغلقت وتنتظر أن تُنظَّف من الذاكرة."""
+    from PyQt5 import sip
+    return [k for k in list(_KEEPERS) if not sip.isdeleted(k)]
+
+
 def flush_all():
     """يحفظ مسوّدات كل الشاشات الحيّة الآن — قبل الإغلاق أو الإيقاف.
 
     مباشرةً لا في الخلفية: البرنامج يُغلق بعدها وخيطُ الكتابة معه."""
-    for k in list(_KEEPERS):
+    for k in alive():
         try:
             k.tick(force=True)
         except Exception:

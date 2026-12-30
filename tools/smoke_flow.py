@@ -5904,7 +5904,7 @@ def main():
         # 5.0: شاشات الفحوص السابقة حيّةٌ ومسوّداتها تُحفظ وهي تُكتب —
         # تُوقَف ويُمحى ما حفظته، فالفحص عن الافتراض لا عن مسوّدةٍ مستعادة
         from ui.widgets import draft_keeper as _dk62
-        for _k in list(_dk62._KEEPERS):
+        for _k in _dk62.alive():
             _k.timer.stop()
         from services import drafts as _dr62
         _dr62.clear("sales", "admin")
@@ -9979,7 +9979,7 @@ def main():
         check("ولا نسخة أخرى = يُكمل الإقلاع",
               _si122.probe("gold_erp-smoke-none-122", 200) == "none")
         from ui.widgets import draft_keeper as _dk122
-        for _k in list(_dk122._KEEPERS):
+        for _k in _dk122.alive():
             _k.timer.stop()
         _dr122.clear("sales", "admin")
         import ui.sales_screen as _ssm122
@@ -9997,7 +9997,7 @@ def main():
                 _app122.processEvents()
                 _QT122.QTest.qWait(5)
             _w122[_nm] = _s.minimumSizeHint().width()
-            for _k in list(_dk122._KEEPERS):
+            for _k in _dk122.alive():
                 _k.timer.stop()
             _s.hide()
             _s.close()
@@ -10494,7 +10494,7 @@ def main():
         _hl127.setContentsMargins(16, 12, 16, 12)
         _hl127.addWidget(_s127)
         try:
-            for _k in list(_dk127._KEEPERS):
+            for _k in _dk127.alive():
                 _k.timer.stop()
             _s127.refresh()
             _s127.render_items()
@@ -10578,7 +10578,7 @@ def main():
             _pi128 = _keys128["الوارد من التصنيع"]
             _w128.switch(_si128)
             _pump128(400)
-            for _k in list(_dk128._KEEPERS):
+            for _k in _dk128.alive():
                 _k.timer.stop()
             _s128 = _w128.screens[_si128].real
             _bar128 = _s128.tabs.bar
