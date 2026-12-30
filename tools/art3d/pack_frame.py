@@ -6,6 +6,8 @@
   ويُرفع سطوعه، فالنقش يُصغَّر كثيراً على الشاشة فتغمق أخاديده في المتوسّط.
 * `chip.png`: لوحةٌ داكنة صغيرة بأركانها لما ترسمه ورقة التنسيق
   (`border-image`): 90 بكسلاً، وضلع القصّ 30.
+* `mould.webp` (5.12.148): برواز الواجهة 12×12 وحدة، والوحدة عرضه (48 بكسلاً).
+* `rod.webp`: فاصل أعمدة الجدول، و`crest.webp`: تاج أعلى النافذة.
 """
 import pathlib
 import sys
@@ -54,5 +56,33 @@ for name in ("stone", "marble"):
     Image.open(src / f"{name}.png").save(
         out / f"{name}.webp", quality=93 if name == "marble" else 82,
         method=6, alpha_quality=90)
+
+
+def tone(im, up=.92, gain=1.0, sat=1.06):
+    q = np.asarray(im.convert("RGBA")) / 255.0
+    c = q[..., :3] ** up * gain
+    m_ = c.mean(-1, keepdims=True)
+    c = np.clip(m_ + (c - m_) * sat, 0, 1)
+    return Image.fromarray((np.dstack([c, q[..., 3]]) * 255 + .5)
+                           .astype("uint8"), "RGBA")
+
+
+# البرواز: الخشب يُغمَّق (كالرخام الأسود) والذهب يُرفع — كلٌّ بحسب لونه
+q = np.asarray(Image.open(src / "mould.png").convert("RGBA")) / 255.0
+c = q[..., :3]
+gold = np.clip((c[..., 0] - c[..., 2] - .16) / .18, 0, 1)[..., None]
+c = (c ** 1.25 * .80) * (1 - gold) + np.clip(c ** .84 * 1.07, 0, 1) * gold
+mould = Image.fromarray((np.dstack([c, q[..., 3]]) * 255 + .5).astype("uint8"),
+                        "RGBA")
+U = mould.width // 12                            # داخله شفّاف تماماً
+hole = np.asarray(mould).copy()
+hole[U:-U, U:-U] = 0
+Image.fromarray(hole, "RGBA").save(out / "mould.webp", quality=95, method=6,
+                                   alpha_quality=100)
+parts = Image.open(src / "parts.png")
+tone(parts.crop((32, 16, 96, 752))).save(
+    out / "rod.webp", quality=94, method=6, alpha_quality=100)
+tone(parts.crop((152, 304, 702, 432))).save(
+    out / "crest.webp", quality=94, method=6, alpha_quality=100)
 for p in sorted(out.iterdir()):
     print(p.name, p.stat().st_size)

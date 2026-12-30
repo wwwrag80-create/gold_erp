@@ -293,7 +293,21 @@ def apply(app, theme=None, scale=None):
                            else QtGui.QFont.PreferDefaultHinting)
     f.setStyleStrategy(QtGui.QFont.PreferAntialias)
     app.setFont(f)
-    app.setStyleSheet(build(styles.TEMPLATE, tk, s))
+    # 5.12.148: «فنية» — البرواز والرخام والأزرار فوق النمط نفسه؛ و«عادية»
+    # نمطُ البرنامج وحده كما كان
+    art = ""
+    try:
+        from ui.widgets import art_frame
+        if art_frame.on():
+            art = art_frame.app_qss(tk, name == "dark")
+    except Exception:
+        art = ""
+    if name == "dark":
+        # دليل الحسابات والموديلات في المظهر الداكن: الصفّ الثاني من كل صفين
+        # كان أبيض بحروفٍ بيضاء (لون ويندوز الفاتح) فلا يُقرأ
+        art = (f"\nQTreeView {{ alternate-background-color:"
+               f" {tk['surface2']}; }}\n") + art
+    app.setStyleSheet(build(styles.TEMPLATE, tk, s) + art)
     # مكوّنات Fluent (4.69): الوضع الليلي ولون الذهب والخط نفسه
     try:
         from ui import kit

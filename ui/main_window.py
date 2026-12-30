@@ -207,6 +207,7 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception:
             pass
         self.setWindowTitle(self._app_title())
+        self._dress()
         try:
             from services import app_icon
             app_icon.apply(window=self)
@@ -3535,7 +3536,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._art_acts = {}
         for key, label in (
                 (False, "عادية — كما كانت"),
-                (True, "فنية — لوحةٌ لاسم كل شاشة ورسومٌ للذهب والنقد")):
+                (True, "فنية — بروازٌ ورخامٌ وجداولُ مزخرفة في كل شاشة")):
             a = m_art.addAction(label)
             a.setCheckable(True)
             a.triggered.connect(lambda _c=False, k=key: self._set_art(k))
@@ -3664,12 +3665,30 @@ class MainWindow(QtWidgets.QMainWindow):
         for k, a in getattr(self, "_art_acts", {}).items():
             a.setChecked(k == on)
 
+    def _dress(self):
+        """5.12.148: البرواز والجداول والقائمة والأزرار «فنية» أو كما كانت.
+
+        يُعاد تطبيق النمط حين يتغيّر الاختيار وحده — وعند الدخول قبل أن
+        تُبنى الشاشات، فلا كلفة."""
+        from ui.widgets import art_frame, art_strip
+        try:
+            app = QtWidgets.QApplication.instance()
+            want = art_strip.art_on()
+            art_frame.install(app)
+            if want != art_frame.on():
+                art_frame.set_on(want)
+                theme.apply(app)
+            art_frame.dress_window(self, want)
+        except Exception:                            # noqa: BLE001
+            pass
+
     def _set_art(self, on):
         """اسم كل شاشة، والسندات والمبيعات والمشتريات ومرتجعاتها — والمفتوح
         في الحال، و«عادية» تعيد كل شيءٍ في كل مكان كما كان."""
         from ui.widgets import art_strip
         try:
             art_strip.set_art(on, self.user.get("username", ""))
+            self._dress()
             cur = self.screens[self._current_row]
             self._apply_page_tone(cur)
             self._set_page_head(self._items.get(cur))

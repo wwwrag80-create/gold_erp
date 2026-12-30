@@ -15,6 +15,7 @@ from services import usb_mirror as um
 from ui import kit
 from ui.widgets.common import ask, err, fill, info, make_table, run_bg, warn
 from ui.widgets.table_fit import fit_columns
+from ui.widgets import art_frame
 
 INTRO = ("تبقى على كل فلاشة نسخة كاملة من البرنامج وكل بياناتك، تُحدَّث وحدها "
          "بعد كل حفظ بثوانٍ. أضف أكثر من فلاشة أو قرص للأمان.\n"
@@ -215,8 +216,8 @@ class UsbMirrorDialog(QtWidgets.QDialog):
             self._shown = rows
             # يتّسع لكل الفلاشات حتى أربع، وما زاد بالتمرير
             row = self.table.rowHeight(0) if rows else 40
-            self.table.setFixedHeight(
-                self.table.horizontalHeader().sizeHint().height()
+            art_frame.fit_height(
+                self.table, self.table.horizontalHeader().sizeHint().height()
                 + row * min(4, max(1, len(rows))) + 12)
         self._buttons()
 

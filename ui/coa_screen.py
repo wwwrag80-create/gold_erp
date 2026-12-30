@@ -19,6 +19,7 @@ from ui.widgets.common import ask, big_label, err, info, title_label
 from services import numfmt as _nf
 from ui.widgets.common import guard_click
 from ui.widgets.common import live_search
+from ui.widgets import art_frame
 
 HEADERS = ["الحساب", "الكود", "النوع", "الطبيعة", "المستوى", "نوع القياس",
            "يقبل الحركة", "الحالة", "الوسم النظامي"]
@@ -150,7 +151,7 @@ class CoaScreen(QtWidgets.QWidget):
         self.user = user
         self.on_open_ledger = on_open_ledger
 
-        self.tree = QtWidgets.QTreeView()
+        self.tree = art_frame.TreeView()
         self.tree.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self.menu)
         self.tree.setAlternatingRowColors(True)

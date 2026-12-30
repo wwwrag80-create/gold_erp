@@ -10,6 +10,8 @@ from lib3d import *  # noqa: F403
 mode, out, sm = sys.argv[1], sys.argv[2], int(sys.argv[3])
 PX = int(sys.argv[4]) if len(sys.argv) > 4 else 64
 N, R = 12.0, 1.62                      # الضلع، ونصف قطر الركن الخارجي
+if mode == 'mould':
+    R = .30
 s = reset(int(N * PX), int(N * PX), sm)
 s.view_settings.look = 'Medium High Contrast'
 G = metal('g', (.97, .55, .13), .15, .05, 14)
@@ -18,8 +20,8 @@ GD = metal('gd', (.62, .34, .08), .34, .10, 18)
 
 def loop(x):
     """نقاط مسارٍ على بُعد `x` من الحافة الخارجية: (الموضع، الناظم)."""
-    pts, r = [], R - x
-    h = N / 2 - R
+    pts, r = [], max(.012, R - x)
+    h = N / 2 - x - r
     for cx, cy, a0 in ((h, h, 0), (-h, h, 90), (-h, -h, 180), (h, -h, 270)):
         for i in range(33):
             a = math.radians(a0 + 90 * i / 32)
@@ -194,7 +196,162 @@ def ornament():
         bpy.data.objects.remove(o)
 
 
-if mode == 'bead':
+def onyx():
+    """خشبٌ أسود مصقول تحت طلاءٍ لامع."""
+    m = metal('onyx', (.030, .016, .008), .26, .05, 26)
+    p = m.node_tree.nodes['Principled BSDF']
+    p.inputs['Metallic'].default_value = 0
+    p.inputs['Specular IOR Level'].default_value = .34
+    p.inputs['Coat Weight'].default_value = .42
+    p.inputs['Coat Roughness'].default_value = .06
+    return m
+
+
+def slim():
+    """حليةُ ركنٍ نحيلة تبقى داخل عرض الإطار: وردةٌ وغصنان يستدقّان."""
+    before = set(bpy.data.objects)
+    z = .40
+    for sw in (False, True):
+        def P(q):
+            return [(y, x, w_) if sw else (x, y, w_) for x, y, w_ in q]
+        L = 3.55
+        vine = []
+        for i in range(91):
+            f = i / 90
+            vine.append((.52 + L * f, .43 + .165 * (1 - .55 * f)
+                         * math.sin(f * math.pi * 4.4 + .35),
+                         z + .07 - .05 * f))
+        scroll(P(vine), .082, .020)
+        for k, (f, up, ln, w) in enumerate((
+                (.10, 1, .54, .185), (.23, -1, .54, .185), (.36, 1, .50, .165),
+                (.50, -1, .46, .150), (.63, 1, .40, .130), (.77, -1, .36, .115),
+                (.90, 1, .30, .090))):
+            x, y, w_ = vine[int(f * 90)]
+            a = 27 * up
+            leaf(*P([(x, y, w_)])[0], 90 - a if sw else a, ln, w)
+            q = P([(x + .02, y - .10 * up, w_ + .02)])[0]
+            ball(*q, .052 - .004 * k, G)
+        tip = vine[-1]
+        leaf(*P([tip])[0], 90 if sw else 0, .34, .075)
+    for a, ln, w in ((45, .62, .20), (6, .52, .15), (84, .52, .15),
+                     (225, .40, .16), (135, .30, .12), (-45, .30, .12)):
+        leaf(.46, .46, z + .03, a, ln, w)
+    ball(.46, .46, z + .13, .155, G)
+    made = [o for o in bpy.data.objects if o not in before]
+    from mathutils import Matrix
+    e = N / 2
+    for sx, sy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+        m = (Matrix.Translation((sx * e, sy * e, 0))
+             @ Matrix.Diagonal((-sx, -sy, 1, 1)))
+        for o in made:
+            q = o.copy()
+            bpy.context.collection.objects.link(q)
+            bpy.context.view_layer.update()
+            q.matrix_world = m @ o.matrix_basis
+    for o in made:
+        bpy.data.objects.remove(o)
+
+
+def gem(x, y, z, r, col=(.72, .80, .92)):
+    """حجرٌ مقطوع: مثمّنٌ بوجهٍ مسطّح."""
+    m = bpy.data.materials.new('gem')
+    m.use_nodes = True
+    p = m.node_tree.nodes['Principled BSDF']
+    p.inputs['Base Color'].default_value = (*col, 1)
+    p.inputs['Roughness'].default_value = .03
+    p.inputs['Metallic'].default_value = .82
+    bm = bmesh.new()
+    rings = []
+    for rr, zz, off in ((1.0, 0.0, 0), (.98, .18, 0), (.74, .42, .5),
+                        (.50, .52, 0)):
+        rings.append([bm.verts.new((
+            x + r * rr * math.cos((i + off) * math.pi / 4),
+            y + r * rr * math.sin((i + off) * math.pi / 4),
+            z + r * zz)) for i in range(8)])
+    for k, (a, b) in enumerate(zip(rings, rings[1:])):
+        for i in range(8):
+            j = (i + 1) % 8
+            bm.faces.new((a[i], a[j], b[j], b[i]))
+    bm.faces.new(rings[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    me = bpy.data.meshes.new('gm')
+    bm.to_mesh(me)
+    o = bpy.data.objects.new('gm', me)
+    bpy.context.collection.objects.link(o)
+    me.materials.append(m)
+
+
+def ring(x, y, z, r, t):
+    bpy.ops.mesh.primitive_torus_add(major_radius=r, minor_radius=t,
+                                     major_segments=48, minor_segments=14,
+                                     location=(x, y, z))
+    o = bpy.context.object
+    for f in o.data.polygons:
+        f.use_smooth = True
+    o.data.materials.append(G)
+
+
+def rod(x):
+    """فاصل العمود في رأس الجدول: ساقٌ رفيعة بتاجٍ أعلاها وقاعدةٍ أسفلها."""
+    scroll([(x, y, .10) for y in (-5.2, 0, 5.2)], .115, .115)
+    for sg in (1, -1):
+        y = sg * 4.55
+        ball(x, y, .16, .26, G)
+        ball(x, y + sg * .42, .14, .16, G)
+        ball(x, y - sg * .36, .13, .15, G)
+        a = 90 * sg
+        leaf(x, y + sg * .40, .13, a, .72, .13)
+        for d_ in (42, -42):
+            leaf(x, y - sg * .10, .15, -a + d_, .66, .15)
+            leaf(x, y + sg * .10, .15, a + d_ * 1.5, .46, .12)
+    ring(x, 0, .22, .30, .075)
+    gem(x, 0, .20, .26)
+    for sg in (1, -1):
+        ball(x, sg * .52, .13, .13, G)
+
+
+def crest(cx, cy):
+    """تاجٌ يتوسّط حافة النافذة: حجرٌ في طوقه وغصنان متناظران."""
+    ring(cx, cy, .16, .50, .10)
+    gem(cx, cy, .14, .44)
+    for sg in (1, -1):
+        def P(q):
+            return [(cx + sg * a, cy + b, c) for a, b, c in q]
+        lead = [(.62 + .75 * i / 20, .10 - .30 * math.sin(i / 20 * math.pi),
+                 .14) for i in range(21)]
+        scroll(P(spiral(1.72, .10, .34, 180, 1.25, -1, lead=lead)), .10, .05)
+        tail = [(1.36 + 2.54 * f, -.02 - .30 * math.sin(f * math.pi * .9)
+                 + .16 * f * math.sin(f * math.pi * 2.6),
+                 .12) for f in [i / 40 for i in range(41)]]
+        scroll(P(tail), .092, .020)
+        ball(*P([(1.72, .10, .18)])[0], .09, G)
+        for x, y, a, ln, w in ((.55, .26, 30, .80, .20), (.55, -.24, -20, .8, .18),
+                               (2.10, -.16, 34, .62, .17),
+                               (2.45, -.05, -26, .56, .15),
+                               (2.85, -.05, 26, .52, .13),
+                               (3.25, -.14, -18, .46, .11),
+                               (3.80, -.26, 8, .40, .08)):
+            leaf(*P([(x, y, .12)])[0], a if sg > 0 else 180 - a, ln, w)
+    leaf(cx, cy + .52, .12, 90, .62, .19)
+    leaf(cx - .10, cy + .50, .11, 124, .50, .14)
+    leaf(cx + .10, cy + .50, .11, 56, .50, .14)
+
+
+if mode == 'mould':
+    # بروازٌ داكن مصقول وخيطٌ ذهبي داخله — وحليةُ الركن لا تخرج عن عرضه
+    D = onyx()
+    crown = [(0.0, 0.0), (0.0, .22)]
+    for i in range(17):
+        a = math.pi * i / 16
+        crown.append((.36 - .355 * math.cos(a), .22 + .20 * math.sin(a)))
+    sweep(crown + [(.74, .10), (.79, .10)], D, 50)
+    sweep([(.78, 0.0)] + half(.785, .93, .10, .10, 10) + [(.935, 0.0)], G)
+    sweep([(.93, 0.0), (.93, .08), (1.0, .05), (1.0, 0.0)], D)
+    slim()
+elif mode == 'parts':
+    rod(-5.0)
+    crest(.6, 0)
+elif mode == 'bead':
     # الحبّات نصف العرض: تُرى والإطار بحجمه على الشاشة (7 بكسل)
     prof = ([(0.0, 0.0), (0.0, .16), (.02, .20)]
             + half(.03, .40, .14, .30)

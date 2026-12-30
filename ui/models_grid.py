@@ -19,6 +19,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from services import karat_view as kv
 from services import numfmt as _nf
+from ui.widgets.art_frame import PlainTable
 
 COLS = (4, 5, 6)
 ROLE = QtCore.Qt.UserRole
@@ -471,7 +472,7 @@ class ModelDetailsDialog(QtWidgets.QDialog):
         bl.addWidget(self.img, 1)
         self._load_image()
 
-        self.table = QtWidgets.QTableWidget(0, 4)
+        self.table = PlainTable(0, 4)
         self.table.setHorizontalHeaderLabels(
             ["الباركود", f"الوزن المقيد ({kv.unit()})", "المكان",
              "التاريخ"])

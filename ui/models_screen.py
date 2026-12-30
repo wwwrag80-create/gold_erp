@@ -22,6 +22,7 @@ from services import karat_view as kv
 from models import models_catalog as mc
 from ui.widgets.common import ask, date_edit, dstr, err, info
 from services import numfmt as _nf
+from ui.widgets import art_frame
 from ui.widgets.common import live_search, load_pref, save_pref
 from ui.models_grid import card as _mg_card
 
@@ -302,7 +303,7 @@ class ModelsScreen(QtWidgets.QWidget):
                                     else "guide"))
         self._top_tools = [btn_pr, btn_orders, btn_cut]
 
-        self.tree = QtWidgets.QTreeView()
+        self.tree = art_frame.TreeView()
         self.tree.expanded.connect(self._fold_label)
         self.tree.expanded.connect(self._on_expanded)
         self.tree.collapsed.connect(self._fold_label)

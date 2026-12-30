@@ -102,6 +102,15 @@ ACTIVE = qf is not None
 _STATE = {"scale": 1.0, "dark": False, "translator": None}
 
 
+def _art():
+    """وحدة الواجهة الفنية إن كانت «فنية» مفعّلة — وإلا None (5.12.148)."""
+    try:
+        from ui.widgets import art_frame
+        return art_frame if art_frame.on() else None
+    except Exception:
+        return None
+
+
 def status():
     """حالة المكتبة للعرض في «حول النظام» وأدوات الفحص."""
     return {
@@ -561,6 +570,9 @@ if ACTIVE:
                                 _SPINS, "QAbstractSpinBox"))
             parts.append(_scope(_ss.getStyleSheet(_Part(_date_qss(True)(t))),
                                 ("DateEdit",), "QAbstractSpinBox"))
+        art = _art()
+        if art is not None:
+            parts.append(art.root_qss(t))
         return "\n".join(parts)
 
     _FIELDS = ("LineEdit", "SearchLineEdit", "PasswordLineEdit",
@@ -665,10 +677,16 @@ if ACTIVE:
     def _effective_qss(widget, theme=qf.Theme.AUTO):
         """ورقة المكوّن من مصادره: ما تحمله النافذة يُترك لها، وأوراق
         المكتبة الباقية مقصورةٌ على صنفه، وأوراقنا المخصّصة كما هي."""
+        own = widget.__dict__.get("_kit_own")
+        if own is not None:       # ورقةٌ وضعتها شاشته (`art_frame.own_style`)
+            return own
         compose = _ss.styleSheetManager.source(widget)
         if compose is None:
             return None
-        root = _under_root(widget)
+        # ما تهيّأ قبل أن يوضع في النافذة لبس ورقته كاملةً — فيبقى عليها بعد
+        # كل تبديل («عادية» ترجع كما فُتحت بالضبط)؛ و«فنية» توحّد الجميع
+        root = _under_root(widget) and (
+            not widget.__dict__.get("_kit_loose") or _art() is not None)
         names = None
         parts = []
         for src in list(compose.sources):
@@ -696,6 +714,8 @@ if ACTIVE:
                 obj.__dict__.pop("_kit_hooked", None)
                 mark = obj.__dict__.pop("_kit_qss", None)
                 if mark is _PENDING:
+                    if not _under_root(obj):
+                        obj.__dict__["_kit_loose"] = True
                     qss = _effective_qss(obj)
                     if qss is not None:
                         _set_now(obj, qss)
@@ -798,6 +818,11 @@ if ACTIVE:
     def _register(self, source, widget, reset=True):
         if isinstance(source, str):
             source = _ss.StyleSheetFile(source)
+        if source is self.widgets.get(widget):
+            # 5.12.148: تبديل المظهر يعيد تسجيل أوراق المكوّن نفسها — كانت
+            # تُلفّ في غلافٍ جديد كل مرة فتُنسى أنها على النافذة: ورقةٌ كاملة
+            # على كل خانة، وزاويةٌ غير زاويتها، وغلافٌ فوق غلاف
+            return
         if widget not in self.widgets:
             widget.destroyed.connect(lambda: self.deregister(widget))
             widget.installEventFilter(_WATCHER)
@@ -905,7 +930,13 @@ if ACTIVE:
         QPushButton:hover {{ background: {t['hover']}; border-color: {t['line3']}; }}
         QPushButton:pressed {{ background: {t['goldSoft2']}; color: {t['muted']}; }}
         QPushButton:disabled {{ color: {t['disFg']}; background: {t['disField']};
-            border: 1px solid {t['line']}; }}"""
+            border: 1px solid {t['line']}; }}""" + _art_btn("ghost", t)
+
+    def _art_btn(kind, t):
+        """لمعةُ المعدن على الزرّ في «فنية» — لونٌ وحدّ، والمقاس كما هو."""
+        art = _art()
+        return "" if art is None else art.button_qss(
+            kind, t, t is _tokens()[1])
 
     def _primary_dark_qss(t):
         # Fluent يرفع لون الفعل في الوضع الليلي إلى أقصى سطوعه فيخرج
@@ -923,7 +954,7 @@ if ACTIVE:
     def _primary_qss(t):
         # الفاتح يبقى ذهب Fluent نفسه (لون الفعل = ذهب النظام)؛ والليلي يُصحَّح
         return _shape_qss() + (_primary_dark_qss(t) if t is _tokens()[1]
-                               else "")
+                               else "") + _art_btn("primary", t)
 
     def _danger_qss(t):
         return _shape_qss() + f"""
@@ -931,7 +962,8 @@ if ACTIVE:
             border: 1px solid {t['redHi']}; border-bottom: 1px solid #6E1F1F;
             border-radius: {_d_ctl()}px; }}
         QPushButton:hover {{ background: {t['redHi']}; }}
-        QPushButton:pressed {{ background: #7E2424; color: rgba(255,255,255,0.75); }}"""
+        QPushButton:pressed {{ background: #7E2424; color: rgba(255,255,255,0.75); }}""" \
+            + _art_btn("danger", t)
 
     class PushButton(_ClickGuard, qf.PrimaryPushButton):
         """زرّ Fluent يقرأ دوره من اسمه كما كان النمط يقرؤه.
@@ -1592,7 +1624,8 @@ if ACTIVE:
         QTableView {{ background: {t['surface']}; border-radius: 10px;
             font-size: {_px(17)}px; font-weight: 500; }}
         QTableView[isBorderVisible=true] {{ border: 1px solid {t['line']}; }}
-        QTableView::item {{ padding: 8px 5px; }}"""
+        QTableView::item {{ padding: 8px 5px; }}""" + (
+            _art().table_qss(t) if _art() is not None else "")
     _header_qss.kit_root = "table"
 
     from qfluentwidgets.components.widgets import table_view as _qtv
@@ -1675,6 +1708,9 @@ if ACTIVE:
             # تلميحاته يعترضان كل حدثٍ في الجدول بلا عمل
             if not isinstance(self.itemDelegate(), RowDelegate):
                 self.setItemDelegate(RowDelegate(self))
+            # 5.12.148: رأسٌ يعرف «فنية» — وفي «عادية» رأسُ Qt نفسه
+            from ui.widgets import art_frame
+            self.setHorizontalHeader(art_frame.Header(self))
             self.setBorderVisible(True)
             # استدارة الحواف في ورقة الرأس نفسها (`QTableView { border-radius }`)
             # — `setBorderRadius` كان يضيف للجدول ورقةً خاصّة ثالثة
@@ -1766,8 +1802,19 @@ if ACTIVE:
             # شبكة الخطوط تقطع الصفوف المستديرة؛ الفصل بتناوب الألوان
             QtWidgets.QTableView.setShowGrid(self, False)
 
+        def setSpan(self, *a):
+            self._kit_spans = True        # خطوط الأعمدة لا تعبر خليةً ممتدّة
+            super().setSpan(*a)
+
         def paintEvent(self, e):
+            art = _art()
+            if art is None:
+                super().paintEvent(e)
+                paint_empty(self)
+                return
+            art.table_ground(self, e)
             super().paintEvent(e)
+            art.table_columns(self, e)
             paint_empty(self)
 
         def viewportEvent(self, e):

@@ -24,6 +24,7 @@ from ui.widgets.common import big_label, date_edit, dstr, err, title_label
 from services import numfmt as _nf
 from services import work_year as _wy
 from ui.widgets.wrap_row import WrapRow
+from ui.widgets import art_frame
 
 PERIODS = (("month", "هذا الشهر"), ("prev_month", "الشهر الماضي"),
            ("week", "هذا الأسبوع"), ("today", "اليوم"),
@@ -95,7 +96,7 @@ class KhazinaReportScreen(QtWidgets.QWidget):
     ROW_H = 46
 
     def _summary_table(self):
-        t = QtWidgets.QTableWidget(0, 3)
+        t = art_frame.PlainTable(0, 3)
         t.setHorizontalHeaderLabels(["", "البند", "الوزن"])
         t.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         t.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
@@ -115,8 +116,8 @@ class KhazinaReportScreen(QtWidgets.QWidget):
         f = QtGui.QFont(t.font())
         f.setPointSizeF(max(f.pointSizeF(), 10.5) + 1.5)
         t.setFont(f)
-        t.setStyleSheet(
-            "QTableWidget{border:1px solid #E2D3A8;border-radius:12px;"
+        art_frame.own_style(
+            t, "QTableWidget{border:1px solid #E2D3A8;border-radius:12px;"
             "background:#FFFDF7;gridline-color:#EFE6CC}"
             "QHeaderView::section{background:#F3EAD3;color:#5A4318;"
             "font-weight:bold;padding:8px;border:0;border-bottom:"
@@ -150,7 +151,7 @@ class KhazinaReportScreen(QtWidgets.QWidget):
             t.setRowHeight(i, max(base, need))
         head = max(hh.height(), hh.sizeHint().height(), 38)
         rows = sum(t.rowHeight(i) for i in range(t.rowCount()))
-        t.setFixedHeight(head + rows + 2 * t.frameWidth() + 4)
+        art_frame.fit_height(t, head + rows + 2 * t.frameWidth() + 4)
 
     def showEvent(self, e):
         super().showEvent(e)

@@ -23,6 +23,7 @@ from ui.widgets.common import (ask, big_label, dstr, err, info, make_table,
 from services import numfmt as _nf
 from services import work_year, year_db
 from ui.widgets.wrap_row import WrapRow
+from ui.widgets.art_frame import TableArt
 
 MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو",
           "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
@@ -176,7 +177,7 @@ class SalaryEditDialog(QtWidgets.QDialog):
         self.net.setText(f"{_nf.f2(float(net))} ريال")
 
 
-class VerticalEnterTable(QtWidgets.QTableWidget):
+class VerticalEnterTable(TableArt, QtWidgets.QTableWidget):
     """جدول ينقل المؤشر لأسفل عند Enter — لتسريع إدخال عمود كامل.
 
     **سبب الانهيار السابق**: كان المعالج ينادي `setCurrentCell` أثناء

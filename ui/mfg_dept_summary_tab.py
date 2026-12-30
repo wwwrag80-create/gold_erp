@@ -31,6 +31,7 @@ from services import numfmt as _nf
 from services import year_db
 from ui.widgets.common import date_edit, dstr, err, make_table
 from ui.widgets.wrap_row import WrapRow
+from ui.widgets import art_frame
 
 REAL = "الرصيد الواقعي"
 
@@ -218,8 +219,8 @@ class _Panel(QtWidgets.QFrame):
         t.setShowGrid(True)
         t.setWordWrap(False)
         t.setTextElideMode(QtCore.Qt.ElideNone)
-        t.setStyleSheet(
-            f"QTableWidget {{ border: none; background: {c['surface']};"
+        art_frame.own_style(
+            t, f"QTableWidget {{ border: none; background: {c['surface']};"
             f" alternate-background-color: {c['alt']};"
             f" gridline-color: {c['grid']}; color: {c['ink']};"
             f" font-size: {12.5 * k:.1f}pt;"
@@ -602,7 +603,7 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
             h = panel.header_height(labels)
             hh.setMinimumHeight(h)
             hh.setFixedHeight(h)
-            t.setFixedHeight(h + panel.row_h * len(rows) + 4)
+            art_frame.fit_height(t, h + panel.row_h * len(rows) + 4)
             fit_columns(t, weights or [18] + [10] * (len(hdr) - 1),
                         min_px=60)
         finally:
