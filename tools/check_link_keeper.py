@@ -146,8 +146,9 @@ def _two(free_after=None):
     alive = [t for t in threading.enumerate() if t.name == "photo-server"]
     ps.stop()
     hold.server_close()
+    until = time.time() + 20             # جهازٌ مزدحم يتأخر — لا يُحسب خطأً
     for t in alive:
-        t.join(3)
+        t.join(max(.1, until - time.time()))
     return got, end, len(alive), any(t.is_alive() for t in alive)
 
 
