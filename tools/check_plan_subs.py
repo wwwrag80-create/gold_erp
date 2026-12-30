@@ -135,9 +135,13 @@ d._subs[plan.sub_key("العملاء — المبيعات والسداد", "مل
 v = d.values()
 w = window(dict(v, plan_type=v["type"]))
 check("ما اختاره يظهر في السهم بالضبط",
-      subs_of(w, FIN) == ["ميزان المراجعة", "قائمة الدخل"]
-      and subs_of(w, "العملاء — المبيعات والسداد") == ["ملف الجهة"],
+      subs_of(w, FIN) == ["ميزان المراجعة", "قائمة الدخل"],
       subs_of(w, FIN))
+check("وقسمٌ واحد من الشاشة يظهر باسمه بدلها — بلا سهم (5.12.143)",
+      subs_of(w, "العملاء — المبيعات والسداد") == []
+      and [i.text(0) for i, _p in w._iter_nav() if i.data(
+          0, mw.NAV_KEY_ROLE) == "العملاء — المبيعات والسداد"]
+      == ["ملف الجهة"], subs_of(w, "العملاء — المبيعات والسداد"))
 scr = FinancialStatementsScreen(U)
 check("وتبويباته كذلك", tabs_of(scr) == [0, 2], tabs_of(scr))
 check("وقسمٌ غير مختار لا يُفتح باسمه",

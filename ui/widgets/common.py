@@ -655,6 +655,13 @@ class TitledSections(QtWidgets.QWidget):
     def widget(self, i):
         return self.stack.widget(i)
 
+    # أقسام الحساب المختارة في خطته (`plan_tabs.inner`)
+    def setTabVisible(self, i, on):
+        self.bar.setTabVisible(i, on)
+
+    def isTabVisible(self, i):
+        return self.bar.isTabVisible(i)
+
 
 def fit_combo_width(combo, cap=440, extra=46):
     """أدنى عرضٍ لقائمة الاختيار يسع أطول بنودها — حتى سقفٍ لا يدفع

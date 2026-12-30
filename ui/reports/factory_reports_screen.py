@@ -44,6 +44,13 @@ class FactoryReportsScreen(QtWidgets.QWidget):
             self.buttons.append(b)
             btn_row.addWidget(b)
         btn_row.addStretch(1)
+        # 5.12.143: ما اختاره المدير من أقسامها — وقسمٌ واحد بلا أزرار
+        from services import plan
+        key = "تقارير المبيعات والإنتاج"
+        self._on = [plan.section_on(key, s) for s in plan.INNER[key]]
+        for b, on in zip(self.buttons, self._on):
+            if not on or sum(self._on) == 1:
+                b.hide()
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(title_label("تقارير المبيعات والإنتاج"))
@@ -53,7 +60,7 @@ class FactoryReportsScreen(QtWidgets.QWidget):
         lay.addWidget(line)
         lay.addWidget(self.stack, 1)
 
-        self.select(0)
+        self.select(self._on.index(True))
 
     def select(self, idx):
         self.stack.setCurrentIndex(idx)

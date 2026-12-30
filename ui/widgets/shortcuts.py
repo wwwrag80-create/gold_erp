@@ -18,10 +18,20 @@ def _main_window(widget):
     return None
 
 
+def _in_plan(title, after):
+    """5.12.143: لا زرّ لشاشةٍ أو قسمٍ خارج خطة الحساب."""
+    from services import plan
+    label = {receipt_mode: "سند قبض", payment_mode: "سند صرف"}.get(after)
+    return plan.allowed(title) and (
+        not label or plan.section_on(title, label))
+
+
 def buttons(owner, items):
     """[(النص, عنوان الشاشة, التلميح, بعد_الفتح أو None)] ← أزرار."""
     out = []
     for text, title, tip, after in items:
+        if not _in_plan(title, after):
+            continue
         b = QtWidgets.QToolButton()
         b.setObjectName("ghost")
         b.setText(text)

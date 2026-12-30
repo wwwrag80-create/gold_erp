@@ -21,7 +21,8 @@ from ui import kit
 
 from database.database import db
 from services import gold_math
-from services import karat_view as kv
+from services import karat_view as kv, plan
+from ui.widgets import plan_tabs
 from models import editing, entities, fixing
 from ui.widgets.common import (confirm_post, big_label, date_edit, dstr,
                                enter_chain, err, mspin, posted, reload_combo,
@@ -29,6 +30,12 @@ from ui.widgets.common import (confirm_post, big_label, date_edit, dstr,
 
 from ui.widgets.edit_mode import EditModeMixin
 from services import numfmt as _nf
+
+# 5.12.143: أقسامها في خطة الحساب
+PLAN_KEY = "التسكيرات"
+PLAN_KINDS = {"sell": "مبيعات تسكير", "buy": "مشتريات تسكير ذهب",
+              "gold": "تسكير ذهب", "both": "تسكير ذهب",
+              "cash": "تسكير نقد"}
 
 
 def _karat_box():
@@ -294,6 +301,9 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
         self.buy_tabs.addTab(self._page(self.cash.box), "تسكير نقد")
         self.sections.addTab(self._page(self.sell.box), "🔵  مبيعات تسكير")
         self.sections.addTab(self._page(self.buy_tabs), "🟢  مشتريات تسكير")
+        buys = ("مشتريات تسكير ذهب", "تسكير ذهب", "تسكير نقد")
+        plan_tabs.inner(self.sections, PLAN_KEY, ["مبيعات تسكير", buys])
+        plan_tabs.inner(self.buy_tabs, PLAN_KEY, buys)
 
         self.init_edit_mode(self.buy.btn, "التسكير")
         self._edit_kind = None
@@ -481,6 +491,7 @@ class FixingScreen(EditModeMixin, QtWidgets.QWidget):
                 op = editing.load_document(conn, "fixing_ops", source_id)
                 if not op:
                     raise ValueError("العملية غير موجودة")
+                plan.need_section(PLAN_KEY, PLAN_KINDS[fixing.kind_of(op)])
                 eid = editing.entry_of(conn, "fixing_ops", source_id)
             if not eid:
                 raise ValueError("قيد العملية غير موجود (حُذفت؟)")

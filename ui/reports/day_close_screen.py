@@ -62,6 +62,9 @@ class DayCloseScreen(QtWidgets.QWidget):
         tabs.addTab(self._wrap(self.kinds), "حركة اليوم بأنواعها")
         tabs.addTab(self._wrap(self.balances), "الأرصدة الختامية")
         tabs.addTab(self._wrap(self.docs), "مستندات اليوم")
+        self.tabs = tabs
+        from ui.widgets import plan_tabs
+        plan_tabs.inner(tabs, "الإغلاق اليومي")
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(6, 4, 6, 4)

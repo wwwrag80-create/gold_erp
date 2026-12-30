@@ -48,6 +48,9 @@ class OperationsScreen(QtWidgets.QWidget):
         tabs = QtWidgets.QTabWidget()
         tabs.addTab(self._docs_tab(), "تحويل وتعديل العمليات")
         tabs.addTab(self._audit_tab(), "سجل التدقيق")
+        self.tabs = tabs
+        from ui.widgets import plan_tabs
+        plan_tabs.inner(tabs, "إدارة وتحويل العمليات")
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(title_label("إدارة وتعديل وتحويل العمليات"))

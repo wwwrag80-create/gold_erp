@@ -501,6 +501,8 @@ class SalesAnalyticsScreen(QtWidgets.QWidget):
         self.sections.addTab(self.sales, sa.SIDES[sa.SALE]["tab"])
         self.sections.addTab(self._buy_page, sa.SIDES[sa.BUY]["tab"])
         self.sections.currentChanged.connect(self._section_changed)
+        from ui.widgets import plan_tabs
+        plan_tabs.inner(self.sections, "تحليل مبيعات العملاء")
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(self.sections)
 

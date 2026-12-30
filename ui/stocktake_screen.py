@@ -25,6 +25,9 @@ class StocktakeScreen(QtWidgets.QWidget):
         tabs = QtWidgets.QTabWidget()
         tabs.addTab(self._build_bulk_tab(), "جرد وزني — خزينة التصنيع وصناديق الكسر")
         tabs.addTab(self._build_itemized_tab(), "جرد بالباركود — الذهب المشغول")
+        self.tabs = tabs
+        from ui.widgets import plan_tabs
+        plan_tabs.inner(tabs, "الجرد الفعلي")
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(title_label("الجرد الفعلي"))
         lay.addWidget(tabs)

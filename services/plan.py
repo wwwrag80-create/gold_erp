@@ -106,6 +106,73 @@ def sub_key(parent, label):
 ALL_SUBS = tuple(sub_key(p, s) for p, subs in SUB_SCREENS.items()
                  for s in subs)
 
+# ══ أقسام باقي الشاشات (5.12.143) ══
+# «إذا كانت عنده شاشة وفيها أقسام أبغى أحدد قسم واحد منها بدل أقسامها
+# والشاشة». القاعدة: الشاشة بلا تحديد قسمٍ منها = كلها بما يُضاف إليها بعدُ
+# (فالخطط المحفوظة من قبل لا تفقد شيئاً)، وما حُدّد منها بعضُه يظهر وحده.
+INNER = {
+    "حركة الطقم": ("سجل حركة الطقم", "تحليلات دوران المخزون"),
+    "الوارد من التصنيع": ("توريد دفعة", "المستعجل"),
+    "مبيعات/مرتجعات": ("فاتورة مبيعات", "مرتجع مبيعات", "المعلّقات"),
+    "المشتريات/مرتجع المشتريات": ("فاتورة مشتريات", "مرتجع مشتريات",
+                                  "المعلّقات"),
+    "المبيعات الضريبية": ("فاتورة مبيعات", "مرتجع مبيعات", "السجل",
+                          "الفواتير العادية", "فواتير المندوب"),
+    "المشتريات الضريبية": ("فاتورة مشتريات ذهب", "مرتجع مشتريات",
+                           "المشتريات النقدية", "السجل",
+                           "الفواتير العادية"),
+    "سندات قبض/صرف": ("سند قبض", "سند صرف"),
+    "التسكيرات": ("مبيعات تسكير", "مشتريات تسكير ذهب", "تسكير ذهب",
+                  "تسكير نقد"),
+    "تقارير المبيعات والإنتاج": ("إنتاج خزينة التصنيع",
+                                 "تحليل مبيعات العملاء", "قائمة الدخل"),
+    "الإغلاق اليومي": ("حركة اليوم بأنواعها", "الأرصدة الختامية",
+                       "مستندات اليوم"),
+    "التكويد الموحّد لجهات التعامل": ("إضافة جهة", "دليل جهات التعامل",
+                                      "شروط التعامل"),
+    "الجرد الفعلي": ("جرد وزني", "جرد بالباركود"),
+    "إدارة وتحويل العمليات": ("تحويل وتعديل العمليات", "سجل التدقيق"),
+    "من عدّل ماذا بعد الترحيل": ("التعديلات", "بالمستخدم",
+                                 "بنوع المستند"),
+    "رواتب العمال والإدارة": ("إنتاج العمال", "التارجت", "الرواتب",
+                              "الملخص", "ملخص قسم التصنيع"),
+    "تحليل مبيعات العملاء": ("المبيعات", "المشتريات"),
+}
+ALL_INNER = tuple(sub_key(p, s) for p, names in INNER.items() for s in names)
+# قسمٌ لا يعمل وحده: يُكمَل عمله في واحدٍ من هذه — فيُحدَّد معه
+NEEDS = {
+    sub_key("مبيعات/مرتجعات", "المعلّقات"): ("فاتورة مبيعات",
+                                             "مرتجع مبيعات"),
+    sub_key("المشتريات/مرتجع المشتريات", "المعلّقات"): (
+        "فاتورة مشتريات", "مرتجع مشتريات"),
+    sub_key("الوارد من التصنيع", "المستعجل"): ("توريد دفعة",),
+    sub_key("التكويد الموحّد لجهات التعامل", "شروط التعامل"): (
+        "دليل جهات التعامل",),
+}
+# قسمٌ لنوعٍ واحد من الأنظمة: لا يُعرض للمحل ولا للعميل
+ONLY_TYPE = {sub_key("المبيعات الضريبية", "فواتير المندوب"): FACTORY}
+# اسم القسم في القائمة حين يكون وحده — حيث لا يكفي اسمه بلا شاشته
+ALONE_NAMES = {sub_key(*k): v for k, v in {
+    ("المبيعات الضريبية", "فاتورة مبيعات"): "فاتورة مبيعات ضريبية",
+    ("المبيعات الضريبية", "مرتجع مبيعات"): "مرتجع المبيعات الضريبية",
+    ("المبيعات الضريبية", "السجل"): "سجل المبيعات الضريبية",
+    ("المبيعات الضريبية", "الفواتير العادية"): "فواتير المبيعات العادية",
+    ("المشتريات الضريبية", "فاتورة مشتريات ذهب"): "فاتورة مشتريات ضريبية",
+    ("المشتريات الضريبية", "مرتجع مشتريات"): "مرتجع المشتريات الضريبية",
+    ("المشتريات الضريبية", "السجل"): "سجل المشتريات الضريبية",
+    ("المشتريات الضريبية", "الفواتير العادية"): "فواتير المشتريات العادية",
+    ("الجرد الفعلي", "جرد وزني"): "الجرد الوزني",
+    ("الجرد الفعلي", "جرد بالباركود"): "الجرد بالباركود",
+    ("من عدّل ماذا بعد الترحيل", "التعديلات"): "التعديلات بعد الترحيل",
+    ("من عدّل ماذا بعد الترحيل", "بالمستخدم"): "التعديلات بالمستخدم",
+    ("من عدّل ماذا بعد الترحيل", "بنوع المستند"): "التعديلات بنوع المستند",
+    ("رواتب العمال والإدارة", "التارجت"): "تارجت العمال",
+    ("رواتب العمال والإدارة", "الرواتب"): "رواتب العمال والإدارة",
+    ("رواتب العمال والإدارة", "الملخص"): "ملخص الرواتب",
+    ("تحليل مبيعات العملاء", "المبيعات"): "تحليل مبيعات العملاء",
+    ("تحليل مبيعات العملاء", "المشتريات"): "تحليل المشتريات",
+}.items()}
+
 # شاشات التصنيع — لا تلزم المحل ولا العميل
 _WORKSHOP = {"تسوية فواقد الورشة", "حسابات الورشة",
              "رواتب العمال والإدارة", "إنتاج خزينة التصنيع (مطابقة)",
@@ -187,7 +254,9 @@ def chosen_subs(p, parent):
     if not p or not scr:
         return tuple(subs)
     if not allows(p, parent):
-        return ()
+        # 5.12.143: القسم المستقل يُختار وحده بلا شاشته
+        return tuple(s for s in subs if s in SUB_ALONE
+                     and STRICT in scr and sub_key(parent, s) in scr)
     if STRICT in scr:
         return tuple(s for s in subs if sub_key(parent, s) in scr)
     # خطةٌ أقدم: الأقسام كما كانت — إلا قسم التصنيع فلمن عنده التصنيع
@@ -204,6 +273,66 @@ def sections(parent, p=None):
                   if s not in SUB_ALONE)
     got = tuple(s for s in chosen_subs(p, parent) if s in inner)
     return got or inner[:1]
+
+
+def inner_names(parent, kind_=""):
+    """أقسام الشاشة المعروضة لنوع النظام `kind_` (بلا نوعٍ: كلها)."""
+    return tuple(s for s in INNER.get(parent, ())
+                 if (kind_ or FACTORY) == ONLY_TYPE.get(
+                     sub_key(parent, s), kind_ or FACTORY))
+
+
+def fit_needs(parent, names):
+    """`names` بلا قسمٍ لا يعمل إلا مع غيره (المعلّقات بلا فاتورة)."""
+    return tuple(s for s in names
+                 if not NEEDS.get(sub_key(parent, s))
+                 or any(n in names for n in NEEDS[sub_key(parent, s)]))
+
+
+def _picked(p, parent):
+    """الأقسام المحددة بعينها من الشاشة — فارغةٌ إن كانت الشاشة كلها."""
+    scr = (p or {}).get("screens") or ()
+    return fit_needs(parent, tuple(
+        s for s in inner_names(parent, (p or {}).get("type"))
+        if sub_key(parent, s) in scr))
+
+
+def inner_sections(parent, p=None):
+    """أقسام الشاشة التي تظهر بالخطة (النافذة إن لم تُعطَ) — 5.12.143."""
+    p = _current if p is None else p
+    return _picked(p, parent) or inner_names(parent, (p or {}).get("type"))
+
+
+def section_on(parent, label, p=None):
+    """هل يظهر هذا القسم من الشاشة؟"""
+    return label in inner_sections(parent, p)
+
+
+def need_section(parent, label):
+    """يرفع رسالةً واضحة إن كان القسم خارج اشتراك الحساب — لمستندٍ يُفتح من
+    شاشةٍ أخرى على قسمٍ لم يُختر له."""
+    if not section_on(parent, label):
+        raise ValueError(f"قسم «{label}» غير مفعّل في اشتراك هذا الحساب.\n"
+                         "يرجى مراجعة الإدارة لإضافته.")
+
+
+def only_section(parent, p=None):
+    """القسم الوحيد المختار من الشاشة — وإلا "" (الشاشة كلها أو أكثر من
+    قسم). به يحمل بند القائمة اسم القسم بدل اسم شاشته."""
+    p = _current if p is None else p
+    scr = (p or {}).get("screens") or ()
+    if STRICT not in scr:
+        return ""
+    subs = chosen_subs(p, parent)
+    if allows(p, parent) and parent in INNER:
+        subs = (_picked(p, parent) or INNER[parent]) + subs
+    return subs[0] if len(subs) == 1 else ""
+
+
+def menu_name(parent, p=None):
+    """اسم الشاشة في القائمة حين يظهر منها قسمٌ واحد — وإلا ""."""
+    s = only_section(parent, p)
+    return ALONE_NAMES.get(sub_key(parent, s), s) if s else ""
 
 
 def delete_ok(p=None):
@@ -233,27 +362,55 @@ def effective(p):
                   for s in chosen_subs(p, par)))
 
 
+def effective_inner(p):
+    """الأقسام الظاهرة بالخطة `p` من الشاشات الأخرى — لنافذة تعديلها."""
+    p = normalize(p) if p else None
+    return tuple(sub_key(par, s) for par in INNER if allows(p, par)
+                 for s in inner_sections(par, p or {}))
+
+
 def preset_subs(kind_):
     """أقسام الشاشات في حسابٍ جديد: «مصنع» كلها، والمحل والعميل لا شيء حتى
     يختارها المدير بنفسه."""
     return ALL_SUBS if kind_ == FACTORY else ()
 
 
-def pack_screens(names, subs, no_delete=False, no_cloud=False):
+def pack_screens(names, subs, no_delete=False, no_cloud=False, inner=None,
+                 kind_=""):
     """قائمة الشاشات كما تُحفظ: فارغةٌ = كل شيء (فتظهر الشاشة الجديدة بعد أي
     تحديث)، وإلا المختار بالضبط وعلامته. و`no_delete` (5.12.110) يُخفي زرّ
     الحذف في كشف الحساب، و`no_cloud` (5.12.141) يُلغي النسخة السحابية للرابط —
     والقائمة معهما صريحةٌ دائماً، فلا تقرأ نسخةٌ أقدم العلامةَ وحدها على أنها
-    «شاشةٌ واحدة» فتُخفي الباقي."""
+    «شاشةٌ واحدة» فتُخفي الباقي.
+
+    `inner` (5.12.143) أقسام باقي الشاشات المحددة: لا يُحفظ منها إلا ما كان
+    بعضَ شاشته — والشاشة بأقسامها كلها تُحفظ باسمها وحده. وبلا `inner` تُقرأ
+    من `subs` (قائمةٌ محفوظة). وقسمٌ مستقل وحده يُحفظ بلا شاشته."""
     names = [s for s in ALL_SCREENS if s in set(names)]
-    subs = [k for k in ALL_SUBS if k in set(subs)
-            and k.split(" ‹ ", 1)[0] in names]
-    full = len(names) == len(ALL_SCREENS) and len(subs) == len(ALL_SUBS)
+    subs = set(subs)
+    parts = []
+    for par, all_ in INNER.items():
+        if par not in names:
+            continue
+        got = fit_needs(par, tuple(
+            s for s in inner_names(par, kind_)
+            if sub_key(par, s) in (subs if inner is None else inner)))
+        if inner is not None and not got and any(
+                sub_key(par, s) in subs for s in SUB_SCREENS.get(par, ())
+                if s in SUB_ALONE):
+            names.remove(par)          # القسم المستقل وحده بلا شاشته
+        elif got and got != inner_names(par, kind_):
+            parts += [sub_key(par, s) for s in got]
+    subs = [k for k in ALL_SUBS if k in subs
+            and (k.split(" ‹ ", 1)[0] in names
+                 or k.split(" ‹ ", 1)[1] in SUB_ALONE)]
+    full = len(names) == len(ALL_SCREENS) and len(subs) == len(ALL_SUBS) \
+        and not parts
     marks = ([NO_DELETE] if no_delete else []) \
         + ([NO_CLOUD] if no_cloud else [])
     if full and not marks:
         return []
-    return names + subs + [STRICT] + [o for o, n in RENAMED.items()
+    return names + subs + parts + [STRICT] + [o for o, n in RENAMED.items()
                                       if n in names] \
         + marks + ([ALL_MARK] if full else [])
 
@@ -265,7 +422,7 @@ def with_cloud(p, on):
     if not scr:
         return pack_screens(ALL_SCREENS, ALL_SUBS, off, not on)
     if STRICT in scr:
-        return pack_screens(scr, scr, off, not on)
+        return pack_screens(scr, scr, off, not on, kind_=p["type"])
     # خطةٌ أقدم بلا علامة «بالضبط»: تبقى قائمتها كما هي
     return list(scr) + ([NO_DELETE] if off else []) \
         + ([] if on else [NO_CLOUD])
@@ -273,7 +430,10 @@ def with_cloud(p, on):
 
 def count_screens(screens):
     """عدد الشاشات المختارة (بلا الأقسام ولا العلامة)."""
-    n = sum(1 for s in _new_names(screens or ()) if s in ALL_SCREENS)
+    scr = _new_names(screens or ())
+    n = sum(1 for s in scr if s in ALL_SCREENS) + sum(
+        1 for s, par in SUB_ALONE.items()      # قسمٌ مستقل بلا شاشته
+        if sub_key(par, s) in scr and par not in scr)
     return n or len(ALL_SCREENS)
 
 

@@ -247,6 +247,8 @@ class ItemHistoryScreen(QtWidgets.QWidget):
         # الشاشة (4.80: كانت نصف ثانيةٍ تُدفع قبل ظهور الشاشة كل مرة)
         self.tabs = tabs
         self._turn_stale = True
+        from ui.widgets import plan_tabs
+        plan_tabs.inner(tabs, "حركة الطقم")
         tabs.currentChanged.connect(self._tab_changed)
 
         lay = QtWidgets.QVBoxLayout(self)

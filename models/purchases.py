@@ -256,8 +256,10 @@ def create_purchase(conn, kind, supplier_id, description, amount, vat_amount,
         raise ValueError("أضف سطراً واحداً على الأقل")
     if not description:
         description = rows[0]["description"]
-    if not description:
-        raise ValueError("أدخل بيان الفاتورة")
+    # 5.12.143: البيان اختياري — القيد يحمل بدله اسم الحساب المحمَّل، وسجل
+    # الأصول اسم حسابه ومورده. والخانة تبقى فارغةً كما تركها صاحبها
+    for r in rows:
+        r["text"] = r["description"] or r["acc"]["name"]
     amount = round(sum(r["net"] for r in rows), 2)
     vat_amount = round(sum(r["vat"] for r in rows), 2)
     discount = round(sum(r["discount"] for r in rows), 2)
@@ -296,8 +298,9 @@ def create_purchase(conn, kind, supplier_id, description, amount, vat_amount,
             cur = conn.execute(
                 "INSERT INTO fixed_assets(name,purchase_date,cost,created_by,"
                 "account_id,start_date,life_months) VALUES(?,?,?,?,?,?,?)",
-                (r["description"] if len(rows) == 1 else
-                 f"{r['description']} — {r['acc']['name']} ({r['line_no']})",
+                (r["description"] if r["description"] and len(rows) == 1 else
+                 f"{r['description'] or sup['name']} — {r['acc']['name']}"
+                 + (f" ({r['line_no']})" if len(rows) > 1 else ""),
                  purchase_date, r["cost"], username,
                  r["acc"]["id"], purchase_date, int(life_months or 0)))
             r["asset_id"] = cur.lastrowid
@@ -312,11 +315,11 @@ def create_purchase(conn, kind, supplier_id, description, amount, vat_amount,
         if k in by_acc:
             by_acc[k]["cash_debit"] = round(by_acc[k]["cash_debit"]
                                             + r["cost"], 2)
-            if r["description"] not in by_acc[k]["line_desc"]:
-                by_acc[k]["line_desc"] += f" · {r['description']}"
+            if r["text"] not in by_acc[k]["line_desc"]:
+                by_acc[k]["line_desc"] += f" · {r['text']}"
         else:
             by_acc[k] = {"account_id": k, "cash_debit": r["cost"],
-                         "line_desc": r["description"]
+                         "line_desc": r["text"]
                          + ("" if claim or not r["vat"]
                             else " (شامل ضريبة لا تُسترد)")}
     lines = list(by_acc.values())
@@ -384,7 +387,8 @@ def create_purchase(conn, kind, supplier_id, description, amount, vat_amount,
            )[pay_mode]
     entry_id = post_entry(
         conn, purchase_date,
-        f"{label} {how} {p_no} — المورد {sup['name']}{ref} — {description}",
+        f"{label} {how} {p_no} — المورد {sup['name']}{ref}"
+        + (f" — {description}" if description else ""),
         lines, source_table="purchases", source_id=p_id, username=username,
         note=description, doc_no=p_no)
     conn.execute("UPDATE purchases SET purchase_no=?, entry_id=? WHERE id=?",

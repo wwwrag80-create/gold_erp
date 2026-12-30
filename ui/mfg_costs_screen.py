@@ -353,9 +353,11 @@ class MfgCostsScreen(QtWidgets.QWidget):
         self.dept = MfgDeptSummaryTab(user, self.period, self.period_label)
         self.tabs.addTab(self.dept, "ملخص قسم التصنيع")
         self._head2 = [btn_add, btn_drop, btn_up, btn_dn]
-        self._tab_now = 0
+        from ui.widgets import plan_tabs
+        plan_tabs.inner(self.tabs, "رواتب العمال والإدارة")
+        self._tab_now = self.tabs.currentIndex()
         self.tabs.currentChanged.connect(self._tab_changed)
-        self._tab_changed(0)
+        self._tab_changed(self._tab_now)
 
         # ══ الأزرار كلُّها في شريطٍ واحد أعلى الشاشة ══
         # كانت موزّعةً: شريطُ مسحٍ فوق، وأزرارُ التارجت تحت جدوله،
@@ -1400,3 +1402,5 @@ class MfgCostsScreen(QtWidgets.QWidget):
 
     def refresh(self):
         self.reload()
+        if self._tab_key() == "dept":      # قد يكون هو أول الظاهر (الخطة)
+            self.dept.load()

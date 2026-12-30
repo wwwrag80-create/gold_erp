@@ -1140,11 +1140,14 @@ class RepTaxPanel(QtWidgets.QWidget):
             err(self, e)
 
 
+PLAN_KEY = "المبيعات الضريبية"          # مفتاح الشاشة في خطة الحساب
+
+
 def _show_rep_section():
     """فواتير المندوب للمصانع (ولمن لا خطة له) — والمحل والعميل يبيعان من
     خزنتهما بالفاتورة الضريبية بالأطقم."""
     from services import plan
-    return plan.kind() in ("", plan.FACTORY)
+    return plan.section_on(PLAN_KEY, "فواتير المندوب")
 
 
 class TaxSalesScreen(QtWidgets.QWidget):
@@ -1185,6 +1188,8 @@ class TaxSalesScreen(QtWidgets.QWidget):
         self._rep_i = self.tabs.count()
         if self._has_rep:
             self._lazy.add("فواتير المندوب", lambda: RepTaxPanel(user))
+        from ui.widgets import plan_tabs
+        plan_tabs.inner(self.tabs, PLAN_KEY)
         self.tabs.currentChanged.connect(lambda _i: self.refresh())
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(title_label("المبيعات الضريبية"))
@@ -1218,7 +1223,11 @@ class TaxSalesScreen(QtWidgets.QWidget):
         with db(readonly=True) as conn:
             r = conn.execute("SELECT kind FROM invoices WHERE id=?",
                              (int(invoice_id),)).fetchone()
-        if r is not None and r["kind"] == "sale_return":
+        from services import plan
+        ret = r is not None and r["kind"] == "sale_return"
+        plan.need_section(PLAN_KEY, "مرتجع مبيعات" if ret
+                          else "فاتورة مبيعات")
+        if ret:
             self.tabs.setCurrentIndex(1)
             self.cn_tab.load_plain(invoice_id)
             return

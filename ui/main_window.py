@@ -69,6 +69,8 @@ from core import safefile
 
 # دور مخصّص يحمل المفتاح الثابت لكل عنصر في القائمة
 NAV_KEY_ROLE = QtCore.Qt.UserRole + 1
+# 5.12.143: اسم القسم الوحيد المختار من الشاشة في خطة الحساب
+NAV_PLAN_ROLE = QtCore.Qt.UserRole + 3
 # قسمٌ داخل شاشة يظهر تحتها في القائمة (5.2.4) — (مفتاح الشاشة، اسم القسم)
 NAV_SUB_ROLE = QtCore.Qt.UserRole + 2
 # الشاشات التي في داخلها شاشات: يظهر بجانبها السهم، والنقر عليه يُظهر
@@ -804,6 +806,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._restore_nav_layout()
         self._add_sub_screens(user)
         self._apply_plan_screens()
+        self._name_plan_screens()
         self._add_nav_subs()
         self._apply_nav_icons()
         # 5.12.7: شاشات المجموعات في نافذةٍ جانبية — لا مفتوحةً تحتها
@@ -927,7 +930,11 @@ class MainWindow(QtWidgets.QMainWindow):
         return {
             "idx": item.data(0, QtCore.Qt.UserRole),
             "key": item.data(0, NAV_KEY_ROLE) or "",
-            "text": item.text(0),
+            # اسم القسم الوحيد (الخطة) ليس تسميةً من المستخدم — لا يُحفظ
+            "text": (item.data(0, NAV_KEY_ROLE)
+                     if item.data(0, NAV_PLAN_ROLE)
+                     and item.data(0, NAV_PLAN_ROLE) == item.text(0)
+                     else item.text(0)),
             "expanded": item.isExpanded(),
             # أقسام الشاشة تُبنى من `NAV_SUBS` كل مرة — لا تُحفظ
             "children": [self._nav_node(item.child(i))
@@ -1105,7 +1112,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         for item, _parent in list(self._iter_nav()):
             idx = item.data(0, QtCore.Qt.UserRole)
-            if idx is not None and idx > 0 and not self._plan_allows(idx):
+            if idx is not None and idx > 0 and not self._plan_allows(idx) \
+                    and self._plan_alone(idx) is None:
                 item.setHidden(True)
         for item, _parent in list(self._iter_nav()):
             idx = item.data(0, QtCore.Qt.UserRole)
@@ -1113,6 +1121,33 @@ class MainWindow(QtWidgets.QMainWindow):
                     item.child(i).isHidden()
                     for i in range(item.childCount())):
                 item.setHidden(True)
+
+    def _plan_alone(self, row):
+        """رقم شاشة القسم المستقل إن اختير وحده بلا شاشته — وإلا None."""
+        if self.is_super or self._plan_allows(row):
+            return None
+        from services import plan
+        key = getattr(self, "_screen_keys", {}).get(row, "")
+        return self.__dict__.get("_sub_screens", {}).get(
+            plan.only_section(key))
+
+    def _name_plan_screens(self):
+        """شاشةٌ اختير منها قسمٌ واحد تظهر في القائمة باسم القسم (5.12.143)
+        — إلا إن سمّاها المستخدم أو المدير باسمٍ آخر."""
+        if self.is_super:
+            return
+        from services import plan
+        was, self._nav_loading = getattr(self, "_nav_loading", False), True
+        try:
+            for item, _parent in self._iter_nav():
+                key = item.data(0, NAV_KEY_ROLE) or ""
+                name = plan.menu_name(key)
+                if name:
+                    if item.text(0) == key:
+                        item.setText(0, name)
+                    item.setData(0, NAV_PLAN_ROLE, name)
+        finally:
+            self._nav_loading = was
 
     def _nav_context(self, pos):
         """قائمة ترتيب البند المنقور بالأيمن (5.6.0)."""
@@ -1124,7 +1159,8 @@ class MainWindow(QtWidgets.QMainWindow):
         idx = it.data(0, QtCore.Qt.UserRole)
         key = it.data(0, NAV_KEY_ROLE) or ""
         group = idx is None or idx < 0
-        orig = key.replace("::group::", "") if group else key
+        orig = key.replace("::group::", "") if group else (
+            it.data(0, NAV_PLAN_ROLE) or key)
 
         def movable(x):
             return not x.data(0, NAV_SUB_ROLE)
@@ -1271,6 +1307,8 @@ class MainWindow(QtWidgets.QMainWindow):
             if subs and not self.is_super:
                 from services import plan
                 subs = plan.nav_subs(key)     # 5.12.102: ما اختاره المدير
+                if plan.only_section(key):    # قسمٌ واحد: البند نفسه هو
+                    subs = ()
             if not subs:
                 continue
             open_ = item.isExpanded()
@@ -1366,7 +1404,8 @@ class MainWindow(QtWidgets.QMainWindow):
             except Exception:
                 pass
             return
-        self.switch(idx)
+        alone = self._plan_alone(idx)
+        self.switch(idx if alone is None else alone)
 
     def _scrollable(self, widget):
         """يغلّف الشاشة بمنطقة تمرير عمودية حتى لا تُقصّ الأزرار السفلية
@@ -1746,7 +1785,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.btn_close.setText(text)
 
     def _guard_screen(self, row):
-        """يحرس الشاشات الحسّاسة برمز دخول قبل فتحها."""
+        """يحرس الشاشات الحسّاسة برمز دخول قبل فتحها.
+
+        5.12.143: وخطأٌ في السؤال نفسه لا يفتحها — كان يُبلع فتُفتح بلا رمز."""
+        cls = label = ""
         try:
             scr = self.screens[row] if 0 <= row < len(self.screens) else None
             # بلا بناء الشاشة (4.79): `real` و`title` على غلافٍ لم يُبنَ
@@ -1758,12 +1800,16 @@ class MainWindow(QtWidgets.QMainWindow):
                 real = scr
                 label = getattr(scr, "title", "") or ""
             cls = type(real).__name__ if real is not None else ""
-            if "الحسابات والإيقاف" in label or cls == "SuperAdminScreen":
-                from ui.super_admin_screen import SuperAdminScreen as _S
-                return _S.request_access(self)
-        except Exception:
+        except Exception:                            # noqa: BLE001
             pass
-        return True
+        if "الحسابات والإيقاف" not in label and cls != "SuperAdminScreen":
+            return True
+        try:
+            from ui.super_admin_screen import SuperAdminScreen as _S
+            return bool(_S.request_access(self))
+        except Exception as e:                       # noqa: BLE001
+            err(self, e)
+            return False
 
     def switch(self, row, _back=False):
         """ينتقل لشاشة — ويُغلق السابقة تماماً.
@@ -2541,7 +2587,9 @@ class MainWindow(QtWidgets.QMainWindow):
             except RuntimeError:
                 sec = None
         try:
-            self.page_tabs.setVisible(sec is not None)
+            # قسمٌ واحد في خطة الحساب: لا شريط له في الرأس
+            self.page_tabs.setVisible(sec is not None
+                                      and not sec.bar.isHidden())
         except RuntimeError:
             pass
 

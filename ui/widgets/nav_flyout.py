@@ -22,6 +22,7 @@ WIDTH = 270                                # المعتاد — ويتسع لأ�
 MAX_WIDTH = 460
 NAV_KEY_ROLE = QtCore.Qt.UserRole + 1      # كما في `main_window`
 NAV_SUB_ROLE = QtCore.Qt.UserRole + 2
+NAV_PLAN_ROLE = QtCore.Qt.UserRole + 3
 
 
 def _tok():
@@ -318,6 +319,8 @@ def renamable(item):
 
 def original_name(item):
     key = str(item.data(0, NAV_KEY_ROLE) or "")
+    # شاشةٌ ظهر منها قسمٌ واحد (خطة الحساب): اسمها اسمه
+    key = str(item.data(0, NAV_PLAN_ROLE) or "") or key
     return key.replace("::group::", "") if key.startswith("::group::") else key
 
 

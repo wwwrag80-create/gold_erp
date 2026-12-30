@@ -568,8 +568,8 @@ def _cash_form(conn):
         f'<label class="w2">المعالجة الضريبية{_sel("treat", treat, "standard")}'
         '</label><label id="lifew" class="hide">العمر الإنتاجي (شهر)<input '
         'id="life" class="num" inputmode="numeric"></label><label class="w2">'
-        'البيان (إلزامي)<input id="notes" maxlength="300" placeholder="مثال: '
-        'صيانة المكائن"></label></div>'
+        'البيان<input id="notes" maxlength="300" placeholder="اختياري — مثال:'
+        ' صيانة المكائن"></label></div>'
         '<div class="note" id="pinfo"></div></section>')
     h2 = ('<section class="panel"><h3>② المبالغ والضريبة</h3><div class="fg">'
           '<label class="w2">الحساب<select id="acc"></select></label>'
@@ -1451,7 +1451,6 @@ _TAX_JS = r"""
     ['إجمالي الفاتورة',MW.fmt(S.n+S.v),1]]);$('hint').textContent='';};
   build=function(){if(!party){MW.toast('اختر الحساب من الاقتراحات',false);$('party').focus();return null;}
    if(!lines.length){MW.toast('أضف سطراً واحداً على الأقل: الحساب والعدد والسعر',false);return null;}
-   if(!$('notes').value.trim()){MW.toast('اكتب البيان — ما الذي اشتُري',false);$('notes').focus();return null;}
    return {op:OP,party:party.id,supinv:$('supinv').value,date:$('date').value,itype:$('itype').value,
     pay:$('pay').value,kind:$('kind').value,treat:$('treat').value,life:MW.num($('life')),
     notes:$('notes').value,lines:lines.map(function(l){return {acc:l.acc,qty:l.qty,price:l.price,disc:l.disc};})};};

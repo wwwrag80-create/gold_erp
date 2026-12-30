@@ -442,6 +442,24 @@ for usr, pw, say in (("AMAL", "Pass#1234", "مستخدمٌ لحساب"),
     errs = new_user(usr, "محل آخر", "shop", pw=pw)
     check(f"«{usr}» يُرفض قبل اختيار شاشاته ({say})", len(errs) == 1
           and say in str(errs[0]) and not ASKED, (errs, ASKED))
+# 5.12.143: شاشة الحسابات تسأل عن رمزها — يكتب كل مديرٍ كلمة مروره هو
+from ui import screen_code_dialog as _scd  # noqa: E402
+
+_ASKED_CODE = []
+
+
+def _type_password(dlg):
+    dlg.edit.setText("خطأ")
+    dlg.go()
+    wrong = dlg.result()
+    dlg.edit.setText({"owner": "Owner#2026", "boss2": "Boss#2026"}.get(
+        dlg.user, "Pass#1234"))
+    dlg.go()
+    _ASKED_CODE.append((dlg.user, wrong, dlg.result()))
+    return dlg.result()
+
+
+_scd.AccessDialog.exec_ = _type_password
 _gm_here = cloud_auth.owner_device           # وما يلي على أجهزة الحسابات
 cloud_auth.owner_device = lambda: False
 FIRST = {"amal": _pl.PRESETS["factory"], "noor": _pl.PRESETS["shop"],
@@ -543,6 +561,8 @@ check("ومن دخل مرةً يدخل على جهازه والخادم لا ي�
 tenant_db.clear_active_tenant()
 _pl.set_current(None)
 _pl.device_id = _gm_dev
+check("وشاشة الحسابات: للمديرين وحدهم، والخاطئة لا تفتحها والصحيحة تفتحها",
+      _ASKED_CODE == [("boss2", 0, 1), ("owner", 0, 1)], _ASKED_CODE)
 cloud_auth.owner_device = _gm_here
 config.DB_PATH = _one_db
 me = cloud_auth.login("owner", "Owner#2026")

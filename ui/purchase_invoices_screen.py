@@ -33,6 +33,8 @@ class PurchaseInvoicesScreen(SalesScreen):
     # اتجاه البضاعة: المشتريات تُدخل (sale_return) ومرتجعها يُخرج (sale)
     KINDS = (("فاتورة مشتريات", "sale_return"),
              ("مرتجع مشتريات", "sale"))
+    PLAN_KEY = "المشتريات/مرتجع المشتريات"
+    PLAN_KINDS = {"sale_return": "فاتورة مشتريات", "sale": "مرتجع مشتريات"}
     HELD_KINDS = {"sale_return": "مشتريات", "sale": "مرتجع مشتريات"}
     PARTY = "المورد"
     SECTION_TITLE = "المشتريات ومرتجع المشتريات"

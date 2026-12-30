@@ -9,7 +9,8 @@ from ui import kit
 from database.database import db
 from models import editing, entities, inventory, vouchers
 from models.accounts import acc_id, list_postable
-from services import drafts, gold_math, karat_view as kv
+from services import drafts, gold_math, karat_view as kv, plan
+from ui.widgets import plan_tabs
 from ui.widgets.draft_keeper import keep as keep_draft
 from services.accounting_engine import account_balance
 from ui.widgets.common import (busy, confirm_post, big_label, posted, date_edit, dstr, enter_chain, err,
@@ -106,6 +107,11 @@ def new_gold_account(parent, username=""):
 NOTE_COL = 5                # عمود «البيان» في جدول أسطر السند
 
 
+# 5.12.143: أقسامها في خطة الحساب
+PLAN_KEY = "سندات قبض/صرف"
+PLAN_KINDS = {"receipt": "سند قبض", "payment": "سند صرف"}
+
+
 class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
     def __init__(self, user):
         super().__init__()
@@ -114,6 +120,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         self.kind = kit.ComboBox()
         self.kind.addItem("سند قبض (نستلم)", "receipt")
         self.kind.addItem("سند صرف (ندفع)", "payment")
+        plan_tabs.limit(self.kind, PLAN_KEY, PLAN_KINDS)
         self.kind.currentIndexChanged.connect(self.kind_changed)
         # 5.2.2: القبض أخضر والصرف أحمر — في الخانة وفي شريط الشاشة
         self.kind.currentIndexChanged.connect(lambda *_: self._apply_tone())
@@ -872,6 +879,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
                 v = editing.load_document(conn, "vouchers", source_id)
                 if not v:
                     raise ValueError("السند غير موجود")
+                plan.need_section(PLAN_KEY, PLAN_KINDS[v["kind"]])
                 eid = editing.entry_of(conn, "vouchers", source_id)
             self.refresh()
             i = self.kind.findData(v["kind"])
@@ -974,7 +982,8 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         }
 
     def apply_draft(self, d):
-        if not d or not d.get("rows"):
+        if not d or not d.get("rows") or (
+                d.get("kind") and self.kind.findData(d["kind"]) < 0):
             return False
         for combo, key in ((self.kind, "kind"),
                            (self.account_combo, "account_id")):

@@ -48,7 +48,8 @@ MARGIN = 200 * 1024 * 1024              # يبقى على قرص الجهاز
 KEEP_OLD = 10                           # نسخ «قبل الاستعادة» المحفوظة
 KEEP_OLD_DAYS = 30
 # من الفلاشة ولا يُستعاد: يخصّ الجهاز نفسه أو يُنشأ وحده
-KEEP_LOCAL = {"data/device_id.txt", "data/admin_token.json"}
+KEEP_LOCAL = {"data/device_id.txt", "data/admin_token.json",
+              "data/screen_code.json"}
 SKIP_TOP = ("logs", "_update_rollback", "_update_tmp")
 CODE = um.EXACT_PREFIX                  # app_code… يُعالَج بإصداره لا بنسخه
 AUTH = "data/auth_cache.json"

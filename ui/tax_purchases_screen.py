@@ -1478,6 +1478,9 @@ def _general_purchases(user):
     return w
 
 
+PLAN_KEY = "المشتريات الضريبية"         # مفتاح الشاشة في خطة الحساب
+
+
 class TaxPurchasesScreen(QtWidgets.QWidget):
     """المشتريات الضريبية: فاتورة ذهب · مرتجع مشتريات · المشتريات العامة
     (مصروفات وأصول — 5.8.2: كانت شاشةً مستقلة) · السجل."""
@@ -1513,6 +1516,8 @@ class TaxPurchasesScreen(QtWidgets.QWidget):
         self._plain_i = self.tabs.count()
         self._lazy.add("📄  الفواتير العادية", lambda: PlainDocsTab(
             user, "purchase", on_edit=self.edit_plain))
+        from ui.widgets import plan_tabs
+        plan_tabs.inner(self.tabs, PLAN_KEY)
         self.tabs.currentChanged.connect(lambda _i: self.refresh())
         lay = QtWidgets.QVBoxLayout(self)
         lay.setSpacing(4)
@@ -1545,7 +1550,11 @@ class TaxPurchasesScreen(QtWidgets.QWidget):
         والمرتجع العادي إلى تبويب المرتجع (5.12.88)."""
         with db(readonly=True) as conn:
             d = sp.get(conn, doc_id) or {}
-        if d.get("kind") == "purchase_return" and d.get("plain"):
+        from services import plan
+        ret = d.get("kind") == "purchase_return" and d.get("plain")
+        plan.need_section(PLAN_KEY, "مرتجع مشتريات" if ret
+                          else "فاتورة مشتريات ذهب")
+        if ret:
             self.tabs.setCurrentIndex(1)
             self.ret_tab.load_plain(doc_id)
             return
@@ -1565,6 +1574,8 @@ class TaxPurchasesScreen(QtWidgets.QWidget):
         """فتح فاتورة مشتريات نقدية للتعديل (من الكشوف وسجل التعديل)."""
         if self._gen is None:
             return
+        from services import plan
+        plan.need_section(PLAN_KEY, "المشتريات النقدية")
         self.tabs.setCurrentIndex(self._gen)
         w = self.gen_tab
         if w is not None and hasattr(w, "load_document"):

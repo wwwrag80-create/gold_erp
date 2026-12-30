@@ -214,6 +214,8 @@ class ProductionScreen(EditModeMixin, QtWidgets.QWidget):
         self.tabs.addTab(self._build_urgent(), "⚡ المستعجل")
         self.tabs.currentChanged.connect(
             lambda i: self.load_urgent() if i == 1 else None)
+        from ui.widgets import plan_tabs
+        plan_tabs.inner(self.tabs, "الوارد من التصنيع")
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(self.tabs, 1)

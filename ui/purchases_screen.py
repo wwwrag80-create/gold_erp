@@ -159,7 +159,8 @@ class PurchasesScreen(EditModeMixin, QtWidgets.QWidget):
         fit_combo_width(self.treat, cap=460)
         self.treat.currentIndexChanged.connect(self._on_treat)
         self.desc = kit.LineEdit()
-        self.desc.setPlaceholderText("البيان (اسم الأصل إن كان أصلاً)")
+        # 5.12.143: الترحيل بلا بيانٍ مسموح
+        self.desc.setPlaceholderText("اختياري — أو اسم الأصل إن كان أصلاً")
         self.life = kit.SpinBox()
         self.life.setRange(0, 600)
         self.life.setSuffix(" شهراً")

@@ -108,6 +108,8 @@ class SuperAdminScreen(QtWidgets.QWidget):
     # لو تُرك الجهاز مفتوحاً لا تُفتح بنقرة.
     # 5.0: **كلمة مرور المدير العام نفسه** لا رمزٌ ثابت مكتوبٌ في الشيفرة
     # — كان الرمز مقروءاً لكل من رأى الشيفرة أو فكّ الملف التنفيذي.
+    # 5.12.143: أو رمزٌ يضعه هو للشاشة (`services/screen_code`) — بصمتُه على
+    # جهازه وحده.
     _unlocked = False
 
     @staticmethod
@@ -146,27 +148,33 @@ class SuperAdminScreen(QtWidgets.QWidget):
 
     @classmethod
     def request_access(cls, parent=None, username=None):
-        """يطلب كلمة مرور المدير العام — مرة واحدة لكل تشغيل."""
-        if cls._unlocked:
-            return True
-        from PyQt5 import QtWidgets as _W
+        """يطلب رمز الشاشة (5.12.143) — وبلا رمزٍ موضوع كلمة مرور المدير
+        العام. مرة واحدة لكل تشغيل."""
         if username is None:
             username = ((getattr(parent, "user", None) or {})
                         .get("username") or "")
-        code, ok = _W.QInputDialog.getText(
-            parent, "الإدارة العليا",
-            "هذه الشاشة تدير النظام السحابي وكل المشتركين.\n"
-            f"أدخل كلمة مرور حسابك ({username}) للمتابعة:",
-            _W.QLineEdit.Password)
-        if not ok:
+        if cls._unlocked is True or (username and cls._unlocked == username):
+            return True
+        from ui.screen_code_dialog import AccessDialog
+        dlg = AccessDialog(parent, username, cls._password_ok)
+        if dlg.exec_() != QtWidgets.QDialog.Accepted:
             return False
-        if not cls._password_ok(username, str(code)):
-            _W.QMessageBox.warning(
-                parent, "كلمة مرور غير صحيحة",
-                "كلمة المرور غير صحيحة — لم تُفتح الشاشة.")
-            return False
-        cls._unlocked = True
+        cls._unlocked = username
+        if dlg.forgot:              # نسي رمزه ودخل بكلمة مروره: يضع غيره
+            cls.change_code(parent, username, verified=True)
         return True
+
+    @classmethod
+    def change_code(cls, parent, username, verified=False):
+        """«🔑 تغيير رمز الشاشة»."""
+        from ui.screen_code_dialog import CodeDialog
+        dlg = CodeDialog(parent, username, cls._password_ok, verified)
+        if dlg.exec_() == QtWidgets.QDialog.Accepted:
+            kit.notify(parent, dlg.done_text)
+
+    def title_widgets(self):
+        """زرّ الرمز بجوار اسم الشاشة في الشريط العلوي."""
+        return [self.btn_code]
 
     _fetched = QtCore.pyqtSignal(object)
 
@@ -177,6 +185,14 @@ class SuperAdminScreen(QtWidgets.QWidget):
         self._load_no = 0            # رقم آخر جلبٍ — فلا تكتب نتيجةٌ أقدم
         self._fetching = False
         self._fetched.connect(self._on_fetched)
+
+        # 5.12.143: رمزٌ لهذه الشاشة وحدها يضعه المدير ويغيّره
+        self.btn_code = kit.PushButton("🔑 تغيير رمز الشاشة")
+        self.btn_code.setObjectName("ghost")
+        self.btn_code.setToolTip("الرمز الذي تُفتح به هذه الشاشة على هذا"
+                                 " الجهاز — غير كلمة مرور الدخول")
+        self.btn_code.clicked.connect(lambda *_: self.change_code(
+            self, (self.user or {}).get("username") or ""))
 
         tabs = QtWidgets.QTabWidget()
         tabs.addTab(self._users_tab(), "الحسابات")

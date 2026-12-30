@@ -17,7 +17,8 @@ from database.database import db
 from models import entities, inventory, invoices, pending, stock_home
 from models.accounts import acc_id
 from models.inventory import BULK_LABEL, is_bulk_no
-from services import drafts
+from services import drafts, plan
+from ui.widgets import plan_tabs
 from ui.widgets.draft_keeper import keep as keep_draft
 from services import gold_math, karat_view as kv
 from ui.widgets.common import (busy, cell, confirm_post, posted, ask,
@@ -711,6 +712,9 @@ class SalesScreen(QtWidgets.QWidget):
     DRAFT = DRAFT_KEY
     PREF = "sales"
     KINDS = (("فاتورة بيع", "sale"), ("مرتجع بيع", "sale_return"))
+    # 5.12.143: أقسامها في خطة الحساب — نوع العملية والمعلّقات
+    PLAN_KEY = "مبيعات/مرتجعات"
+    PLAN_KINDS = {"sale": "فاتورة مبيعات", "sale_return": "مرتجع مبيعات"}
     HELD_KINDS = {"sale": "مبيعات", "sale_return": "مرتجع"}
     PARTY = "العميل"
     SECTION_TITLE = "المبيعات والمرتجعات والتحويلات الداخلية — فوترة ZATCA"
@@ -755,6 +759,10 @@ class SalesScreen(QtWidgets.QWidget):
         self.tabs = TitledSections(self.SECTION_TITLE)
         self.tabs.addTab(issue, "إصدار فاتورة")
         self.tabs.addTab(self._build_held(), "⏸ المعلّقات")
+        plan_tabs.inner(self.tabs, self.PLAN_KEY,
+                        [tuple(self.PLAN_KINDS.values()), "المعلّقات"])
+        if not plan.section_on(self.PLAN_KEY, "المعلّقات"):
+            self.btn_hold.hide()
         self.tabs.currentChanged.connect(
             lambda i: self.load_held() if i == 1 else None)
 
@@ -774,6 +782,7 @@ class SalesScreen(QtWidgets.QWidget):
         self.kind = kit.ComboBox()
         for _lbl, _k in self.KINDS:
             self.kind.addItem(_lbl, _k)
+        plan_tabs.limit(self.kind, self.PLAN_KEY, self.PLAN_KINDS)
         self.kind.setMinimumWidth(118)
         self.kind.currentIndexChanged.connect(self.clear_items)
         self.kind.currentIndexChanged.connect(self._clear_held)
@@ -1391,6 +1400,7 @@ class SalesScreen(QtWidgets.QWidget):
         """يعيد المعلّقة إلى «إصدار فاتورة» لاستكمالها وترحيلها."""
         try:
             r = self._held_selected()
+            plan.need_section(self.PLAN_KEY, self.PLAN_KINDS[r["kind"]])
             if self.items and self._held_id != r["id"] and not ask(
                     self, "في «إصدار فاتورة» بنودٌ لم تُرحَّل — ستُستبدل"
                           " بالفاتورة المعلّقة. متابعة؟"):
@@ -1650,7 +1660,8 @@ class SalesScreen(QtWidgets.QWidget):
     def apply_draft(self, d):
         """يعيد بناء الشاشة من مسوّدة — بتجاهل ما لم يعد موجوداً."""
         from models import line_photos
-        if not d or not d.get("items"):
+        if not d or not d.get("items") or self.kind.findData(
+                d.get("kind") or "sale") < 0:
             return False
         items = []
         try:
@@ -2519,6 +2530,7 @@ class SalesScreen(QtWidgets.QWidget):
                         + ("المشتريات/مرتجع المشتريات"
                            if invoices.trade_of(inv) == "purchase"
                            else "المبيعات والمرتجعات"))
+                plan.need_section(self.PLAN_KEY, self.PLAN_KINDS[inv["kind"]])
                 cart = []
                 for it in items:
                     wo = conn.execute("SELECT * FROM work_orders WHERE id=?",

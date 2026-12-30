@@ -11,13 +11,17 @@ from PyQt5 import QtCore, QtWidgets
 from services import plan
 from ui import kit
 
+# اسم الشاشة أو القسم — نصّ الصف يحمل معه عدد الأقسام المختارة
+NAME_ROLE = QtCore.Qt.UserRole + 1
+
 _NOTES = {
-    plan.FACTORY: "شامل: كل الشاشات — التصنيع والوارد والمبيعات والحسابات.",
-    plan.SHOP: "محلات: كل شاشات البيع والحسابات — بلا شاشات الورشة "
-               "والتصنيع.",
-    plan.CUSTOMER: "عميل: يبيع ويرتجع أي طقم بباركوده ووزنه مباشرةً من "
-                   "شاشة المبيعات — بلا حاجةٍ إلى شاشة الوارد. ويرى كشوفه "
-                   "وسنداته.",
+    # 5.12.143: لكل نوعٍ شاشاته وطريقة بيعه (`plan.PRESETS` · `free_sets`)
+    plan.FACTORY: "شامل: كل الشاشات مع الورشة والوارد. والطقم يدخل الخزنة "
+                  "أولاً ثم يُباع منها.",
+    plan.SHOP: "محلات: كل شاشات البيع والحسابات بلا شاشات الورشة. ويبيع أي "
+               "طقم بباركوده أو بوزنه وحده، ولو لم يُسجَّل من قبل.",
+    plan.CUSTOMER: "عميل: الأساسيات — مبيعات ومشتريات وسندات وكشوف. ويبيع "
+                   "بباركودٍ أو بوزنٍ وحده كالمحلات.",
 }
 
 
@@ -46,6 +50,11 @@ class PlanDialog(QtWidgets.QDialog):
         self._items = {}
         # 5.12.102: الأقسام التي بداخل الشاشة تُختار معها واحداً واحداً
         self._subs = {}
+        # 5.12.143: وأقسام باقي الشاشات (التبويبات وأنواع العملية) كذلك
+        self._inner = {}
+        self._kids = {}           # الشاشة ← صفوف أقسامها كلها
+        self._opened = set()      # الشاشات المعروضة أقسامها
+        self._just = None         # صفٌّ تغيّرت علامته بالنقرة نفسها
         self._syncing = False
         for head, names in (("الشاشات الرئيسية", plan.MAIN_SCREENS),
                             ("الإدارة والتقارير", plan.ADMIN_SCREENS)):
@@ -60,23 +69,31 @@ class PlanDialog(QtWidgets.QDialog):
                 it.setFlags(QtCore.Qt.ItemIsEnabled
                             | QtCore.Qt.ItemIsUserCheckable)
                 it.setCheckState(QtCore.Qt.Unchecked)
+                it.setData(NAME_ROLE, n)
                 self.screens.addItem(it)
                 self._items[n] = it
-                for s in plan.SUB_SCREENS.get(n, ()):
-                    ch = QtWidgets.QListWidgetItem(f"        ⮐  {s}")
-                    ch.setFlags(QtCore.Qt.ItemIsEnabled
-                                | QtCore.Qt.ItemIsUserCheckable)
-                    ch.setCheckState(QtCore.Qt.Unchecked)
-                    ch.setToolTip(f"{n} ← {s}")
-                    ch.setData(QtCore.Qt.UserRole, n)
-                    self.screens.addItem(ch)
-                    self._subs[plan.sub_key(n, s)] = ch
+                self._kids[n] = []
+                for group, names_ in ((self._inner, plan.INNER.get(n, ())),
+                                      (self._subs,
+                                       plan.SUB_SCREENS.get(n, ()))):
+                    for s in names_:
+                        ch = QtWidgets.QListWidgetItem(f"        ⮐  {s}")
+                        ch.setFlags(QtCore.Qt.ItemIsEnabled
+                                    | QtCore.Qt.ItemIsUserCheckable)
+                        ch.setCheckState(QtCore.Qt.Unchecked)
+                        ch.setToolTip(f"{n} ← {s}")
+                        ch.setData(QtCore.Qt.UserRole, n)
+                        ch.setData(NAME_ROLE, s)
+                        self.screens.addItem(ch)
+                        group[plan.sub_key(n, s)] = ch
+                        self._kids[n].append(ch)
         self.screens.itemChanged.connect(self._item_changed)
+        self.screens.itemClicked.connect(self._item_clicked)
         b_all = kit.PushButton("تحديد الكل")
-        b_all.clicked.connect(lambda: self._check(plan.ALL_SCREENS,
-                                                  plan.ALL_SUBS))
+        b_all.clicked.connect(lambda *_: self._check(plan.ALL_SCREENS,
+                                                     plan.ALL_SUBS))
         b_none = kit.PushButton("مسح الكل")
-        b_none.clicked.connect(lambda: self._check(()))
+        b_none.clicked.connect(lambda *_: self._check(()))
         b_def = kit.PushButton("شاشات النوع الافتراضية")
         b_def.clicked.connect(self._preset)
         sb = QtWidgets.QHBoxLayout()
@@ -85,14 +102,18 @@ class PlanDialog(QtWidgets.QDialog):
         b_subs.setToolTip("يحدد كل الأقسام التي بداخل الشاشات المختارة —"
                           " ثم أزل ما لا تريده")
         b_subs.clicked.connect(self._check_subs)
+        self.b_open = kit.PushButton("")
+        self.b_open.setObjectName("ghost")
+        self.b_open.clicked.connect(self._open_all)
         sb.addWidget(b_all)
         sb.addWidget(b_none)
         sb.addWidget(b_def)
         sb.addWidget(b_subs)
         sb.addStretch(1)
         self.sub_note = QtWidgets.QLabel(
-            "لا يظهر في نظامه إلا ما تحدده هنا — والشاشات التي بداخل شاشةٍ"
-            " (⮐) لا تظهر إلا إذا حددتها.")
+            "لا يظهر في نظامه إلا ما تحدده هنا. اضغط اسم الشاشة التي بجانبها"
+            " «أقسام» لتظهر أقسامها (⮐): حدّد قسماً واحداً منها فيظهر وحده"
+            " باسمه بدل الشاشة كلها.")
         self.sub_note.setObjectName("cardSub")
         self.sub_note.setWordWrap(True)
 
@@ -169,7 +190,11 @@ class PlanDialog(QtWidgets.QDialog):
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.addLayout(form)
-        lay.addWidget(QtWidgets.QLabel("الشاشات التي تظهر في نظامه:"))
+        cap = QtWidgets.QHBoxLayout()
+        cap.addWidget(QtWidgets.QLabel("الشاشات التي تظهر في نظامه:"))
+        cap.addStretch(1)
+        cap.addWidget(self.b_open)
+        lay.addLayout(cap)
         lay.addWidget(self.screens, 1)
         lay.addWidget(self.sub_note)
         lay.addLayout(sb)
@@ -179,7 +204,7 @@ class PlanDialog(QtWidgets.QDialog):
         if cur:
             i = self.kind.findData(cur["type"])
             self.kind.setCurrentIndex(max(0, i))
-            self._check(*plan.effective(cur))
+            self._check(*plan.effective(cur), plan.effective_inner(cur))
             if cur["expires_at"]:
                 self.expires.setDate(QtCore.QDate.fromString(
                     cur["expires_at"], "yyyy-MM-dd"))
@@ -193,6 +218,9 @@ class PlanDialog(QtWidgets.QDialog):
         else:
             self._preset()
         self._note()
+        # الشاشة المختار بعضُ أقسامها تُفتح أقسامها — فيُرى ما اختير منها
+        self._opened = {n for n in self._items if self._partial(n)}
+        self._show_kids()
         self.kind.currentIndexChanged.connect(self._kind_changed)
 
     # ── سلوك ──
@@ -208,42 +236,125 @@ class PlanDialog(QtWidgets.QDialog):
         self._check(plan.PRESETS.get(k, plan.ALL_SCREENS),
                     plan.preset_subs(k))
 
-    def _check(self, names, subs=()):
+    def _check(self, names, subs=(), inner=None):
+        """`inner` بلا قيمة: كل أقسام الشاشات المحددة."""
         names, subs = set(names or ()), set(subs or ())
+        inner = {k for k in self._inner if k.split(" ‹ ", 1)[0] in names} \
+            if inner is None else set(inner)
         self._syncing = True
         try:
-            for group, want in ((self._items, names), (self._subs, subs)):
+            for group, want in ((self._items, names), (self._subs, subs),
+                                (self._inner, inner)):
                 for n, it in group.items():
                     it.setCheckState(QtCore.Qt.Checked if n in want
                                      else QtCore.Qt.Unchecked)
         finally:
             self._syncing = False
+        self._show_kids()
 
     def _check_subs(self):
         """يحدد أقسام الشاشات المختارة كلها."""
-        for it in self._subs.values():
-            par = self._items[it.data(QtCore.Qt.UserRole)]
-            if par.checkState() == QtCore.Qt.Checked:
-                it.setCheckState(QtCore.Qt.Checked)
+        for n, it in self._items.items():
+            if it.checkState() == QtCore.Qt.Checked:
+                for ch in self._kids[n]:
+                    ch.setCheckState(QtCore.Qt.Checked)
 
     def _item_changed(self, it):
         """القسم بلا شاشته لا يُفتح: تحديده يحدد شاشته، وإزالة الشاشة تزيل
-        أقسامها."""
+        أقسامها. وتحديد الشاشة يحدد أقسامها كلها (5.12.143) إلا الشاشات التي
+        في سهمها — وإزالة آخر قسمٍ منها تزيلها."""
         if self._syncing:
             return
         self._syncing = True
+        ON, OFF = QtCore.Qt.Checked, QtCore.Qt.Unchecked
         try:
             par = it.data(QtCore.Qt.UserRole)
-            on = it.checkState() == QtCore.Qt.Checked
+            on = it.checkState() == ON
+            name = it.data(NAME_ROLE)
             if par:
                 if on:
-                    self._items[par].setCheckState(QtCore.Qt.Checked)
-            elif not on:
-                for k in plan.SUB_SCREENS.get(it.text(), ()):
-                    self._subs[plan.sub_key(it.text(), k)].setCheckState(
-                        QtCore.Qt.Unchecked)
+                    self._items[par].setCheckState(ON)
+                if par in plan.INNER:
+                    self._fit(par, name if on else "")
+            else:
+                for k, ch in list(self._subs.items()) + list(
+                        self._inner.items()):
+                    if ch.data(QtCore.Qt.UserRole) == name and (
+                            not on or k in self._inner):
+                        ch.setCheckState(ON if on else OFF)
+                self._opened |= {name} if on and self._kids[name] else set()
+            self._just = it
         finally:
             self._syncing = False
+        self._show_kids()
+
+    def _fit(self, par, picked=""):
+        """أقسام الشاشة بعد تغيير واحدٍ منها: ما لا يعمل وحده (المعلّقات)
+        يُحدَّد معه ما يحتاجه أو يُزال معه — والشاشة بلا أي قسمٍ تُزال."""
+        ON = QtCore.Qt.Checked
+        rows = {k.split(" ‹ ", 1)[1]: ch for k, ch in self._inner.items()
+                if ch.data(QtCore.Qt.UserRole) == par}
+        need = plan.NEEDS.get(plan.sub_key(par, picked))
+        if need and not any(rows[n].checkState() == ON for n in need):
+            rows[need[0]].setCheckState(ON)
+        got = [s for s, ch in rows.items() if ch.checkState() == ON]
+        for s in set(got) - set(plan.fit_needs(par, got)):
+            rows[s].setCheckState(QtCore.Qt.Unchecked)
+        if not any(ch.checkState() == ON for ch in self._kids[par]):
+            self._items[par].setCheckState(QtCore.Qt.Unchecked)
+
+    # ── أقسام كل شاشة: مطويةٌ تحت اسمها، ويُقال كم اختير منها ──
+    def _rows(self, name):
+        """صفوف أقسام الشاشة المعروضة لنوع النظام المختار."""
+        ok = set(plan.inner_names(name, self.kind.currentData()))
+        return [ch for ch in self._kids[name]
+                if plan.sub_key(name, ch.data(NAME_ROLE)) in self._subs
+                or ch.data(NAME_ROLE) in ok]
+
+    def _partial(self, name):
+        rows = self._rows(name)
+        n = sum(1 for c in rows if c.checkState() == QtCore.Qt.Checked)
+        return 0 < n < len(rows)
+
+    def _show_kids(self):
+        """يعرض أقسام الشاشات المفتوحة ويطوي غيرها — وعدد المختار منها."""
+        was, self._syncing = self._syncing, True
+        try:
+            for name, it in self._items.items():
+                if not self._kids[name]:
+                    continue
+                rows, open_ = self._rows(name), name in self._opened
+                n = sum(1 for c in rows
+                        if c.checkState() == QtCore.Qt.Checked)
+                on = it.checkState() == QtCore.Qt.Checked
+                it.setText(f"{name}    {'▾' if open_ else '◂'} " + (
+                    ("قسمان" if len(rows) == 2 else f"{len(rows)} أقسام") if not on or n == len(rows)
+                    # بلا قسمٍ محدد: تُفتح على أولها وحده (`plan.sections`)
+                    else f"أول قسمٍ فقط من {len(rows)}" if not n
+                    else f"المختار {n} من {len(rows)}"))
+                it.setToolTip("اضغط الاسم لتظهر أقسام هذه الشاشة أو تُطوى")
+                for ch in self._kids[name]:
+                    ch.setHidden(not open_ or ch not in rows)
+        finally:
+            self._syncing = was
+        self.b_open.setText("طيّ الأقسام" if self._opened
+                            else "عرض كل الأقسام")
+
+    def _item_clicked(self, it):
+        """النقر على الاسم يفتح أقسام الشاشة أو يطويها — والنقر على العلامة
+        يحدد فقط."""
+        just, self._just = self._just, None
+        name = it.data(NAME_ROLE)
+        if just is it or it.data(QtCore.Qt.UserRole) \
+                or not self._kids.get(name):
+            return
+        self._opened ^= {name}
+        self._show_kids()
+
+    def _open_all(self, *_):
+        self._opened = set() if self._opened else {
+            n for n, kids in self._kids.items() if kids}
+        self._show_kids()
 
     def _extend(self, months):
         base = self.expires.date()
@@ -276,6 +387,11 @@ class PlanDialog(QtWidgets.QDialog):
         return [k for k, it in self._subs.items()
                 if it.checkState() == QtCore.Qt.Checked]
 
+    def checked_inner(self):
+        """أقسام باقي الشاشات المحددة (5.12.143)."""
+        return [k for k, it in self._inner.items()
+                if it.checkState() == QtCore.Qt.Checked]
+
     def delete_ok(self):
         return bool(self.delete_btn.currentData())
 
@@ -287,7 +403,9 @@ class PlanDialog(QtWidgets.QDialog):
         # أي تحديث تظهر له أيضاً. وإلا المختار بالضبط (5.12.102)
         scr = plan.pack_screens(self.checked(), self.checked_subs(),
                                 no_delete=not self.delete_ok(),
-                                no_cloud=not self.cloud_ok())
+                                no_cloud=not self.cloud_ok(),
+                                inner=self.checked_inner(),
+                                kind_=self.kind.currentData())
         exp = ""
         if not self.unlimited.isChecked():
             from ui.widgets.common import dstr

@@ -230,6 +230,8 @@ class EntitiesScreen(QtWidgets.QWidget):
         self.tabs.addTab(dir_page, "📒 دليل جهات التعامل")
         self.tabs.addTab(terms_page, "⚖ شروط التعامل")
         self.tabs.tabBar().setCurrentIndex(0)
+        from ui.widgets import plan_tabs
+        plan_tabs.inner(self.tabs, "التكويد الموحّد لجهات التعامل")
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(self.tabs, 1)
         self._type_changed()

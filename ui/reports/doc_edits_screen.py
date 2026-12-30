@@ -133,6 +133,8 @@ class DocEditsScreen(QtWidgets.QWidget):
         self.tabs.addTab(self.t_rows, "التعديلات")
         self.tabs.addTab(self.t_users, "بالمستخدم")
         self.tabs.addTab(self.t_types, "بنوع المستند")
+        from ui.widgets import plan_tabs
+        plan_tabs.inner(self.tabs, "من عدّل ماذا بعد الترحيل")
 
         # لا فقرات شرحٍ فوق الجدول ولا تحته: الأعمدة تقول نفسها،
         # والجدول أحوج إلى ارتفاع الشاشة
