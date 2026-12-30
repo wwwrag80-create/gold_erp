@@ -849,7 +849,8 @@ def _soft(table):
         if not table.property("softTotals"):
             return False
         from ui import theme
-        return not theme.is_dark(theme.current_theme())
+        return not theme.is_dark(theme.current_theme()) \
+            and not theme.clear()
     except Exception:
         return False
 
@@ -883,6 +884,9 @@ def style_total_row(table, r):
 GROUP_SHADES = {
     "light": {1: ("#4A3B17", "#FFFFFF"), 2: ("#D6C391", "#1C1A17"),
               3: ("#EDE3C8", "#1C1A17")},
+    # «فنية» (5.12.148): الدرجات نفسها صافيةً فاتحة
+    "clear": {1: ("#FAEDC6", "#1F1704"), 2: ("#FDF5DF", "#1F1704"),
+              3: ("#FEFBF1", "#1F1704")},
     "dark": {1: ("#8A6D1D", "#FFFFFF"), 2: ("#4A3F2A", "#FFFFFF"),
              3: ("#342D20", "#FFFFFF")},
 }
@@ -893,6 +897,8 @@ def group_colors(level):
     try:
         from ui import theme
         name = theme.current_theme()
+        if name == "light" and theme.clear():
+            name = "clear"
     except Exception:
         name = "light"
     shades = GROUP_SHADES.get(name) or GROUP_SHADES["light"]

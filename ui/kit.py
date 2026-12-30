@@ -99,16 +99,7 @@ qf, REASON = _load()
 ACTIVE = qf is not None
 
 # مقاس الخط وألوان المظهر — يضبطها `apply` من `ui.theme`
-_STATE = {"scale": 1.0, "dark": False, "translator": None}
-
-
-def _art():
-    """وحدة الواجهة الفنية إن كانت «فنية» مفعّلة — وإلا None (5.12.148)."""
-    try:
-        from ui.widgets import art_frame
-        return art_frame if art_frame.on() else None
-    except Exception:
-        return None
+_STATE = {"scale": 1.0, "dark": False, "clear": False, "translator": None}
 
 
 def status():
@@ -124,7 +115,16 @@ def status():
 
 def _tokens():
     from ui import theme
-    return theme.LIGHT, theme.DARK
+    return theme.palette("light"), theme.DARK
+
+
+def _art():
+    """وحدة الواجهة الفنية إن كانت «فنية» مفعّلة — وإلا None (5.12.148)."""
+    try:
+        from ui.widgets import art_look
+        return art_look if art_look.on() else None
+    except Exception:
+        return None
 
 
 def _px(size):
@@ -235,7 +235,7 @@ def _arabize_calendar(view):
 
 # لون الفعل في Fluent: الوضع الفاتح يأخذه كما هو، والليلي يشتقّ منه
 # درجةً أفتح — فيُعطى ذهباً أعمق لتخرج الدرجة المشتقّة ذهباً لا أصفر.
-THEME_GOLD = {"light": "#9A7B22", "dark": "#B08E2A"}
+THEME_GOLD = {"light": "#9A7B22", "dark": "#B08E2A", "clear": "#96751F"}
 
 
 # ══ لا ترحيلَ مرتين بنقرةٍ متكرّرة (5.1) ══
@@ -399,6 +399,7 @@ def apply(app, name="light", scale=1.0):
     """يزامن Fluent مع مظهر النظام — يُستدعى من `ui.theme.apply`."""
     _STATE["scale"] = float(scale or 1.0)
     _STATE["dark"] = name == "dark"
+    _STATE["clear"] = name != "dark" and _art() is not None
     if not ACTIVE:
         return False
     try:
@@ -410,7 +411,8 @@ def apply(app, name="light", scale=1.0):
         qf.setFontFamilies([fam, "Segoe UI", "Tahoma"])
         qf.setTheme(qf.Theme.DARK if _STATE["dark"] else qf.Theme.LIGHT,
                     lazy=True)
-        qf.setThemeColor(THEME_GOLD["dark" if _STATE["dark"] else "light"],
+        qf.setThemeColor(THEME_GOLD["dark" if _STATE["dark"] else
+                                    "clear" if _STATE["clear"] else "light"],
                          lazy=True)
         _refresh_roots()            # أوراق المكتبة على النوافذ بالوضع الجديد
         RowDelegate._INK.clear()    # حبر الجداول المحفوظ يُقرأ من جديد
@@ -570,9 +572,6 @@ if ACTIVE:
                                 _SPINS, "QAbstractSpinBox"))
             parts.append(_scope(_ss.getStyleSheet(_Part(_date_qss(True)(t))),
                                 ("DateEdit",), "QAbstractSpinBox"))
-        art = _art()
-        if art is not None:
-            parts.append(art.root_qss(t))
         return "\n".join(parts)
 
     _FIELDS = ("LineEdit", "SearchLineEdit", "PasswordLineEdit",
@@ -584,7 +583,12 @@ if ACTIVE:
         النافذة لا ورقةٌ لكل خانة: لا كلفة على فتح الشاشات."""
         from ui import design as _d
         return (", ".join(_FIELDS)
-                + f" {{ border-radius: {_d.RADIUS['ctl']}px; }}")
+                + f" {{ border-radius: {_d.RADIUS['ctl']}px; }}"
+                + (_art().root_qss(_now()) if _art() is not None else ""))
+
+    def _now():
+        light, dark = _tokens()
+        return dark if _STATE["dark"] else light
 
     def _root_qss():
         base = "\n".join(_ss.getStyleSheet(src) for src in _ROOT_SOURCES)
@@ -677,9 +681,6 @@ if ACTIVE:
     def _effective_qss(widget, theme=qf.Theme.AUTO):
         """ورقة المكوّن من مصادره: ما تحمله النافذة يُترك لها، وأوراق
         المكتبة الباقية مقصورةٌ على صنفه، وأوراقنا المخصّصة كما هي."""
-        own = widget.__dict__.get("_kit_own")
-        if own is not None:       # ورقةٌ وضعتها شاشته (`art_frame.own_style`)
-            return own
         compose = _ss.styleSheetManager.source(widget)
         if compose is None:
             return None
@@ -701,6 +702,8 @@ if ACTIVE:
                     _Part(_filtered_content(src, names, theme))))
             else:
                 parts.append(_ss.getStyleSheet(src, theme))
+        if not root and _art() is not None:
+            parts.append(_art().root_qss(_now()))
         return "\n".join(p for p in parts if p and p.strip())
 
     def _set_now(widget, qss):
@@ -933,10 +936,9 @@ if ACTIVE:
             border: 1px solid {t['line']}; }}""" + _art_btn("ghost", t)
 
     def _art_btn(kind, t):
-        """لمعةُ المعدن على الزرّ في «فنية» — لونٌ وحدّ، والمقاس كما هو."""
+        """زرّ «فنية» الفاتح — لونٌ وحدّ، والمقاس كما هو."""
         art = _art()
-        return "" if art is None else art.button_qss(
-            kind, t, t is _tokens()[1])
+        return "" if art is None else art.button_qss(kind, t)
 
     def _primary_dark_qss(t):
         # Fluent يرفع لون الفعل في الوضع الليلي إلى أقصى سطوعه فيخرج
@@ -1099,6 +1101,11 @@ if ACTIVE:
 
         def completer(self):
             return QtWidgets.QLineEdit.completer(self)
+
+        def paintEvent(self, e):
+            if _art() is not None and not self.text():
+                _art().hint_ink(self)
+            super().paintEvent(e)
 
         def _showCompleterMenu(self):
             # قائمة إكمال المكتبة **معطّلة** (5.1.1): الإكمال هنا إكمال Qt
@@ -1324,10 +1331,20 @@ if ACTIVE:
             except Exception:
                 pass
 
+    def _soft_edge(c):
+        """حدُّ المربّع والدائرة في «فنية»: ذهبيٌّ بدل الأسود الشفاف."""
+        c = QtGui.QColor(c)
+        if _STATE["clear"] and c.rgb() & 0xFFFFFF == 0 and c.alpha() > 40:
+            return QtGui.QColor(178, 146, 62, 150 if c.alpha() < 60 else 255)
+        return c
+
     class CheckBox(qf.CheckBox):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self.setCursor(QtCore.Qt.PointingHandCursor)
+
+        def _borderColor(self):
+            return _soft_edge(super()._borderColor())
 
     class RadioButton(qf.RadioButton):
         """زرّ اختيار Fluent — الدائرة يمين النصّ بالعربية.
@@ -1340,6 +1357,10 @@ if ACTIVE:
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self.setCursor(QtCore.Qt.PointingHandCursor)
+
+        def _drawCircle(self, p, center, radius, thick, edge, fill):
+            super()._drawCircle(p, center, radius, thick, _soft_edge(edge),
+                                fill)
 
         def paintEvent(self, e):
             if not _rtl(self):
@@ -1471,6 +1492,8 @@ if ACTIVE:
         def paintEvent(self, e):
             super().paintEvent(e)
             if self.isEditable():
+                if _art() is not None and not self.currentText():
+                    _art().hint_ink(self.lineEdit())
                 return
             # سهم Fluent الرفيع في طرف الخانة بدل سهم Qt الرمادي
             p = QtGui.QPainter(self)
@@ -1529,6 +1552,12 @@ if ACTIVE:
         def _drawBackground(self, painter, option, index):
             r = 5
             view = self.parent()
+            if _STATE["clear"]:
+                # «فنية»: تظليل الصفوف ذهبيٌّ خفيف بدل الرمادي (5.12.148)
+                c = painter.brush().color()
+                if c.rgb() & 0xFFFFFF == 0 and c.alpha() < 60:
+                    painter.setBrush(QtGui.QColor(222, 184, 74,
+                                                  min(90, c.alpha() * 4)))
             first, last = self._edge_cols(view)
             col = index.column()
             rtl = view.isRightToLeft()
@@ -1625,7 +1654,7 @@ if ACTIVE:
             font-size: {_px(17)}px; font-weight: 500; }}
         QTableView[isBorderVisible=true] {{ border: 1px solid {t['line']}; }}
         QTableView::item {{ padding: 8px 5px; }}""" + (
-            _art().table_qss(t) if _art() is not None else "")
+            _art().table_qss() if _art() is not None else "")
     _header_qss.kit_root = "table"
 
     from qfluentwidgets.components.widgets import table_view as _qtv
@@ -1702,15 +1731,20 @@ if ACTIVE:
     class _TableKit:
         """ما يلزم جداول Fluent لتقوم مقام جداول النظام."""
 
+        def setStyleSheet(self, qss):
+            # 5.12.148: جدولٌ مخفيّ عند تبديل المظهر يُؤجَّل تنسيقه إلى أول
+            # رسمة؛ ومن ألبسته شاشته ورقته بعد التبديل فهي الأحدث — لا
+            # تُمحى بالمؤجَّل («ملخص قسم التصنيع» كان يفقد شكله)
+            if self.property("dirty-qss"):
+                self.setProperty("dirty-qss", False)
+            QtWidgets.QWidget.setStyleSheet(self, qss)
+
         def _kit_init(self):
             # الرسّام رسّامنا من البداية (`_qtv.TableItemDelegate` أدناه) —
             # كان الجدول يبني رسّام المكتبة ثم يُستبدل، فيبقى مرشّحا
             # تلميحاته يعترضان كل حدثٍ في الجدول بلا عمل
             if not isinstance(self.itemDelegate(), RowDelegate):
                 self.setItemDelegate(RowDelegate(self))
-            # 5.12.148: رأسٌ يعرف «فنية» — وفي «عادية» رأسُ Qt نفسه
-            from ui.widgets import art_frame
-            self.setHorizontalHeader(art_frame.Header(self))
             self.setBorderVisible(True)
             # استدارة الحواف في ورقة الرأس نفسها (`QTableView { border-radius }`)
             # — `setBorderRadius` كان يضيف للجدول ورقةً خاصّة ثالثة
@@ -1802,19 +1836,8 @@ if ACTIVE:
             # شبكة الخطوط تقطع الصفوف المستديرة؛ الفصل بتناوب الألوان
             QtWidgets.QTableView.setShowGrid(self, False)
 
-        def setSpan(self, *a):
-            self._kit_spans = True        # خطوط الأعمدة لا تعبر خليةً ممتدّة
-            super().setSpan(*a)
-
         def paintEvent(self, e):
-            art = _art()
-            if art is None:
-                super().paintEvent(e)
-                paint_empty(self)
-                return
-            art.table_ground(self, e)
             super().paintEvent(e)
-            art.table_columns(self, e)
             paint_empty(self)
 
         def viewportEvent(self, e):

@@ -24,9 +24,10 @@ def mats():
         p.inputs['Coat Weight'].default_value = coat
         p.inputs['Metallic'].default_value = metalic
         M[n] = m
-    ena('gr', (.006, .20, .075)); ena('nv', (.012, .05, .16)); ena('rd', (.42, .008, .012))
+    # 5.12.148: مينا فاتحة صافية — لا كحليّ ولا بنيّ داكن في أي مجسّم
+    ena('gr', (.045, .42, .19)); ena('nv', (.13, .36, .66)); ena('rd', (.66, .05, .06))
     ena('pa', (.86, .80, .66), .55, .1); ena('wh', (.9, .88, .82), .3, .4)
-    ena('ink', (.05, .035, .02), .5, .2); ena('le', (.05, .018, .008), .42, .4)
+    ena('ink', (.22, .15, .08), .5, .2); ena('le', (.46, .25, .11), .42, .4)
     for n, c, ior in (('dia', (1, 1, 1), 2.3), ('em', (.02, .45, .17), 1.6), ('gl', (.9, .97, 1), 1.2)):
         m = bpy.data.materials.new(n); m.use_nodes = True
         p = m.node_tree.nodes['Principled BSDF']; p.inputs['Base Color'].default_value = (*c, 1)
@@ -400,6 +401,12 @@ SC = {k[2:]: v for k, v in list(globals().items()) if k.startswith('s_')}
 
 def one(name, out, sm, w=480, h=320):
     s = reset(w, h, sm); mats(); SC[name]()
+    # زجاج العدسة والساعة الرملية والألماسة يُرى ما خلفه: بلا هذا يظهر أسود (5.12.148)
+    s.cycles.film_transparent_glass = name in ('analysis', 'yearend', 'home')
+    if name == 'home':              # الألماسة تعكس ما حولها: سماءٌ مضيئة لا عتمة
+        bg = s.world.node_tree.nodes['Background']
+        for ln in list(bg.inputs['Color'].links): s.world.node_tree.links.remove(ln)
+        bg.inputs['Color'].default_value = (.80, .90, 1, 1); bg.inputs['Strength'].default_value = .75
     area((-4, -3.5, 5), (0, 0, .8), 1.6, 230, (1, .97, .92)); area((5, -1.5, 3.2), (.3, 0, .8), 1, 120, (1, .92, .8), 4)
     area((0, 5, 3.6), (0, 0, 1), 5, 190, (.9, .95, 1), 1.0); area((0, -7, 1.0), (0, 0, 1), 5, 120, (1, .96, .9), 1.7)
     area((0, -7, -2.0), (0, 0, .8), 6, 85, (1, .90, .74), 1.8)            # وجه الذهب القائم يعكس ما تحته

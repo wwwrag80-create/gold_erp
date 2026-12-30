@@ -51,6 +51,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 LOOP = "gold_loop.webp"
 POSTER = "gold_poster.jpg"
+LIGHT_POSTER = "gold_light.jpg"     # 5.12.148: المشهد الفاتح (فنية)
 # المشهد مؤلَّف ليقع الذهب في ثلثه الأيسر: إن ضاقت الشاشة عن نسبة
 # المقطع (16:10 أو 4:3) يُقصّ من حول هذه النقطة فيبقى الذهب ظاهراً
 ANCHOR_X = 0.36
@@ -424,6 +425,10 @@ class CinemaStage(QtWidgets.QWidget):
     """
 
     uses_overlay = False        # الحواف يرسمها بنفسه: تعتيمٌ ناعم بلا إطار
+    poster = POSTER
+    NIGHT = "#050403"           # ما تحت المشهد قبل أن يظهر
+    VEIL = (0, 0, 0)            # والستارة التي ينقشع عنها ويعود إليها
+    SKY = ("#0B0906", "#020201")       # إن غابت الصورة: تدرّجٌ بلا رسم
     # أول إطارٍ يُرسم فعلاً: المسرح يغطّي البوابة كلها فلا تُرسم هي —
     # فيُعلن هو أول رسمٍ نيابةً عنها (شاشة بدء الـexe تُغلق عليه)
     first_paint = QtCore.pyqtSignal()
@@ -456,7 +461,7 @@ class CinemaStage(QtWidgets.QWidget):
         self.reveal = 1.0
         self.settle = 0.0
 
-        p = asset(POSTER)
+        p = asset(self.poster)
         img = QtGui.QImage(str(p)) if p else QtGui.QImage()
         self._poster = None if img.isNull() else img
         self._movie = None
@@ -645,7 +650,7 @@ class CinemaStage(QtWidgets.QWidget):
         sy = min(max(0.0, ih * ANCHOR_Y - vh * ANCHOR_Y), ih - vh)
         src = QtCore.QRectF(sx, sy, vw, vh)
         pm = QtGui.QPixmap(W, H)
-        pm.fill(QtGui.QColor("#050403"))
+        pm.fill(QtGui.QColor(self.NIGHT))
         p = QtGui.QPainter(pm)
         p.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, True)
         p.drawImage(QtCore.QRectF(0, 0, W, H), img, src)
@@ -694,7 +699,7 @@ class CinemaStage(QtWidgets.QWidget):
         # الظهور من العتمة والخروج إليها — طبقةٌ سوداء تخفّ وتشتدّ
         dark = (1.0 - self.reveal) + 0.88 * self.exit
         if dark >= 0.999:
-            p.fillRect(self.rect(), QtCore.Qt.black)     # لا شيء يُرى بعد
+            p.fillRect(self.rect(), QtGui.QColor(*self.VEIL))   # لا شيء بعد
             p.end()
             self._announce()
             return
@@ -707,7 +712,7 @@ class CinemaStage(QtWidgets.QWidget):
                 and self._movie.state() == QtGui.QMovie.Running:
             # أول إطارٍ يُجهَّز الآن — والمشهد ما زال في عتمة ظهوره، فلا
             # يُحجَّم البديل الساكن على خيط الواجهة لأجل أجزاءٍ من الثانية
-            p.fillRect(self.rect(), QtGui.QColor("#050403"))
+            p.fillRect(self.rect(), QtGui.QColor(self.NIGHT))
             p.end()
             self._announce()
             return
@@ -732,13 +737,13 @@ class CinemaStage(QtWidgets.QWidget):
                 p.drawPixmap(0, 0, self._scaled)
             else:
                 g = QtGui.QLinearGradient(0, 0, 0, h)
-                g.setColorAt(0.0, QtGui.QColor("#0B0906"))
-                g.setColorAt(1.0, QtGui.QColor("#020201"))
+                g.setColorAt(0.0, QtGui.QColor(self.SKY[0]))
+                g.setColorAt(1.0, QtGui.QColor(self.SKY[1]))
                 p.fillRect(self.rect(), QtGui.QBrush(g))
             p.drawImage(0, 0, self._shade_for(w, h))
         if dark > 0.004:
             p.fillRect(self.rect(),
-                       QtGui.QColor(0, 0, 0, int(255 * min(1.0, dark))))
+                       QtGui.QColor(*self.VEIL, int(255 * min(1.0, dark))))
         p.end()
         self._announce()
 
@@ -753,3 +758,27 @@ class CinemaStage(QtWidgets.QWidget):
         if self.mode != "movie":
             self._rescale()
         self.update()
+
+
+class LightStage(CinemaStage):
+    """شاشة الدخول الفاتحة (5.12.148) لمن اختار «فنية»: سبائك وأطقمٌ على أرضٍ
+    عاجية مضيئة — لا سوادَ ولا عتمة: تظهر من البياض وتعود إليه.
+
+    صورةٌ ساكنة: لا مقطعَ يُفكّ ولا كرتَ شاشةٍ يُنتظر، فهي الأخفّ والأسرع."""
+
+    poster = LIGHT_POSTER
+    NIGHT = "#FEFBF4"
+    VEIL = (254, 251, 244)
+    SKY = ("#FFFFFF", "#FAF1DB")
+
+    def _open_movie(self):
+        return None
+
+    def _zoom(self):
+        return 1.0              # الساكن لا يُعاد تحجيمه في كل إطار
+
+    def _build_shade(self, w, h):
+        """لا تعتيم: الصورة نفسها تصفو جهة الحقول."""
+        img = QtGui.QImage(1, 1, QtGui.QImage.Format_ARGB32_Premultiplied)
+        img.fill(QtCore.Qt.transparent)
+        return img

@@ -19,7 +19,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from services import karat_view as kv
 from services import numfmt as _nf
-from ui.widgets.art_frame import PlainTable
+from ui import theme
 
 COLS = (4, 5, 6)
 ROLE = QtCore.Qt.UserRole
@@ -83,7 +83,8 @@ class _CardDelegate(QtWidgets.QStyledItemDelegate):
         hover = bool(option.state & QtWidgets.QStyle.State_MouseOver)
         sel = bool(option.state & QtWidgets.QStyle.State_Selected)
         painter.setPen(QtGui.QPen(QtGui.QColor(
-            "#C9A44C" if (hover or sel) else "#E7DDC6"), 1.4))
+            "#C9A44C" if (hover or sel) else
+            "#FFFFFF" if theme.clear() else "#E7DDC6"), 1.4))
         painter.setBrush(QtGui.QColor("#FFFFFF"))
         painter.drawRoundedRect(QtCore.QRectF(r), 12, 12)
 
@@ -472,7 +473,7 @@ class ModelDetailsDialog(QtWidgets.QDialog):
         bl.addWidget(self.img, 1)
         self._load_image()
 
-        self.table = PlainTable(0, 4)
+        self.table = QtWidgets.QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(
             ["الباركود", f"الوزن المقيد ({kv.unit()})", "المكان",
              "التاريخ"])

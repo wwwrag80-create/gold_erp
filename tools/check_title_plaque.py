@@ -9,6 +9,7 @@
 """
 import os
 import pathlib
+import re
 import sys
 import tempfile
 import time
@@ -34,6 +35,7 @@ from ui import kit, styles  # noqa: E402
 
 styles.apply(app)
 from ui.main_window import NAV_KEY_ROLE, MainWindow  # noqa: E402
+from ui import theme  # noqa: E402
 from ui.widgets import art_strip as art  # noqa: E402
 from ui.widgets import title_plaque as tp  # noqa: E402
 
@@ -70,10 +72,10 @@ key = lambda i: node(i).data(0, NAV_KEY_ROLE)  # noqa: E731
 print("── لكل شاشةٍ مجسّمها ──")
 lost = [key(i) for i in rows if key(i) not in tp.SCREENS]
 check(f"كل شاشات القائمة ({len(rows)}) لها لوحة", not lost, lost)
-arts = [tp.SCREENS[key(i)][0] for i in rows if key(i) in tp.SCREENS]
+arts = [tp.SCREENS[key(i)] for i in rows if key(i) in tp.SCREENS]
 check("ولكل شاشةٍ مجسّمٌ لا يشاركها فيه غيرها",
       len(set(arts)) == len(arts), [a for a in arts if arts.count(a) > 1])
-need = {a for a, _t in tp.SCREENS.values()} | {tp.OTHER[0]}
+need = set(tp.SCREENS.values()) | {tp.OTHER}
 bad = [n for n in need if tp.emblem(n, 42, 1.0) is None]
 check(f"وصوره ({len(need)}) في البرنامج وتُقرأ", not bad, bad)
 from ui.widgets import nav_icons  # noqa: E402
@@ -81,8 +83,6 @@ check("وكل ما له أيقونةٌ في القائمة له لوحة (ومن
       not [k for k in nav_icons.ICONS if k not in tp.SCREENS
            and k not in ("الإدارة والتقارير", "الإدارة العليا")],
       [k for k in nav_icons.ICONS if k not in tp.SCREENS])
-check("والأرضيات كلها معرّفة", all(t in art.TONES
-                                    for _a, t in tp.SCREENS.values()))
 
 
 def visit(row, wait=.12, clean=False):
@@ -169,7 +169,7 @@ wrong, tall, hidden = [], [], []
 for r in rows:
     visit(r, .05)
     if (not plaque.isVisible() or plaque.text() != node(r).text(0)
-            or plaque._art != tp.SCREENS[key(r)][0]
+            or plaque._art != tp.SCREENS[key(r)]
             or win.crumb.isVisible() or win.page_icon.isVisible()
             or win.page_path.isVisible()):
         wrong.append((key(r), plaque.text(), plaque._art))
@@ -215,12 +215,25 @@ win.resize(1366, 768)
 sale = next(r for r in rows if key(r) == "مبيعات/مرتجعات")
 visit(sale, .3)
 scr = getattr(win.screens[sale], "real", win.screens[sale])
-t1 = plaque.tone()
+
+
+def bar_tone():
+    """لون الشريط كما يُرى: أخضر أو أحمر — وفاتحٌ دائماً."""
+    pump(.05)
+    q = bar.grab().toImage()
+    q = q.pixelColor(bar.width() // 2, bar.height() - 7)
+    if q.lightness() < 225:
+        return "داكن " + q.name()
+    return "in" if q.green() > q.red() else "out"
+
+
+t1 = bar_tone()
 win.set_page_tone("out", "مرتجع بيع")
-t2 = plaque.tone()
+t2 = bar_tone()
 win.set_page_tone("in", "فاتورة بيع")
-check("أخضر للبيع وأحمر للمرتجع", (t1, t2, plaque.tone())
-      == ("in", "out", "in"), (t1, t2, plaque.tone()))
+t3 = bar_tone()
+check("أخضر فاتح للبيع وأحمر فاتح للمرتجع", (t1, t2, t3)
+      == ("in", "out", "in"), (t1, t2, t3))
 old = node(sale).text(0)
 node(sale).setText(0, "مبيعات المحل")
 visit(rows[0])
@@ -264,8 +277,9 @@ print("── عادية من جديد: كل شيءٍ كما كان ──")
 win.resize(1366, 768)
 win._set_art(True)
 pump(.2)
+rules = lambda q: re.sub(r"#[0-9A-Fa-f]{6}|rgba?\([^)]*\)", "·", q)  # noqa
 check("عناوين الأقسام لوحاتٌ **فوق** أوراق الخانات لا مكانها",
-      win.stack.styleSheet().startswith(sheet0.rstrip()[:4000])
+      rules(win.stack.styleSheet()).startswith(rules(sheet0.rstrip())[:4000])
       and (not kit.ACTIVE or "QGroupBox::title" in win.stack.styleSheet()),
       (len(sheet0), len(win.stack.styleSheet())))
 win._set_art(False)
@@ -288,7 +302,7 @@ win._set_art(True)
 visit(sale)
 win._set_theme("dark")
 pump(.3)
-dark = plaque.isVisible() and "#B98E25" in bar.styleSheet()
+dark = plaque.isVisible() and theme.DARK["goldPale"] in bar.styleSheet()
 win._set_theme("light")
 pump(.3)
 check("والمظهر الداكن يُبقيها", dark and plaque.isVisible())

@@ -54,10 +54,14 @@ class NavFlyout(QtWidgets.QFrame):
         self._owner = owner              # النافذة الأب (للنوافذ المتداخلة)
         self._child = None
         tk = _tok()
+        # «فنية»: عنوانٌ غامق واضح وحافّةٌ رقيقة فاتحة بلا إطار (5.12.148)
+        art = theme.clear() and not theme.is_dark()
+        head = tk["ink"] if art else tk["gold"]
+        edge = tk["line"] if art else tk["goldEdge2"]
         self.setStyleSheet(
             f"QFrame#navFlyout {{ background: {tk['surface']};"
-            f" border: 1.5px solid {tk['goldEdge2']}; border-radius: 10px; }}"
-            f" QLabel#navFlyTitle {{ color: {tk['gold']}; font-weight: bold;"
+            f" border: 1.5px solid {edge}; border-radius: 10px; }}"
+            f" QLabel#navFlyTitle {{ color: {head}; font-weight: bold;"
             f" padding: 6px 10px 4px 10px; background: transparent; }}"
             f" QToolButton {{ text-align: right; padding: 7px 10px;"
             f" border: none; border-radius: 7px; color: {tk['ink']};"

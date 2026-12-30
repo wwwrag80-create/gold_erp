@@ -64,8 +64,8 @@ if mode=='sale':
     torus((2.62,.30,.07),(0,0,0),.31,.04)
 else:
     # المشتريات: علبة مجوهرات مفتوحة وأساور داخلة
-    vel=bpy.data.materials.new('v'); vel.use_nodes=True; p=vel.node_tree.nodes['Principled BSDF']; p.inputs['Base Color'].default_value=(.012,.045,.10,1); p.inputs['Roughness'].default_value=.85; p.inputs['Sheen Weight'].default_value=.8
-    lea=bpy.data.materials.new('l'); lea.use_nodes=True; p=lea.node_tree.nodes['Principled BSDF']; p.inputs['Base Color'].default_value=(.01,.025,.055,1); p.inputs['Roughness'].default_value=.32; p.inputs['Coat Weight'].default_value=.5
+    vel=bpy.data.materials.new('v'); vel.use_nodes=True; p=vel.node_tree.nodes['Principled BSDF']; p.inputs['Base Color'].default_value=(.80,.70,.50,1); p.inputs['Roughness'].default_value=.85; p.inputs['Sheen Weight'].default_value=.5
+    lea=bpy.data.materials.new('l'); lea.use_nodes=True; p=lea.node_tree.nodes['Principled BSDF']; p.inputs['Base Color'].default_value=(.92,.87,.76,1); p.inputs['Roughness'].default_value=.32; p.inputs['Coat Weight'].default_value=.5
     def box(loc,size,mat,rot=(0,0,0),bv=.05):
         bpy.ops.mesh.primitive_cube_add(size=1,location=loc,rotation=[math.radians(x) for x in rot]); o=bpy.context.object; o.scale=size; bpy.ops.object.transform_apply(location=False,rotation=False,scale=True); o.data.materials.append(mat); smooth(o,4,bv); return o
     box((.2,.35,.25),(2.7,1.7,.5),lea); box((.2,.35,.51),(2.45,1.45,.05),vel,bv=.02); box((.2,1.28,1.15),(2.7,.16,1.5),lea,(-14,0,0)); box((.2,1.18,1.13),(2.4,.05,1.22),vel,(-14,0,0),.02)

@@ -160,8 +160,8 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
             self.g_karat.addItem(f"عيار {k}", k)
         # 5.12.145: مع اللوحة الفنية يُقرأ المكافئ في شريطها فوق الخانات
         self.g_equiv = big_label(f"المكافئ بـ{kv.label()}: 0.00 جم")
-        self.g_strip = Meter("gold", "الوزن المكتوب", "gold21")
-        self.c_strip = Meter("cash", "المبلغ المكتوب", "cash")
+        self.g_strip = Meter("الوزن المكتوب", "gold21")
+        self.c_strip = Meter("المبلغ المكتوب", "cash")
         self.g_weight.valueChanged.connect(self.recalc_equiv)
         _ki = self.g_karat.findData(kv.active())
         if _ki >= 0:
@@ -174,7 +174,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         # ══ الترتيب: صفٌّ للسند · لوحتا الذهب والنقد متجاورتين · صفُّ
         # الخصومات بخاناتٍ صغيرة · ثم الجدول والترحيل — كلّه أمام العين
         # بلا تمرير ══
-        # 5.12.145: كل لوحةٍ في حاويةٍ من رخام، وفي أعلاها شريطٌ فني يُسجَّل
+        # 5.12.145: كل لوحةٍ في قسمها، وفي أعلاها شريطٌ فني يُسجَّل
         # فيه ما يُكتب (السبيكة بعيارها · النقد) وما صار في السند
         # — أو عاديةً كما كانت، من «⚙ عرض» (`_apply_look` يضع الخانات)
         gold_box = self.gold_box = ArtGroup("الذهب")
@@ -251,7 +251,7 @@ class VouchersScreen(EditModeMixin, QtWidgets.QWidget):
         self.c_note.setPlaceholderText("بيان السطر (اختياري)")
         btn_add_cash = kit.PushButton("➕ إضافة سطر نقد")
         btn_add_cash.clicked.connect(self.add_cash_row)
-        cash_box = self.cash_box = ArtGroup("النقد", "cash")
+        cash_box = self.cash_box = ArtGroup("النقد")
         QtWidgets.QGridLayout(cash_box)
         self._cash_w = (_sub("المبلغ (ريال)"), _sub("الصندوق / البنك"),
                         _sub("البيان"), btn_add_cash)

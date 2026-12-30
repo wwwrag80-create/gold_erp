@@ -634,7 +634,7 @@ class CustomersScreen(QtWidgets.QWidget):
     def _paint_grade(self, it, grade):
         p = _pal()
         col = {"ممتاز": p["green"], "مسدَّد": p["green"],
-               "جيد": p["goldDim"], "مقبول": p["goldHi"],
+               "جيد": p["goldDim"], "مقبول": p.get("amber", p["goldHi"]),
                "سيء": p["redText"]}.get(grade)
         if col:
             it.setForeground(QtGui.QBrush(QtGui.QColor(col)))

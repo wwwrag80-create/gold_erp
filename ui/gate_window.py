@@ -181,6 +181,73 @@ QCheckBox#gateRemember::indicator:checked {
 """
 
 
+# ══ 5.12.148: شاشة الدخول الفاتحة ══ مع «فنية»: لا سوادَ ولا عتمة —
+# الورقة نفسها بحبرٍ غامق على المشهد العاجي (`LightStage`)
+_LIGHT_INK = (
+    ("QDialog#gateWindow { background: #17120C; }",
+     "QDialog#gateWindow { background: #FEFBF4; }"),
+    ("color: #C9A227; font-size: 18px", "color: #7A5A0C; font-size: 18px"),
+    ("#gateGem { color: #E6CF98;", "#gateGem { color: #8A6A14;"),
+    ("#gateWelcome { color: #F6E7B6;", "#gateWelcome { color: #1C1405;"),
+    ("#gateFarewell { color: #F6E7B6;", "#gateFarewell { color: #1C1405;"),
+    ("#gateFarewellSub { color: #CDBB8A;", "#gateFarewellSub { color: #453611;"),
+    ("#gateBoot    { color: #A2916A;", "#gateBoot    { color: #453611;"),
+    ("#gateHello   { color: #C9A227;", "#gateHello   { color: #6B4E08;"),
+    ("#gateAsk     { color: #E8D9A8;", "#gateAsk     { color: #33270C;"),
+    ("#gateNote    { color: #A2916A;", "#gateNote    { color: #54431C;"),
+    ("#gateState   { color: #E3C96B;", "#gateState   { color: #5A4105;"),
+    ("#gateField   { color: #D9C68E;", "#gateField   { color: #33270C;"),
+    ("border-bottom: 1px solid rgba(214, 192, 140, 95);",
+     "border-bottom: 1px solid #C9AE66;"),
+    ("color: #FFF6DC; font-size: 18px;", "color: #120E06; font-size: 18px;"),
+    ("selection-background-color: #C9A227; selection-color: #17120C;",
+     "selection-background-color: #F3DE9C; selection-color: #120E06;"),
+    ("border-bottom: 2px solid #E6CF98;", "border-bottom: 2px solid #A97C12;"),
+    ("stop:0 #E6CF98, stop:1 #C4A25C", "stop:0 #FBE9B6, stop:1 #EBCB78"),
+    ("color: #241A0A; border: 1px solid rgba(255, 244, 214, 120);",
+     "color: #1C1405; border: 1px solid #DDBB62;"),
+    ("stop:0 #EFDBA8, stop:1 #CFAE68", "stop:0 #FDF0C9, stop:1 #F0D58C"),
+    ("stop:0 #BF9D57, stop:1 #D9BE82", "stop:0 #E6C46C, stop:1 #F3DA97"),
+    ("background: #4E4431; color: #A6987A;",
+     "background: #F4EBD3; color: #6B5A30;"),
+    ("border: 1px solid rgba(255, 244, 214, 40);",
+     "border: 1px solid #E8DAB2;"),
+    ("background: transparent; color: #A2916A; border: none;\n"
+     "    padding: 8px 14px;",
+     "background: transparent; color: #54431C; border: none;\n"
+     "    padding: 8px 14px;"),
+    ("#gateQuit:hover { color: #E8D9A8; }", "#gateQuit:hover { color: #120E06; }"),
+    ("QPushButton#gateRestore {\n    background: transparent; color: #D9C07A;",
+     "QPushButton#gateRestore {\n    background: transparent; color: #5F4506;"),
+    ("#gateRestore:hover { color: #FFF0C0; }",
+     "#gateRestore:hover { color: #1C1405; }"),
+    ("color: #241A0A; background: #E6CF98;", "color: #1C1405; background: #F6DF9E;"),
+    ("#gateRestore:disabled { color: #6E6450; }",
+     "#gateRestore:disabled { color: #7C6C44; }"),
+    ("QPushButton#gateCloud {\n    background: transparent; color: #D9C07A;",
+     "QPushButton#gateCloud {\n    background: transparent; color: #5F4506;"),
+    ("#gateCloud:hover { color: #FFF0C0; }",
+     "#gateCloud:hover { color: #1C1405; }"),
+    ("background: transparent; color: #A2916A; border: none;\n"
+     "    padding: 0 8px;",
+     "background: transparent; color: #54431C; border: none;\n"
+     "    padding: 0 8px;"),
+    ("#gateEye:hover { color: #F0D98A; }", "#gateEye:hover { color: #120E06; }"),
+    ("QCheckBox#gateRemember { color: #A2916A;",
+     "QCheckBox#gateRemember { color: #54431C;"),
+    ("border: 1px solid rgba(201, 162, 39, 120);\n"
+     "    background: rgba(255, 252, 244, 18);",
+     "border: 1px solid #BC9A45;\n    background: #FFFFFF;"),
+)
+
+
+def gate_qss(light=False):
+    css = GATE_QSS
+    for old, new in _LIGHT_INK if light else ():
+        css = css.replace(old, new)
+    return css
+
+
 def _logo_w(width, full_h):
     """مقاس الشعار على هذه الشاشة (5.12.97): كما هو على المقاسات المعتادة،
     وأصغر على الشاشة القصيرة (أقل من `full_h`) — فتبقى «دخول» وما تحتها
@@ -399,13 +466,15 @@ class _GoldRun(QtWidgets.QWidget):
     def paintEvent(self, _e):
         w, h = self.width(), self.height()
         p = QtGui.QPainter(self)
+        light = getattr(self.window(), "light", False)
         p.fillRect(0, 0, w, h, QtGui.QColor(201, 162, 39, 45))
         ms = self._t.elapsed() if self._t.isValid() else 0
         seg = w * 0.32
         x = (ms % 1300) / 1300.0 * (w + seg) - seg
         g = QtGui.QLinearGradient(x, 0, x + seg, 0)
         g.setColorAt(0.0, QtGui.QColor(230, 207, 152, 0))
-        g.setColorAt(0.5, QtGui.QColor(246, 231, 182, 235))
+        g.setColorAt(0.5, QtGui.QColor(176, 128, 20, 235) if light
+                     else QtGui.QColor(246, 231, 182, 235))
         g.setColorAt(1.0, QtGui.QColor(230, 207, 152, 0))
         p.fillRect(QtCore.QRectF(x, 0, seg, h), QtGui.QBrush(g))
         p.end()
@@ -447,7 +516,9 @@ class GateWindow(QtWidgets.QDialog):
         self.setWindowFlags(QtCore.Qt.Window
                             | QtCore.Qt.FramelessWindowHint)
         self.setLayoutDirection(QtCore.Qt.RightToLeft)
-        self.setStyleSheet(GATE_QSS)
+        from ui.widgets import gate3d_stage as _g3
+        self.light = _g3.light()        # فاتحةٌ مع «فنية» (5.12.148)
+        self.setStyleSheet(gate_qss(self.light))
         try:
             from services import app_icon
             app_icon.apply(window=self)
@@ -616,6 +687,8 @@ class GateWindow(QtWidgets.QDialog):
         lay.addWidget(self.hello)
 
         self.welcome = ShineLabel(WELCOME)
+        if self.light:
+            self.welcome.shine = QtGui.QColor("#A97C12")
         self.welcome.start = lambda: None     # بلا لمعةٍ تعبر العنوان
         self.welcome.setObjectName("gateWelcome")
         self.welcome.setWordWrap(True)
@@ -1189,8 +1262,10 @@ class GateWindow(QtWidgets.QDialog):
             s = self._scrim = QtWidgets.QFrame(self)
             s.setObjectName("gateScrim")
             s.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
-            s.setStyleSheet("#gateScrim{background:rgba(8,6,3,200);"
-                            "border-radius:22px;}")
+            s.setStyleSheet("#gateScrim{background:rgba(%s);"
+                            "border-radius:22px;}" % (
+                                "255,253,247,214" if self.light
+                                else "8,6,3,200"))
         r = self.hero.geometry().united(self.card.geometry())
         s.setGeometry(r.adjusted(-14, -10, 14, 10).intersected(self.rect()))
         s.show()
@@ -1252,6 +1327,14 @@ class GateWindow(QtWidgets.QDialog):
         else:
             self._layout_scene()
 
+    def _ink(self, name):
+        """حبر الترحيب والتحيّة: ذهبيٌّ على الليل، وغامقٌ على العاجي."""
+        dark, light = {"hello": ("#C9A227", "#6B4E08"),
+                       "title": ("#F6E7B6", "#1C1405"),
+                       "ask": ("#E8D9A8", "#33270C"),
+                       "sub": ("#CDBB8A", "#453611")}[name]
+        return light if self.light else dark
+
     def _apply_hero(self, v):
         """ظهور الترحيب: الشعار أولاً، فالتحية، فالعنوان، فالدعوة.
 
@@ -1265,9 +1348,9 @@ class GateWindow(QtWidgets.QDialog):
 
         self._fade_pixmap(self.logo, seg(0.00, 0.45),
                           zoom=0.82 + 0.18 * (1 - (1 - seg(0.0, 0.5)) ** 3))
-        self._fade_text(self.hello, "#C9A227", seg(0.18, 0.58))
-        self._fade_text(self.welcome, "#F6E7B6", seg(0.28, 0.78))
-        self._fade_text(self.ask, "#E8D9A8", seg(0.55, 1.00))
+        self._fade_text(self.hello, self._ink("hello"), seg(0.18, 0.58))
+        self._fade_text(self.welcome, self._ink("title"), seg(0.28, 0.78))
+        self._fade_text(self.ask, self._ink("ask"), seg(0.55, 1.00))
         self._layout_scene()
         self.stage.update()
 
@@ -1808,7 +1891,8 @@ class GateWindow(QtWidgets.QDialog):
         self.set_state(str(msg or "تعذّر الدخول"))
         if self.card is None:
             return          # لم تُبنَ اللوحة بعد — الرسالة محفوظة
-        self.state.setStyleSheet("color:#F0A0A0;")
+        self.state.setStyleSheet("color:#A11313;" if self.light
+                                 else "color:#F0A0A0;")
         QtCore.QTimer.singleShot(
             4000, lambda: self.state.setStyleSheet(""))
         self.password.selectAll()
@@ -1857,8 +1941,8 @@ class GateWindow(QtWidgets.QDialog):
         name = getattr(self, "_name", "")
         self.farewell.setText(f"أهلاً {name}" if name else "أهلاً بك")
         self._place_farewell()
-        self._fade_text(self.farewell, "#F6E7B6", 0.0)
-        self._fade_text(self.farewell_sub, "#CDBB8A", 0.0)
+        self._fade_text(self.farewell, self._ink("title"), 0.0)
+        self._fade_text(self.farewell_sub, self._ink("sub"), 0.0)
         self.farewell.show()
         self.farewell_sub.show()
         self.farewell.raise_()
@@ -1899,12 +1983,15 @@ class GateWindow(QtWidgets.QDialog):
         gone = smooth(seg(0.0, 0.42))           # الحقول والترحيب يخفتان
         if self.card is not None:
             self._set_opacity(self.card, 1.0 - gone)
-        for lbl, col in ((self.hello, "#C9A227"), (self.welcome, "#F6E7B6"),
-                         (self.ask, "#E8D9A8")):
+        for lbl, col in ((self.hello, self._ink("hello")),
+                         (self.welcome, self._ink("title")),
+                         (self.ask, self._ink("ask"))):
             self._fade_text(lbl, col, 1.0 - gone)
         # التحيّة تتّضح مكان العنوان، وسطرها بعدها بلحظة
-        self._fade_text(self.farewell, "#F6E7B6", smooth(seg(0.38, 0.86)))
-        self._fade_text(self.farewell_sub, "#CDBB8A", smooth(seg(0.55, 1.0)))
+        self._fade_text(self.farewell, self._ink("title"),
+                        smooth(seg(0.38, 0.86)))
+        self._fade_text(self.farewell_sub, self._ink("sub"),
+                        smooth(seg(0.55, 1.0)))
         if self.card is not None and gone >= 0.999 and self.card.isVisible():
             self.card.hide()
         if getattr(self, "_leave_poster", False):

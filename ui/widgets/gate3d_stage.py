@@ -66,6 +66,18 @@ def forced():
     return os.environ.get("JADEITE_GATE3D", "").strip().lower() == "force"
 
 
+def light():
+    """«فنية» مختارةٌ على هذا الجهاز: شاشة الدخول فاتحة — لا مشهدَ داكناً
+    يُحمَّل له محرّكٌ ولا يُجرَّب."""
+    if forced():
+        return False
+    try:
+        from ui.widgets import art_look
+        return art_look.gate_light()
+    except Exception:
+        return False
+
+
 def page_dir():
     """مجلد المشهد: من التحديث المثبَّت أو الحزمة أو المستودع."""
     try:
@@ -169,6 +181,8 @@ def why_not(engine=True):
     v = os.environ.get("JADEITE_GATE3D", "").strip().lower()
     if v in ("0", "off", "no", "false"):
         return "أُطفئ بالإعداد"
+    if light():
+        return "شاشة الدخول الفاتحة (فنية)"
     if not forced():
         old = remembered_failure()
         if old:
@@ -579,7 +593,12 @@ class Gate3DStage(QtWidgets.QWidget):
 
 
 def make_stage(parent):
-    """المسرح المناسب لهذا الجهاز: ثلاثي الأبعاد إن أمكن، وإلا المقطع."""
+    """المسرح المناسب لهذا الجهاز: الفاتح مع «فنية»، وإلا ثلاثي الأبعاد إن
+    أمكن، وإلا المقطع."""
+    if light():
+        _trace("شاشة الدخول الفاتحة (فنية)")
+        from ui.widgets.cinema_stage import LightStage
+        return LightStage(parent)
     why = why_not()
     if not why:
         import time

@@ -207,12 +207,12 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception:
             pass
         self.setWindowTitle(self._app_title())
-        self._dress()
         try:
             from services import app_icon
             app_icon.apply(window=self)
         except Exception:
             pass
+        self._dress()
 
         if user.get("role_local", "accountant") == "accountant":
             self.mfg_screen = Lazy(lambda: MfgCostsScreen(user), "mfg_screen")
@@ -674,7 +674,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.title_tools.setVisible(False)
         sb.addWidget(self.title_tools)
         # 5.2.2: شارة العملية بجانب العنوان — «فاتورة بيع» خضراء، «مرتجع بيع» حمراء
-        # 5.12.145: مينا ملوّن بأركانٍ منقوشة وسهمٌ مرسوم (`art_strip`)
+        # 5.12.145: وفي «فنية» لوحةٌ فاتحة بلونها وسهمٌ مرسوم (`art_strip`)
         from ui.widgets.art_strip import ToneBadge
         self.tone_badge = ToneBadge()
         self.tone_badge.setObjectName("toneBadge")
@@ -1521,8 +1521,9 @@ class MainWindow(QtWidgets.QMainWindow):
         pad = 5 if on else 7
         if self._sub_row.contentsMargins().top() != pad:
             self._sub_row.setContentsMargins(16, pad, 16, pad)
-        from ui.widgets.title_plaque import HEADS
-        kit.root_more(HEADS if on else "")
+        from ui.widgets.title_plaque import heads
+        kit.root_more(heads(theme.palette(theme.current_theme()))
+                      if on else "")
         return on
 
     def _apply_nav_icons(self):
@@ -2996,6 +2997,13 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception:
             pass          # فشل التحديث لا يُجمّد النظام
 
+    def _forget_reads(self):
+        """تغيّرت الألوان: كل شاشةٍ مفتوحة تُعاد قراءتها عند زيارتها القادمة
+        ولو لم يتغيّر في البيانات شيء — فلا يبقى فيها صفٌّ بلونٍ قديم."""
+        for scr in self.screens:
+            if getattr(scr, "_seen_data", None) is not None:
+                scr._seen_data = None
+
     def _goto(self, screen):
         """ينتقل إلى شاشة معيّنة ويفتح مجموعتها إن كانت مطوية."""
         if screen not in self.screens:
@@ -3536,7 +3544,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._art_acts = {}
         for key, label in (
                 (False, "عادية — كما كانت"),
-                (True, "فنية — بروازٌ ورخامٌ وجداولُ مزخرفة في كل شاشة")):
+                (True, "فنية — ألوانٌ صافية فاتحة ورسومٌ للذهب والنقد")):
             a = m_art.addAction(label)
             a.setCheckable(True)
             a.triggered.connect(lambda _c=False, k=key: self._set_art(k))
@@ -3666,25 +3674,25 @@ class MainWindow(QtWidgets.QMainWindow):
             a.setChecked(k == on)
 
     def _dress(self):
-        """5.12.148: البرواز والجداول والقائمة والأزرار «فنية» أو كما كانت.
+        """5.12.148: ألوان البرنامج كله «فنية» (فاتحةٌ صافية) أو كما كانت.
 
         يُعاد تطبيق النمط حين يتغيّر الاختيار وحده — وعند الدخول قبل أن
         تُبنى الشاشات، فلا كلفة."""
-        from ui.widgets import art_frame, art_strip
+        from ui.widgets import art_look, art_strip
         try:
-            app = QtWidgets.QApplication.instance()
             want = art_strip.art_on()
-            art_frame.install(app)
-            if want != art_frame.on():
-                art_frame.set_on(want)
-                theme.apply(app)
-            art_frame.dress_window(self, want)
+            art_look.remember(want and not theme.is_dark())
+            if want != art_look.on():
+                art_look.set_on(want)
+                theme.apply(QtWidgets.QApplication.instance())
+                if hasattr(self, "_items"):
+                    self._apply_nav_icons()
         except Exception:                            # noqa: BLE001
             pass
 
     def _set_art(self, on):
-        """اسم كل شاشة، والسندات والمبيعات والمشتريات ومرتجعاتها — والمفتوح
-        في الحال، و«عادية» تعيد كل شيءٍ في كل مكان كما كان."""
+        """ألوان البرنامج كله، واسم كل شاشة، والسندات والمبيعات والمشتريات —
+        والمفتوح في الحال، و«عادية» تعيد كل شيءٍ في كل مكان كما كان."""
         from ui.widgets import art_strip
         try:
             art_strip.set_art(on, self.user.get("username", ""))
@@ -3692,6 +3700,9 @@ class MainWindow(QtWidgets.QMainWindow):
             cur = self.screens[self._current_row]
             self._apply_page_tone(cur)
             self._set_page_head(self._items.get(cur))
+            # صفوف الإجمالي والدرجات تُلوَّن بالشيفرة لحظة العرض
+            self._forget_reads()
+            self._refresh_current()
         except Exception as e:                       # noqa: BLE001
             err(self, e)
         self._sync_art()
@@ -3955,9 +3966,8 @@ class MainWindow(QtWidgets.QMainWindow):
             from ui.widgets import art_strip
             art = art_strip.art_on()
             if art:
-                # 5.12.146: السطح نفسه في كل الشاشات، ولوحة الاسم بلون العملية
+                # 5.12.146: السطح نفسه في كل الشاشات، بلون العملية الفاتح
                 from ui.widgets.title_plaque import bar_css
-                self.title_plaque.set_op(tone if c else None)
                 css = bar_css(theme.palette(theme.current_theme()), c)
                 if sb.styleSheet() != css:
                     sb.setStyleSheet(css)
@@ -4013,6 +4023,7 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             theme.set_theme(name, self.user.get("username"))
             theme.apply(QtWidgets.QApplication.instance(), theme=name)
+            self._dress()                # وشاشة الدخول القادمة تتبعه
             self._apply_nav_icons()
             try:
                 self._apply_page_tone(self.screens[self._current_row])
@@ -4022,6 +4033,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.screens[getattr(self, "_current_row", 0)]))
             # ألوانٌ تُرسم بالشيفرة (صفّ الإجمالي، الدرجات) تُقرأ من
             # المظهر لحظة العرض — فتُعاد قراءة الشاشة لتأخذ ألوانه
+            self._forget_reads()
             self._refresh_current()
         except Exception as e:
             err(self, e)

@@ -15,7 +15,6 @@ from services import numfmt as _nf
 from ui.widgets.common import (ask, big_label, date_edit, dstr, err, fill,
                                info, make_table, tab_widget, title_label)
 from ui.widgets.table_tools import enhance
-from ui.widgets import art_frame
 from services import work_year as _wy
 
 COLS = ["رقم القيد", "رقم المستند", "التاريخ", "المستخدم", "البيان",
@@ -253,10 +252,9 @@ class IntegrityScreen(QtWidgets.QWidget):
                                     "الواقع", "الفرق", "الحالة"], rows)
             from ui.widgets.table_fit import fit_columns
             fit_columns(self.stock_table, [22, 14, 22, 14, 12, 16])
-            art_frame.fit_height(
-                self.stock_table,
+            self.stock_table.setMaximumHeight(
                 self.stock_table.verticalHeader().defaultSectionSize() * 3
-                + self.stock_table.horizontalHeader().height() + 6, True)
+                + self.stock_table.horizontalHeader().height() + 6)
             self._broken = rep["broken"]
             fill(self.stock_broken, ["التاريخ", "الفاتورة", "النوع", "الجهة"],
                  [(b["invoice_date"], b["invoice_no"] or "—",

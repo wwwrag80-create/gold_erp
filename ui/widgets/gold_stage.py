@@ -694,6 +694,7 @@ class ShineLabel(QtWidgets.QLabel):
         self.period = float(period)
         self._phase = -0.35
         self.glow = True
+        self.shine = PEARL          # لون اللمعة العابرة في حبر الحروف
         self.setAlignment(QtCore.Qt.AlignCenter)
         self._clock = QtCore.QElapsedTimer()
         self._timer = QtCore.QTimer(self)
@@ -754,7 +755,7 @@ class ShineLabel(QtWidgets.QLabel):
             band = max(60.0, w * 0.26)
             g = QtGui.QLinearGradient(x - band, 0, x + band, 0)
             g.setColorAt(0.0, base)
-            g.setColorAt(0.5, _ink(PEARL, base.alphaF()))
+            g.setColorAt(0.5, _ink(self.shine, base.alphaF()))
             g.setColorAt(1.0, base)
             p.setPen(QtGui.QPen(QtGui.QBrush(g), 1))
         else:

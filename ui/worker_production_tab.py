@@ -90,6 +90,7 @@ class WorkerProductionTab(QtWidgets.QWidget):
         self._loading = False
         self._dirty = False
         self._loaded = None                 # (الشهر، القسم) المعروضان
+        self._painted = None                # ألوان آخر عرض (5.12.148)
 
         # ── القسمان ──
         self.seg = QtWidgets.QButtonGroup(self)
@@ -163,21 +164,28 @@ class WorkerProductionTab(QtWidgets.QWidget):
         # خياس القسم تحت الجدول: ذهب باقي − المرجع − الخياس الموجب
         self.sec_loss = QtWidgets.QLabel("")
         self.sec_loss.setAlignment(QtCore.Qt.AlignCenter)
-        try:
-            from ui import theme
-            _k = float(theme.current_scale() or 1.0)
-            _gold = theme.palette(theme.current_theme()).get("gold", "#9A7B22")
-        except Exception:
-            _k, _gold = 1.0, "#9A7B22"
-        self.sec_loss.setStyleSheet(
-            f"QLabel {{ font-size: {14 * _k:.1f}pt; font-weight: bold;"
-            f" padding: 8px; border: 1.5px solid {_gold};"
-            " border-radius: 8px; }")
+        self._dress_loss()
 
         lay.addLayout(bar)
         lay.addWidget(self.table, 1)
         lay.addWidget(self.sec_loss)
         self.load()
+
+    def _dress_loss(self):
+        """لوحة خياس القسم بألوان المظهر الحالي (تُعاد مع كل قراءة)."""
+        try:
+            from ui import theme
+            _k = float(theme.current_scale() or 1.0)
+            _gold = theme.palette(theme.current_theme()).get("gold", "#9A7B22")
+            if theme.clear():            # «فنية»: لوحةٌ عاجية بلا إطار
+                _gold = "transparent; background: " + theme.CLEAR["sumBg"]
+        except Exception:
+            _k, _gold = 1.0, "#9A7B22"
+        css = (f"QLabel {{ font-size: {14 * _k:.1f}pt; font-weight: bold;"
+               f" padding: 8px; border: 1.5px solid {_gold};"
+               " border-radius: 8px; }")
+        if self.sec_loss.styleSheet() != css:
+            self.sec_loss.setStyleSheet(css)
 
     # ══ أدوات ══
     @staticmethod
@@ -306,6 +314,7 @@ class WorkerProductionTab(QtWidgets.QWidget):
 
     def _fill(self, data):
         t = self.table
+        self._painted = self._colors()
         t.blockSignals(True)
         try:
             t.setRowCount(len(data) + 1)
@@ -314,6 +323,18 @@ class WorkerProductionTab(QtWidgets.QWidget):
             self._put_total()
         finally:
             t.blockSignals(False)
+
+    def _colors(self):
+        pal = self._palette()
+        return tuple(pal.get(k) for k in (
+            "goldSoft2", "totBg", "totFg", "red", "green", "ink"))
+
+    def recolor(self):
+        """تبدّل المظهر والجدول معروض: الخلايا تأخذ ألوانه، والأرقام كما
+        هي (5.12.148) — كان صفّ الإجمالي يبقى بلونه القديم حتى يتبدّل الشهر."""
+        self._dress_loss()
+        if self._loaded is not None and self._colors() != self._painted:
+            self._fill(self.read())
 
     def _item(self, r, c, text, editable):
         t = self.table

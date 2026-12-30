@@ -20,7 +20,6 @@ from ui.widgets.common import (Card, bulk_rows, cell, err, fill, info,
 from services import numfmt as _nf
 from ui.widgets.common import guard_click
 from ui.widgets.common import live_search
-from ui.widgets import art_frame
 
 CATEGORIES = [("إجمالي العملاء", "customer"), ("إجمالي الموردين", "supplier"),
               ("الشركاء", "partner"), ("الموظفون", "employee"),
@@ -505,7 +504,7 @@ class GroupPickerDialog(QtWidgets.QDialog):
         self.q = kit.LineEdit()
         self.q.setPlaceholderText("ابحث بالاسم أو الرقم…")
         self.q.textChanged.connect(self._filter)
-        self.tree = art_frame.TreeWidget()
+        self.tree = QtWidgets.QTreeWidget()
         self.tree.setHeaderLabels(["الحساب", "حسابات تحته",
                                    f"الذهب ({kv.unit()})", "النقد (ريال)"])
         self.tree.itemDoubleClicked.connect(lambda *_: self._ok())

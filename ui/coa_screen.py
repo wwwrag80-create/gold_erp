@@ -19,7 +19,6 @@ from ui.widgets.common import ask, big_label, err, info, title_label
 from services import numfmt as _nf
 from ui.widgets.common import guard_click
 from ui.widgets.common import live_search
-from ui.widgets import art_frame
 
 HEADERS = ["الحساب", "الكود", "النوع", "الطبيعة", "المستوى", "نوع القياس",
            "يقبل الحركة", "الحالة", "الوسم النظامي"]
@@ -151,7 +150,7 @@ class CoaScreen(QtWidgets.QWidget):
         self.user = user
         self.on_open_ledger = on_open_ledger
 
-        self.tree = art_frame.TreeView()
+        self.tree = QtWidgets.QTreeView()
         self.tree.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self.menu)
         self.tree.setAlternatingRowColors(True)
@@ -282,12 +281,14 @@ class CoaScreen(QtWidgets.QWidget):
         — مع 410 حساب × 9 أعمدة يعني 3,690 كائناً، وكل واحد يُنسخ
         ويُضبط. إعادة الاستخدام تُلغي ذلك تماماً.
         """
+        from ui import theme
+        gray = theme.CLEAR["disFg"] if theme.clear() else "#9aa0a6"
         st = getattr(self, "_styles", None)
-        if st is None:
+        if st is None or st["tone"] != gray:
             bold = QtGui.QFont()
             bold.setBold(True)
-            st = {"bold": bold,
-                  "gray": QtGui.QBrush(QtGui.QColor("#9aa0a6"))}
+            st = {"bold": bold, "tone": gray,
+                  "gray": QtGui.QBrush(QtGui.QColor(gray))}
             self._styles = st
         return st
 

@@ -16,7 +16,7 @@ import datetime as _dt
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from ui import kit
+from ui import kit, theme
 
 from database.database import db
 from services import karat_view as kv
@@ -24,7 +24,6 @@ from ui.widgets.common import big_label, date_edit, dstr, err, title_label
 from services import numfmt as _nf
 from services import work_year as _wy
 from ui.widgets.wrap_row import WrapRow
-from ui.widgets import art_frame
 
 PERIODS = (("month", "هذا الشهر"), ("prev_month", "الشهر الماضي"),
            ("week", "هذا الأسبوع"), ("today", "اليوم"),
@@ -96,7 +95,7 @@ class KhazinaReportScreen(QtWidgets.QWidget):
     ROW_H = 46
 
     def _summary_table(self):
-        t = art_frame.PlainTable(0, 3)
+        t = QtWidgets.QTableWidget(0, 3)
         t.setHorizontalHeaderLabels(["", "البند", "الوزن"])
         t.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         t.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
@@ -116,12 +115,7 @@ class KhazinaReportScreen(QtWidgets.QWidget):
         f = QtGui.QFont(t.font())
         f.setPointSizeF(max(f.pointSizeF(), 10.5) + 1.5)
         t.setFont(f)
-        art_frame.own_style(
-            t, "QTableWidget{border:1px solid #E2D3A8;border-radius:12px;"
-            "background:#FFFDF7;gridline-color:#EFE6CC}"
-            "QHeaderView::section{background:#F3EAD3;color:#5A4318;"
-            "font-weight:bold;padding:8px;border:0;border-bottom:"
-            "1px solid #E2D3A8}")
+        self._paint(t)
         hh = t.horizontalHeader()
         hh.setHighlightSections(False)
         hh.setSectionResizeMode(0, QtWidgets.QHeaderView.Fixed)
@@ -133,6 +127,22 @@ class KhazinaReportScreen(QtWidgets.QWidget):
             QtWidgets.QHeaderView.Fixed)
         t.verticalHeader().setDefaultSectionSize(self.ROW_H)
         return t
+
+    def _paint(self, t):
+        """ألوان الجدول — وفي «فنية» لونُها الصافي الواحد بلا إطار."""
+        c = theme.CLEAR
+        edge, ground, grid, head, ink, line = (
+            ("transparent", c["surface"], c["grid"], c["hdrBg"], c["hdrFg"],
+             c["hdrLine"]) if theme.clear() else
+            ("#E2D3A8", "#FFFDF7", "#EFE6CC", "#F3EAD3", "#5A4318",
+             "#E2D3A8"))
+        css = (f"QTableWidget{{border:1px solid {edge};border-radius:12px;"
+               f"background:{ground};gridline-color:{grid}}}"
+               f"QHeaderView::section{{background:{head};color:{ink};"
+               "font-weight:bold;padding:8px;border:0;border-bottom:"
+               f"1px solid {line}}}")
+        if css != t.styleSheet():
+            t.setStyleSheet(css)
 
     def _fit(self):
         """ارتفاع الجدول = عنوانه + كل صفوفه — فيظهر كاملاً بلا تمرير.
@@ -151,7 +161,7 @@ class KhazinaReportScreen(QtWidgets.QWidget):
             t.setRowHeight(i, max(base, need))
         head = max(hh.height(), hh.sizeHint().height(), 38)
         rows = sum(t.rowHeight(i) for i in range(t.rowCount()))
-        art_frame.fit_height(t, head + rows + 2 * t.frameWidth() + 4)
+        t.setFixedHeight(head + rows + 2 * t.frameWidth() + 4)
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -226,9 +236,14 @@ class KhazinaReportScreen(QtWidgets.QWidget):
             t.setRowCount(len(rows))
             bold = QtGui.QFont(t.font())
             bold.setBold(True)
-            band = QtGui.QBrush(QtGui.QColor("#F3E6C2"))
-            plain = (QtGui.QBrush(QtGui.QColor("#FFFDF7")),
-                     QtGui.QBrush(QtGui.QColor("#FBF6EA")))
+            self._paint(t)
+            c = theme.CLEAR
+            a, b, z = ((c["totBg"], c["surface"], c["surface2"])
+                       if theme.clear() else
+                       ("#F3E6C2", "#FFFDF7", "#FBF6EA"))
+            band = QtGui.QBrush(QtGui.QColor(a))
+            plain = (QtGui.QBrush(QtGui.QColor(b)),
+                     QtGui.QBrush(QtGui.QColor(z)))
             red = QtGui.QBrush(QtGui.QColor("#9A1414"))
             green = QtGui.QBrush(QtGui.QColor("#1E6B33"))
             for i, (sign, title, v, strong) in enumerate(rows):

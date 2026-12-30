@@ -31,7 +31,6 @@ from services import numfmt as _nf
 from services import year_db
 from ui.widgets.common import date_edit, dstr, err, make_table
 from ui.widgets.wrap_row import WrapRow
-from ui.widgets import art_frame
 
 REAL = "الرصيد الواقعي"
 
@@ -90,6 +89,11 @@ def _look():
         return k, pal
     except Exception:
         return 1.0, dict(_LIGHT)
+
+
+def _clear():
+    from ui import theme
+    return theme.clear() and not theme.is_dark()
 
 
 def _mix(a, b, t):
@@ -158,6 +162,19 @@ class _Panel(QtWidgets.QFrame):
         """ألوان اللوحة من السمة ولونها — فاتحةٌ هادئة في السمة الفاتحة،
         وخافتةٌ مريحة في الداكنة."""
         _k, p = _look()
+        if _clear():
+            # «فنية» (5.12.148): اللوحات كلها بلونٍ واحد صافٍ وبلا إطار
+            return {
+                "acc": p["goldEdge2"], "surface": p["surface"],
+                "ink": p["ink"], "band": p["goldSoft"],
+                "edge": "transparent", "title": p["hdrFg"],
+                "hdr": p["hdrBg"], "hdrLine": p["hdrLine"],
+                "alt": p["surface2"], "grid": p["surface"],
+                "sel": p["goldSel"], "tot": p["totBg"], "totFg": p["totFg"],
+                "em": p["goldDim"], "blue": p["goldDim"],
+                "real": p["goldSoft2"],
+                "green": p["green"], "red": p["redText"],
+                "muted": p["muted"], "hdrFg": p["hdrFg"]}
         dark = _is_dark(p)
         acc = (p["goldBright"] if self.accent == "gold" else
                ACCENTS[self.accent][1 if dark else 0])
@@ -219,8 +236,8 @@ class _Panel(QtWidgets.QFrame):
         t.setShowGrid(True)
         t.setWordWrap(False)
         t.setTextElideMode(QtCore.Qt.ElideNone)
-        art_frame.own_style(
-            t, f"QTableWidget {{ border: none; background: {c['surface']};"
+        t.setStyleSheet(
+            f"QTableWidget {{ border: none; background: {c['surface']};"
             f" alternate-background-color: {c['alt']};"
             f" gridline-color: {c['grid']}; color: {c['ink']};"
             f" font-size: {12.5 * k:.1f}pt;"
@@ -487,7 +504,8 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
             self._grid(self.p_bal, hdr, rows, wrap=True)
             pc = self.p_bal.c
             brush = lambda x: QtGui.QBrush(QtGui.QColor(x))  # noqa: E731
-            real_bg = brush(_mix(pc["surface"], pc["blue"], 0.09))
+            real_bg = brush(pc.get("real") or
+                            _mix(pc["surface"], pc["blue"], 0.09))
             cl_bg = brush(_mix(pc["surface"], pc["acc"], 0.13))
             head = self.t_bal.item(1, 0)
             head.setBackground(real_bg)
@@ -603,7 +621,7 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
             h = panel.header_height(labels)
             hh.setMinimumHeight(h)
             hh.setFixedHeight(h)
-            art_frame.fit_height(t, h + panel.row_h * len(rows) + 4)
+            t.setFixedHeight(h + panel.row_h * len(rows) + 4)
             fit_columns(t, weights or [18] + [10] * (len(hdr) - 1),
                         min_px=60)
         finally:

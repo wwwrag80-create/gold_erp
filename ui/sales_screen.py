@@ -32,7 +32,7 @@ from ui.widgets.common import (busy, cell, confirm_post, posted, ask,
                                pick_image_file, show_image_file,
                                view_or_add_model_image)
 from ui.widgets import art_strip
-from ui.widgets.art_strip import (NUM_INK, SUB_INK, TEXT_INK, TITLE_INK,
+from ui.widgets.art_strip import (NUM_INK, TEXT_INK,
                                   ArtGroup, ArtStrip, Digits, GoldLine,
                                   fit_font, ink_height, ink_shift, less)
 from ui.widgets.table_fit import fit_columns, two_line_header
@@ -556,7 +556,7 @@ class _Elided(QtWidgets.QLabel):
                            QtWidgets.QSizePolicy.Preferred)
         self.setMinimumWidth(0)
         self.plain = False           # اللوحة العادية: `QLabel` كما هو
-        self.ink = None              # لونه على شريطٍ داكن في المظهرين
+        self.ink = None              # حبرُه من ألوان اللوحات (`art_strip.ink`)
         self.less = 0                # كم يصغر خطّه حين يتراصّ الشريط
 
     def paintEvent(self, e):
@@ -572,7 +572,7 @@ class _Elided(QtWidgets.QLabel):
         f = fit_font(f, self.text(), r.width(),
                      max(9, self.fontInfo().pixelSize() - 3))
         p.setFont(f)
-        p.setPen(QtGui.QColor(self.ink) if self.ink else
+        p.setPen(art_strip.ink(self.ink) if self.ink else
                  self.palette().color(QtGui.QPalette.WindowText))
         p.drawText(r, int(self.alignment() | QtCore.Qt.AlignVCenter
                           | QtCore.Qt.TextDontClip),
@@ -593,7 +593,7 @@ class _Panel(QtWidgets.QFrame):
         # مدمجة (سطرٌ للعنوان والرقم): الجدول فوقها يأخذ المساحة كلّها،
         # والشاشة كلّها أمام العين بلا تمريرٍ صعوداً ونزولاً
         super().__init__()
-        # 5.12.145: على الشريط الفني — العنوان ثم الرقم بذهبٍ مصقول ثم
+        # 5.12.145: على الشريط الفني — العنوان ثم الرقم كبيراً ثم
         # الشرح، والخانة بعرضها كاملاً لكلٍّ منها فلا ينكسر العنوان
         self.setObjectName("artCell")
         g = self.grid = QtWidgets.QGridLayout(self)
@@ -601,7 +601,7 @@ class _Panel(QtWidgets.QFrame):
         g.setContentsMargins(10, 0, 10, 0)
         t = self.title = _Elided(title)
         t.setObjectName("chipTitle")
-        t.ink = TITLE_INK
+        t.ink = "title"
         self.value = Digits("—")
         self.value.setObjectName("chipValue")
         # الرقم الطويل يصغر في خانته — لا يفرض عرضه على صفّ اللوحات
@@ -610,7 +610,7 @@ class _Panel(QtWidgets.QFrame):
         self.value.setMinimumWidth(60)
         self.sub = _Elided(sub, self)
         self.sub.setObjectName("chipSub")
-        self.sub.ink = SUB_INK
+        self.sub.ink = "sub"
         self.sub.setToolTip(sub)
         g.setRowStretch(0, 1)
         g.setRowStretch(4, 1)
@@ -1060,7 +1060,7 @@ class SalesScreen(QtWidgets.QWidget):
     def _build_entry(self):
         # العنوان قصير — وشرح المفاتيح تلميحٌ عند الوقوف عليه لا سطرٌ
         # يزاحم الجدول
-        box = self.entry_box = ArtGroup("② إدخال الطقم", self.page_tone()[0])
+        box = self.entry_box = ArtGroup("② إدخال الطقم")
         box.setProperty("dense", True)
         box.setToolTip("Enter ينتقل للخانة التالية · الأسهم ← → تتنقّل · "
                        "وعند خانة الأجر يقف: Enter مرةً ثانية يضيف السطر")
@@ -1374,7 +1374,7 @@ class SalesScreen(QtWidgets.QWidget):
         v.setSpacing(5)
         v.addWidget(self.items_table, 1)
         v.addWidget(hint)
-        # 5.12.145: الخلاصة شريطٌ فني واحد — رخامٌ وأرقامٌ مصقولة
+        # 5.12.145: الخلاصة شريطٌ فني واحد — لوحةٌ صافية
         # وطقمٌ مرسوم في طرفه (يختفي إن ضاق العرض، فالأرقام أولاً)
         self.strip = ArtStrip(self.page_tone()[0], self.STRIP_ART)
         for i, p in enumerate((self.p_weight, self.p_wages, self.p_disc,
@@ -1654,7 +1654,6 @@ class SalesScreen(QtWidgets.QWidget):
         op_tone.style_combo(self.kind, tone)
         if getattr(self, "strip", None) is not None:
             self.strip.set_tone(tone)
-            self.entry_box.set_tone(tone)
         if notify:
             op_tone.notify_window(self)
 

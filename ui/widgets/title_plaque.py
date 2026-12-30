@@ -3,8 +3,8 @@
 
 طلب صاحب النظام: «لوحه فنيه لكل اسم شاشه … عاليه الدقه والاطار نفس اللوحات».
 
-* الرخام والأركان المنقوشة من `art_strip` نفسه، واسم الشاشة بحروفٍ ذهبية، ومعه
-  **مجسّمٌ يخصّ الشاشة** (ميزانٌ للفواقد، خزنةٌ لخزينة التصنيع، طابعةٌ
+* اللوحة الزجاجية الفاتحة نفسها (`art_strip.glass`) بلا إطار، واسم الشاشة بحبرٍ
+  غامق واضح (5.12.148)، ومعه **مجسّمٌ يخصّ الشاشة** (ميزانٌ للفواقد، خزنةٌ لخزينة التصنيع، طابعةٌ
   للأرشيف…) من `assets/art/screens` — رُسمت لنا ثلاثية الأبعاد وتُحفظ جاهزة.
 * **جزءٌ من خيار «فنية»**: «⚙ عرض ← 🖼 اللوحات والأشرطة». و«عادية» تُعيد
   الأيقونة والمسار والاسم كما كانت تماماً.
@@ -20,71 +20,61 @@ DIR = A.ART / "screens"
 HOME = "::home::"
 HEIGHT, RATIO = 50, 1.5          # ارتفاع اللوحة · عرض المجسّم إلى ارتفاعه
 ART_H, ART_W = 40, 71            # ارتفاع المجسّم · والمكان المتروك له
-ORN, ORN_GAP = 15.0, 3.0         # ضلع زخرفة الركن · وبُعدها عن الحافة
 NAME, SNUG = 19, 15              # خطّ الاسم · وأصغره قبل أن يختفي المجسّم
 
-A.TONES.update({
-    "navy": (("#142A4E", "#0B1930", "#060E1C"), "#6E9BE0",
-             ("#FFF9E0", "#F9DE86", "#DDAE3E")),
-    "slate": (("#2C2D33", "#191A1E", "#0D0D10"), "#C9CDD8",
-              ("#FFF9E0", "#F9DE86", "#DDAE3E")),
-    "wine": (("#3A1420", "#220B13", "#13060A"), "#E08C7A",
-             ("#FFF9E0", "#F9DE86", "#DDAE3E")),
-})
-
-# الاسم الافتراضي للشاشة (`NAV_KEY_ROLE`) → (المجسّم، أرضية اللوحة)
+# الاسم الافتراضي للشاشة (`NAV_KEY_ROLE`) → مجسّمها
 SCREENS = {
-    HOME: ("home", "gold"),
+    HOME: "home",
     # ── العمل اليومي ──
-    "لوحة التحكم": ("dashboard", "slate"),
-    "دليل الموديلات": ("models", "gold"),
-    "حركة الطقم": ("setmove", "gold"),
-    "كشف حساب": ("statement", "navy"),
-    "الحركة اليومية": ("daily", "slate"),
-    "الوارد من التصنيع": ("incoming", "gold"),
-    "ملخص قسم التصنيع": ("factory", "gold"),
-    "مبيعات/مرتجعات": ("sale", "in"),
-    "المبيعات والمرتجعات": ("sale", "in"),
-    "المشتريات/مرتجع المشتريات": ("buy", "in"),
-    "المشتريات": ("buy", "in"),
-    "المبيعات": ("posted", "cash"),
-    "المبيعات الضريبية": ("taxsale", "cash"),
-    "المشتريات الضريبية": ("taxbuy", "navy"),
-    "سندات قبض/صرف": ("vouchers", "in"),
-    "العملاء — المبيعات والسداد": ("customers", "navy"),
-    "مجموعات العملاء": ("groups", "navy"),
-    "التسكيرات": ("fixing", "gold"),
-    "القيود اليومية": ("journal", "slate"),
-    "تقارير المبيعات والإنتاج": ("reports", "cash"),
-    "التحليل والدراسات": ("analysis", "slate"),
+    "لوحة التحكم": "dashboard",
+    "دليل الموديلات": "models",
+    "حركة الطقم": "setmove",
+    "كشف حساب": "statement",
+    "الحركة اليومية": "daily",
+    "الوارد من التصنيع": "incoming",
+    "ملخص قسم التصنيع": "factory",
+    "مبيعات/مرتجعات": "sale",
+    "المبيعات والمرتجعات": "sale",
+    "المشتريات/مرتجع المشتريات": "buy",
+    "المشتريات": "buy",
+    "المبيعات": "posted",
+    "المبيعات الضريبية": "taxsale",
+    "المشتريات الضريبية": "taxbuy",
+    "سندات قبض/صرف": "vouchers",
+    "العملاء — المبيعات والسداد": "customers",
+    "مجموعات العملاء": "groups",
+    "التسكيرات": "fixing",
+    "القيود اليومية": "journal",
+    "تقارير المبيعات والإنتاج": "reports",
+    "التحليل والدراسات": "analysis",
     # ── الإدارة والتقارير ──
-    "الإغلاق اليومي": ("close", "slate"),
-    "دليل الحسابات (شجرة الحسابات)": ("tree", "slate"),
-    "التكويد الموحّد لجهات التعامل": ("coding", "gold"),
-    "أرصدة الأستاذ المساعد": ("subledger", "slate"),
-    "الأرصدة الافتتاحية المخزنية": ("opening", "gold"),
-    "تسوية فواقد الورشة": ("losses", "wine"),
-    "حسابات الورشة": ("workshop", "gold"),
-    "الجرد الفعلي": ("stocktake", "cash"),
-    "إدارة وتحويل العمليات": ("transfer", "slate"),
-    "سجل العمليات": ("log", "wine"),
-    "سلامة السجل (بصمة القيود)": ("integrity", "navy"),
-    "صحة النظام": ("health", "slate"),
-    "مطابقة كشف البنك": ("bank", "navy"),
-    "أرشيف المستندات والطباعة": ("archive", "slate"),
-    "من عدّل ماذا بعد الترحيل": ("edits", "slate"),
-    "المستندات المحذوفة": ("deleted", "wine"),
-    "رواتب العمال والإدارة": ("payroll", "cash"),
-    "الإقرار الضريبي (VAT)": ("vat", "navy"),
-    "القوائم المالية": ("finance", "slate"),
-    "تحليل مبيعات العملاء": ("pie", "slate"),
-    "إنتاج خزينة التصنيع (مطابقة)": ("vault", "gold"),
-    "تهيئة أرصدة أول المدة (تاريخ القطع)": ("start", "cash"),
-    "الإقفال السنوي": ("yearend", "gold"),
+    "الإغلاق اليومي": "close",
+    "دليل الحسابات (شجرة الحسابات)": "tree",
+    "التكويد الموحّد لجهات التعامل": "coding",
+    "أرصدة الأستاذ المساعد": "subledger",
+    "الأرصدة الافتتاحية المخزنية": "opening",
+    "تسوية فواقد الورشة": "losses",
+    "حسابات الورشة": "workshop",
+    "الجرد الفعلي": "stocktake",
+    "إدارة وتحويل العمليات": "transfer",
+    "سجل العمليات": "log",
+    "سلامة السجل (بصمة القيود)": "integrity",
+    "صحة النظام": "health",
+    "مطابقة كشف البنك": "bank",
+    "أرشيف المستندات والطباعة": "archive",
+    "من عدّل ماذا بعد الترحيل": "edits",
+    "المستندات المحذوفة": "deleted",
+    "رواتب العمال والإدارة": "payroll",
+    "الإقرار الضريبي (VAT)": "vat",
+    "القوائم المالية": "finance",
+    "تحليل مبيعات العملاء": "pie",
+    "إنتاج خزينة التصنيع (مطابقة)": "vault",
+    "تهيئة أرصدة أول المدة (تاريخ القطع)": "start",
+    "الإقفال السنوي": "yearend",
     # ── الإدارة العليا ──
-    "الحسابات والإيقاف": ("access", "slate"),
+    "الحسابات والإيقاف": "access",
 }
-OTHER = ("ledger", "slate")
+OTHER = "ledger"
 
 _small = {}
 
@@ -107,15 +97,15 @@ def emblem(name, h, dpr):
 
 
 class TitlePlaque(QtWidgets.QWidget):
-    """[المجسّم | المسار صغيراً فوق اسم الشاشة] على لوحة رخامٍ منقوشة الأركان."""
+    """[المجسّم | المسار صغيراً فوق اسم الشاشة] على لوحةٍ فاتحة شفافة."""
 
     def __init__(self, title, path, parent=None):
         """`title` و`path`: ملصقا الشريط العاديّان — منهما الخطّ والنصّ."""
         super().__init__(parent)
         self.setObjectName("titlePlaque")
         self._title, self._path = title, path
-        self._art, self._base = SCREENS[HOME]
-        self._op, self._sub, self._name = None, "", ""
+        self._art = SCREENS[HOME]
+        self._sub, self._name = "", ""
         self.tight, self._room = False, 0
         self._cache, self._key = None, None
         self.shine = A._Shine(self)
@@ -125,27 +115,17 @@ class TitlePlaque(QtWidgets.QWidget):
 
     # ── ما يُعرض ─────────────────────────────────────────────────
     def show_screen(self, key, name, sub=""):
-        art, tone = SCREENS.get(str(key or ""), OTHER)
+        art = SCREENS.get(str(key or ""), OTHER)
         new = (art, name, sub) != (self._art, self._name, self._sub)
-        self._art, self._base = art, tone
-        self._name, self._sub = name, sub
+        self._art, self._name, self._sub = art, name, sub
         self.setAccessibleName(name)
         self.updateGeometry()
         self.update()
         if new:
             self.shine.go()
 
-    def set_op(self, tone):
-        """أخضر للبيع والقبض، أحمر للمرتجع والصرف — كلون العملية."""
-        if tone != self._op:
-            self._op = tone
-            self.update()
-
     def text(self):
         return self._name
-
-    def tone(self):
-        return self._op if self._op in ("in", "out") else self._base
 
     # ── المقاس ───────────────────────────────────────────────────
     def _fonts(self, name=NAME):
@@ -199,28 +179,12 @@ class TitlePlaque(QtWidgets.QWidget):
         pm = QtGui.QPixmap(max(1, int(w * dpr)), max(1, int(h * dpr)))
         pm.setDevicePixelRatio(dpr)
         pm.fill(QtCore.Qt.transparent)
-        glow = A.TONES[self.tone()][1]
-        r = QtCore.QRectF(0, 0, w, h)
         p = QtGui.QPainter(pm)
         p.setRenderHints(QtGui.QPainter.Antialiasing
                          | QtGui.QPainter.SmoothPixmapTransform, True)
-        p.save()
-        p.setClipPath(A.rounded(r, 7))
-        A.inlay(p, r, self.tone(), dpr, .34)
+        A.glass(p, QtCore.QRectF(0, 0, w, h), 10)
         if aw:
             c = QtCore.QPointF(w - 12 - aw / 2.0, h * .58)
-            rg = QtGui.QRadialGradient(c, aw * .72)
-            rg.setColorAt(0, A._c(glow, 96))
-            rg.setColorAt(1, A._c(glow, 0))
-            p.fillRect(r, rg)
-        gl = QtGui.QLinearGradient(0, 0, 0, h * .5)
-        gl.setColorAt(0, QtGui.QColor(255, 255, 255, 34))
-        gl.setColorAt(1, QtGui.QColor(255, 255, 255, 4))
-        p.fillRect(QtCore.QRectF(0, 0, w, h * .5), gl)
-        p.restore()
-        A.bevel(p, r, 7)
-        A.corners(p, r, dpr, ORN, ORN_GAP)
-        if aw:                   # المجسّم يسار ركني اليمين — لا يغطّيهما
             px = emblem(self._art, ART_H, dpr)
             iw, ih = px.width() / dpr, px.height() / dpr
             p.drawPixmap(QtCore.QPointF(c.x() - iw / 2, (h - ih) / 2), px)
@@ -233,7 +197,8 @@ class TitlePlaque(QtWidgets.QWidget):
         aw = self._art_w(self.tight)
         if aw and self.width() < self.width_for(False, SNUG) - 2:
             aw = 0
-        key = (self.width(), self.height(), dpr, self.tone(), self._art, aw)
+        key = (self.width(), self.height(), dpr, self._art, aw,
+               id(A.look()))
         if key != self._key:
             self._cache, self._key = self._draw(dpr, aw), key
         p = QtGui.QPainter(self)
@@ -247,70 +212,44 @@ class TitlePlaque(QtWidgets.QWidget):
             top = QtCore.QRectF(box.left(), 5, box.width(), 16)
             f = A.fit_font(small, self._sub, box.width(), 8)
             p.setFont(f)
-            p.setPen(QtGui.QColor(A.SUB_INK))
+            p.setPen(A.ink("sub"))
             p.drawText(top.translated(0, A.ink_shift(f, top.height())),
                        int(al | QtCore.Qt.AlignVCenter
                            | QtCore.Qt.TextDontClip), self._sub)
             low = QtCore.QRectF(box.left(), 19, box.width(), 26)
         else:
             low = QtCore.QRectF(box.left(), 5, box.width(), HEIGHT - 10)
-        A.digits(p, low, self._name, big, "gold",
-                 al | QtCore.Qt.AlignVCenter)
+        A.digits(p, low, self._name, big, al | QtCore.Qt.AlignVCenter)
         self.shine.paint(p, self.rect(), 10.0)
         p.end()
 
 
-# عناوين الأقسام داخل الشاشات (①، ②…): لوحاتٌ صغيرة بالحلية نفسها على
-# اليمين حيث يبدأ القسم — لونٌ وموضعٌ فقط، فلا يتغيّر مقاسٌ في الشاشة
-# لوحةٌ داكنة بأركانها المنقوشة لما ترسمه ورقة التنسيق (العناوين وزرّ ☰)
-_CHIP = (A.ART / "frame" / "chip.png")
-
-
-def _rim(px, plain):
-    """لوحةٌ داكنة ركنُها المنقوش بضلع `px` — أو `plain` إن غابت الصورة."""
-    if not _CHIP.is_file():
-        return plain
-    return (f" background: transparent; border-radius: 0px; border-width: {px}px;"
-            f" border-image: url(\"{_CHIP.as_posix()}\")"
-            " 30 30 30 30 stretch stretch;")
-
-
-_DARK = (" background: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
-         " stop:0 #43330F, stop:.5 #241A09, stop:1 #130E06);"
-         " border: 1px solid #130E06; border-radius: 4px;")
-HEADS = (
-    "QStackedWidget#screenHost QGroupBox::title {"
-    " subcontrol-origin: margin; subcontrol-position: top left; left: 16px;"
-    " right: 0px; color: #F6DD8E; padding: -7px 4px -7px 4px;"
-    + _rim(9, _DARK) + " }"
-    # وحدُّ القسم نفسه ذهبيٌّ رفيع — لونٌ وحده، والسماكة كما هي
-    " QStackedWidget#screenHost QGroupBox {"
-    " border-color: rgba(198, 156, 52, 190); }")
-
-GOLD_LINE = ("qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #8C6714,"
-             " stop:.18 #E3C265, stop:.34 #B98E25, stop:.5 #FFF0BF,"
-             " stop:.66 #B98E25, stop:.82 #E3C265, stop:1 #8C6714)")
+def heads(pal):
+    """عناوين الأقسام داخل الشاشات (①، ②…): لوحاتٌ عاجية صغيرة على اليمين
+    حيث يبدأ القسم — لونٌ وموضعٌ فقط، فلا يتغيّر مقاسٌ في الشاشة."""
+    return (
+        "QStackedWidget#screenHost QGroupBox::title {"
+        " subcontrol-origin: margin; subcontrol-position: top left;"
+        f" left: 16px; right: 0px; color: {pal['hdrFg']};"
+        f" background: {pal['goldPale']}; border: none; border-radius: 6px;"
+        " padding: 2px 13px 2px 13px; }"
+        " QStackedWidget#screenHost QGroupBox {"
+        " border-color: transparent; }")
 
 
 def bar_css(pal, op=None):
-    """سطح الشريط حول اللوحة: هادئٌ بخيطٍ ذهبي تحته، وزرّاه بحليته.
+    """سطح الشريط حول اللوحة: صافٍ بخيطٍ فاتح تحته، وزرّاه بلونه.
 
     `op`: (لون العملية، أرضيتها، حدّها) — أو بلا عملية."""
-    top, dark = pal["surface"], pal["goldDim"]
-    if op:
-        _fg, bg, edge = op
-        ground, line = bg, (
-            "qlineargradient(x1:0, y1:0, x2:1, y2:0,"
-            f" stop:0 {edge}, stop:.3 #B98E25, stop:.42 #FFF0BF,"
-            f" stop:.54 #B98E25, stop:.75 {edge}, stop:1 {edge})")
-    else:
-        ground, line = pal["goldSoft2"], GOLD_LINE
+    ground, line = (op[1], op[2]) if op else (pal["goldSoft2"],
+                                              pal["goldEdge"])
     return (
         "QFrame#subbar { background: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
-        f" stop:0 {top}, stop:.45 {ground}, stop:1 {ground});"
+        f" stop:0 {pal['surface']}, stop:.6 {ground}, stop:1 {ground});"
         f" border-bottom: 3px solid {line}; }}"
-        " QToolButton#navToggle { color: #F3DB8C;" + _rim(12, _DARK)
-        + " padding: -6px -1px; }"
+        f" QToolButton#navToggle {{ color: {pal['hdrFg']};"
+        f" background: {pal['goldPale']}; border: none; border-radius: 9px;"
+        " padding: 6px 11px; }"
         " QToolButton#navToggle:hover, QToolButton#navToggle:checked {"
-        " color: #FFF9E2; }"
-        f" QToolButton#notesBtn {{ color: {dark}; }}")
+        f" background: {pal['goldSel']}; }}"
+        f" QToolButton#notesBtn {{ color: {pal['goldDim']}; }}")

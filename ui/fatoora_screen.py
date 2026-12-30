@@ -22,7 +22,6 @@ from ui import kit
 from database.database import db
 from services.fatoora import api, ledger, onboard, readiness
 from services.fatoora import profile as pf
-from ui.widgets import art_frame
 from ui.widgets.common import err, info
 from services import numfmt as _nf
 
@@ -136,7 +135,7 @@ class FatooraDialog(QtWidgets.QDialog):
         row.addWidget(b_ping)
         row.addWidget(b_re)
         v.addLayout(row)
-        self.tree = art_frame.TreeWidget()
+        self.tree = QtWidgets.QTreeWidget()
         self.tree.setColumnCount(3)
         self.tree.setHeaderLabels(["", "المتطلب", "النتيجة"])
         self.tree.setRootIsDecorated(True)

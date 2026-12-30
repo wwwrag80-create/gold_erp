@@ -93,7 +93,41 @@ DARK = {
     "totBg": "#050504", "totFg": "#FFFFFF",
 }
 
+# ══ ألوان «فنية» (5.12.148) ══ الفاتح نفسه صافياً: أبيضُ وعاجيٌّ خفيف وذهبيٌّ
+# فاتح، ولا سطحَ داكناً — الشريط العلوي ورؤوس الجداول وصفوف الإجمالي
+# والتلميحات كلها فاتحةٌ بحروفٍ غامقة. (`ui.widgets.art_look`)
+CLEAR = dict(
+    LIGHT,
+    # الحروف غامقةٌ بتباينٍ عالٍ على كل سطح (7 إلى 1 فأكثر)
+    ink="#120E06", ink2="#0A0703", muted="#453D2C",
+    bg="#FAF8F2", surface="#FFFFFF", surface2="#FDFBF6",
+    hover="#FEFAEE", focusBg="#FFFEFA",
+    line="#EFE9DA", line2="#E6DDC6", line3="#D6C9A6", grid="#F2EDDF",
+    gold="#B8932F", goldHi="#C9A443", goldDim="#553F07",
+    goldSoft="#FCF4DD", goldSoft2="#FEFAEF", goldSel="#FBF0CF",
+    goldEdge="#EFE1B8", goldEdge2="#DEC680", goldBright="#D6B24A",
+    goldRing="#EDD794", goldPale="#F9EECD",
+    green="#0B5526", red="#A32020", redHi="#B93030", redSoft="#F1D8D6",
+    redText="#8F1414",
+    disBg="#F3F0E7", disFg="#6B6350", disField="#FAF8F2",
+    barBg="#FFFDF7", barBtn="#FFFFFF", barBtnHi="#FEF8E6",
+    barEdge="#EFE4C8", barFg="#2E2206",
+    hdrBg="#FCF5E1", hdrFg="#2E2206", hdrLine="#EFE0B4", hdrLine2="#F6EED8",
+    sideItem="#FFFFFF", scroll="#E8E0CB", scrollHi="#D8CCAB",
+    tipBg="#FFF9E9", tipFg="#241B06",
+    sumBg="#FEF9EB", sumBg2="#FDF4DB", sumEdge="#F4E6BE", sumInk="#4A3303",
+    totBg="#FAEDC6", totFg="#1F1704", amber="#7A4F00")
+
 THEMES = (("light", "☀ فاتح", LIGHT), ("dark", "🌙 ليلي", DARK))
+
+
+def clear():
+    """«فنية» مفعّلة: المظهر الفاتح بألوانه الصافية."""
+    try:
+        from ui.widgets import art_look
+        return art_look.on()
+    except Exception:
+        return False
 
 # مقاسات الخط — معامل ضرب على كل حجم في النمط
 SCALES = ((0.90, "صغير"), (1.00, "عادي"), (1.12, "كبير"),
@@ -105,10 +139,9 @@ _FSIZE = re.compile(r"(font-size\s*:\s*)([0-9]+(?:\.[0-9]+)?)\s*(px|pt)")
 
 def palette(name):
     """لوحة المظهر باسمه — والفاتح لأي اسم غير معروف."""
-    for key, _label, tk in THEMES:
-        if key == name:
-            return tk
-    return LIGHT
+    if name == "dark":
+        return DARK
+    return CLEAR if clear() else LIGHT
 
 
 def is_dark(name=None):
@@ -293,21 +326,16 @@ def apply(app, theme=None, scale=None):
                            else QtGui.QFont.PreferDefaultHinting)
     f.setStyleStrategy(QtGui.QFont.PreferAntialias)
     app.setFont(f)
-    # 5.12.148: «فنية» — البرواز والرخام والأزرار فوق النمط نفسه؛ و«عادية»
-    # نمطُ البرنامج وحده كما كان
-    art = ""
-    try:
-        from ui.widgets import art_frame
-        if art_frame.on():
-            art = art_frame.app_qss(tk, name == "dark")
-    except Exception:
-        art = ""
+    css = build(styles.TEMPLATE, tk, s)
     if name == "dark":
         # دليل الحسابات والموديلات في المظهر الداكن: الصفّ الثاني من كل صفين
         # كان أبيض بحروفٍ بيضاء (لون ويندوز الفاتح) فلا يُقرأ
-        art = (f"\nQTreeView {{ alternate-background-color:"
-               f" {tk['surface2']}; }}\n") + art
-    app.setStyleSheet(build(styles.TEMPLATE, tk, s) + art)
+        css += (f"\nQTreeView {{ alternate-background-color:"
+                f" {tk['surface2']}; }}\n")
+    if clear():                      # 5.12.148: «فنية» — بلا إطارات
+        from ui.widgets import art_look
+        css += art_look.app_qss(tk)
+    app.setStyleSheet(css)
     # مكوّنات Fluent (4.69): الوضع الليلي ولون الذهب والخط نفسه
     try:
         from ui import kit

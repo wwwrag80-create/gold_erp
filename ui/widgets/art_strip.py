@@ -1,25 +1,24 @@
 # -*- coding: utf-8 -*-
-"""الأشرطة الفنية (5.12.145): لوحةُ رخامٍ داكنة بأركانٍ ذهبية منقوشة.
+"""الأشرطة الفنية: لوحةٌ زجاجية فاتحة صافية ومعها مشهدٌ ثلاثي الأبعاد.
 
-طلب صاحب النظام: شريطٌ أو نموذجٌ رسومي عالي الجودة يُسجَّل فيه الذهب
-والنقد في سندات القبض والصرف، ورفعُ شريط المبيعات والمشتريات ومرتجعاتها
-إلى شريطٍ فنيٍّ تقني.
+طلب صاحب النظام (5.12.145): شريطٌ رسومي عالي الجودة يُسجَّل فيه الذهب والنقد
+في سندات القبض والصرف، ورفعُ شريط المبيعات والمشتريات ومرتجعاتها إلى شريطٍ
+فنيٍّ تقني. ثم (5.12.148): «اللوحات لا تجعلهم لوناً غامضاً أو أسود أو داكناً،
+الأفضل فاتحٌ واضح بلونٍ موحّد — ولا إطارات — والخطوط ذات تباينٍ عالٍ».
 
+* **لونٌ واحد لكل اللوحات**: زجاجٌ أبيض يميل إلى العاجي، شفافٌ على ما تحته،
+  بلا إطارٍ ولا زخرفة، والأرقام والعناوين حبرٌ غامق فوقه (`glass` و`ink`).
 * **الصور** في `assets/art` مشاهدُ ثلاثية الأبعاد رُسمت لنا (سبائك مختومة
   بعيارها، رزمٌ وعملات، أطقم) — جاهزةٌ في البرنامج، فلا مكتبةَ تُثبَّت على
-  الجهاز ولا بطاقةَ رسومٍ تُطلب.
-* **الأركان** (5.12.147) نقشٌ ذهبي مصوَّر ثلاثي الأبعاد في زوايا اللوحة
-  الأربع، بلا إطارٍ حولها (`corners`)، والأرضية رخامٌ بعروقٍ ذهبية
-  (`stone`). تُركَّب مرةً لكل مقاسٍ ثم تُحفظ صورةً — فلا كلفةَ بعد أول رسم،
-  وإن غابت صورتها رُسمت بالخطوط (`_corner`). واللمعة تمرّ مرةً
-  واحدة عند تغيّر العملية أو إضافة سطر، وتُطفأ مع «التأثيرات الحديثة».
+  الجهاز ولا بطاقةَ رسومٍ تُطلب. وتُركَّب اللوحة مرةً لكل مقاسٍ ثم تُحفظ
+  صورةً. واللمعة تمرّ مرةً واحدة عند تغيّر العملية أو إضافة سطر، وتُطفأ مع
+  «التأثيرات الحديثة».
 * **اختيارٌ لمن يريده** (`art_on` — «⚙ عرض ← 🖼 اللوحات والأشرطة»): «فنية»
   أو «عادية» كما كانت الشاشات قبلها، والمفتوح منها يتحوّل في الحال
   (`set_plain` في كل قطعة).
 * **الحجم ثابتٌ من العرض المتاح**: لا يفرض عرضاً على شاشته، فلا تمدّد ولا
   سحبٌ يميناً ويساراً؛ وما ضاق عنه المكان (الصورة أولاً) يختفي.
 """
-import math
 import pathlib
 
 from PyQt5 import QtCore, QtGui, QtWidgets
@@ -27,20 +26,17 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 ART = pathlib.Path(__file__).resolve().parents[2] / "assets" / "art"
 RATIO = 2.4                      # عرض صور المشاهد إلى ارتفاعها
 
-# لكل شريطٍ: (تدرّج الأرضية من أعلى لأسفل، لون الوهج خلف الصورة، الأرقام)
-TONES = {
-    "gold": (("#2B2110", "#171107", "#0D0A05"), "#D9A92E",
-             ("#FFF9E0", "#F9DE86", "#DDAE3E")),
-    "cash": (("#0E2C1F", "#081B13", "#04100B"), "#3FBF86",
-             ("#F0FFF7", "#A9EBCB", "#4DBE8E")),
-    "in": (("#122A1C", "#0C1911", "#070E0A"), "#D9A92E",
-           ("#FFF9E0", "#F9DE86", "#DDAE3E")),
-    "out": (("#341414", "#1F0C0C", "#120707"), "#D98A2E",
-            ("#FFF9E0", "#F9DE86", "#DDAE3E")),
-}
-METAL = ((0.00, "#7A5A12"), (0.10, "#F6E3A0"), (0.22, "#B98E25"),
-         (0.38, "#FFF6D2"), (0.52, "#A97C18"), (0.66, "#F3DB8C"),
-         (0.80, "#8C6714"), (0.92, "#FBEDB9"), (1.00, "#7A5A12"))
+# (أعلى الزجاج، أسفله، حبر العنوان، حبر الشرح، تدرّج الأرقام، الوهج، الفاصل)
+LIGHT = dict(top=(255, 255, 255, 245), low=(253, 245, 224, 235),
+             title="#2E2206", sub="#453D2C",
+             digits=("#5A4208", "#3A2A05", "#1F1603"),
+             glow="#F0C95A", line="#D9BC6A", tag=("#FDF5DC", "#F9EAC0"),
+             box=("#FFFFFF", "#FEFBF3"), shine=(236, 196, 92, 80))
+DARK = dict(top=(255, 255, 255, 22), low=(255, 236, 190, 30),
+            title="#F6EBCB", sub="#D8CDB2",
+            digits=("#FFF6D8", "#F9E3A0", "#EBC562"),
+            glow="#D9A92E", line="#8F7738", tag=("#4A3F26", "#3C331F"),
+            box=("#232019", "#1E1C17"), shine=(255, 236, 180, 70))
 
 _pix = {}
 
@@ -94,21 +90,39 @@ def repolish(*widgets):
 def scene(name):
     """صورة المشهد من `assets/art` — مرةً ثم من الذاكرة."""
     if name not in _pix:
-        p = QtGui.QPixmap(str(ART / f"{name}.webp"))
-        _pix[name] = p if not p.isNull() else None
+        im = QtGui.QImage(str(ART / f"{name}.webp"))
+        _pix[name] = None if im.isNull() else \
+            QtGui.QPixmap.fromImage(_soften(im))
     return _pix[name]
 
 
-def metal(rect, flip=False):
-    """تدرّجٌ معدني مائل بعرض المستطيل."""
-    r = QtCore.QRectF(rect)
-    a, b = r.topLeft(), r.bottomRight()
-    if flip:
-        a, b = r.topRight(), r.bottomLeft()
-    g = QtGui.QLinearGradient(a, b)
-    for at, col in METAL:
-        g.setColorAt(at, QtGui.QColor(col))
-    return QtGui.QBrush(g)
+def _soften(im):
+    """يُذيب حوافّ المشهد: ظلُّه يبلغ طرف الصورة، فيُرى على الأرضية الفاتحة
+    مستطيلاً رمادياً إن لم يذب."""
+    im = im.convertToFormat(QtGui.QImage.Format_ARGB32_Premultiplied)
+    w, h = im.width(), im.height()
+    p = QtGui.QPainter(im)
+    p.setCompositionMode(QtGui.QPainter.CompositionMode_DestinationIn)
+    for a, b, at in (((0, 0), (w, 0), .10), ((0, 0), (0, h), .12)):
+        g = QtGui.QLinearGradient(*a, *b)
+        for x, v in ((0, 0), (at, 255), (1 - at, 255), (1, 0)):
+            g.setColorAt(x, QtGui.QColor(0, 0, 0, v))
+        p.fillRect(im.rect(), g)
+    p.end()
+    return im
+
+
+def look():
+    """ألوان اللوحات للمظهر الحالي — واحدةٌ لكل لوحةٍ في البرنامج."""
+    try:
+        from ui import theme
+        return DARK if theme.is_dark() else LIGHT
+    except Exception:                            # noqa: BLE001
+        return LIGHT
+
+
+def ink(name):
+    return QtGui.QColor(look()[name])
 
 
 def rounded(rect, rad):
@@ -117,176 +131,37 @@ def rounded(rect, rad):
     return p
 
 
-def guilloche(p, rect, color, alpha, lines=11, waves=2.6):
-    """نقشٌ متموّج متشابك — كنقش علب الساعات والوثائق الثمينة."""
-    r = QtCore.QRectF(rect)
-    if r.width() < 8 or r.height() < 8:
-        return
-    p.save()
-    p.setRenderHint(QtGui.QPainter.Antialiasing, True)
-    p.setBrush(QtCore.Qt.NoBrush)
-    p.setPen(QtGui.QPen(_c(color, alpha), 0.7))
-    step = 5.0
-    n = int(r.width() / step) + 2
-    k = 2 * math.pi * waves / max(420.0, r.width())
-    for i in range(lines):
-        f = i / float(lines - 1)
-        for sg in (1, -1):
-            path = QtGui.QPainterPath()
-            for j in range(n):
-                x = j * step
-                env = 0.5 + 0.42 * math.cos(k * x * 0.5 + f * 1.4)
-                y = (0.5 + sg * env * (0.12 + 0.40 * f)
-                     * math.sin(k * x * 2 + f * math.pi * 1.7))
-                pt = QtCore.QPointF(r.left() + x, r.top() + y * r.height())
-                path.moveTo(pt) if j == 0 else path.lineTo(pt)
-            p.drawPath(path)
-    p.restore()
-
-
-def _corner(p, x, y, sx, sy, s, brush):
-    """ركنٌ مزخرف: قوسان وحبّة — يُعاد في الأركان الأربعة بالانعكاس."""
-    p.save()
-    p.translate(x, y)
-    p.scale(sx, sy)
-    p.setPen(QtGui.QPen(brush, 1.15, QtCore.Qt.SolidLine,
-                        QtCore.Qt.RoundCap))
-    path = QtGui.QPainterPath(QtCore.QPointF(0, s))
-    path.cubicTo(s * .10, s * .35, s * .35, s * .10, s, 0)
-    p.drawPath(path)
-    path = QtGui.QPainterPath(QtCore.QPointF(0, s * .56))
-    path.cubicTo(s * .30, s * .52, s * .52, s * .30, s * .56, 0)
-    p.drawPath(path)
-    p.setPen(QtCore.Qt.NoPen)
-    p.setBrush(brush)
-    p.drawEllipse(QtCore.QPointF(s * .20, s * .20), s * .10, s * .10)
-    p.restore()
-
-
-# ══ زخرفة الأركان (5.12.147) ══
-# اختيار صاحب النظام من ثلاثة نماذج: الأركان المنقوشة وحدها — بلا إطارٍ حول
-# اللوحة. `frame/orn.webp` أربعة مربّعات: كلُّ ركنٍ في ربعه، مقصوصٌ على حدّه
-CORNERS = ((0, 0), (1, 0), (0, 1), (1, 1))
-
-
-def corner_of(h):
-    """(ضلع الزخرفة، بُعدها عن الحافة) للوحةٍ ارتفاعها `h`."""
-    return min(30.0, max(8.0, h * .32)), min(6.0, max(2.0, h * .07))
-
-
-def text_edge(h):
-    """من حافة اللوحة إلى أول الكتابة — فلا تقع على ركن."""
-    s, gap = corner_of(h)
-    return int(s + gap + 5)
-
-
-def _orn(fx, fy, px):
-    """ركنٌ واحد بضلع `px` بكسل — أو None إن غابت صورته."""
-    key = ("orn", fx, fy, px)
-    if key not in _pix:
-        src = scene("frame/orn")
-        if len(_pix) > 160:
-            for old in [q for q in _pix if isinstance(q, tuple)]:
-                del _pix[old]
-        n = src.width() // 2 if src is not None else 0
-        _pix[key] = src.copy(fx * n, fy * n, n, n).scaled(
-            px, px, QtCore.Qt.IgnoreAspectRatio,
-            QtCore.Qt.SmoothTransformation) if n else None
-    return _pix[key]
-
-
-def corners(p, rect, dpr, s=None, gap=None, alpha=1.0):
-    """يرسم الأركان الأربعة داخل المستطيل (مقاسها من ارتفاعه إن لم يُحدَّد)."""
-    r = QtCore.QRectF(rect)
-    a, b = corner_of(r.height())
-    s, gap = s or a, b if gap is None else gap
-    q = r.adjusted(gap, gap, -gap, -gap)
-    p.save()
-    p.setRenderHints(QtGui.QPainter.Antialiasing
-                     | QtGui.QPainter.SmoothPixmapTransform, True)
-    p.setOpacity(p.opacity() * alpha)
-    for fx, fy in CORNERS:
-        x, y = (q.right() if fx else q.left()), (q.bottom() if fy else q.top())
-        px = _orn(fx, fy, max(4, int(round(s * dpr))))
-        if px is None:
-            _corner(p, x, y, -1 if fx else 1, -1 if fy else 1, s,
-                    QtGui.QBrush(QtGui.QColor("#E7C766")))
-        else:
-            # على بكسلٍ صحيح: نقشٌ دقيق لا يحتمل نصف بكسل
-            at = QtCore.QPointF(round((x - s * fx) * dpr) / dpr,
-                                round((y - s * fy) * dpr) / dpr)
-            p.drawPixmap(QtCore.QRectF(at, QtCore.QSizeF(px.size()) / dpr),
-                         px, QtCore.QRectF(px.rect()))
-    p.restore()
-
-
-def bevel(p, rect, rad):
-    """حافةُ اللوحة: ظلٌّ رفيع ثم ضوءٌ أرفع داخله — سماكةُ الحجر لا إطار."""
-    r = QtCore.QRectF(rect)
-    p.save()
-    p.setRenderHint(QtGui.QPainter.Antialiasing, True)
-    p.setBrush(QtCore.Qt.NoBrush)
-    p.setPen(QtGui.QPen(QtGui.QColor(0, 0, 0, 120), 1.0))
-    p.drawPath(rounded(r.adjusted(.5, .5, -.5, -.5), rad))
-    p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 26), 1.0))
-    p.drawPath(rounded(r.adjusted(1.5, 1.5, -1.5, -1.5), max(1.0, rad - 1)))
-    p.restore()
-
-
-def stone(p, r, dpr, name="stone", at=0.0, dense=.5, alpha=1.0):
-    """رخامٌ بعروقٍ ذهبية يملأ المستطيل — `at` (0…1) موضع القصّ منه."""
-    src = scene(f"frame/{name}")
-    if src is None:
-        return False
+def glass(p, r, rad):
+    """أرضيةُ كل لوحة: زجاجٌ فاتح شفاف — بلا إطارٍ ولا ظلٍّ ولا زخرفة."""
     r = QtCore.QRectF(r)
-    sw, sh = src.width(), src.height()
-    f = max(r.width() / sw, r.height() / sh, dense * 1600.0 / sw)
-    w, h = min(sw, int(r.width() / f)), min(sh, int(r.height() / f))
-    cut = src.copy(int((sw - w) * at), int((sh - h) * ((at * 3.7 + .35) % 1)),
-                   max(1, w), max(1, h)).scaled(
-        max(1, int(r.width() * dpr)), max(1, int(r.height() * dpr)),
-        QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
-    p.save()
-    p.setOpacity(p.opacity() * alpha)
-    p.drawPixmap(r, cut, QtCore.QRectF(cut.rect()))
-    p.restore()
-    return True
-
-
-# موضع القصّ لكل لون — فلا تتطابق عروق لوحتين متجاورتين
-AT = {"gold": .04, "cash": .46, "in": .22, "out": .71, "navy": .60,
-      "slate": .33, "wine": .87}
-
-
-def inlay(p, r, tone, dpr, dense=.5, veins=1.0):
-    """أرضية اللوحة الداكنة: لونُها ثم عروق الرخام."""
-    r = QtCore.QRectF(r)
+    c = look()
     g = QtGui.QLinearGradient(r.topLeft(), r.bottomLeft())
-    for at, col in zip((0.0, .55, 1.0), TONES[tone][0]):
-        g.setColorAt(at, QtGui.QColor(col))
-    p.fillRect(r, g)
-    if not stone(p, r, dpr, "stone", AT.get(tone, .1), dense, veins):
-        guilloche(p, r.adjusted(0, 2, 0, -2), "#F4D98A", 26)
+    g.setColorAt(0, QtGui.QColor(*c["top"]))
+    g.setColorAt(1, QtGui.QColor(*c["low"]))
+    p.fillPath(rounded(r, rad), g)
 
 
-def plate(size, dpr, tone, art=None, rad=8.0, art_w=0):
+EDGE = 14                        # من حافة اللوحة إلى أول الكتابة
+
+
+def plate(size, dpr, art=None, rad=10.0, art_w=0):
     """لوحة الشريط كاملةً بلا أرقامها — صورةٌ واحدة تُحفظ."""
     w, h = size.width(), size.height()
     pm = QtGui.QPixmap(max(1, int(w * dpr)), max(1, int(h * dpr)))
     pm.setDevicePixelRatio(dpr)
     pm.fill(QtCore.Qt.transparent)
-    glow = TONES[tone][1]
     r = QtCore.QRectF(0, 0, w, h)
     p = QtGui.QPainter(pm)
     p.setRenderHints(QtGui.QPainter.Antialiasing
                      | QtGui.QPainter.SmoothPixmapTransform, True)
-    p.setClipPath(rounded(r, rad))
-    inlay(p, r, tone, dpr)
+    glass(p, r, rad)
     if art_w:
+        p.setClipPath(rounded(r, rad))
         # وهجٌ خافت خلف المشهد ثم المشهد نفسه — في الطرف الأيسر
         c = QtCore.QPointF(art_w * .52, h * .62)
         rg = QtGui.QRadialGradient(c, art_w * .62)
-        rg.setColorAt(0, _c(glow, 78))
+        glow = look()["glow"]
+        rg.setColorAt(0, _c(glow, 60))
         rg.setColorAt(1, _c(glow, 0))
         p.fillRect(r, rg)
         px = scene(art) if art else None
@@ -302,14 +177,6 @@ def plate(size, dpr, tone, art=None, rad=8.0, art_w=0):
                             QtCore.Qt.IgnoreAspectRatio,
                             QtCore.Qt.SmoothTransformation)
             p.drawPixmap(box, big, QtCore.QRectF(big.rect()))
-    # لمعةُ زجاجٍ ساكنة في النصف الأعلى
-    gl = QtGui.QLinearGradient(0, 0, 0, h * .5)
-    gl.setColorAt(0, QtGui.QColor(255, 255, 255, 30))
-    gl.setColorAt(1, QtGui.QColor(255, 255, 255, 4))
-    p.fillRect(QtCore.QRectF(0, 0, w, h * .5), gl)
-    p.setClipping(False)
-    bevel(p, r, rad)
-    corners(p, r, dpr)
     p.end()
     return pm
 
@@ -357,13 +224,11 @@ class _Shine(QtCore.QObject):
         band = max(60.0, r.width() * .16)
         x = r.right() + band - self.at * (r.width() + 2 * band)
         g = QtGui.QLinearGradient(x - band / 2, 0, x + band / 2, band * .35)
-        g.setColorAt(0, QtGui.QColor(255, 244, 206, 0))
-        g.setColorAt(.5, QtGui.QColor(255, 244, 206, 92))
-        g.setColorAt(1, QtGui.QColor(255, 244, 206, 0))
-        p.fillPath(rounded(r.adjusted(2, 2, -2, -2), rad), g)
-
-
-TITLE_INK, SUB_INK = "#F6E9C6", "#CDBE97"      # كتابةٌ على الشريط الداكن
+        c = look()["shine"]
+        g.setColorAt(0, QtGui.QColor(*c[:3], 0))
+        g.setColorAt(.5, QtGui.QColor(*c))
+        g.setColorAt(1, QtGui.QColor(*c[:3], 0))
+        p.fillPath(rounded(r, rad), g)
 
 
 class ArtStrip(QtWidgets.QFrame):
@@ -455,7 +320,7 @@ class ArtStrip(QtWidgets.QFrame):
             return
         self._tone, self._art = tone, art
         self.update()
-        self.shine.go()
+        self.shine.go()                 # العملية تغيّرت: لمعةٌ واحدة
 
     def art_width(self):
         if not self._art or self.width() < self._art_min \
@@ -467,10 +332,8 @@ class ArtStrip(QtWidgets.QFrame):
         if self.plain:
             self.lay.setContentsMargins(0, 0, 0, 0)
             return
-        # الأركان المزخرفة لا تقع عليها كتابة
-        x = text_edge(self.height())
-        self.lay.setContentsMargins(max(x, 8 + self.art_width()), self._pad,
-                                    x, self._pad)
+        self.lay.setContentsMargins(max(EDGE, 8 + self.art_width()),
+                                    self._pad, EDGE, self._pad)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -481,15 +344,14 @@ class ArtStrip(QtWidgets.QFrame):
             return
         dpr = self.devicePixelRatioF()
         aw = self.art_width()
-        key = (self.width(), self.height(), dpr, self._tone, self._art, aw)
+        key = (self.width(), self.height(), dpr, self._art, aw, id(look()))
         if key != self._key:
-            self._cache = plate(self.size(), dpr, self._tone, self._art,
-                                art_w=aw)
+            self._cache = plate(self.size(), dpr, self._art, art_w=aw)
             self._key = key
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing, True)
         p.drawPixmap(0, 0, self._cache)
-        self.shine.paint(p, self.rect(), 11.0)
+        self.shine.paint(p, self.rect(), 10.0)
         p.end()
 
 
@@ -503,27 +365,23 @@ class GoldLine(QtWidgets.QWidget):
     def paintEvent(self, _e):
         h = self.height()
         g = QtGui.QLinearGradient(0, 0, 0, h)
-        g.setColorAt(0, _c("#F3DB8C", 0))
-        g.setColorAt(.5, _c("#F3DB8C", 165))
-        g.setColorAt(1, _c("#F3DB8C", 0))
+        c = look()["line"]
+        g.setColorAt(0, _c(c, 0))
+        g.setColorAt(.5, _c(c, 170))
+        g.setColorAt(1, _c(c, 0))
         p = QtGui.QPainter(self)
         p.fillRect(QtCore.QRectF(4, 0, 1.1, h), g)
         p.end()
 
 
 class Digits(QtWidgets.QLabel):
-    """رقمٌ بذهبٍ مصقول على الشريط — نصُّه نصُّ `QLabel` كما هو."""
+    """رقمٌ بحبرٍ ذهبيٍّ غامق على الشريط — نصُّه نصُّ `QLabel` كما هو."""
 
-    def __init__(self, text="", tone="gold"):
+    def __init__(self, text=""):
         super().__init__(text)
-        self._tone = tone
         self.plain = False
         self.less = 0                # كم يصغر خطّه حين يتراصّ الشريط
         self.setAttribute(QtCore.Qt.WA_StyledBackground, False)
-
-    def set_tone(self, tone):
-        self._tone = tone
-        self.update()
 
     def paintEvent(self, e):
         if self.plain:
@@ -533,7 +391,7 @@ class Digits(QtWidgets.QLabel):
         p.setRenderHints(QtGui.QPainter.Antialiasing
                          | QtGui.QPainter.TextAntialiasing, True)
         digits(p, QtCore.QRectF(self.contentsRect()), self.text(),
-               less(self.font(), self.less), self._tone,
+               less(self.font(), self.less),
                self.alignment() | QtCore.Qt.AlignVCenter)
         p.end()
 
@@ -579,8 +437,8 @@ def fit_font(font, text, width, least=9):
     return f
 
 
-def digits(p, rect, text, font, tone="gold", align=None, dim=False):
-    """نصٌّ بتدرّجٍ معدني وظلٍّ تحته — يصغر إن ضاق المكان ولا يُقصّ."""
+def digits(p, rect, text, font, align=None, dim=False):
+    """نصٌّ بحبرٍ ذهبيٍّ غامق عالي التباين — يصغر إن ضاق ولا يُقصّ."""
     if not text:
         return
     align = QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter \
@@ -589,19 +447,17 @@ def digits(p, rect, text, font, tone="gold", align=None, dim=False):
     rect = rect.translated(0, ink_shift(font, rect.height(), NUM_INK))
     f = fit_font(font, text, rect.width() - 1)
     p.setFont(f)
-    p.setPen(QtGui.QColor(0, 0, 0, 190))
-    p.drawText(rect.translated(0, 1.3), int(align), text)
     m = QtGui.QFontMetricsF(f)
     mid = rect.center().y()
     g = QtGui.QLinearGradient(0, mid - m.ascent() * .62,
                               0, mid + m.ascent() * .48)
-    a, b, c = TONES[tone][2]
+    a, b, c = look()["digits"]
     g.setColorAt(0, QtGui.QColor(a))
     g.setColorAt(.5, QtGui.QColor(b))
     g.setColorAt(1, QtGui.QColor(c))
     p.save()
     if dim:
-        p.setOpacity(.45)
+        p.setOpacity(.55)
     p.setPen(QtGui.QPen(QtGui.QBrush(g), 1))
     p.drawText(rect, int(align), text)
     p.restore()
@@ -613,10 +469,10 @@ class Meter(QtWidgets.QWidget):
 
     الرسم كله من `state` — فيُقرأ في الفحص وفي قارئ الشاشة كما يُرى."""
 
-    def __init__(self, tone, title, art, parent=None):
+    def __init__(self, title, art, parent=None):
         super().__init__(parent)
         self.setObjectName("artMeter")
-        self._tone, self._art = tone, art
+        self._art = art
         self.state = {"title": title, "value": "0.00", "unit": "",
                       "sub": "", "total": "0.00", "total_unit": "",
                       "total_sub": "", "empty": True}
@@ -664,10 +520,9 @@ class Meter(QtWidgets.QWidget):
         w, h = self.width(), self.height()
         dpr = self.devicePixelRatioF()
         aw = self._art_w()
-        key = (w, h, dpr, self._tone, self._art, aw)
+        key = (w, h, dpr, self._art, aw, id(look()))
         if key != self._key:
-            self._cache = plate(self.size(), dpr, self._tone, self._art,
-                                art_w=aw)
+            self._cache = plate(self.size(), dpr, self._art, art_w=aw)
             self._key = key
         p = QtGui.QPainter(self)
         p.setRenderHints(QtGui.QPainter.Antialiasing
@@ -675,7 +530,7 @@ class Meter(QtWidgets.QWidget):
         p.drawPixmap(0, 0, self._cache)
         s = self.state
         R = QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter
-        left, right = 14.0 + aw, w - float(text_edge(h))
+        left, right = 14.0 + aw, w - float(EDGE)
         room = right - left
         big_w = room * .56
         k, y0 = (h - 4) / 78.0, 2.0
@@ -695,9 +550,7 @@ class Meter(QtWidgets.QWidget):
             p.setPen(col)
             p.drawText(r, int(R) | QtCore.Qt.TextDontClip, txt)
 
-        soft, faint = _c("#F6E9C6", 235), _c("#E8DAB4", 185)
-        if self._tone == "cash":
-            soft, faint = _c("#DDF7EA", 235), _c("#BFE4D2", 190)
+        soft, faint = ink("title"), ink("sub")
         # ── ما يُكتب الآن ──
         x = right - big_w
         line(x, 7 * k, big_w, 16 * k, s["title"], 12.5 * k, soft, True)
@@ -706,25 +559,26 @@ class Meter(QtWidgets.QWidget):
         uw = min(big_w * .42,
                  QtGui.QFontMetricsF(uf).horizontalAdvance(unit) + 6)
         digits(p, QtCore.QRectF(x + uw, y0 + 22 * k, big_w - uw, 33 * k),
-               s["value"], font(27 * k, True), self._tone, dim=s["empty"])
+               s["value"], font(27 * k, True), dim=s["empty"])
         line(x, 27 * k, uw, 28 * k, unit, 12.5 * k, faint, True)
         line(x, 55 * k, big_w, 16 * k, s["sub"], 12 * k, faint)
-        # ── فاصلٌ ذهبي ثم المسجّل في السند ──
+        # ── فاصلٌ خفيف ثم المسجّل في السند ──
         sx = x - 9
         g = QtGui.QLinearGradient(0, 10 * k, 0, h - 10 * k)
-        g.setColorAt(0, _c("#F3DB8C", 0))
-        g.setColorAt(.5, _c("#F3DB8C", 170))
-        g.setColorAt(1, _c("#F3DB8C", 0))
+        c = look()["line"]
+        g.setColorAt(0, _c(c, 0))
+        g.setColorAt(.5, _c(c, 170))
+        g.setColorAt(1, _c(c, 0))
         p.fillRect(QtCore.QRectF(sx, 10 * k, 1.1, h - 20 * k), g)
         tw = sx - 9 - left
         line(left, 7 * k, tw, 16 * k, "المسجّل في السند", 12 * k, soft)
         digits(p, QtCore.QRectF(left, y0 + 23 * k, tw, 28 * k),
-               s["total"], font(20 * k, True), self._tone,
+               s["total"], font(20 * k, True),
                dim=s["total"] in ("0.00", ""))
         line(left, 52 * k, tw, 18 * k,
              " · ".join(v for v in (s["total_unit"], s["total_sub"]) if v),
              11.5 * k, faint)
-        self.shine.paint(p, self.rect(), 11.0)
+        self.shine.paint(p, self.rect(), 10.0)
         p.end()
 
 
@@ -735,13 +589,13 @@ def meter_height(screen_h):
 
 
 class ArtGroup(QtWidgets.QGroupBox):
-    """حاويةٌ من رخامٍ فاتح بأركانٍ منقوشة — وعنوانها على لوحةٍ داكنة.
+    """قسمٌ أبيض صافٍ بلا إطار — وعنوانه على لوحةٍ عاجية صغيرة.
 
-    مقاسها وحشوها كالحاوية العادية تماماً؛ الذي تغيّر رسمُها وحده."""
+    مقاسه وحشوه كالحاوية العادية تماماً؛ الذي تغيّر رسمُه وحده."""
 
-    def __init__(self, title="", tone="gold", parent=None):
+    def __init__(self, title="", parent=None):
         super().__init__(title, parent)
-        self._tone, self.plain = tone, False
+        self.plain = False
         self._cache, self._key = None, None
 
     def set_plain(self, on):
@@ -751,19 +605,7 @@ class ArtGroup(QtWidgets.QGroupBox):
             self._cache = self._key = None
             self.update()
 
-    def set_tone(self, tone):
-        if tone != self._tone:
-            self._tone = tone
-            self.update()
-
-    def _dark(self):
-        try:
-            from ui import theme
-            return theme.is_dark()
-        except Exception:                        # noqa: BLE001
-            return False
-
-    def _draw(self, dpr, dark):
+    def _draw(self, dpr):
         w, h = self.width(), self.height()
         pm = QtGui.QPixmap(max(1, int(w * dpr)), max(1, int(h * dpr)))
         pm.setDevicePixelRatio(dpr)
@@ -773,43 +615,22 @@ class ArtGroup(QtWidgets.QGroupBox):
                          | QtGui.QPainter.TextAntialiasing, True)
         f = QtGui.QFont(self.font())
         f.setBold(True)
-        fm = QtGui.QFontMetricsF(f)
+        c = look()
         top = min(20.0, max(12.0, float(self.contentsRect().top())))
         r = QtCore.QRectF(0, top - 6, w, h - top + 6)
-        body = rounded(r.adjusted(.5, .5, -.5, -.5), 8)
         g = QtGui.QLinearGradient(r.topLeft(), r.bottomLeft())
-        a, b = (("#262117", "#1B1811") if dark else ("#FFFEFB", "#FBF5E6"))
-        g.setColorAt(0, QtGui.QColor(a))
-        g.setColorAt(1, QtGui.QColor(b))
-        p.fillPath(body, g)
-        p.save()
-        p.setClipPath(body)
-        at = AT.get(self._tone, .1)
-        if not (stone(p, r, dpr, "stone", at, .7, .45) if dark
-                else stone(p, r, dpr, "marble", at, .7)):
-            guilloche(p, r, "#D9B24A" if dark else "#B08E2A",
-                      22 if dark else 26)
-        p.restore()
-        # حدُّ القسم الرفيع كبقية الأقسام، ثم أركانه
-        p.setPen(QtGui.QPen(QtGui.QColor(198, 156, 52, 190), 1.0))
-        p.setBrush(QtCore.Qt.NoBrush)
-        p.drawPath(body)
-        # في الهامش حول الخانات: لا تختبئ خلفها ولا تزاحمها
-        corners(p, r, dpr, 12.0, 1.5)
-        # لوحة العنوان على حدّ القسم الأعلى
+        g.setColorAt(0, QtGui.QColor(c["box"][0]))
+        g.setColorAt(1, QtGui.QColor(c["box"][1]))
+        p.fillPath(rounded(r, 10), g)
         t = self.title()
         if t:
-            stops, _gl, _d = TONES[self._tone]
-            tw = fm.horizontalAdvance(t) + 30
+            tw = QtGui.QFontMetricsF(f).horizontalAdvance(t) + 30
             q = QtCore.QRectF(w - tw - 18, r.top() - 9.0, tw, 22)
             g = QtGui.QLinearGradient(q.topLeft(), q.bottomLeft())
-            g.setColorAt(0, QtGui.QColor(stops[0]).lighter(135))
-            g.setColorAt(1, QtGui.QColor(stops[1]))
-            p.fillPath(rounded(q, 4), g)
-            bevel(p, q, 4)
-            corners(p, q, dpr)
-            digits(p, q.adjusted(8, -1, -8, 0), t, f, "gold",
-                   QtCore.Qt.AlignCenter)
+            g.setColorAt(0, QtGui.QColor(c["tag"][0]))
+            g.setColorAt(1, QtGui.QColor(c["tag"][1]))
+            p.fillPath(rounded(q, 6), g)
+            digits(p, q.adjusted(8, -1, -8, 0), t, f, QtCore.Qt.AlignCenter)
         p.end()
         return pm
 
@@ -817,23 +638,26 @@ class ArtGroup(QtWidgets.QGroupBox):
         if self.plain:
             super().paintEvent(e)
             return
-        dpr, dark = self.devicePixelRatioF(), self._dark()
-        key = (self.width(), self.height(), dpr, dark, self._tone,
+        dpr = self.devicePixelRatioF()
+        key = (self.width(), self.height(), dpr, id(look()),
                self.title(), self.font().key(),
                self.contentsRect().top())
         if key != self._key:
-            self._cache, self._key = self._draw(dpr, dark), key
+            self._cache, self._key = self._draw(dpr), key
         p = QtGui.QPainter(self)
         p.drawPixmap(0, 0, self._cache)
         p.end()
 
 
 class ToneBadge(QtWidgets.QLabel):
-    """شارة العملية في رأس الشاشة: مينا ملوّن بأركانٍ منقوشة — «فاتورة بيع»
-    أخضر و«مرتجع بيع» أحمر — وسهمٌ مرسوم لاتجاه الذهب."""
+    """شارة العملية في رأس الشاشة: «فاتورة بيع» على أخضرَ فاتح و«مرتجع بيع»
+    على أحمرَ فاتح — بحروفٍ غامقة من اللون نفسه، وسهمٌ لاتجاه الذهب."""
 
-    COLORS = {"in": ("#36B56C", "#167A40", "#0C5A2C"),
-              "out": ("#E06055", "#B02E24", "#7E1A14")}
+    # (أعلى الأرضية، أسفلها، الحبر) — ثم للمظهر الليلي
+    COLORS = {"in": ("#F0FBF3", "#D6F1DE", "#0B5526"),
+              "out": ("#FEF4F3", "#FBDDDA", "#8F1414")}
+    NIGHT = {"in": ("#1F4A2F", "#183A25", "#C9F5D6"),
+             "out": ("#552625", "#431D1C", "#FFD3CF")}
 
     def __init__(self, parent=None):
         super().__init__("", parent)
@@ -888,52 +712,33 @@ class ToneBadge(QtWidgets.QLabel):
                          | QtGui.QPainter.TextAntialiasing, True)
         hh = min(h - 2.0, 44.0)
         r = QtCore.QRectF(1, (h - hh) / 2.0, w - 2, hh)
-        rad = 7.0
-        a, b, c = self.COLORS[self._t]
+        a, b, fg = (self.NIGHT if look() is DARK else self.COLORS)[self._t]
+        fg = QtGui.QColor(fg)
         g = QtGui.QLinearGradient(r.topLeft(), r.bottomLeft())
         g.setColorAt(0, QtGui.QColor(a))
-        g.setColorAt(.52, QtGui.QColor(b))
-        g.setColorAt(1, QtGui.QColor(c))
-        body = rounded(r, rad)
-        p.fillPath(body, g)
-        p.save()
-        p.setClipPath(body)
-        guilloche(p, r, "#FFFFFF", 26, lines=7, waves=1.6)
-        gl = QtGui.QLinearGradient(0, r.top(), 0, r.center().y())
-        gl.setColorAt(0, QtGui.QColor(255, 255, 255, 88))
-        gl.setColorAt(1, QtGui.QColor(255, 255, 255, 10))
-        p.fillRect(QtCore.QRectF(r.left(), r.top(), r.width(), hh * .5), gl)
-        p.restore()
-        bevel(p, r, rad)
-        corners(p, r, dpr, 12.0, 2.5)
-        # السهم في قرصٍ ذهبي على اليمين
+        g.setColorAt(1, QtGui.QColor(b))
+        p.fillPath(rounded(r, 9), g)
+        # السهم في قرصٍ صافٍ على اليمين
         d = min(24.0, hh - 14)
         cx, cy = r.right() - 10 - d / 2, r.center().y()
-        disc = QtCore.QRectF(cx - d / 2, cy - d / 2, d, d)
         p.setPen(QtCore.Qt.NoPen)
-        p.setBrush(metal(disc))
-        p.drawEllipse(disc)
-        p.setBrush(QtGui.QColor(b))
-        p.drawEllipse(disc.adjusted(1.8, 1.8, -1.8, -1.8))
+        p.setBrush(QtGui.QColor(255, 255, 255, 40 if look() is DARK else 215))
+        p.drawEllipse(QtCore.QRectF(cx - d / 2, cy - d / 2, d, d))
         s = d * .24
         up = -1 if self._t == "out" else 1
-        pen = QtGui.QPen(QtGui.QColor("#FFF6D2"), 2.0, QtCore.Qt.SolidLine,
-                         QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin)
-        p.setPen(pen)
+        p.setPen(QtGui.QPen(fg, 2.0, QtCore.Qt.SolidLine,
+                            QtCore.Qt.RoundCap, QtCore.Qt.RoundJoin))
         p.setBrush(QtCore.Qt.NoBrush)
-        p.drawLine(QtCore.QPointF(cx, cy - s * up), QtCore.QPointF(cx, cy + s * up))
+        p.drawLine(QtCore.QPointF(cx, cy - s * up),
+                   QtCore.QPointF(cx, cy + s * up))
         p.drawPolyline(QtGui.QPolygonF([
             QtCore.QPointF(cx - s * .8, cy + s * .2 * up),
             QtCore.QPointF(cx, cy + s * up),
             QtCore.QPointF(cx + s * .8, cy + s * .2 * up)]))
-        f = fit_font(self._font(), self.text(), w - d - 34)
-        p.setFont(f)
-        q = QtCore.QRectF(12, 0, w - d - 32, h)
-        p.setPen(QtGui.QColor(0, 0, 0, 110))
-        p.drawText(q.translated(0, 1.2), int(QtCore.Qt.AlignCenter),
-                   self.text())
-        p.setPen(QtGui.QColor("#FFFFFF"))
-        p.drawText(q, int(QtCore.Qt.AlignCenter), self.text())
+        p.setFont(fit_font(self._font(), self.text(), w - d - 34))
+        p.setPen(fg)
+        p.drawText(QtCore.QRectF(12, 0, w - d - 32, h),
+                   int(QtCore.Qt.AlignCenter), self.text())
         p.end()
         return pm
 
@@ -943,11 +748,11 @@ class ToneBadge(QtWidgets.QLabel):
             return
         dpr = self.devicePixelRatioF()
         key = (self.width(), self.height(), dpr, self._t, self.text(),
-               self.font().key())
+               self.font().key(), id(look()))
         if key != self._key:
             self._cache, self._key = self._draw(dpr), key
         p = QtGui.QPainter(self)
         p.setRenderHint(QtGui.QPainter.Antialiasing, True)
         p.drawPixmap(0, 0, self._cache)
-        self.shine.paint(p, self.rect(), 12.0)
+        self.shine.paint(p, self.rect(), 9.0)
         p.end()

@@ -12,7 +12,7 @@
 """
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from ui import kit
+from ui import kit, theme
 
 from database.database import db
 from models import day_feed
@@ -38,6 +38,8 @@ COLOR = {"sale": "#1E7B45", "sale_return": "#B4232A", "receipt": "#1E6B8F",
          "cash_purchase_return": "#7A4A5E",
          "manual": "#555555", "fixing": "#2F6F6F", "workshop": "#8A4B2A",
          "other": "#777777"}
+# «فنية» (5.12.148): ما بهت منها على الأبيض أغمق
+INK = {"supply": "#7A5A10", "other": "#5A5344"}
 COLS = ["النوع", "رقم المستند", "الجهة", "الوزن", "الأجور / النقد",
         "الوقت", "المستخدم", ""]
 
@@ -248,8 +250,10 @@ class DailyMovesScreen(QtWidgets.QWidget):
             g = d["group"]
             kind = text_item(SHORT.get(g, d.get("op") or "—"),
                              tip=d.get("op") or "")
-            kind.setForeground(QtGui.QBrush(QtGui.QColor(COLOR.get(g,
-                                                                   "#555"))))
+            ink = COLOR.get(g, "#555")
+            if theme.clear():
+                ink = INK.get(g, ink)
+            kind.setForeground(QtGui.QBrush(QtGui.QColor(ink)))
             f = kind.font()
             f.setBold(True)
             kind.setFont(f)

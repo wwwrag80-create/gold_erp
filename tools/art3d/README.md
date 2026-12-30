@@ -16,21 +16,12 @@
 (WebP جودة 90). أي شاشةٍ جديدة: دالة `s_<اسم>` هنا، واسمها في `SCREENS` من
 `ui/widgets/title_plaque.py` — و`tools/check_title_plaque.py` يطلبها.
 
-زخرفة الأركان والرخام (5.12.147) — `assets/art/frame`:
+شاشة الدخول الفاتحة (5.12.148) — `assets/gate/gold_light.jpg`:
 
-    python frame.py orn <مجلد>/orn.png 96 48     # زخرفة الأركان الأربعة
-    python3 stone.py dark <مجلد>/stone.png       # وlight → marble.png
-    python3 pack_frame.py <مجلد>                 # يقصّ ويضبط السطوع ويحفظ
+    python gate.py <مجلد>/gate.png 96                     # بـBlender، 1920×1080
+    python3 pack_gate.py <مجلد>/gate.png ../../assets/gate/gold_light.jpg
 
-(`stone.py` و`pack_frame.py` ببايثون النظام: يلزمهما numpy وPillow لا Blender.)
-`frame.py` يرسم أيضاً إطارين كاملين (`bead` بحبّات و`thin` سادة) — رآهما صاحب
-النظام واختار الأركان وحدها، فلا يستعملهما البرنامج.
+(`pack_gate.py` ببايثون النظام: يلزمه numpy وPillow لا Blender.)
 
-البرواز والجداول (5.12.148) — `assets/art/frame/{mould,rod,crest}.webp`:
-
-    python frame.py mould <مجلد>/mould.png 32 48   # برواز النافذة والجداول
-    python frame.py parts <مجلد>/parts.png 32 64   # قضيب الأعمدة وتاج النافذة
-    python3 pack_frame.py <مجلد>                   # يقصّها ويحفظها مع ما سبق
-
-يستعملها `ui/widgets/art_frame.py`: البرواز صورةٌ مربّعة 12 وحدة (الوحدة = عرض
-البرواز) يُقصّ ركنها 4.5 وحدة؛ والقضيب تاجٌ وساقٌ وحجرٌ وقاعدة.
+الألوان نفسها ليست صوراً: «فنية» لوحةُ ألوانٍ فاتحة في `ui/theme.py` (`CLEAR`)
+وقواعد `ui/widgets/art_look.py` — بلا إطاراتٍ ولا أركانٍ ولا رخام.

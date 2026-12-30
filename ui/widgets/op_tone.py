@@ -20,6 +20,9 @@ def colors(tone):
         dark = theme.is_dark()
     except Exception:
         pass
+    if not dark and theme.clear():       # «فنية»: الدلالة نفسها بلونٍ صافٍ
+        return {IN: ("#0B5526", "#EFFAF2", "#B5E0C3"),
+                OUT: ("#8F1414", "#FEF3F2", "#F3C4BF")}.get(tone)
     if tone == IN:
         return ("#8FE6A8", "#173322", "#2EA05A") if dark else \
                ("#0F5A24", "#E4F4E9", "#1F8A4C")

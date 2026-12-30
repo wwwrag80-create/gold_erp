@@ -186,76 +186,47 @@ def cut(lb):
     return base + r.top() < -1.2 or base + r.bottom() > lb.height() + 1.2
 
 
-for tone, title, pic, st in (
-        ("gold", "الوزن المكتوب", "gold21", dict(
+for title, pic, st in (
+        ("الوزن المكتوب", "gold21", dict(
             value="12,345.67", unit="جم عيار 21",
             sub="المكافئ بعيار 18: 14,403.28 جم", total="123,456.78",
             total_unit="جم 18", total_sub="12 سطراً", empty=False)),
-        ("cash", "المبلغ المكتوب", "cash", dict(
+        ("المبلغ المكتوب", "cash", dict(
             value="1,234,567.89", unit="ريال", sub="الصندوق الرئيسي (صندوق)",
             total="9,876,543.21", total_unit="ريال", total_sub="3 أسطر",
             empty=False))):
-    m = art.Meter(tone, title, pic)
+    m = art.Meter(title, pic)
     m.set_state(**st)
     for w, h in ((300, 63), (420, 63), (520, 76), (640, 88), (940, 100)):
         b, pm = clipped(m, w, h)
         check(f"{title} {w}×{h}: كل سطرٍ في مكانه", not b, b)
         if OUT:
-            pm.save(str(OUT / f"meter_{tone}_{w}.png"))
-print("── زخرفة الأركان والرخام (5.12.147)")
-lost = [n for n in ("orn", "stone", "marble")
-        if art.scene(f"frame/{n}") is None]
-check("صور الأركان والرخام في البرنامج وتُقرأ", not lost
-      and (art.ART / "frame" / "chip.png").is_file(), lost)
-
-
-def alpha(px, x, y):
-    return px.toImage().pixelColor(x, y).alpha()
-
-
-def ink(im, x0, y0, x1, y1):
-    """كم من المستطيل مرسومٌ فيه نقش (0…1)."""
-    pts = [(x, y) for x in range(int(x0), int(x1)) for y in
-           range(int(y0), int(y1))]
-    return sum(im.pixelColor(x, y).alpha() > 60 for x, y in pts) \
-        / float(max(1, len(pts)))
-
-
+            pm.save(str(OUT / f"meter_{pic}_{w}.png"))
+print("── اللوحة: فاتحةٌ شفافة بلا إطارٍ ولا ركن (5.12.148)")
 odd = []
 for w_, h_, dpr_ in ((1270, 80, 1.0), (300, 50, 1.25), (120, 22, 1.0),
                      (660, 100, 2.0), (90, 30, 1.5), (60, 24, 1.0)):
-    px = QtGui.QPixmap(int(w_ * dpr_), int(h_ * dpr_))
-    px.setDevicePixelRatio(dpr_)
-    px.fill(QtCore.Qt.transparent)
-    p_ = QtGui.QPainter(px)
-    art.corners(p_, QtCore.QRectF(0, 0, w_, h_), dpr_)
-    p_.end()
-    im = px.toImage()
-    s_, g_ = (v * dpr_ for v in art.corner_of(h_))
+    im = art.plate(QtCore.QSize(w_, h_), dpr_).toImage()
     W_, H_ = im.width(), im.height()
-    four = [ink(im, x, y, x + s_, y + s_) for x in (g_, W_ - g_ - s_)
-            for y in (g_, H_ - g_ - s_)]
-    e = max(1, int(g_) - 1)
-    ring = (ink(im, 0, 0, W_, e) + ink(im, 0, H_ - e, W_, H_)
-            + ink(im, s_ + 2 * g_, 0, W_ - s_ - 2 * g_, H_))
-    if min(four) < .2 or ring > 0:
-        odd.append((w_, h_, dpr_, [round(v, 2) for v in four], ring))
-check("نقشٌ في الأركان الأربعة وحدها — بلا إطارٍ على الأضلاع", not odd, odd)
-low = [h for h in range(24, 121) if art.text_edge(h)
-       < sum(art.corner_of(h)) + 2 or 2 * sum(art.corner_of(h)) > h - 2]
-check("والكتابة تبدأ بعد الركن، والركنان لا يتلامسان", not low, low)
+    pts = [im.pixelColor(x, y) for x in range(0, W_, 3)
+           for y in (0, 1, H_ // 2, H_ - 2, H_ - 1)]
+    pts += [im.pixelColor(x, y) for y in range(H_) for x in (0, 1, W_ - 1)]
+    if (W_, H_) != (int(w_ * dpr_), int(h_ * dpr_)) or any(
+            q.alpha() == 255 or (q.alpha() > 20 and q.lightness() < 200)
+            for q in pts):
+        odd.append((w_, h_, dpr_))
+check("لا نقطةَ داكنة على حوافها ولا في سطحها", not odd, odd)
 t0 = time.perf_counter()
 for i in range(10):
-    art.plate(QtCore.QSize(1270 - i, 80), 2.0, "in", "sale", art_w=180)
+    art.plate(QtCore.QSize(1270 - i, 80), 2.0, "sale", art_w=180)
 ms = (time.perf_counter() - t0) * 100
-check("واللوحة تُركَّب في أجزاءٍ من الثانية (تكبير 200%)", ms < 120,
-      f"{ms:.0f}ms")
+check("وتُركَّب في أجزاءٍ من الثانية (تكبير 200%)", ms < 120, f"{ms:.0f}ms")
 real = art.ART
 art.ART = pathlib.Path(T) / "none"
 keep, art._pix = art._pix, {}
-pm = art.plate(QtCore.QSize(500, 80), 1.0, "gold", "gold18", art_w=150)
-check("وإن غابت الصور رُسمت الأركان بالخطوط بلا خطأ",
-      not pm.isNull() and alpha(pm, 250, 1) > 200)
+pm = art.plate(QtCore.QSize(500, 80), 1.0, "gold18", art_w=150)
+check("وإن غابت الصور بقيت اللوحة بلا خطأ", not pm.isNull()
+      and pm.toImage().pixelColor(250, 40).alpha() > 20)
 art.ART, art._pix = real, keep
 
 check("ارتفاعه بحسب الشاشة", [art.meter_height(x) for x in
@@ -272,9 +243,8 @@ for cls, ent, pic, kinds in (
     s.refresh()
     for kd, tone in kinds:
         pick(s.kind, kd)
-        check(f"{cls.PARTY} · {s.kind.currentText()}: لون الشريط ولوحة الإدخال",
-              s.strip._tone == tone and s.entry_box._tone == tone
-              and s.strip._art == pic, (s.strip._tone, s.strip._art))
+        check(f"{cls.PARTY} · {s.kind.currentText()}: لون الشريط وصورته",
+              s.strip._tone == tone and s.strip._art == pic, (s.strip._tone, s.strip._art))
     pick(s.kind, kinds[0][0])
     pick(s.customer, ent)
     pump(.2)
@@ -329,7 +299,7 @@ def counted(*a, **kw):
 
 
 art.plate = counted
-m = art.Meter("gold", "الوزن", "gold21")
+m = art.Meter("الوزن", "gold21")
 m.resize(640, 84)
 t0 = time.perf_counter()
 m.grab()
@@ -413,7 +383,8 @@ for name in ("سندات قبض/صرف", "مبيعات/مرتجعات", "الم�
         scr.g_weight.setValue(18.75)
         scr.c_amount.setValue(3200)
     else:
-        scr.p_weight.set_value("67.05 جم 18", "3 طقم")
+        scr.barcode.setText("K-77")          # ما كُتب ولم يُضف بعد
+        scr.line_gold.setValue(18.75)
     win.setFocus()
     seen = []
     for key in ("فنية", "عادية", "فنية", "عادية"):
@@ -432,9 +403,14 @@ for name in ("سندات قبض/صرف", "مبيعات/مرتجعات", "الم�
                and scr.c_amount.value() == 3200
                if hasattr(scr, "gold_box") else
                scr.p_weight.objectName() == "chip"
-               and scr.p_weight.value.text() == "67.05 جم 18"
+               and scr.barcode.text() == "K-77"
+               and scr.line_gold.value() == 18.75
                and not any(x.isVisible() for x in
-                           scr.strip.findChildren(art.GoldLine))))
+                           scr.strip.findChildren(art.GoldLine))),
+          [p.plain for p in parts] + [win.tone_badge.plain] + (
+              [] if hasattr(scr, "gold_box") else
+              [scr.p_weight.objectName(), scr.barcode.text(),
+               scr.strip.isVisible()]))
     if OUT:
         seen[0].save(str(OUT / f"win_{len(OK)}_art.png"))
         seen[1].save(str(OUT / f"win_{len(OK)}_plain.png"))

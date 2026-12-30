@@ -22,7 +22,6 @@ from services import karat_view as kv
 from models import models_catalog as mc
 from ui.widgets.common import ask, date_edit, dstr, err, info
 from services import numfmt as _nf
-from ui.widgets import art_frame
 from ui.widgets.common import live_search, load_pref, save_pref
 from ui.models_grid import card as _mg_card
 
@@ -93,6 +92,8 @@ class SummaryPanel(QtWidgets.QFrame):
         bg, edge = p.get("sumBg", "#FDF3E2"), p.get("sumEdge", "#E6C68A")
         ink, sub = p.get("sumInk", "#5A3806"), p.get("muted", "#4A443A")
         card = p.get("surface", "#FFFFFF")
+        if theme.clear():
+            edge = "transparent"         # «فنية» بلا إطارات (5.12.148)
         self.setStyleSheet(
             f"QFrame#modelsSummary {{ background: {bg}; border: 2px solid {edge};"
             f" border-radius: 10px; }}"
@@ -303,7 +304,7 @@ class ModelsScreen(QtWidgets.QWidget):
                                     else "guide"))
         self._top_tools = [btn_pr, btn_orders, btn_cut]
 
-        self.tree = art_frame.TreeView()
+        self.tree = QtWidgets.QTreeView()
         self.tree.expanded.connect(self._fold_label)
         self.tree.expanded.connect(self._on_expanded)
         self.tree.collapsed.connect(self._fold_label)
@@ -438,8 +439,10 @@ class ModelsScreen(QtWidgets.QWidget):
 
     # ══════════ البناء ══════════
     def _styles(self):
+        from ui import theme
         st = getattr(self, "_st", None)
-        if st is None:
+        soft = theme.clear()
+        if st is None or st["soft"] != soft:
             bold = QtGui.QFont()
             bold.setBold(True)
             head = QtGui.QFont()
@@ -449,7 +452,9 @@ class ModelsScreen(QtWidgets.QWidget):
                   "model": QtGui.QBrush(QtGui.QColor("#5A3E1B")),
                   "sold": QtGui.QBrush(QtGui.QColor("#8B5E1E")),
                   "stock": QtGui.QBrush(QtGui.QColor("#1E6B33")),
-                  "bg": QtGui.QBrush(QtGui.QColor("#EFE9DC"))}
+                  "bg": QtGui.QBrush(QtGui.QColor(
+                      theme.CLEAR["goldSoft"] if soft else "#EFE9DC")),
+                  "soft": soft}
             self._st = st
         return st
 

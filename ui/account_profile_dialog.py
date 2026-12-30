@@ -14,7 +14,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from ui import kit
 
 from services import account_profile, plan
-from ui.widgets import art_frame, nav_tools
+from ui.widgets import nav_tools
 from ui.widgets.common import ask, cloud_call, err, info
 
 KEY_ROLE = QtCore.Qt.UserRole + 1
@@ -83,7 +83,7 @@ class NavEditor(QtWidgets.QWidget):
     def __init__(self, screens=None):
         super().__init__()
         self.screens = set(screens or plan.ALL_SCREENS)
-        self.tree = art_frame.TreeWidget()
+        self.tree = QtWidgets.QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.setDragDropMode(QtWidgets.QAbstractItemView.InternalMove)
         self.tree.setDefaultDropAction(QtCore.Qt.MoveAction)
