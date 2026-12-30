@@ -768,8 +768,18 @@ class SuperAdminScreen(QtWidgets.QWidget):
         self._admin(lambda: cloud_auth.set_plan(
             tid, p["type"], plan.with_cloud(p, on), p["expires_at"],
             p["max_devices"]))
-        cloud_auth.note_cloud(tid, on)
         self.plans[tid] = dict(p, no_cloud=not on)
+        self._note_cloud(tid, on)
+
+    @staticmethod
+    def _note_cloud(tid, on):
+        """والحساب نفسه إن كان على هذا الجهاز: ينطبق الآن. حُفظ في الخادم من
+        قبل — فتعذّره هنا لا يُقال «فشل»؛ يصله مع الدخول التالي."""
+        try:
+            from services import cloud_auth
+            cloud_auth.note_cloud(tid, on)
+        except Exception:                              # noqa: BLE001
+            pass
 
     def edit_plan(self):
         """نوع النظام والشاشات والاشتراك والأجهزة — للحساب المحدَّد."""
@@ -800,7 +810,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
             self._admin(lambda: cloud_auth.set_plan(
                 tid, pv["type"], pv["screens"], pv["expires_at"],
                 pv["max_devices"]))
-            cloud_auth.note_cloud(tid, not pv["no_cloud"])
+            self._note_cloud(tid, not pv["no_cloud"])
             info(self, f"حُفظت خطة «{name}».\n\n{_plan_text(pv)}\n\n"
                        "تنطبق عند دخوله التالي.")
             self.load_users()
