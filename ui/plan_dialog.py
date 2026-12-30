@@ -116,6 +116,8 @@ class PlanDialog(QtWidgets.QDialog):
         self.devices = kit.SpinBox()
         self.devices.setRange(0, 999)
         self.devices.setSpecialValueText("بلا حد")
+        self.devices.setMinimumWidth(96)        # الرقم بعيدٌ عن سهميه
+        self.devices.setAlignment(QtCore.Qt.AlignCenter)
         self.devices.setValue(1)
         dev_row = QtWidgets.QHBoxLayout()
         dev_row.addWidget(self.devices)
