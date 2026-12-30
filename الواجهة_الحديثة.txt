@@ -24,7 +24,7 @@
   ① من الشيفرة (START.bat):
      انقر START.bat كالعادة — يثبّت المكتبة مرةً واحدة
      تلقائياً ثم يفتح النظام بالواجهة الحديثة.
-     أو يدوياً:  python -m pip install --only-binary=:all: --no-deps --require-hashes -r requirements-build.txt
+     أو يدوياً:  python -m pip install -r requirements.txt
 
   ② الملف التنفيذي (gold_erp.exe):
      انقر MAKE_EXE.bat — يثبّت المكتبة ويضمّها في الـexe.

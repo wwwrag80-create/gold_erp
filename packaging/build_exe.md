@@ -1,7 +1,7 @@
 # تحويل النظام إلى ملف تشغيل واحد (Windows exe)
 
 ```bash
-pip install --only-binary=:all: --no-deps --require-hashes -r requirements-build.txt
+pip install pyinstaller "PyQt5==5.15.11" python-barcode qrcode Pillow "PyQt-Fluent-Widgets==1.11.3"
 pyinstaller --onefile --windowed --name GoldERP main.py
 ```
 

@@ -88,7 +88,7 @@ jobs:
       - name: المكتبات (كما في MAKE_EXE.bat)
         run: |
           python -m pip install --upgrade pip
-          python -m pip install --only-binary=:all: --no-deps --require-hashes -r requirements-build.txt -r requirements-build-web.txt
+          python -m pip install --only-binary=:all: --require-hashes -r requirements-build.txt -r requirements-build-web.txt
           python -m PyInstaller --version
 
       - name: محرّك قاعدة البيانات المصلَح (5.12.131)
@@ -330,7 +330,7 @@ jobs:
         run: |
           python -c "import struct; assert struct.calcsize('P') == 4"
           python -m pip install --upgrade pip
-          python -m pip install --only-binary=:all: --no-deps --require-hashes -r requirements-build.txt
+          python -m pip install --only-binary=:all: --require-hashes -r requirements-build.txt
       - name: محرّك قاعدة البيانات المصلَح (5.12.131)
         run: python tools/ci_sqlite_dll.py
       - name: مكتبة التشفير الأحدث (5.12.134)

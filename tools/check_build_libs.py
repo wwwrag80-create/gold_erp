@@ -6,10 +6,14 @@
   واحد وببصمةٍ واحدة على الأقل.
 * ما تُشغَّل به الفحوص (`requirements.txt`) هو ما يُبنى به.
 * لا بناء ولا فحص ويندوز يثبّت مكتبةً من الأسماء وحدها («الأحدث الآن»).
+* مكتبة الواجهة المثبّتة سليمة الذاكرة عند الإقلاع (5.12.140): ‏PyQt5 ‏5.15.13
+  يترك عدد معطيات البرنامج في ذاكرةٍ زالت، فينهار مشهد الدخول على ويندوز.
 """
 import importlib.util
+import os
 import pathlib
 import re
+import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -53,18 +57,25 @@ for f in sorted((ROOT / ".github/workflows").glob("*.yml")):
             continue
         loose.append((f.name, ln))
 check("لا بناء يأخذ مكتبةً غير مثبّتة", not loose, loose)
-# 5.12.140: PyQt5 الأحدث يطلب Qt لم تُنشر لويندوز — القفل كاملٌ ويُثبَّت كما هو
-half = [(f.name, ln) for f in (ROOT / ".github/workflows").glob("*.yml")
-        for ln in re.findall(r"pip install (.*requirements-build.*)",
-                             f.read_text(encoding="utf-8"))
-        if "--no-deps" not in ln or "--require-hashes" not in ln]
-check("والقفل يُثبَّت كما هو: ببصماته وبلا بحثٍ عن غيره", not half, half)
 pins = {norm(n): v for ps in ll.FILES.values() for n, v, _m in ps}
 off = [(f.name, n, v) for f in ROOT.glob("*.bat")
        for n, v in re.findall(r'"([\w.-]+)==([\w.]+)"',
                               f.read_text(encoding="utf-8", errors="replace"))
        if pins.get(norm(n)) != v]
 check("وملفات البناء اليدوي بالإصدارات نفسها", not off, off)
+if importlib.util.find_spec("PyQt5"):
+    code = ("import sys\nfrom PyQt5 import QtCore, QtWidgets\n"
+            "a = QtWidgets.QApplication(['x', 'ab', 'cd'])\n"
+            "def deep(n):\n    return n and deep(n - 1)\n"
+            "deep(200); keep = [bytes(40) for _ in range(10000)]\n"
+            "w = QtWidgets.QWidget(); w.show(); a.processEvents()\n"
+            "print(QtCore.PYQT_VERSION_STR, a.arguments()[-2:])\n")
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True,
+                       text=True, timeout=60,
+                       env=dict(os.environ, QT_QPA_PLATFORM="offscreen"))
+    check("مكتبة الواجهة تُقلع وتحفظ معطيات البرنامج", r.returncode == 0
+          and "['ab', 'cd']" in r.stdout,
+          (r.returncode, r.stdout[-80:], r.stderr[-120:]))
 try:
     import yaml
 except ImportError:

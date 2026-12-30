@@ -77,8 +77,7 @@ def main():
     try:
         from PyQt5 import QtCore, QtWidgets
     except ImportError:
-        print("يلزم تثبيت PyQt5 أولاً:  python -m pip install --no-deps "
-              "-r requirements-build.txt")
+        print("يلزم تثبيت PyQt5 أولاً:  pip install PyQt5==5.15.11")
         return
     crash_guard.trace("حُمّلت Qt")
     from ui import styles
