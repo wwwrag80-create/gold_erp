@@ -28,6 +28,7 @@ jobs:
       - name: أين ينهار
         shell: pwsh
         continue-on-error: true
+        timeout-minutes: 3
         run: |
           $head = "from PyQt5 import QtCore, QtWidgets as W; QtCore.QCoreApplication.setAttribute(QtCore.Qt.AA_ShareOpenGLContexts); from PyQt5 import QtWebEngineWidgets as E; a=W.QApplication([]); "
           $steps = [ordered]@{
@@ -48,5 +49,5 @@ jobs:
           Set-Content crash.py ($head + "v=E.QWebEngineView(); p=E.QWebEnginePage(v); print('page', flush=True)")
           $py = (Get-Command python).Source
           Remove-Item Env:PYTHONFAULTHANDLER
-          & $cdb -G -y "C:\nosym" -c "sxn av; g; .echo HERE; r; u @rip-20 L12; k 40; lm m Qt*; q" $py crash.py 2>&1 | Select-Object -Last 130
+          & $cdb -G -y "C:\nosym" -c "sxi eh; sxe av; g; .echo HERE; r; ub @rip L8; u @rip L3; k 40; q" $py crash.py 2>&1 | Select-Object -Last 90
           exit 0
