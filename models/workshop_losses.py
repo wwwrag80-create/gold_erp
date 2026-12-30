@@ -134,9 +134,81 @@ def create_loss(conn, account_id, weight, loss_date, username,
     `weight` مكافئ 18. أو `actual_weight` و`karat`: الوزن الفعلي بعياره،
     ويُحسب مكافئه هنا (5.11.8).
     """
+    ensure_schema(conn)
+    d = _prepare(conn, account_id, weight, loss_date, description, kind,
+                 karat, actual_weight)
+    acc, w, k, actual = d["acc"], d["w"], d["k"], d["actual"]
+    no = doc_no or next_doc_no(conn)
+    cur = conn.execute(
+        "INSERT INTO workshop_losses(doc_no,loss_date,account_id,weight,"
+        "description,created_by,kind,karat,actual_weight)"
+        " VALUES(?,?,?,?,?,?,?,?,?)",
+        (no, d["date"], account_id, w, d["note"], username, kind, k,
+         actual))
+    loss_id = cur.lastrowid
+    entry_id = post_entry(
+        conn, d["date"], d["desc"], d["lines"],
+        source_table="workshop_losses", source_id=loss_id,
+        username=username, note=d["note"] or d["desc"])
+    conn.execute("UPDATE workshop_losses SET entry_id=? WHERE id=?",
+                 (entry_id, loss_id))
+    # 5.12.115: الطرف الآخر صندوق الكسر — وزنه يدخل عياره المكتوب (أو يخرج
+    # منه)، وكان يُنسب كله لعيار 18 في لوحة الصناديق
+    from models.journal import sync_entry_scrap
+    sync_entry_scrap(conn, entry_id, k)
+    log_action(conn, username, "create", "workshop_losses", loss_id,
+               f"{KINDS[kind]} خزينة التصنيع — {acc['name']}: "
+               f"{_nf.f2(actual)} جم عيار {k} (مكافئ 18: {_nf.f2(w)})")
+    return {"id": loss_id, "doc_no": no, "entry_id": entry_id,
+            "weight": w, "account": acc["name"], "kind": kind,
+            "karat": k, "actual_weight": actual}
+
+
+def update_loss(conn, loss_id, account_id, loss_date, username,
+                description="", doc_no=None, kind="payment", karat=None,
+                actual_weight=None, weight=None):
+    """5.12.144: يعدّل سند الفواقد **في مكانه** — برقمه ووقته وقيده نفسه."""
+    from services import desk_guard
+    desk_guard.require(conn, "تعديل الفواقد")
+    from models import doc_edits, entry_edit, reversal
+    from models.journal import sync_entry_scrap
+    ensure_schema(conn)
+    r = conn.execute("SELECT * FROM workshop_losses WHERE id=? AND"
+                     " is_deleted=0", (loss_id,)).fetchone()
+    if not r or not r["entry_id"]:
+        raise ValueError("السند غير موجود أو محذوف")
+    eid = r["entry_id"]
+    reversal.assert_editable(conn, eid)
+    d = _prepare(conn, account_id, weight, loss_date, description, kind,
+                 karat, actual_weight)
+    before = doc_edits.totals(conn, eid)
+    html = doc_edits.capture(conn, "workshop_losses", loss_id, eid)
+    day = entry_edit.replace_lines(conn, eid, d["date"], d["lines"], username,
+                                   note=d["note"] or d["desc"],
+                                   description=d["desc"])
+    no = str(doc_no or "").strip() or r["doc_no"]
+    conn.execute(
+        "UPDATE workshop_losses SET doc_no=?, loss_date=?, account_id=?,"
+        " weight=?, description=?, kind=?, karat=?, actual_weight=?"
+        " WHERE id=?", (no, day, account_id, d["w"], d["note"], kind, d["k"],
+                        d["actual"], loss_id))
+    sync_entry_scrap(conn, eid, d["k"])
+    log_action(conn, username, "update", "workshop_losses", loss_id,
+               f"تعديل سند {KINDS[kind]} {no} في مكانه — {d['acc']['name']}:"
+               f" {_nf.f2(d['actual'])} جم عيار {d['k']}")
+    doc_edits.record(conn, "workshop_losses", loss_id, username, before,
+                     doc_no=no or "", entry_id=eid, kind="inplace",
+                     before_html=html)
+    return {"id": loss_id, "doc_no": no, "entry_id": eid, "weight": d["w"],
+            "account": d["acc"]["name"], "kind": kind, "karat": d["k"],
+            "actual_weight": d["actual"], "in_place": True}
+
+
+def _prepare(conn, account_id, weight, loss_date, description, kind, karat,
+             actual_weight):
+    """يتحقّق من مدخلات السند ويبني أسطر قيده — للإنشاء والتعديل معاً."""
     from config import BASE_KARAT
     from services.gold_math import to_base_karat
-    ensure_schema(conn)
     if kind not in KINDS:
         raise ValueError("اختر نوع العملية: صرف أو قبض")
     k = int(karat or 0) or None
@@ -158,41 +230,18 @@ def create_loss(conn, account_id, weight, loss_date, username,
     if acc["id"] == acc_id(conn, MFG_TREASURY):
         raise ValueError("الطرف الآخر لا يكون خزينة التصنيع نفسها")
     date = loss_date or _dt.date.today().isoformat()
-    no = doc_no or next_doc_no(conn)
+    note = str(description or "").strip()
     desc = (f"فواقد الورشة — {KINDS[kind]} خزينة التصنيع — {acc['name']}"
             f" — {_nf.f2(actual)} جم عيار {k}")
-    if description.strip():
-        desc += f" — {description.strip()}"
-
-    cur = conn.execute(
-        "INSERT INTO workshop_losses(doc_no,loss_date,account_id,weight,"
-        "description,created_by,kind,karat,actual_weight)"
-        " VALUES(?,?,?,?,?,?,?,?,?)",
-        (no, date, account_id, w, description.strip(), username, kind, k,
-         actual))
-    loss_id = cur.lastrowid
-
+    if note:
+        desc += f" — {note}"
     treasury = acc_id(conn, MFG_TREASURY)
     out, back = (acc["id"], treasury) if kind == "payment" else \
         (treasury, acc["id"])
-    entry_id = post_entry(
-        conn, date, desc,
-        [{"account_id": out, "gold_debit": w, "line_desc": desc},
-         {"account_id": back, "gold_credit": w, "line_desc": desc}],
-        source_table="workshop_losses", source_id=loss_id,
-        username=username, note=description.strip() or desc)
-    conn.execute("UPDATE workshop_losses SET entry_id=? WHERE id=?",
-                 (entry_id, loss_id))
-    # 5.12.115: الطرف الآخر صندوق الكسر — وزنه يدخل عياره المكتوب (أو يخرج
-    # منه)، وكان يُنسب كله لعيار 18 في لوحة الصناديق
-    from models.journal import sync_entry_scrap
-    sync_entry_scrap(conn, entry_id, k)
-    log_action(conn, username, "create", "workshop_losses", loss_id,
-               f"{KINDS[kind]} خزينة التصنيع — {acc['name']}: "
-               f"{_nf.f2(actual)} جم عيار {k} (مكافئ 18: {_nf.f2(w)})")
-    return {"id": loss_id, "doc_no": no, "entry_id": entry_id,
-            "weight": w, "account": acc["name"], "kind": kind,
-            "karat": k, "actual_weight": actual}
+    return {"acc": acc, "w": w, "k": k, "actual": actual, "date": date,
+            "note": note, "desc": desc, "lines": [
+                {"account_id": out, "gold_debit": w, "line_desc": desc},
+                {"account_id": back, "gold_credit": w, "line_desc": desc}]}
 
 
 def list_losses(conn, date_from=None, date_to=None):

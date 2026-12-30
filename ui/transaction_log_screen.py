@@ -187,11 +187,15 @@ class TransactionLogScreen(QtWidgets.QWidget):
         head.addWidget(btn)
 
         self.table = LedgerView()
+        # 5.12.144: التعديل من السجل كما من كشف الحساب
+        self.btn_edit = kit.PushButton("✎ تعديل العملية المحددة")
+        self.btn_edit.clicked.connect(self.edit_selected)
         self.btn_del = kit.PushButton("🗑 حذف العملية المحددة")
         self.btn_del.setObjectName("danger")
         self.btn_del.clicked.connect(self.delete_selected)
         if user["role"] != "accountant":
             self.btn_del.setVisible(False)
+            self.btn_edit.setVisible(False)
 
         lay = QtWidgets.QVBoxLayout(self)
         lay.addWidget(title_label("سجل العمليات — كل مستندات النظام من مكان واحد"))
@@ -202,7 +206,10 @@ class TransactionLogScreen(QtWidgets.QWidget):
         sub.addStretch(1)
         lay.addLayout(sub)
         lay.addWidget(self.table, 1)
-        lay.addWidget(self.btn_del)
+        act = QtWidgets.QHBoxLayout()
+        act.addWidget(self.btn_edit, 1)
+        act.addWidget(self.btn_del, 1)
+        lay.addLayout(act)
 
     def _current_spec(self):
         key = self.doc_type.currentData()
@@ -235,20 +242,32 @@ class TransactionLogScreen(QtWidgets.QWidget):
         self.count.setText(f"{n:,} من {total:,}" if n != total
                            else f"{total:,} مستند")
 
-    def delete_selected(self):
+    def _entry(self):
+        """رقم قيد السطر المحدد — أو None."""
         # رقم القيد **آخر قيمةٍ في الصفّ** لا آخر عمودٍ ظاهر: قيود اليومية
         # تحمل رقمها خلف عمود «المستخدم»، فكان الحذف يقرأ اسم المستخدم
         vals = self.table.current_values()
-        if not vals:
+        no = str(vals[-1] if vals and vals[-1] is not None else "").strip()
+        return int(no) if no.isdigit() else None
+
+    def edit_selected(self):
+        entry_id = self._entry()
+        if entry_id is None:
+            err(self, "اختر عمليةً من الجدول أولاً")
             return
-        entry_id = str(vals[-1] if vals[-1] is not None else "").strip()
-        if not entry_id or not entry_id.isdigit():
+        win = self.window()
+        if hasattr(win, "open_document_for_edit"):
+            win.open_document_for_edit("entry", entry_id, entry_id)
+
+    def delete_selected(self):
+        entry_id = self._entry()
+        if entry_id is None:
             return
         from models import doc_delete
         try:
-            if not ask(self, doc_delete.confirm_text(int(entry_id))):
+            if not ask(self, doc_delete.confirm_text(entry_id)):
                 return
-            msg = doc_delete.delete_document(int(entry_id),
+            msg = doc_delete.delete_document(entry_id,
                                              self.user["username"])
             info(self, msg)
             self.search()

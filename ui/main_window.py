@@ -16,6 +16,7 @@ from services import tenant
 from database.database import db
 from services import auth, backup
 from services.audit import log_action
+from models import entry_edit
 from ui.coa_screen import CoaScreen
 from ui.document_archive_screen import DocumentArchiveScreen
 from ui.welcome_screen import WelcomeScreen
@@ -214,6 +215,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         if user.get("role_local", "accountant") == "accountant":
             self.mfg_screen = Lazy(lambda: MfgCostsScreen(user), "mfg_screen")
+            self.losses_screen = Lazy(lambda: WorkshopLossesScreen(user),
+                                      "تسوية فواقد الورشة")
             self.sales_screen = Lazy(lambda: SalesScreen(user), "sales_screen")
             # 5.12.74: شاشة المبيعات نفسها للمشتريات ومرتجعها
             self.purchase_inv_screen = Lazy(
@@ -308,7 +311,7 @@ class MainWindow(QtWidgets.QMainWindow):
                     ("التكويد الموحّد لجهات التعامل", self.entities_screen),
                     ("أرصدة الأستاذ المساعد", self.subledger_screen),
                     ("الأرصدة الافتتاحية المخزنية", self.opening_screen),
-                    ("تسوية فواقد الورشة", Lazy(lambda: WorkshopLossesScreen(user), "تسوية فواقد الورشة")),
+                    ("تسوية فواقد الورشة", self.losses_screen),
                     ("حسابات الورشة", Lazy(lambda: WorkshopAccountsScreen(user), "حسابات الورشة")),
                     ("الجرد الفعلي", self.stocktake_screen),
                     ("إدارة وتحويل العمليات", Lazy(lambda: OperationsScreen(user), "إدارة وتحويل العمليات")),
@@ -367,7 +370,12 @@ class MainWindow(QtWidgets.QMainWindow):
                 "purchases": (self.tax_purchases_screen, "load_document"),
                 # 5.12.83: فاتورة المشتريات العادية تُعدَّل في شاشتها
                 "set_purchases": (self.tax_purchases_screen, "load_plain"),
+                # 5.12.144: راتبٌ مرحّل من شاشته، وسند الفواقد من شاشته —
+                # وما لا شاشة له (رصيد افتتاحي · جرد · استحقاق …) قيدُه
+                "mfg_salaries": (self.mfg_screen, "load_document"),
+                "workshop_losses": (self.losses_screen, "load_document"),
                 "manual": (self.journal_screen, "load_document"),
+                "entry": (self.journal_screen, "load_entry"),
             }
         else:  # مبيعات فقط
             self.sales_screen = Lazy(lambda: SalesScreen(user), "sales_screen")
@@ -3005,45 +3013,96 @@ class MainWindow(QtWidgets.QMainWindow):
         except Exception:
             pass
 
-    def open_document_for_edit(self, source_table, source_id):
+    # أسماء الشاشات في رسالة «غير متاحة في هذا الحساب» (5.12.144)
+    _EDIT_NAMES = {
+        "invoices": "مبيعات/مرتجعات", "vouchers": "سندات قبض/صرف",
+        "work_orders": "الوارد من التصنيع", "fixing_ops": "التسكير",
+        "purchases": "المشتريات الضريبية",
+        "set_purchases": "المشتريات الضريبية",
+        "mfg_salaries": "رواتب العمال والإدارة",
+        "workshop_losses": "تسوية فواقد الورشة",
+        "manual": "القيود اليومية", "entry": "القيود اليومية"}
+
+    def open_document_for_edit(self, source_table, source_id, entry_id=None):
         """التعمق المستندي الشامل: يفتح الشاشة الأصلية لأي عملية معبّأة
-        ببياناتها استعداداً للتعديل."""
-        target = self.edit_targets.get(source_table)
-        if target is None:
-            err(self, "لا توجد شاشة تعديل لهذا النوع من المستندات")
+        ببياناتها استعداداً للتعديل.
+
+        5.12.144: `entry_edit.resolve` وحده يقرّر أين تُعدَّل العملية —
+        وما لا شاشة له يُعدَّل قيده نفسه في مكانه، وما لا يُعدَّل نظاماً
+        يُقال سببه وطريق تصحيحه قبل فتحه."""
+        try:
+            with db(readonly=True) as conn:
+                key, doc_id, _eid = entry_edit.resolve(
+                    conn, source_table, source_id, entry_id)
+                target = self.edit_targets.get(key)
+                if key == "invoices":
+                    target = self._invoice_target(conn, doc_id) or target
+        except Exception as e:                       # noqa: BLE001
+            err(self, e)
             return
-        if source_table == "invoices":
-            # 5.5: الفاتورة الضريبية لا تُعدَّل — يُقال ذلك قبل فتحها لا
-            # بعد أن يعدّل المستخدم أسطرها ثم يُرفض حفظه
+        if key == "melting_ops":
+            self._edit_in_dialog(doc_id)
+            return
+        if key == "wo_adjust" and (target is None
+                                   or target[0] not in self.screens):
+            from ui.wo_adjust_dialog import WorkOrderAdjustDialog
             try:
-                from database.database import db as _db
-                from models import tax_invoices as _ti
-                from models import invoices as _inv
-                with _db(readonly=True) as conn:
-                    _plain = _ti.is_plain(conn, source_id)
-                    if not _plain:
-                        _ti.guard(conn, source_id, "تعديل")
-                    _r = conn.execute("SELECT * FROM invoices WHERE id=?",
-                                      (source_id,)).fetchone()
-                # 5.12.83: الفاتورة العادية من شاشة المبيعات الضريبية تُعدَّل
-                # هناك — أسطرها بطريقة تسعيرها
-                if _plain and getattr(self, "tax_sales_screen",
-                                      None) is not None:
-                    target = (self.tax_sales_screen, "load_plain")
-                # 5.12.74: فاتورة المشتريات ومرتجعها تُفتح في شاشتها
-                elif _r is not None and _inv.trade_of(_r) == "purchase" and \
-                        getattr(self, "purchase_inv_screen", None) is not None:
-                    target = (self.purchase_inv_screen, "load_invoice")
-            except ValueError as e:
+                WorkOrderAdjustDialog(self, doc_id, self.user).exec_()
+            except Exception as e:                   # noqa: BLE001
                 err(self, e)
-                return
+            return
+        if target is None or target[0] not in self.screens:
+            # كانت تُضغط «تعديل» فلا يحدث شيء: الشاشة ليست في هذا الحساب
+            err(self, f"تعديل هذه العملية من شاشة «{self._EDIT_NAMES.get(key, key)}»"
+                      " — وهي غير مفعّلة في هذا الحساب.\nيفعّلها المدير"
+                      " العام من «الحسابات والإيقاف».")
+            return
         screen, loader = target
         self._goto(screen)
         # التحميل مؤجَّل لدورة أحداث لاحقة: `_goto` يبني الشاشة ويجدول
         # تحديثها، والتحميل الفوري يسبق البناء فيضيع — ثم يمسح التحديث
         # ما حُمِّل. التأجيل يجعل الترتيب: بناء ← تحديث ← تحميل.
         QtCore.QTimer.singleShot(
-            0, lambda: self._load_doc_now(screen, loader, source_id))
+            0, lambda: self._load_doc_now(screen, loader, doc_id))
+
+    def _invoice_target(self, conn, invoice_id):
+        """شاشة الفاتورة بنوعها — والضريبية يُقال قفلُها قبل فتحها."""
+        from models import invoices as _inv
+        from models import tax_invoices as _ti
+        # 5.12.83: الفاتورة العادية من شاشة المبيعات الضريبية تُعدَّل
+        # هناك — أسطرها بطريقة تسعيرها
+        if _ti.is_plain(conn, invoice_id):
+            scr = getattr(self, "tax_sales_screen", None)
+            return (scr, "load_plain") if scr is not None else None
+        # 5.5: الفاتورة الضريبية لا تُعدَّل — يُقال ذلك قبل فتحها لا
+        # بعد أن يعدّل المستخدم أسطرها ثم يُرفض حفظه
+        _ti.guard(conn, invoice_id, "تعديل")
+        r = conn.execute("SELECT * FROM invoices WHERE id=?",
+                         (invoice_id,)).fetchone()
+        # 5.12.74: فاتورة المشتريات ومرتجعها تُفتح في شاشتها
+        scr = getattr(self, "purchase_inv_screen", None)
+        if r is not None and _inv.trade_of(r) == "purchase" and \
+                scr is not None:
+            return scr, "load_invoice"
+        return None
+
+    def _edit_in_dialog(self, doc_id):
+        """سند الصب: شاشته ليست في القائمة — تُفتح في نافذةٍ تُغلق بعد
+        الحفظ."""
+        try:
+            from ui.doc_host_dialog import DocHostDialog
+            from ui.melting_screen import MeltingScreen
+            dlg = DocHostDialog(self, MeltingScreen(self.user),
+                                "تعديل سند الصب والتصفية")
+            dlg.open_doc(doc_id)
+            now = self._current_page()
+            if isinstance(now, QtWidgets.QScrollArea):
+                now = now.widget()
+            fn = getattr(getattr(now, "real", now), "refresh", None)
+            if callable(fn):
+                fn()
+        except Exception as e:                       # noqa: BLE001
+            err(self, e)
 
     def _load_doc_now(self, screen, loader, source_id):
         """يحمّل المستند بعد اكتمال بناء الشاشة وتحديثها."""

@@ -25,13 +25,14 @@ from ui.widgets.common import (ask, big_label, confirm_post, date_edit, dstr,
                                reload_combo, search_combo, title_label, wspin)
 from services import numfmt as _nf
 from ui.widgets.common import guard_click
+from ui.widgets.edit_mode import EditModeMixin
 
 KIND_ITEMS = (("payment", "قبض — يخرج الذهب من خزينة التصنيع (فاقد)"),
               ("receipt", "صرف — يدخل الذهب إلى خزينة التصنيع"))
 KARATS = (18, 21, 22, 24)
 
 
-class WorkshopLossesScreen(QtWidgets.QWidget):
+class WorkshopLossesScreen(EditModeMixin, QtWidgets.QWidget):
     def __init__(self, user):
         super().__init__()
         self.user = user
@@ -75,6 +76,7 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
         self.btn_post = kit.PushButton("📥 ترحيل القبض")
         self.btn_post.setObjectName("homeBtn")
         self.btn_post.clicked.connect(self.save)
+        self.init_edit_mode(self.btn_post, "السند")
 
         r1 = QtWidgets.QHBoxLayout()
         r1.addWidget(QtWidgets.QLabel("العملية:"))
@@ -99,6 +101,7 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
         r3.addWidget(QtWidgets.QLabel("البيان:"))
         r3.addWidget(self.desc, 1)
         r3.addWidget(self.btn_post)
+        r3.addWidget(self.btn_cancel_edit)
 
         # القيد قبل ترحيله — يتبع العملية والحساب والوزن
         self.effect = QtWidgets.QLabel()
@@ -111,6 +114,7 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
         fl.addLayout(r2)
         fl.addLayout(r3)
         fl.addWidget(self.effect)
+        fl.addWidget(self.edit_banner)
 
         self.treasury = big_label()
         self.table = make_table()
@@ -123,6 +127,10 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
         btn_doc.setToolTip("قالب السند: سند قبض أو سند صرف — خزينة التصنيع"
                            " (أو نقرة مزدوجة على السطر)")
         btn_doc.clicked.connect(self.print_selected)
+        btn_edit = kit.PushButton("✎ تعديل السند المحدد")
+        btn_edit.setToolTip("يفتح السند أعلى الشاشة بكل بياناته — ويُحفظ"
+                            " برقمه ووقته")
+        btn_edit.clicked.connect(self.edit_selected)
         btn_print = kit.PushButton("🖨 طباعة السجل")
         btn_print.clicked.connect(self.print_log)
         btn_del = kit.PushButton("🗑 حذف السند المحدد")
@@ -130,7 +138,7 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
         btn_del.setToolTip("يحذف السند ويعكس أثره المحاسبي معاً")
         btn_del.clicked.connect(self.delete_selected)
         row = QtWidgets.QHBoxLayout()
-        for b in (btn_refresh, btn_doc, btn_print, btn_del):
+        for b in (btn_refresh, btn_edit, btn_doc, btn_print, btn_del):
             row.addWidget(b)
         row.addStretch(1)
 
@@ -157,7 +165,10 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
 
     def _preview(self, *_):
         out = self._kind() == "payment"          # قبض: يخرج من الخزينة
-        self.btn_post.setText("📥 ترحيل القبض" if out else "📤 ترحيل الصرف")
+        # `_save_text` نصُّ الزرّ خارج التعديل (وفي التعديل نصُّه للتعديل)
+        self._save_text = "📥 ترحيل القبض" if out else "📤 ترحيل الصرف"
+        if self.editing_entry_id is None:
+            self.btn_post.setText(self._save_text)
         acc = self.account.currentText().split("—")[-1].strip() or "الحساب"
         w = float(self.weight.value() or 0)
         eq = kv.g(self._w18())
@@ -250,8 +261,62 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
     # الاسم القديم للزرّ — تبقى الشاشات والاختبارات التي تناديه تعمل
     new_type = new_account
 
+    # ══════════ التعديل (5.12.144) ══════════
+    def edit_selected(self):
+        try:
+            self.load_document(self._selected()["id"])
+        except Exception as e:
+            err(self, e)
+
+    def load_document(self, source_id):
+        """يفتح سنداً قائماً للتعديل — من الجدول أو من كشف الحساب."""
+        try:
+            with db(readonly=True) as conn:
+                r = wl.get_loss(conn, source_id)
+                types = wl.accounts(conn)
+                if r and r["account_id"] not in {t["id"] for t in types}:
+                    a = conn.execute("SELECT * FROM accounts WHERE id=?",
+                                     (r["account_id"],)).fetchone()
+                    types = types + ([dict(a)] if a else [])
+            if not r or r["is_deleted"] or not r["entry_id"]:
+                raise ValueError("السند غير موجود أو محذوف — اضغط «تحديث»")
+            self.types = types
+            reload_combo(self.account, types,
+                         lambda t: f"{t['code']} — {t['name']}")
+            self.kind.setCurrentIndex(
+                max(self.kind.findData(r["kind"] or "payment"), 0))
+            self.account.setCurrentIndex(
+                self.account.findData(r["account_id"]))
+            # سندٌ قديم بلا عيار: وزنه بمكافئ 18 كما قُيّد
+            k = int(r["karat"] or 18)
+            w = r["actual_weight"] if r["actual_weight"] is not None \
+                else r["weight"]
+            i = self.karat.findData(k)
+            if i < 0:
+                self.karat.addItem(f"عيار {k}", k)
+                i = self.karat.findData(k)
+            self.karat.setCurrentIndex(i)
+            self.weight.setValue(float(w or 0))
+            self.date.setDate(QtCore.QDate.fromString(
+                str(r["loss_date"])[:10], "yyyy-MM-dd"))
+            self.doc_no.setText(r["doc_no"] or "")
+            self.desc.setText(r["description"] or "")
+            self.begin_edit(r["entry_id"], r["id"])
+            self._preview()
+        except Exception as e:
+            err(self, e)
+
+    def on_edit_cancelled(self):
+        self.weight.setValue(0)
+        self.desc.clear()
+        self.doc_no.clear()
+        self.karat.setCurrentIndex(
+            max(self.karat.findData(int(kv.active())), 0))
+        self._preview()
+
     def save(self):
         try:
+            self.verify_edit_target()
             aid = self.account.currentData()
             if aid is None:
                 raise ValueError("اختر الحساب")
@@ -264,7 +329,8 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
             k = self._k()
             eq = kv.g(self._w18())
             if not confirm_post(
-                    self, f"فواقد الورشة — {'سند قبض' if out else 'سند صرف'}"
+                    self, ("تعديل: " if self.is_editing else "")
+                          + f"فواقد الورشة — {'سند قبض' if out else 'سند صرف'}"
                           f" — خزينة التصنيع\n\n"
                           f"الحساب: {acc}\n"
                           f"الوزن: {_nf.f2(w)} جم عيار {k}\n"
@@ -274,16 +340,25 @@ class WorkshopLossesScreen(QtWidgets.QWidget):
                              if out else
                              f"مدين  حـ/ خزينة التصنيع\nدائن  حـ/ {acc}")):
                 return
+            no = self.doc_no.text().strip() or None
+            was_editing = bool(self.is_editing)
             with db() as conn:
-                r = wl.create_loss(
-                    conn, aid, None, dstr(self.date),
-                    self.user["username"], self.desc.text().strip(),
-                    doc_no=self.doc_no.text().strip() or None, kind=kind,
-                    karat=k, actual_weight=w)
-            posted(self, f"رُحّل {'القبض' if out else 'الصرف'} {r['doc_no']}"
+                if was_editing:
+                    r = wl.update_loss(
+                        conn, self.editing_source_id, aid, dstr(self.date),
+                        self.user["username"], self.desc.text().strip(),
+                        doc_no=no, kind=kind, karat=k, actual_weight=w)
+                else:
+                    r = wl.create_loss(
+                        conn, aid, None, dstr(self.date),
+                        self.user["username"], self.desc.text().strip(),
+                        doc_no=no, kind=kind, karat=k, actual_weight=w)
+            posted(self, f"{'عُدّل' if was_editing else 'رُحّل'}"
+                         f" {'القبض' if out else 'الصرف'} {r['doc_no']}"
                          f" — {r['account']}: {_nf.f2(w)} جم عيار {k}"
                          f" (مكافئ {_nf.f2(kv.g(r['weight']))} {kv.unit()})",
-                   "workshop_losses", r["id"])
+                   "workshop_losses", r["id"], editing=was_editing)
+            self.end_edit()
             self.weight.setValue(0)
             self.desc.clear()
             self.doc_no.clear()

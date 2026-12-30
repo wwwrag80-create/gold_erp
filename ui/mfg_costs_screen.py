@@ -1295,6 +1295,33 @@ class MfgCostsScreen(QtWidgets.QWidget):
         except Exception as e:
             err(self, e)
 
+    def load_document(self, source_id):
+        """5.12.144: من كشف الحساب — يفتح شهر الراتب ونافذة تعديله."""
+        try:
+            with db(readonly=True) as conn:
+                r = conn.execute("SELECT period, employee_id FROM"
+                                 " mfg_salaries WHERE id=?",
+                                 (source_id,)).fetchone()
+            if not r:
+                raise ValueError("سطر هذا الراتب غير موجود — حدّث الكشف")
+            i = self.tabs.indexOf(self._w_salary)
+            if i < 0 or not self.tabs.isTabVisible(i):
+                raise ValueError("قسم «الرواتب» غير مفعّل في هذا الحساب"
+                                 " — يفعّله المدير العام من «الحسابات"
+                                 " والإيقاف».")
+            self.tabs.setCurrentIndex(i)
+            year, month = (int(x) for x in str(r["period"]).split("-")[:2])
+            if self.period() != r["period"]:
+                for w, v in ((self.year, year), (self.month, month)):
+                    w.blockSignals(True)
+                    w.setValue(v) if w is self.year else \
+                        w.setCurrentIndex(w.findData(v))
+                    w.blockSignals(False)
+                self._period_changed()
+            self._edit_row(r["employee_id"])
+        except Exception as e:
+            err(self, e)
+
     def _edit_row(self, employee_id):
         """نافذة تعديل راتب عاملٍ مرحّل وتاريخ قيده (4.81)."""
         try:

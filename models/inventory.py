@@ -2028,10 +2028,27 @@ def batch_dest_karat(conn, entry_id):
 
 
 def batch_reference(conn, entry_id):
-    """مرجع الدفعة كما حُفظ مع قيدها — أو فراغ."""
+    """مرجع الدفعة كما كتبه المستخدم مع قيدها — أو فراغ.
+
+    5.12.144: الدفعة بلا مرجع يحمل قيدها رقماً آلياً (PRD-00001): كان
+    يُفتح في خانة المرجع عند التعديل، فيُحفظ في البيان «مرجع: PRD-00001»."""
+    from models.supply_docs import _AUTO_DOC
     r = conn.execute("SELECT doc_no FROM journal_entries WHERE id=?",
                      (entry_id,)).fetchone()
-    return (r["doc_no"] or "").strip() if r else ""
+    ref = (r["doc_no"] or "").strip() if r else ""
+    return "" if _AUTO_DOC.fullmatch(ref) else ref
+
+
+def _batch_doc_no(conn, entry_id, ref):
+    """رقم قيد الدفعة: مرجعها — وبلا مرجع رقمُه الآلي (لا يبقى بلا رقم)."""
+    from models.numbering import next_no
+    from models.supply_docs import _AUTO_DOC
+    if ref and not _AUTO_DOC.fullmatch(ref):
+        return ref
+    r = conn.execute("SELECT doc_no FROM journal_entries WHERE id=?",
+                     (entry_id,)).fetchone()
+    now = (r["doc_no"] or "").strip() if r else ""
+    return now if _AUTO_DOC.fullmatch(now) else next_no(conn, "PRD")
 
 
 # 5.12.89: موديل سطر الدفعة موديلُ طقمه **الآن** (بعد إعادة تسميته أو ربطه
@@ -2706,9 +2723,11 @@ def update_supply_batch(conn, entry_id, rows, entry_date, username,
     # الأسطر، فلو لم يُحدَّث بيانه بقي يقول ما لم يعد صحيحاً.
     _ref = (batch_reference(conn, entry_id) if reference is None
             else str(reference or "").strip())
+    _no = _batch_doc_no(conn, entry_id, _ref)
     conn.execute("UPDATE journal_entries SET user_note=?, doc_no=?"
                  " WHERE id=?",
-                 (batch_note(_ref, rows), _ref or None, entry_id))
+                 (batch_note("" if _no != _ref else _ref, rows), _no,
+                  entry_id))
 
     # تعديل دفعة التوريد يغيّر مبالغ القيد وتاريخه في مكانهما —
     # تعديلٌ مشروع من داخل النظام موثَّق في سجل التدقيق أدناه. يُوسَم

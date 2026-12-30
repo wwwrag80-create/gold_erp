@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """القيود اليدوية (افتتاحية/تسوية) وقوائم القيود وكشوف الحسابات."""
+import re as _re
+
 from services.accounting_engine import post_entry
 
 
@@ -450,7 +452,15 @@ def _counterparty(conn, entry_id, self_names, cache, dim=None, ldesc=None,
                if (v[1] if side == "debit" else v[0])]
         if opp:
             others = opp
+        elif ldesc:
+            # 5.12.144: ما شاركه البيانَ معه في الجهة نفسها (صندوقٌ وخصمٌ في
+            # سند عكس) — فالمقابل من القيد كله لا من رفيقه في جهته
+            return _counterparty(conn, entry_id, self_names, cache, dim,
+                                 None, side)
     others = [(n, t) for n, t, _v in others]
+    # 5.12.144: ضريبة المدخلات أو المخرجات ليست وجهة العملية: مصروفٌ بضريبة
+    # كان يُظهر في كشف البنك أو المورد «ضريبة مدخلات» بدل المصروف المختار
+    others = [(n, t) for n, t in others if n not in _VAT_NAMES] or others
     # أفضلية العرض: الطرف الحقيقي المقابل لا الحساب الفني.
     # فتحُ كشف العميل لعملية بيع يُظهر «الذهب المشغول»، وفتحُ كشف
     # الذهب المشغول يُظهر «محمد» — لا تكرار لاسم نوع العملية.
@@ -462,6 +472,68 @@ def _counterparty(conn, entry_id, self_names, cache, dim=None, ldesc=None,
     if all(n.startswith("كسر") for n in others):
         return "صندوق الكسر"
     return others[0]        # الأول فقط — بلا «وآخرون» ولا أعداد
+
+
+# ══ 5.12.144: مقابل الفاتورة = الحساب الذي دخله الذهب أو خرج منه ══
+# كشف العميل في البيع كان يُظهر «الذهب المشغول»، وفي المشتريات ومرتجعها
+# والفواتير الضريبية يُظهر اسم حساب الإيراد أو المشتريات نفسه («مشتريات
+# الأطقم» · «المبيعات الضريبية») لأن سطره يحمل بيان سطر الطرف — ونوع
+# العملية له عموده. فالقاعدة واحدة لكل فاتورة: حساب البضاعة، وأوّله
+# **المختار في الشاشة** متى دخله منها شيء.
+_TECH_CODES = ("4110", "4120", "4910", "4920", "4950", "4130", "4930",
+               "5540", "5545", "5549", "5560", "5565", "6100")
+_NOT_GOODS = _TECH_CODES + ("5300", "4610")
+_VAT_NAMES = (SHORT_NAMES["1900"], SHORT_NAMES["2100"])
+_CHOSEN = {"invoices": "source_account_id",
+           "set_purchases": "dest_account_id"}
+
+
+def _goods_counter(conn, entry_id, st, sid, name, self_ids, cache):
+    """اسم المقابل في سطر فاتورة: `name` كما وُجد، إلا أن يكون حساباً فنياً
+    (أو أحد حسابات بضاعتها) فيُستبدل بحساب البضاعة — المختار أولاً.
+
+    فاتورةٌ بلا ذهبٍ (أجورٌ فقط) لا حساب بضاعةٍ لها، فتبقى كما هي؛ وسطر
+    الخصم يبقى مقابل «خصم مكتسب» أو «خصم مسموح به»."""
+    if st not in _CHOSEN or not name or name == "—":
+        return name
+    tech = cache.get("tech")
+    if tech is None:
+        ph = ",".join("?" * len(_TECH_CODES))
+        tech = cache["tech"] = {
+            short_name(r["code"], r["name"]) for r in conn.execute(
+                f"SELECT code, name FROM accounts WHERE code IN ({ph})",
+                _TECH_CODES)}
+    if entry_id not in cache:
+        ph = ",".join("?" * len(_NOT_GOODS))
+        rows = conn.execute(
+            "SELECT a.id, a.code, a.name FROM journal_lines l JOIN accounts a"
+            " ON a.id=l.account_id WHERE l.entry_id=? AND"
+            " (l.gold_debit>0 OR l.gold_credit>0)"
+            f" AND a.code NOT IN ({ph}) ORDER BY l.id",
+            (entry_id,) + _NOT_GOODS).fetchall()
+        doc = conn.execute(
+            f"SELECT {_CHOSEN[st]} chosen, "
+            + ("customer_id" if st == "invoices" else "supplier_id")
+            + f" party FROM {st} WHERE id=?", (sid,)).fetchone()
+        party = conn.execute(
+            "SELECT account_id FROM entities WHERE id=?",
+            (doc["party"],)).fetchone() if doc else None
+        own = party["account_id"] if party else None
+        cache[entry_id] = ([(r["id"], short_name(r["code"], r["name"]))
+                            for r in rows if r["id"] != own],
+                           doc["chosen"] if doc else None, own)
+    every, chosen, own = cache[entry_id]
+    goods = [(i, n) for i, n in every if i not in self_ids]
+    if name not in tech and name not in {n for _i, n in goods}:
+        return name
+    if not goods:
+        # كشف حساب البضاعة نفسه: مقابله صاحب الفاتورة لا «مركز التسكير»
+        if every and own and own not in self_ids:
+            r = conn.execute("SELECT code, name FROM accounts WHERE id=?",
+                             (own,)).fetchone()
+            return short_name(r["code"], r["name"]) if r else name
+        return name
+    return next((n for i, n in goods if i == chosen), goods[0][1])
 
 
 def _side_nets(conn, entry_id, dim=None, ldesc=None):
@@ -552,6 +624,15 @@ def _op_label(source_table, entry_desc):
     return "قيد يومية يدوي"
 
 
+# 5.12.144: دفعةٌ بلا مرجعٍ عُدّلت بالنسخ السابقة كُتب في بيانها رقمُ قيدها
+# الآلي «مرجع: PRD-00001» — ليس نصاً كتبه المستخدم فلا يُعرض بياناً
+_AUTO_REF = _re.compile(r"^مرجع: PRD-\d+(?:\s+—\s+|$)")
+
+
+def _no_auto_ref(note):
+    return _AUTO_REF.sub("", (note or "").strip()).strip()
+
+
 def statement(conn, account_id, date_from=None, date_to=None,
               exclude_sql=None):
     """كشف حساب مزدوج بأعمدة مرتبة:
@@ -607,7 +688,7 @@ def statement(conn, account_id, date_from=None, date_to=None,
     # الترتيب بمفتاح ثابت لا بمعرّف القيد: القيد المُعاد ترحيله بعد
     # التعديل يرث مفتاح سلفه فيبقى في موضعه الزمني نفسه.
     q += " ORDER BY e.entry_date, COALESCE(e.sort_key, e.id), e.id, l.id"
-    dcache, ccache, pcache = {}, {}, {}
+    dcache, ccache, pcache, gcache = {}, {}, {}, {}
     self_ids = set(ids)
 
     # دمج أسطر القيد الواحد على نفس الحساب: الذهب في سطر إجمالي واحد
@@ -639,7 +720,7 @@ def statement(conn, account_id, date_from=None, date_to=None,
         # عموده، ونوع العملية له عموده — فلا يحتاج البيان أن ينوب
         # عنهما.
         merged.append({"_eid": key, "d": r["d"], "eid": r["eid"],
-                       "un": (r["un"] or "").strip(),
+                       "un": _no_auto_ref(r["un"]),
                        "st": r["st"], "sid": r["sid"],
                        "_kind": r["_kind"], "_ld": (r["ld"] or "").strip(),
                        "dsc": r["dsc"],
@@ -689,12 +770,14 @@ def statement(conn, account_id, date_from=None, date_to=None,
                          (own_name.get(r["aid"]) if len(ids) > 1 else
                           _entry_party(conn, r["eid"], self_ids, pcache,
                                        r.get("_ld") or None)),
-                         _counterparty(
-                             conn, r["eid"], self_names, ccache,
-                             "gold" if (r["gd"] or r["gc"]) else
-                             ("cash" if (r["cd"] or r["cc"]) else None),
-                             ldesc=(r.get("_ld") or None),
-                             side=_row_side(r))),
+                         _goods_counter(
+                             conn, r["eid"], r["st"], r["sid"],
+                             _counterparty(
+                                 conn, r["eid"], self_names, ccache,
+                                 "gold" if (r["gd"] or r["gc"]) else
+                                 ("cash" if (r["cd"] or r["cc"]) else None),
+                                 ldesc=(r.get("_ld") or None),
+                                 side=_row_side(r)), self_ids, gcache)),
                      "desc": r["un"] or "",
                      "src": r["st"], "sid": r["sid"], "cat": cat,
                      "gd": r["gd"], "gc": r["gc"], "gbal": gb,

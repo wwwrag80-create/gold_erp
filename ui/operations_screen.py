@@ -103,8 +103,10 @@ class OperationsScreen(QtWidgets.QWidget):
         btn_transfer = kit.PushButton("↪ تحويل العملية للجهة المحددة")
         btn_transfer.setObjectName("homeBtn")
         btn_transfer.clicked.connect(self.do_transfer)
-        btn_edit = kit.PushButton("✎ تعديل بنود الفاتورة")
-        btn_edit.clicked.connect(self.do_edit_items)
+        btn_edit = kit.PushButton("✎ تعديل العملية")
+        btn_edit.setToolTip("يفتح الفاتورة أو السند في شاشته بكل بياناته —"
+                            " ويُحفظ برقمه ووقته")
+        btn_edit.clicked.connect(self.do_edit)
         btn_flip = kit.PushButton("⇄ عكس نوع الفاتورة")
         btn_flip.setToolTip("تحويل مبيعات ⇄ مرتجع لنفس الجهة")
         btn_flip.clicked.connect(self.do_flip)
@@ -365,6 +367,21 @@ class OperationsScreen(QtWidgets.QWidget):
             self.load_docs()
         except Exception as e:
             err(self, e)
+
+    def do_edit(self):
+        """5.12.144: الفاتورة والسند يُفتحان في شاشتهما بكل بياناتهما — كان
+        السند يُرفض «تعديل البنود يخص الفواتير فقط» والفاتورة العادية تُحال
+        إلى شاشةٍ أخرى."""
+        try:
+            d = self._selected()
+        except Exception as e:                       # noqa: BLE001
+            err(self, e)
+            return
+        win = self.window()
+        if hasattr(win, "open_document_for_edit"):
+            win.open_document_for_edit(d["src"], d["id"])
+        else:
+            self.do_edit_items()
 
     def do_edit_items(self):
         try:

@@ -18,7 +18,6 @@ from ui.widgets.common import (StatChip, ask, big_label, date_edit, dstr, err,
                                make_table, num_item, search_combo, text_item,
                                title_label)
 
-from models.editing import EDITABLE
 from services import numfmt as _nf
 from ui.widgets.common import guard_click
 from services import work_year as _wy
@@ -795,31 +794,12 @@ class GeneralLedgerScreen(QtWidgets.QWidget):
         if not row:
             err(self, "اختر سطر مستند من الكشف أولاً")
             return
-        src = row.get("src") or "manual"
-        sid = row.get("sid")
-        eid = row.get("eid")
-        # لا يوجد سطر بلا قيد: إن غاب معرّف المستند المصدري نفتح القيد
-        # نفسه — فيُعكس أثره القديم ويُرحَّل الجديد بنفس الآلية.
-        if not sid:
-            if not eid:
-                err(self, "هذا السطر رصيد افتتاحي ولا يقبل التعديل.")
-                return
-            src, sid = "manual", eid
-        # قيد تسوية وزن طقم يُفتح بحواره لا بشاشة التوريد
-        if journal.is_wo_adjust(src, row.get("desc")):
-            src = "wo_adjust"
-        if src not in EDITABLE:
-            # لا نمنع المستخدم: نفتح القيد نفسه للتعديل اليدوي، فيُعكس
-            # الأثر القديم ويُرحَّل الجديد بنفس آلية بقية المستندات.
-            if not ask(self,
-                       "هذا السطر ناتج عن عملية مجمّعة.\n\n"
-                       "سيُفتح القيد المحاسبي نفسه للتعديل، وعند الحفظ "
-                       "يُعكس الأثر القديم ويُرحَّل الجديد على كل "
-                       "الحسابات المقابلة.\n\nالمتابعة؟"):
-                return
-            src, sid = "manual", eid
+        # 5.12.144: أين تُعدَّل كل عملية — موضعٌ واحد (`entry_edit.resolve`):
+        # ما له شاشة يُفتح فيها، والباقي قيدُه نفسه يُعدَّل في مكانه. كان
+        # يُفتح في «القيود اليومية» ثم يُرفض حفظه «يُعدَّل من شاشته».
         if self.on_edit_doc:
-            self.on_edit_doc(src, sid)
+            self.on_edit_doc(row.get("src") or "manual",
+                             row.get("sid") or row["eid"], row["eid"])
 
     def transfer_doc(self):
         """ينقل العملية المحددة لجهة أخرى — بنفس تاريخها ورقمها.

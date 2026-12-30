@@ -51,6 +51,12 @@ LABELS = {k: v[0] for k, v in _EDITABLE.items()}
 LABELS.setdefault("invoices", "فاتورة مبيعات/مرتجع")
 LABELS.setdefault("vouchers", "سند قبض/صرف")
 LABELS.setdefault("work_orders", "توريد/إنتاج")
+# 5.12.144: وما يُعدَّل قيدُه في مكانه (رصيد افتتاحي · جرد · استحقاق …)
+# باسمه في كشف الحساب — لا باسم جدوله
+from models.journal import OP_LABELS as _OPS        # noqa: E402
+for _k, _v in _OPS.items():
+    if _k:
+        LABELS.setdefault(_k, _v)
 
 
 def totals(conn, entry_id):

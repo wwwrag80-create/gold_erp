@@ -7,7 +7,7 @@ from ui import kit
 from database.database import db
 from services import karat_view as kv
 from services import gold_math
-from models import editing, journal, operations
+from models import editing, entry_edit, journal, operations
 from models.accounts import list_postable
 from services.accounting_engine import validate_lines
 from ui.widgets.common import (confirm_post, posted, ask, big_label, cell, date_edit, dstr,
@@ -57,6 +57,9 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
         super().__init__()
         self.user = user
         self.accounts = []
+        # 5.12.144: قيدٌ أنشأه النظام (رصيد افتتاحي · جرد · استحقاق …)
+        # مفتوحٌ للتعديل: اسمه — ويُحفظ في مكانه بمصدره لا قيداً يدوياً
+        self._entry_name = ""
 
         self.date = date_edit()
         self.desc = kit.LineEdit()
@@ -86,6 +89,7 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
         btn_post = kit.PushButton("ترحيل القيد")
         btn_post.clicked.connect(self.post)
         self.init_edit_mode(btn_post, "القيد")
+        self._banner_text = self.edit_banner.text()
 
         head = QtWidgets.QFormLayout()
         head.addRow("التاريخ:", self.date)
@@ -272,11 +276,21 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
                 continue
             # الحد الفاصل: الذهب يُدخل بعيار القيد (عيار المصنع
             # افتراضاً) ويُقيَّد بمكافئ 18 — وحدة الدفتر الواحدة
+            acc = self.lines.cellWidget(r, 0)
+            was = acc.property("was") or {}
+            gold = [kv.store(v, k) for v in vals[:2]]
+            for i in (0, 1):
+                # 5.12.144: وزنٌ لم يُمسّ يبقى كما في دفتره تماماً — لا
+                # يتغيّر جزءٌ من الألف بتحويل العيار ذهاباً وإياباً
+                if was and was["k"] == k and \
+                        abs(vals[i] - was["shown"][i]) < 0.0005:
+                    gold[i] = was["gold"][i]
             out.append({
-                "account_id": self.lines.cellWidget(r, 0).currentData(),
-                "gold_debit": kv.store(vals[0], k),
-                "gold_credit": kv.store(vals[1], k),
-                "cash_debit": vals[2], "cash_credit": vals[3]})
+                "account_id": acc.currentData(),
+                "gold_debit": gold[0], "gold_credit": gold[1],
+                "cash_debit": vals[2], "cash_credit": vals[3],
+                "line_desc": (was["desc"] if was and was["acc"]
+                              == acc.currentData() else "")})
             entered.append((round(vals[0], 3), round(vals[1], 3)))
         out = journal.settle_karat_residual(out, entered)
         return (out, entered) if with_entered else out
@@ -308,6 +322,9 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
         try:
             # التحقق من حياة القيد **قبل** فتح المعاملة — لا داخلها
             self.verify_edit_target()
+            if self._entry_name and not self.is_editing:
+                raise ValueError(f"«{self._entry_name}» حُذفت بعد فتحها —"
+                                 " اضغط «إلغاء التعديل» أو أغلق الشاشة.")
             lines = self.collect()
             validate_lines(lines)
             # التأكيد هنا عند الترحيل (كان خطأً عند عرض أسطر قيد) — ومعه
@@ -320,12 +337,20 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
                 ktxt = (f"\nالذهب: {_nf.f2(gold_math.from_base_karat(gd, k))}"
                         f" جم عيار {k} = {_nf.f2(kv.g(gd))} جم عيار"
                         f" {kv.active()} (المكافئ المرحَّل)")
-            if not confirm_post(self, f"قيد يومية\nالبيان: {self.desc.text()}"
+            if not confirm_post(self, (f"تعديل {self._entry_name}"
+                                       if self._entry_name else "قيد يومية")
+                                      + f"\nالبيان: {self.desc.text()}"
                                       f"\nالتاريخ: {dstr(self.date)}" + ktxt,
                                 self.date):
                 return
             with db() as conn:
-                if self.is_editing:
+                if self.is_editing and self._entry_name:
+                    # 5.12.144: قيدٌ من عمليةٍ أخرى — في مكانه بمصدره
+                    eid = entry_edit.save(
+                        conn, self.editing_entry_id, dstr(self.date), lines,
+                        self.desc.text(), self.user["username"],
+                        karat=k)["entry_id"]
+                elif self.is_editing:
                     # 5.7.0: القيد المعدَّل يبقى برقمه — لا رقم محذوف
                     eid = editing.repost_manual(
                         conn, self.editing_entry_id, dstr(self.date),
@@ -337,9 +362,11 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
                                                self.user["username"],
                                                karat=k)
             was_editing = bool(self.is_editing)
-            posted(self, f"تم ترحيل القيد رقم {eid}"
-                       + (" بديلاً عن القيد السابق بعد عكسه"
-                          if was_editing else ""), "manual", eid,
+            posted(self, (f"حُفظ تعديل «{self._entry_name}» برقمه"
+                          if was_editing and self._entry_name else
+                          f"تم ترحيل القيد رقم {eid}"
+                          + (" بديلاً عن القيد السابق بعد عكسه"
+                             if was_editing else "")), "manual", eid,
                    editing=was_editing)
             self.end_edit()
             self.lines.setRowCount(0)
@@ -443,22 +470,49 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
         except Exception as e:
             err(self, e)
 
+    def load_entry(self, entry_id):
+        """5.12.144: قيدُ عمليةٍ لا شاشة إدخالٍ لها (رصيد افتتاحي · تصفير
+        كسور · جرد · استحقاق …) — يُعدَّل هنا ويُحفظ في مكانه برقمه."""
+        self.load_document(entry_id)
+
+    def _name_entry(self, name):
+        """اسم القيد المفتوح في شريط التعديل وزرّ الحفظ (وفارغٌ لليدوي)."""
+        self._entry_name = name
+        self._edit_label = f"«{name}»" if name else "القيد"
+        self.edit_banner.setText(
+            f"✎ تعديل «{name}»: عدّل التاريخ أو البيان أو الحسابات أو المبالغ"
+            " — يُحفظ في مكانه برقمه ووقته." if name else self._banner_text)
+
     def load_document(self, source_id):
-        """يفتح قيداً يدوياً قائماً للتعديل بكل أسطره."""
+        """يفتح قيداً قائماً للتعديل بكل أسطره — يدوياً أو من عمليةٍ أخرى."""
         try:
             with db() as conn:
                 self.accounts = list_postable(conn)
                 doc = editing.load_document(conn, "manual", source_id)
-                k = (journal.entry_karat(conn, doc["entry"]["id"])
-                     if doc else None) or kv.active()
-            if not doc:
-                raise ValueError("القيد غير موجود")
-            e, lines = doc["entry"], doc["lines"]
+                if not doc:
+                    raise ValueError("القيد غير موجود")
+                e, lines = doc["entry"], doc["lines"]
+                k = journal.entry_karat(conn, e["id"]) or kv.active()
+                own = (e["source_table"] or "manual") == "manual"
+                name = "" if own else entry_edit.label_of(conn, e)
+                # حسابٌ في القيد ليس في القائمة (جُمّد أو صار رئيسياً بعده):
+                # يُضاف فيُرى سطره — لا يُفتح فارغاً فيضيع حسابه
+                have = {a["id"] for a in self.accounts}
+                lost = {ln["account_id"] for ln in lines} - have
+                if lost:
+                    self.accounts = [dict(a) for a in self.accounts] + [
+                        dict(a) for a in conn.execute(
+                            "SELECT * FROM accounts WHERE id IN"
+                            f" ({','.join('?' * len(lost))})", sorted(lost))]
             if e["is_deleted"]:
                 raise ValueError("القيد محذوف — لا يمكن تعديله")
+            self._acc_model = None
+            self._name_entry(name)
             self.date.setDate(QtCore.QDate.fromString(e["entry_date"],
                                                       "yyyy-MM-dd"))
-            self.desc.setText(e["description"] or "")
+            # بيانُ القيد اليدوي وصفُه — وغيره ما كتبه المستخدم وحده
+            self.desc.setText((e["description"] if own else e["user_note"])
+                              or "")
             self._set_karat(k)
             self.lines.setRowCount(0)
             for ln in lines:
@@ -473,12 +527,19 @@ class JournalScreen(EditModeMixin, QtWidgets.QWidget):
                     if col in (1, 2):      # الذهب بعيار القيد كما أُدخل
                         val = kv.g(val, k)
                     self.lines.cellWidget(r, col).setValue(val)
+                acc.setProperty("was", {
+                    "k": k, "acc": ln["account_id"],
+                    "desc": ln["line_desc"] or "",
+                    "gold": [ln["gold_debit"] or 0, ln["gold_credit"] or 0],
+                    "shown": [self.lines.cellWidget(r, c).value()
+                              for c in (1, 2)]})
             self.begin_edit(e["id"], e["id"])
             self.recalc()
         except Exception as ex:
             err(self, ex)
 
     def on_edit_cancelled(self):
+        self._name_entry("")
         self.lines.setRowCount(0)
         self.desc.clear()
         self._set_karat(kv.active())

@@ -357,7 +357,10 @@ def run_year_end_closing(conn, year, username, to_partners=False,
             " ROUND(SUM(l.cash_debit-l.cash_credit),2) c"
             " FROM accounts a JOIN journal_lines l ON l.account_id=a.id"
             " JOIN journal_entries e ON e.id=l.entry_id AND e.is_deleted=0"
-            " WHERE a.type IN ('asset','liability','equity')"
+            # 5.12.144: كل ما ليس نتيجةً يُدوَّر — ومنه «مركز التسكير»
+            # (نوعه جسر): كان يُستثنى فيختلّ القيد ويفشل الإقفال كله
+            # متى وُجد تسكيرٌ نقدي في السنة
+            " WHERE a.type NOT IN ('revenue','expense')"
             " AND e.entry_date<=? GROUP BY a.id HAVING (g<>0 OR c<>0)",
             (last_day,)).fetchall()
         op_lines = []

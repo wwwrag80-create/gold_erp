@@ -799,18 +799,13 @@ class PurchasesScreen(EditModeMixin, QtWidgets.QWidget):
     def _edit_row(self, r):
         if 0 <= r < len(self._reg_rows):
             row = self._reg_rows[r]
-            if row.get("src") == "set_purchases":
-                # 5.5: فاتورة شراء الأطقم الضريبية لا تُعدَّل بعد ترحيلها —
-                # تصحيحها بمرتجع المشتريات من شاشتها
-                err(self, "فاتورة المشتريات الضريبية بالأطقم لا تُعدَّل بعد "
-                          "ترحيلها — صحّحها بـ«مرتجع مشتريات» من شاشة "
-                          "«المشتريات الضريبية».")
-                return
-            if row.get("src") == "invoices":
-                # 5.12.74: فاتورة «المشتريات/مرتجع المشتريات» تُعدَّل من شاشتها
+            if row.get("src") in ("set_purchases", "invoices"):
+                # 5.12.74: فاتورة «المشتريات/مرتجع المشتريات» تُعدَّل من
+                # شاشتها. 5.12.144: وفاتورة الأطقم العادية كذلك — والضريبية
+                # يُقال قفلُها وطريق تصحيحها
                 win = self.window()
                 if hasattr(win, "open_document_for_edit"):
-                    win.open_document_for_edit("invoices", row["id"])
+                    win.open_document_for_edit(row["src"], row["id"])
                 return
             self.tabs.setCurrentIndex(0)
             self.load_document(row["id"])

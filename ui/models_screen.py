@@ -17,7 +17,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 
 from ui import kit
 
-from database.database import db
+from database.database import data_token, db
 from services import karat_view as kv
 from models import models_catalog as mc
 from ui.widgets.common import ask, date_edit, dstr, err, info
@@ -126,7 +126,8 @@ class ModelsScreen(QtWidgets.QWidget):
     def __init__(self, user):
         super().__init__()
         self.user = user
-        self._fp = None
+        self._fp = None               # (اختيارات العرض، بصمة القاعدة)
+        self._shown = None            # بصمة ما هو معروضٌ الآن
         self._days_loaded = False
         self._sync = False          # يمنع ارتداد الإشارات بين التاريخ والقائمة
 
@@ -599,23 +600,36 @@ class ModelsScreen(QtWidgets.QWidget):
         except Exception:
             days = []
         self._days_loaded = True
+        self._fill_days(days)
+        if not days:
+            return
         self._sync = True
         try:
-            self.day.clear()
-            if not days:
-                self.day.addItem("لا يوجد وارد مسجَّل", None)
-                return
-            for d in days:
-                self.day.addItem(
-                    f"{d['date']}   —   {d['count']} طقم · "
-                    f"{d['models']} موديل · {_nf.f2(kv.g(d['weight']))}"
-                    f" {kv.unit()}", d["date"])
             qd = QtCore.QDate.fromString(str(days[0]["date"]), "yyyy-MM-dd")
             if qd.isValid():
                 self.d_from.setDate(qd)
                 self.d_to.setDate(qd)
         finally:
             self._sync = False
+
+    def _fill_days(self, days):
+        """قائمة أيام التوريد — واليوم المختار يبقى مختاراً."""
+        items = [(f"{d['date']}   —   {d['count']} طقم · "
+                  f"{d['models']} موديل · {_nf.f2(kv.g(d['weight']))}"
+                  f" {kv.unit()}", d["date"]) for d in days] \
+            or [("لا يوجد وارد مسجَّل", None)]
+        if items == [(self.day.itemText(i), self.day.itemData(i))
+                     for i in range(self.day.count())]:
+            return
+        sync, self._sync = self._sync, True
+        try:
+            cur = self.day.currentData()
+            self.day.clear()
+            for text, date in items:
+                self.day.addItem(text, date)
+            self.day.setCurrentIndex(max(self.day.findData(cur), 0))
+        finally:
+            self._sync = sync
 
     def _on_date_mode(self, on=None):
         on = self.by_date.isChecked() if on is None else bool(on)
@@ -663,18 +677,51 @@ class ModelsScreen(QtWidgets.QWidget):
         """يبني شجرة الوارد: كل موديلٍ وأرقام باركوده ومع من هي اليوم."""
         d1, d2 = dstr(self.d_from), dstr(self.d_to)
         mode = self._view()
+        fp = self._token("date", d1, d2)
+        if not force and fp == self._fp:
+            return
         with db() as conn:
-            sig = conn.execute(
-                "SELECT COUNT(*) n, COALESCE(MAX(id),0) m,"
-                " COALESCE(SUM(status='sold'),0) s"
-                " FROM work_orders WHERE is_deleted=0").fetchone()
-            fp = ("date", sig["n"], sig["m"], sig["s"], d1, d2, mode,
-                  self.sort_mode.currentData())
-            if not force and fp == self._fp:
-                return
             res = mc.received(conn, d1, d2)
-        self._fp = fp
-        self._render_received(res, mode)
+            days = mc.received_days(conn)
+        self._fill_days(days)           # يومٌ ورد فيه جديدٌ أو تغيّر عدده
+        if self._same(fp, res, force):
+            return
+        self._keep_open(lambda: self._render_received(res, mode), force)
+
+    def _token(self, *extra):
+        """بصمة ما تُقرأ منه الشاشة: اختياراتُها وحالة البيانات كلها.
+
+        5.12.144: كانت «عدد الأطقم وآخرها وكم بِيع» — وتعديلُ رقم موديلٍ أو
+        وزنٍ في دفعةٍ مرحّلة لا يغيّر واحداً منها، فتبقى الشاشة على القديم
+        حتى يُعاد فتح البرنامج. الآن أي حفظٍ في القاعدة يُعيد القراءة."""
+        import config
+        return (extra, self.view_mode.currentData(),
+                self.sort_mode.currentData(), kv.active(),
+                str(config.DB_PATH), data_token())
+
+    def _same(self, fp, content, force):
+        """قُرئت البيانات: أهي المعروضة نفسها؟ فلا تُرسم الشجرة من جديد
+        (حُفظ شيءٌ لا يمسّ الموديلات)."""
+        shown = (fp[:-1], hash(repr(content)))
+        same = not force and shown == self._shown
+        self._fp, self._shown = fp, shown
+        return same
+
+    def _keep_open(self, draw, force):
+        """يرسم الشجرة من جديد — وما كان مفتوحاً من الموديلات يبقى مفتوحاً
+        (تحديثٌ عند الرجوع إلى الشاشة لا بطلب المستخدم)."""
+        was = [] if force else self._expanded_models()
+        at = self.tree.verticalScrollBar().value()
+        draw()
+        if not was:
+            return
+        root = self.model.invisibleRootItem()
+        for i in range(root.rowCount()):
+            it = root.child(i)
+            d = it.data(QtCore.Qt.UserRole)
+            if d and d[1] in was:
+                self.tree.expand(it.index())
+        self.tree.verticalScrollBar().setValue(at)
 
     def _render_received(self, res, mode):
         """الشجرة في وضع التاريخ: الموديل جذرٌ وأرقام باركوده أوراقُه.
@@ -794,21 +841,15 @@ class ModelsScreen(QtWidgets.QWidget):
             pass
 
     def refresh(self, force=False):
-        """يبني الشجرة — فقط إن تغيّرت الأطقم."""
+        """يبني الشجرة — فقط إن تغيّر شيءٌ في البيانات (`_token`)."""
         self._orders_badge()
         try:
             if self.by_date.isChecked():
                 return self._refresh_received(force)
+            fp = self._token("all")
+            if not force and fp == self._fp:
+                return
             with db() as conn:
-                sig = conn.execute(
-                    "SELECT COUNT(*) n, COALESCE(MAX(id),0) m,"
-                    " COALESCE(SUM(status='sold'),0) s"
-                    " FROM work_orders WHERE is_deleted=0").fetchone()
-                fp = (sig["n"], sig["m"], sig["s"],
-                      self.view_mode.currentData(),
-                      self.sort_mode.currentData())
-                if not force and fp == self._fp:
-                    return
                 models = mc.list_models(conn)
                 # 5.12.40: «أحجار فقط» في الفرز — الموديلات والأطقم التي فيها
                 # أحجار وأحجار بعد الخصم (لا الفصوص وحدها)، مع أي «عرض»
@@ -856,8 +897,9 @@ class ModelsScreen(QtWidgets.QWidget):
                 if stones:
                     models = [m for m in models if data[m["model"]]["sold"]
                               or data[m["model"]]["in_stock"]]
-            self._fp = fp
-            self._render(models, data)
+            if self._same(fp, (models, data), force):
+                return
+            self._keep_open(lambda: self._render(models, data), force)
         except Exception as e:
             err(self, e)
 
