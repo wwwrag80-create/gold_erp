@@ -46,10 +46,21 @@ def pw_ok(_u, p):
     return p == PW
 
 
-def access(user="admin"):
-    d = scd.AccessDialog(None, user, pw_ok)
+OPEN = []
+
+
+def show(d):
+    """نافذةٌ واحدة ظاهرة، وكلها محفوظة: المتروكة بلا مرجعٍ قد يجمعها بايثون
+    وهي تُرسم فيسقط الفحص (في البرنامج يحفظها `exec_` حتى تُغلق)."""
+    for old in OPEN:
+        old.hide()
+    OPEN.append(d)
     d.show()
     return d
+
+
+def access(user="admin"):
+    return show(scd.AccessDialog(None, user, pw_ok))
 
 
 def tries(d, text):
@@ -59,8 +70,7 @@ def tries(d, text):
 
 
 def change(cur, new, again=None, user="admin", verified=False):
-    d = scd.CodeDialog(None, user, pw_ok, verified)
-    d.show()
+    d = show(scd.CodeDialog(None, user, pw_ok, verified))
     if d.cur is not None:
         d.cur.setText(cur)
     d.new.setText(new)
@@ -117,8 +127,7 @@ check("والرمز لا يُقبل مكانها", not tries(d, "9999"))
 check("وكلمة المرور تفتح وتُعلَم أنه نسيه", tries(d, PW) and d.forgot)
 ok, _w = change(None, "7777", verified=True)
 check("فيضع غيره بلا سؤالٍ ثانٍ", ok and sc.check("admin", "7777"))
-d = scd.CodeDialog(None, "admin", pw_ok)
-d.show()
+d = show(scd.CodeDialog(None, "admin", pw_ok))
 d.b_off.click()
 check("«إلغاء الرمز» لا يعمل بلا الرمز الحالي", sc.is_set("admin")
       and d.bad.text())
@@ -226,7 +235,7 @@ check("والاستعادة لا تمسّه", f"data/{sc.FILE}" in usb_restore.K
 if OUT:
     for n, w in (("code_access", access()),
                  ("code_change", scd.CodeDialog(None, "admin", pw_ok))):
-        w.show()
+        show(w)
         app.processEvents()
         w.grab().save(f"{OUT}/{n}.png")
 

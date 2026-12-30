@@ -157,7 +157,9 @@ class SuperAdminScreen(QtWidgets.QWidget):
             return True
         from ui.screen_code_dialog import AccessDialog
         dlg = AccessDialog(parent, username, cls._password_ok)
-        if dlg.exec_() != QtWidgets.QDialog.Accepted:
+        ok = dlg.exec_() == QtWidgets.QDialog.Accepted
+        dlg.deleteLater()           # لا تبقى كلمة المرور في نافذةٍ مخفية
+        if not ok:
             return False
         cls._unlocked = username
         if dlg.forgot:              # نسي رمزه ودخل بكلمة مروره: يضع غيره
@@ -169,7 +171,9 @@ class SuperAdminScreen(QtWidgets.QWidget):
         """«🔑 تغيير رمز الشاشة»."""
         from ui.screen_code_dialog import CodeDialog
         dlg = CodeDialog(parent, username, cls._password_ok, verified)
-        if dlg.exec_() == QtWidgets.QDialog.Accepted:
+        ok = dlg.exec_() == QtWidgets.QDialog.Accepted
+        dlg.deleteLater()
+        if ok:
             kit.notify(parent, dlg.done_text)
 
     def title_widgets(self):
