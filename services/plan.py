@@ -91,6 +91,11 @@ STRICT = "::strict"
 # 5.12.110: علامةٌ في قائمة الشاشات: زرّ «🗑 حذف» في كشف الحساب مخفيٌّ لهذا
 # الحساب. تُحفظ مع الشاشات — فلا يتغيّر شيءٌ في الخادم — ونسخةٌ أقدم تتجاهلها
 NO_DELETE = "::no_delete"
+# 5.12.141: علامةٌ: رابط المدير لهذا الحساب «مباشر» وحده — بلا نسخةٍ سحابية
+NO_CLOUD = "::no_cloud"
+# وعلامةٌ: «كل الشاشات» مع علاماتٍ أخرى — القائمة صريحةٌ لنسخةٍ أقدم، وهذه
+# النسخة تقرؤها «الكل» فتظهر له الشاشة التي تُضاف في أي تحديث
+ALL_MARK = "::all"
 
 
 def sub_key(parent, label):
@@ -208,6 +213,13 @@ def delete_ok(p=None):
     return not (p or {}).get("no_delete")
 
 
+def cloud_ok(p=None):
+    """هل لرابط المدير في هذا الحساب نسخةٌ سحابية؟ يختاره المدير العام لكل
+    حساب (5.12.141). بلا خطة ⇒ نعم، كما كان."""
+    p = _current if p is None else p
+    return not (p or {}).get("no_cloud")
+
+
 def nav_subs(parent):
     """ما يظهر تحت سهم الشاشة في القائمة للخطة النافذة."""
     return chosen_subs(_current, parent)
@@ -227,20 +239,36 @@ def preset_subs(kind_):
     return ALL_SUBS if kind_ == FACTORY else ()
 
 
-def pack_screens(names, subs, no_delete=False):
+def pack_screens(names, subs, no_delete=False, no_cloud=False):
     """قائمة الشاشات كما تُحفظ: فارغةٌ = كل شيء (فتظهر الشاشة الجديدة بعد أي
     تحديث)، وإلا المختار بالضبط وعلامته. و`no_delete` (5.12.110) يُخفي زرّ
-    الحذف في كشف الحساب — والقائمة معه صريحةٌ دائماً، فلا تقرأ نسخةٌ أقدم
-    العلامةَ وحدها على أنها «شاشةٌ واحدة» فتُخفي الباقي."""
+    الحذف في كشف الحساب، و`no_cloud` (5.12.141) يُلغي النسخة السحابية للرابط —
+    والقائمة معهما صريحةٌ دائماً، فلا تقرأ نسخةٌ أقدم العلامةَ وحدها على أنها
+    «شاشةٌ واحدة» فتُخفي الباقي."""
     names = [s for s in ALL_SCREENS if s in set(names)]
     subs = [k for k in ALL_SUBS if k in set(subs)
             and k.split(" ‹ ", 1)[0] in names]
-    if len(names) == len(ALL_SCREENS) and len(subs) == len(ALL_SUBS) \
-            and not no_delete:
+    full = len(names) == len(ALL_SCREENS) and len(subs) == len(ALL_SUBS)
+    marks = ([NO_DELETE] if no_delete else []) \
+        + ([NO_CLOUD] if no_cloud else [])
+    if full and not marks:
         return []
     return names + subs + [STRICT] + [o for o, n in RENAMED.items()
                                       if n in names] \
-        + ([NO_DELETE] if no_delete else [])
+        + marks + ([ALL_MARK] if full else [])
+
+
+def with_cloud(p, on):
+    """قائمة شاشات الخطة `p` كما تُحفظ، ومعها اختيار النسخة السحابية وحده."""
+    p = normalize(p)
+    off, scr = p["no_delete"], p["screens"]
+    if not scr:
+        return pack_screens(ALL_SCREENS, ALL_SUBS, off, not on)
+    if STRICT in scr:
+        return pack_screens(scr, scr, off, not on)
+    # خطةٌ أقدم بلا علامة «بالضبط»: تبقى قائمتها كما هي
+    return list(scr) + ([NO_DELETE] if off else []) \
+        + ([] if on else [NO_CLOUD])
 
 
 def count_screens(screens):
@@ -281,9 +309,11 @@ def normalize(row):
     scr = parse_screens(row.get("screens"))
     # المحفوظ على الجهاز مقروءٌ من قبل: العلامة صارت مفتاحاً
     no_del = bool(row.get("no_delete")) or NO_DELETE in scr
+    no_cloud = bool(row.get("no_cloud")) or NO_CLOUD in scr
     return {"type": t,
-            "screens": [s for s in scr if s != NO_DELETE],
-            "no_delete": no_del,
+            "screens": [] if ALL_MARK in scr else [
+                s for s in scr if s not in (NO_DELETE, NO_CLOUD)],
+            "no_delete": no_del, "no_cloud": no_cloud,
             "expires_at": str(exp)[:10] if exp else "",
             "max_devices": int(row.get("max_devices") or 0),
             "devices_used": int(row.get("devices_used") or 0),

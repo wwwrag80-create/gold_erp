@@ -70,6 +70,7 @@ def account_status(username, timeout=10):
 # إعادة التفعيل.
 
 _BLOCK_MEMO = {}
+_CLOUD_MEMO = {}
 
 
 def tenant_blocked(tenant_id, ttl=60):
@@ -106,8 +107,33 @@ def tenant_blocked(tenant_id, ttl=60):
     return state
 
 
+def cloud_denied(tenant_id, ttl=60):
+    """هل ألغى المدير العام النسخة السحابية لرابط هذا الحساب؟ (5.12.141 — من
+    آخر خطةٍ وصلت الجهاز، بلا اتصال، ومحفوظاً دقيقةً). والرابط المباشر يعمل
+    كما هو."""
+    tid = (tenant_id or "").strip()
+    if not tid:
+        return False
+    now = time.time()
+    hit = _CLOUD_MEMO.get(tid)
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    try:
+        from services import cloud_auth, plan
+        L = [u for u in cloud_auth._cache_read().get("users", {}).values()
+             if (u.get("tenant_id") or "") == tid and u.get("plan")
+             and u.get("role") != "super_admin"]
+        last = max(L, key=lambda u: u.get("cached_at") or 0, default=None)
+        off = bool(last) and not plan.cloud_ok(plan.normalize(last["plan"]))
+    except Exception:
+        return bool(hit and hit[1])
+    _CLOUD_MEMO[tid] = (now, off)
+    return off
+
+
 def forget_block_memo():
     _BLOCK_MEMO.clear()
+    _CLOUD_MEMO.clear()
 
 
 class LinkStatusWatch(threading.Thread):

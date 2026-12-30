@@ -1642,6 +1642,7 @@ def _pack(want, base, token, headers, have=None):
     have = have if isinstance(have, dict) else {}
     import base64
     from urllib.parse import unquote, urlsplit
+    from services import ui_watchdog
     v0, out, t0 = data_version(), [], time.monotonic()
     for u in list(want or [])[:PACK_MAX]:
         if out and time.monotonic() - t0 > PACK_SECONDS:
@@ -1650,6 +1651,7 @@ def _pack(want, base, token, headers, have=None):
             # 5.12.113: الجوال يحفظ مئات الصفحات في الخلفية — يُترك بين
             # كل صفحتين نفَسٌ للبرنامج فلا يثقل على من يعمل عليه
             time.sleep(PACK_REST)
+            ui_watchdog.give_way(2.0)
         u = str(u)
         sp = urlsplit(u)
         ps = [unquote(x) for x in sp.path.split("/") if x]
@@ -2178,6 +2180,7 @@ def warm_async():
     def run():
         try:
             from models import models_catalog as mc
+            from services import ui_watchdog
             files = sorted((f for f in mc.images_dir().iterdir()
                             if f.suffix.lower() in mc.IMAGE_EXTS),
                            key=lambda f: mc.model_key(f.stem))
@@ -2187,6 +2190,7 @@ def warm_async():
                 vers = _img_versions()
                 for f in files:
                     blur_uri(f.stem, vers.get(f.stem.casefold()))
+                    ui_watchdog.give_way()
             except Exception:
                 pass
             for w in (THUMB_W, PRINT_W):
@@ -2201,6 +2205,7 @@ def warm_async():
                     else:
                         thumb(f, w)
                     time.sleep(WARM_PAUSE)
+                    ui_watchdog.give_way()
         except Exception:
             pass
         finally:

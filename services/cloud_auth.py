@@ -320,6 +320,20 @@ def _secure_login(username, password, timeout=15):
 FAST_WAIT = 4.0
 
 
+def note_cloud(tenant_id, on):
+    """اختار المدير العام النسخة السحابية لحسابٍ يعمل على جهازه هو أيضاً:
+    تنطبق هنا الآن بلا دخولٍ جديد (5.12.141)."""
+    from services import licensing
+    data, hit = _cache_read(), False
+    for u in data.get("users", {}).values():
+        if (u.get("tenant_id") or "") == tenant_id and u.get("plan"):
+            u["plan"]["no_cloud"], hit = not on, True
+    if hit:
+        _cache_write(data)
+        licensing.forget_block_memo()
+    return hit
+
+
 def _known_proof(username, password):
     """(السجلّ المحفوظ، الملح، الإثبات) إن طابقت كلمةُ المرور آخرَ دخولٍ
     ناجح على هذا الجهاز — وإلا None فيُسلك الطريق المعتاد."""

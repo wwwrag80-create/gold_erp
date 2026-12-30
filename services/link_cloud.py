@@ -19,6 +19,9 @@
 **ما لا يخرج إليها أبداً**: لوحةٌ قفلها المدير برمز · صفحات التسجيل والرموز ·
 النسخة الاحتياطية. وإيقاف الرابط أو تغييره أو إيقاف الحساب يحذف النسخة.
 
+**ولمن؟** (5.12.141) يختار المدير العام لكل حساب: نسخةٌ سحابية، أو «مباشر» وحده
+كما كان قبلها — من «الحسابات» (`plan.NO_CLOUD`).
+
 الجهة الأخرى: موقع المالك على Cloudflare (`mobile/site/_worker.js` — المسار
 `/api/m` — و`mobile/site/link`): يعمل دائماً ولا ينام، بلا إعدادٍ على العميل.
 """
@@ -237,7 +240,7 @@ def _wanted(rel, item):
 def _page(token, rel, it, headers, v, rest, oas=()):
     """الصفحة كما يعرضها الجهاز، مقطّعة — ولا تُرسم إلا إن تغيّرت."""
     from urllib.parse import parse_qs, unquote, urlsplit
-    from services import link_fp, models_web as mw
+    from services import link_fp, models_web as mw, ui_watchdog
     base, f = f"/{mw.PREFIX}/{token}", str(it.get("f") or "")
     hit, t, day = _KEEP.get(rel), time.time(), time.strftime("%Y-%m-%d")
     if hit and hit["day"] == day and (
@@ -247,6 +250,7 @@ def _page(token, rel, it, headers, v, rest, oas=()):
         return hit
     if rest:
         time.sleep(rest)
+        ui_watchdog.give_way()
     sp = urlsplit(it["u"])
     ps = [unquote(x) for x in sp.path.split("/") if x]
     q = {k: x[-1] for k, x in parse_qs(sp.query).items()}
@@ -663,9 +667,15 @@ def _save(d, name=STATE_FILE):
         pass
 
 
+def denied():
+    """المدير العام جعل رابط هذا الحساب «مباشراً» وحده (5.12.141)؟"""
+    from services import licensing, tenant_db
+    return licensing.cloud_denied(tenant_db.active_tenant())
+
+
 def cloud_on(conn):
     from services import models_web as mw
-    return mw._get(conn, K_ON, "1") == "1"
+    return mw._get(conn, K_ON, "1") == "1" and not denied()
 
 
 def set_on(conn, on, username=None):
@@ -754,7 +764,7 @@ def status():
     with db(readonly=True) as conn:
         on, w = cloud_on(conn), _who(conn)
     ok = bool(w and st.get("id") == w["id"] and st.get("gen"))
-    return {"on": on, "want": bool(w), "ready": ok,
+    return {"on": on, "want": bool(w), "ready": ok, "denied": denied(),
             "at": st.get("at") if ok else 0,
             "seen": st.get("seen") if ok else 0,
             **{k: (st.get(k) or 0) if ok else 0

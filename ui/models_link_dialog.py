@@ -74,6 +74,12 @@ class ModelsLinkDialog(QtWidgets.QDialog):
             " يعمل، <b>ومن آخر نسخةٍ سحابية مشفّرة وهو مطفأ</b>.")
         note.setWordWrap(True)
         note.setObjectName("cardSub")
+        # 5.12.141: حسابٌ رابطُه «مباشر» وحده — لا يُذكر له غيره
+        from services import link_cloud
+        denied = link_cloud.denied()
+        if denied:
+            note.setText("رابطٌ ثابت يفتح لوحات البرنامج على جوال المدير من"
+                         " هذا الجهاز وهو يعمل.")
 
         self.mode = kit.ComboBox()
         for k, lbl in mw.MODES:
@@ -130,7 +136,9 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         self.qr.setAlignment(QtCore.Qt.AlignCenter)
         self.qr.setFixedSize(176, 176)
 
-        steps = QtWidgets.QLabel(STEPS)
+        steps = QtWidgets.QLabel(STEPS if not denied else STEPS.replace(
+            "ويُفتح من الجهاز وهو يعمل، ومن آخر نسخةٍ سحابية وهو مطفأ.",
+            "ويُفتح ما دام هذا الجهاز يعمل."))
         steps.setWordWrap(True)
         steps.setTextFormat(QtCore.Qt.RichText)
         steps.setObjectName("cardSub")
@@ -263,6 +271,9 @@ class ModelsLinkDialog(QtWidgets.QDialog):
         row.addWidget(self.btn_now)
         row.addWidget(self.btn_perm)
         g.addLayout(row, 9, 1, 1, 4)
+        for x in (self.cloud, self.cloud_state, self.btn_now, self.btn_perm):
+            if denied:                   # إخفاءٌ فقط: إظهارُ ما لا أب له يومض نافذة
+                x.hide()
         g.setColumnStretch(4, 1)
 
         acts = QtWidgets.QHBoxLayout()

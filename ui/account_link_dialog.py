@@ -57,11 +57,12 @@ class AccountLinkDialog(QtWidgets.QDialog):
     """`fetch()` ← (روابط الحساب، هل دوال الخادم قديمة؟) — تُنادى في خيط."""
 
     def __init__(self, parent, name, fetch, head="", links=None,
-                 need_sql=False, probe=None):
+                 need_sql=False, probe=None, cloud=True, on_cloud=None):
         super().__init__(parent)
         from services import link_share
         self._fetch, self._probe = fetch, probe or link_share.is_live
         self._job, self._rows, self.links = None, [], []
+        self._cloud, self._on_cloud = bool(cloud), on_cloud
         self.setWindowTitle(f"رابط المدير — «{name}»")
         self.setLayoutDirection(QtCore.Qt.RightToLeft)
         self.setMinimumWidth(620)
@@ -80,6 +81,22 @@ class AccountLinkDialog(QtWidgets.QDialog):
         self.note.setWordWrap(True)
         self.note.setTextFormat(QtCore.Qt.RichText)
         lay.addWidget(self.note)
+        # 5.12.141: لكل حسابٍ على حدة: نسخةٌ سحابية، أو مباشرٌ كالعادة
+        self.cloud = kit.CheckBox(
+            "☁ نسخة سحابية لهذا الحساب: يُفتح رابطه وجهازه مطفأ")
+        self.cloud.setChecked(self._cloud)
+        self.cloud.setToolTip(
+            "بلا هذه العلامة يعمل الرابط مباشرةً من جهاز الحساب وحده، ولا"
+            " يُرفع له شيء إلى السحابة ولا يأخذ من مساحتها")
+        self.cloud.toggled.connect(self._cloud_toggled)
+        self.cloud_note = QtWidgets.QLabel("")
+        self.cloud_note.setObjectName("cardSub")
+        self.cloud_note.setWordWrap(True)
+        self.cloud_note.hide()
+        if on_cloud is None:
+            self.cloud.hide()
+        lay.addWidget(self.cloud)
+        lay.addWidget(self.cloud_note)
         lay.addStretch(1)
         row = QtWidgets.QHBoxLayout()
         self.btn_again = kit.PushButton("↻ تحديث")
@@ -102,6 +119,24 @@ class AccountLinkDialog(QtWidgets.QDialog):
         self._again.setSingleShot(True)
         self._again.timeout.connect(self.refresh)
         self.show_links(links or [], need_sql)
+
+    def _cloud_toggled(self, on):
+        try:
+            self._on_cloud(on)
+        except Exception as e:                         # noqa: BLE001
+            self.cloud.blockSignals(True)
+            self.cloud.setChecked(not on)
+            self.cloud.blockSignals(False)
+            from ui.widgets.common import err
+            err(self, e)
+            return
+        self._cloud = on
+        self.cloud_note.setText(
+            "✔ حُفظ — تبدأ نسخته السحابية بعد دخوله التالي." if on else
+            "✔ حُفظ — رابطه مباشرٌ وحده، وتُحذف نسخته السحابية بعد دخوله"
+            " التالي.")
+        self.cloud_note.show()
+        self.adjustSize()
 
     # ── العرض ──
     def show_links(self, links, need_sql=False):
@@ -142,8 +177,7 @@ class AccountLinkDialog(QtWidgets.QDialog):
         # 5.12.136: يُعرض ويُنسخ رابط الحساب نفسه لا يتغيّر. و«فتح» من هنا
         # يفتح جهازه، أو آخر نسخةٍ منه وهو مطفأ
         from services.link_cloud import share_url
-        link = x["url"]
-        live = share_url(link, x.get("mode") == "serve")
+        link, near = x["url"], x.get("mode") == "serve"
         url = kit.LineEdit()
         url.setReadOnly(True)
         url.setText(link)
@@ -156,7 +190,7 @@ class AccountLinkDialog(QtWidgets.QDialog):
         state = QtWidgets.QLabel("")
         b_copy.clicked.connect(lambda *_: self.copy(link, b_copy))
         b_open.clicked.connect(lambda *_: QtGui.QDesktopServices.openUrl(
-            QtCore.QUrl(live)))
+            QtCore.QUrl(share_url(link, near) if self._cloud else link)))
         g.addWidget(cap, 0, 0, 1, 3)
         g.addWidget(url, 1, 0)
         g.addWidget(b_copy, 1, 1)
@@ -202,7 +236,8 @@ class AccountLinkDialog(QtWidgets.QDialog):
                 True: (OK_CSS, "✔ يعمل الآن"),
                 False: (OFF_CSS, "✘ أُوقف هذا الرابط على جهاز الحساب"),
             }.get(ok, (OFF_CSS, "لا يردّ الآن — جهاز الحساب مطفأ أو بلا "
-                                "إنترنت؛ والرابط يفتح آخر نسخةٍ سحابية منه"))
+                                "إنترنت" + ("؛ والرابط يفتح آخر نسخةٍ سحابية"
+                                            " منه" if self._cloud else "")))
             r["state"].setStyleSheet(css)
             r["state"].setText(text)
 

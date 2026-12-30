@@ -613,6 +613,59 @@ def gm(name="amal"):
     return LINKS[0]
 
 
+# 5.12.141: النسخة السحابية لكل حسابٍ على حدة — من النافذة إلى الخادم فجهازه
+_was = {t: dict(p) for t, p in cloud_auth.list_plans().items()}
+CLICK = []
+
+
+class _Tick(ald.AccountLinkDialog):
+    def exec_(self):
+        CLICK.append(self.cloud.isChecked())
+        self.cloud.click()
+        CLICK.append(self.cloud.isChecked())
+
+
+def tick_cloud():
+    keep, ald.AccountLinkDialog = ald.AccountLinkDialog, _Tick
+    try:
+        tenant_db.set_active_tenant(None)
+        scr.load_users()
+        select("amal")
+        scr.show_link()
+    finally:
+        ald.AccountLinkDialog = keep
+        tenant_db.set_active_tenant(amal_t)
+
+
+def same_but(a, b, keys):
+    return {k: x for k, x in a.items() if k not in keys} == {
+        k: x for k, x in b.items() if k not in keys}
+
+
+CLICK.clear()
+tick_cloud()
+now_ = cloud_auth.list_plans()
+off = now_[amal_t]["no_cloud"]
+check("علامة «☁» في نافذة الحساب تُحفظ في الخادم وباقي خطته كما هي",
+      CLICK == [not _was[amal_t]["no_cloud"], _was[amal_t]["no_cloud"]]
+      and off == (not _was[amal_t]["no_cloud"])
+      and same_but(now_[amal_t], _was[amal_t], ("no_cloud",)),
+      (CLICK, now_[amal_t], _was[amal_t]))
+check("ولا تتغيّر خطة حسابٍ آخر", all(
+    now_[t] == p for t, p in _was.items() if t != amal_t))
+_gm_now, cloud_auth.owner_device = cloud_auth.owner_device, lambda: False
+GOT = []
+for _i in range(2):
+    login_flow.sign_in("amal", "Pass#1234")
+    licensing.forget_block_memo()
+    GOT.append(licensing.cloud_denied(amal_t))
+    cloud_auth.login("owner", "Owner#2026")
+    if not _i:
+        tick_cloud()
+cloud_auth.owner_device = _gm_now
+check("وتصل جهازه عند دخوله: مرةً ألغيت ومرةً أعيدت", GOT == [off, not off],
+      (GOT, off))
+tenant_db.set_active_tenant(amal_t)
 _local = link_share.local_links
 link_share.local_links = lambda tids: {}       # جهازٌ آخر غير جهاز الحساب
 got = gm()

@@ -1589,20 +1589,23 @@ class MainWindow(QtWidgets.QMainWindow):
         self._last_input = 0.0
         app = QtWidgets.QApplication.instance()
         if app is not None:
-            app.installEventFilter(self)
+            from ui.widgets import show_hooks
+            E = QtCore.QEvent
+            show_hooks.listen(app, (E.MouseButtonPress, E.KeyPress, E.Wheel),
+                              self._seen_input)
         t = QtCore.QTimer(self)
         t.setInterval(500)
         t.timeout.connect(self._prebuild_step)
         self._pre_timer = t
         QtCore.QTimer.singleShot(int(delay), t.start)
 
+    def _seen_input(self, *_):
+        import time as _t
+        self._last_input = _t.monotonic()
+
     def eventFilter(self, obj, ev):
-        t = ev.type()
-        if t in (QtCore.QEvent.MouseButtonPress,
-                 QtCore.QEvent.KeyPress, QtCore.QEvent.Wheel):
-            import time as _t
-            self._last_input = _t.monotonic()
-        elif t == QtCore.QEvent.FocusIn:
+        # خانة البحث وحدها (5.12.141: كان هذا على كل أحداث البرنامج)
+        if ev.type() == QtCore.QEvent.FocusIn:
             self._quick_focus(obj)
         return super().eventFilter(obj, ev)
 

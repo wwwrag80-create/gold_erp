@@ -144,6 +144,17 @@ check("وما لا يُقرأ لا يُمسّ، والملف سليم", keep == 
 with db() as c:
     check("ومرةً ثانية: لا شيء يُعاد", doc_edits.compact_snaps(c) == 0)
 
+from services import perf_report  # noqa: E402
+
+_dp = perf_report._db_parts
+said = []
+for mb in (81, 5):
+    perf_report._db_parts = lambda c, n=4, m=mb: [("doc_edit_snaps", m << 20)]
+    said.append("ضغط قاعدة" in perf_report.build())
+perf_report._db_parts = _dp
+check("وتقرير الأداء يدلّ على الزرّ حين تكبر الصور القديمة وحدها",
+      said == [True, False], said)
+
 print("── 3) تعديلٌ حقيقيٌّ من البرنامج")
 with db() as c:
     v = vouchers.create_voucher(c, "receipt", D, "admin", entity_id=A, rows=[

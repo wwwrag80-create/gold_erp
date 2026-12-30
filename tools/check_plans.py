@@ -223,12 +223,13 @@ plan.set_current(None)
 print("── نافذة الخطة")
 from ui.plan_dialog import PlanDialog, summary  # noqa: E402
 d = PlanDialog(None, "اختبار")
-check("حساب جديد: مصنع بكل الشاشات وسنة وجهاز", d.values()["type"] == "factory" and d.values()["screens"] == []
+check("حساب جديد: مصنع بكل الشاشات وسنة وجهاز، ورابطه مباشر (5.12.141)",
+      d.values()["type"] == "factory" and plan.normalize(d.values())["screens"] == [] and d.values()["no_cloud"]
       and d.values()["max_devices"] == 1 and d.values()["expires_at"] > dt.date.today().isoformat())
 d.kind.setCurrentIndex(d.kind.findData("customer"))
 v = d.values()
 check("اختيار «عميل» يضع شاشاته — بلا أقسام الشاشات حتى يختارها المدير",
-      v["type"] == "customer" and set(v["screens"]) == set(plan.PRESETS["customer"]) | {plan.STRICT},
+      v["type"] == "customer" and set(v["screens"]) == set(plan.PRESETS["customer"]) | {plan.STRICT, plan.NO_CLOUD},
       set(v["screens"]) ^ set(plan.PRESETS["customer"]))
 d.unlimited.setChecked(True)
 d.devices.setValue(0)
@@ -240,7 +241,7 @@ v2 = d2.values()
 # «الحركة اليومية» تتبع كشف الحساب في الخطط الأقدم — فتُعرض محدّدةً كما تظهر له
 check("الخطة الحالية تُعرض كما هي", v2 == {"type": "shop", "screens": ["كشف حساب", "الحركة اليومية", plan.STRICT],
                                           "expires_at": "2027-01-31", "max_devices": 3,
-                                          "no_delete": False}, v2)  # 5.12.110: زرّ الحذف ظاهر
+                                          "no_delete": False, "no_cloud": False}, v2)  # 5.12.110: زرّ الحذف ظاهر
 check("ملخص الجدول", summary({"plan_type": "customer", "expires_at": "2020-01-01", "max_devices": 2,
                               "devices_used": 1})[1].endswith("(منتهٍ)"))
 from ui.super_admin_screen import SuperAdminScreen  # noqa: E402

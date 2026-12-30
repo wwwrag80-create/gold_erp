@@ -271,10 +271,16 @@ def build():
                 except Exception:
                     pass
             add("البيانات: " + " · ".join(parts))
+            top = _db_parts(conn)
             big = [f"{_PART_NAMES.get(t, t)} {_mb(z)}"
-                   for t, z in _db_parts(conn) if z >= 1024 * 1024]
+                   for t, z in top if z >= 1024 * 1024]
             if big:
                 add("أكبر ما في القاعدة: " + " · ".join(big))
+            if dict(top).get("doc_edit_snaps", 0) > 20 * 1024 * 1024:
+                # 5.12.141: ما حُفظ قبل 5.12.130 يحمل صوره مكرّرةً حتى يُضغط
+                add("   ← فيها صورٌ مكرّرة من قبل 5.12.130: «🗜 ضغط قاعدة"
+                    " البيانات» (الحسابات ← هذا الجهاز) يجمعها بلا حذف شيء،"
+                    " فتصغر القاعدة وكل نسخةٍ احتياطية")
             try:
                 from services import models_web
                 st = models_web.settings(conn)

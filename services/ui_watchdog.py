@@ -43,6 +43,29 @@ _state = {"beat": 0.0, "thread": None, "stop": False, "main_id": None,
           "seen": {}, "count": 0, "pending": None, "notify": None,
           "last": "", "paused": 0, "paused_s": 0.0}
 _lock = threading.Lock()
+LATE = 0.7                 # نبضةٌ تأخّرت هكذا: الشاشة مشغولة أو تنتظر دورها
+GIVE = 8.0                 # وأقصى ما ينتظره كل خيطٍ في التجمّد الواحد
+_gave = threading.local()  # نبضة التجمّد الذي استوفى الخيط مهلته فيه
+
+
+def give_way(limit=GIVE):
+    """5.12.141: عملُ الخلفية الطويل (نسخة الرابط · حزم الجوال · المصغّرات)
+    يقف بين قطعةٍ وأخرى ما دامت الشاشة متأخرة — فتأخذ دورها كاملاً وتنفرج.
+
+    فتحُ نافذةٍ آلافُ الأحداث، وكلٌّ ينتظر دوره خلف من يحسب: قيس على ويندوز
+    ألفا حدثٍ في 4 م.ث وحدها، و2.8 ثانية مع خيطين و5.8 مع ثلاثة. ومهلةٌ واحدة
+    لكل تجمّد: فالرابط لا يتوقف إن طال."""
+    beat, t0 = _state["beat"], time.perf_counter()
+    if not beat or _state["stop"] or _state["thread"] is None \
+            or getattr(_gave, "beat", None) == beat \
+            or threading.get_ident() == _state["main_id"]:
+        return 0.0
+    while time.perf_counter() - _state["beat"] > LATE:
+        if time.perf_counter() - t0 > limit:
+            _gave.beat = _state["beat"]
+            break
+        time.sleep(0.05)
+    return time.perf_counter() - t0
 
 
 def _fmt_stack(frame):
@@ -91,6 +114,32 @@ def _busy(limit=4):
     return "\n".join(out[:limit])
 
 
+def _cpu():
+    """ثوانٍ عمل فيها خيط الواجهة فعلاً منذ بدأ — أو None.
+
+    5.12.141: تجمّدٌ عملَ الخيط طواله = حسابٌ أو رسمٌ ثقيل، وتجمّدٌ لم يعمل
+    فيه = ينتظر غيره (دوره · ويندوز · القرص). وبلا هذا يبقى سطر النافذة وحده."""
+    try:
+        if sys.platform != "win32":
+            return time.clock_gettime(
+                time.pthread_getcpuclockid(_state["main_id"]))
+        import ctypes
+        k = ctypes.WinDLL("kernel32")
+        k.OpenThread.restype = ctypes.c_void_p
+        k.GetThreadTimes.argtypes = [ctypes.c_void_p] * 5
+        k.CloseHandle.argtypes = [ctypes.c_void_p]
+        h = k.OpenThread(0x0800, False, _state["main_id"])
+        if not h:
+            return None
+        t = (ctypes.c_uint64 * 4)()
+        a = ctypes.addressof(t)
+        ok = k.GetThreadTimes(h, a, a + 8, a + 16, a + 24)
+        k.CloseHandle(h)
+        return (t[2] + t[3]) / 1e7 if ok else None
+    except Exception:
+        return None
+
+
 def _watch():
     prev = time.perf_counter()
     while not _state["stop"]:
@@ -121,7 +170,7 @@ def _watch():
             lines += "\n" + back if back else ""
         except Exception:
             pass
-        now = time.perf_counter()
+        now, cpu, seen = time.perf_counter(), _cpu(), {where: 1}
         with _lock:
             last = _state["seen"].get(where)
             if last is not None and now - last < COOLDOWN:
@@ -133,8 +182,22 @@ def _watch():
         while not _state["stop"] and time.perf_counter() - _state["beat"] \
                 >= STALL_SECONDS:
             time.sleep(TICK_MS / 1000.0)
+            fr = sys._current_frames().get(_state["main_id"])
+            if fr is not None:
+                w = _fmt_stack(fr)[0]
+                seen[w] = seen.get(w, 0) + 1
         prev = time.perf_counter()
         total = max(gap, prev - beat)
+        end, span = _cpu(), prev - now
+        if cpu is not None and end is not None and span > 0.4:
+            lines += (f"\n      خيط الشاشة: عمل {min(end - cpu, span):.1f}"
+                      f" من {span:.1f} ث")
+        more = [w for w in sorted(seen, key=seen.get, reverse=True)
+                if w != where][:3]
+        if more:
+            lines += "\n      ومرّ على: " + " · ".join(more)
+        with _lock:
+            _state["last"] = lines
         try:
             from services import health
             health.log_slow(f"تجمّد الواجهة عند {where}", total,

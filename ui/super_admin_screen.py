@@ -528,14 +528,17 @@ class SuperAdminScreen(QtWidgets.QWidget):
     def show_link(self, account=None, head=""):
         """نافذة رابط الحساب: نسخ · فتح · حاله الآن — أو كيف يُفعَّل."""
         try:
+            from services import plan
             from ui.account_link_dialog import AccountLinkDialog
             u = account or self._selected_user()
             tid = u.get("tenant_id")
             links, old = self._links_of(tid)
+            p = (getattr(self, "plans", {}) or {}).get(tid) or {}
             dlg = AccountLinkDialog(
                 self, u.get("full_name") or u.get("username") or tid,
                 lambda: self._fetch_links(tid), head=head, links=links,
-                need_sql=old)
+                need_sql=old, cloud=plan.cloud_ok(p),
+                on_cloud=(lambda on: self._set_cloud(tid, on)) if p else None)
             if not links:
                 dlg.refresh()
             dlg.exec_()
@@ -753,6 +756,21 @@ class SuperAdminScreen(QtWidgets.QWidget):
             "color:%s;font-weight:bold;" % ("#1E6B33" if ok else "#a4262c"))
         self.btn_retry.setVisible(not ok)
 
+    def _set_cloud(self, tid, on):
+        """5.12.141: النسخة السحابية لرابط حسابٍ واحد — وباقي خطته كما هي.
+
+        تُقرأ خطته من الخادم أولاً: القائمة على الشاشة قد تكون أقدم منها."""
+        from services import cloud_auth, plan
+        p = self._admin(cloud_auth.list_plans).get(tid)
+        if not p:
+            raise ValueError("لا خطة محفوظة لهذا الحساب — اضبطها من «⚙ النوع"
+                             " والشاشات والاشتراك والأجهزة»")
+        self._admin(lambda: cloud_auth.set_plan(
+            tid, p["type"], plan.with_cloud(p, on), p["expires_at"],
+            p["max_devices"]))
+        cloud_auth.note_cloud(tid, on)
+        self.plans[tid] = dict(p, no_cloud=not on)
+
     def edit_plan(self):
         """نوع النظام والشاشات والاشتراك والأجهزة — للحساب المحدَّد."""
         try:
@@ -782,6 +800,7 @@ class SuperAdminScreen(QtWidgets.QWidget):
             self._admin(lambda: cloud_auth.set_plan(
                 tid, pv["type"], pv["screens"], pv["expires_at"],
                 pv["max_devices"]))
+            cloud_auth.note_cloud(tid, not pv["no_cloud"])
             info(self, f"حُفظت خطة «{name}».\n\n{_plan_text(pv)}\n\n"
                        "تنطبق عند دخوله التالي.")
             self.load_users()
@@ -1272,5 +1291,7 @@ def _plan_text(pv):
             f"الشاشات    : {n} شاشة\n"
             f"زر الحذف في كشف الحساب: "
             f"{'مخفي' if pv.get('no_delete') else 'ظاهر'}\n"
+            f"رابط المدير: "
+            f"{'مباشر فقط' if pv.get('no_cloud') else 'مباشر + نسخة سحابية'}\n"
             f"الاشتراك حتى: {pv.get('expires_at') or 'بلا نهاية'}\n"
             f"الأجهزة    : {pv.get('max_devices') or 'بلا حد'}")

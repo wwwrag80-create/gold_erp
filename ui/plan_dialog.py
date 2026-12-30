@@ -141,12 +141,22 @@ class PlanDialog(QtWidgets.QDialog):
             " المحددة بأثرها كاملاً، و«مخفي» يُلغي الزرّ — ويُطبَّق عند دخوله"
             " التالي")
 
+        # ── 5.12.141: رابط المدير — معه نسخةٌ سحابية، أو مباشرٌ وحده ──
+        self.cloud = kit.ComboBox()
+        self.cloud.addItem("مباشر فقط — يُفتح وجهازه يعمل، بلا سحابة", False)
+        self.cloud.addItem("مباشر + نسخة سحابية — يُفتح وجهازه مطفأ", True)
+        self.cloud.setToolTip(
+            "رابط المدير لهذا الحساب: «مباشر فقط» لا يُرفع له شيءٌ إلى السحابة"
+            " ولا يأخذ من مساحتها، و«نسخة سحابية» تتجدّد كل خمس دقائق."
+            " الإلغاء يحذف نسخته — ويُطبَّق عند دخوله التالي")
+
         form = QtWidgets.QFormLayout()
         form.addRow("نوع النظام:", self.kind)
         form.addRow("", self.kind_note)
         form.addRow("الاشتراك حتى:", exp_row)
         form.addRow("عدد الأجهزة:", dev_row)
         form.addRow("زر الحذف في كشف الحساب:", self.delete_btn)
+        form.addRow("رابط المدير:", self.cloud)
 
         box = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
@@ -177,6 +187,7 @@ class PlanDialog(QtWidgets.QDialog):
             self.devices.setValue(cur["max_devices"])
             self.delete_btn.setCurrentIndex(
                 1 if cur.get("no_delete") else 0)
+            self.cloud.setCurrentIndex(1 if plan.cloud_ok(cur) else 0)
         else:
             self._preset()
         self._note()
@@ -266,18 +277,23 @@ class PlanDialog(QtWidgets.QDialog):
     def delete_ok(self):
         return bool(self.delete_btn.currentData())
 
+    def cloud_ok(self):
+        return bool(self.cloud.currentData())
+
     def values(self):
         # كل الشاشات بأقسامها ⇒ قائمة فارغة: «الكل» — فالشاشة الجديدة بعد
         # أي تحديث تظهر له أيضاً. وإلا المختار بالضبط (5.12.102)
         scr = plan.pack_screens(self.checked(), self.checked_subs(),
-                                no_delete=not self.delete_ok())
+                                no_delete=not self.delete_ok(),
+                                no_cloud=not self.cloud_ok())
         exp = ""
         if not self.unlimited.isChecked():
             from ui.widgets.common import dstr
             exp = dstr(self.expires)
         return {"type": self.kind.currentData(), "screens": scr,
                 "expires_at": exp, "max_devices": int(self.devices.value()),
-                "no_delete": not self.delete_ok()}
+                "no_delete": not self.delete_ok(),
+                "no_cloud": not self.cloud_ok()}
 
 
 def summary(p):

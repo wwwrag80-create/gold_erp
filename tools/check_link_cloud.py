@@ -506,6 +506,15 @@ spin(60)
 check("حسابٌ أُوقف: تُحذف نسخته", not Cloud.copies)
 licensing.tenant_blocked = _tb
 spin(120)
+_cd, n0 = licensing.cloud_denied, len(Cloud.log)
+licensing.cloud_denied = lambda t: True
+spin(60)
+check("ألغاها المدير العام لهذا الحساب (5.12.141): تُحذف، والرابط يعمل مباشراً", not Cloud.copies and not Cloud.parts and lc.link_for(URL) == URL)
+n0 = len(Cloud.log)
+spin(1200, 10, False)
+check("ولا يُرفع بعدها شيء", len(Cloud.log) == n0)
+licensing.cloud_denied = _cd
+check("وأعادها: تُرفع من جديد", spin(120) is not None and Cloud.copies)
 
 print("── 6) الجوال الذي دخل الرابط")
 lst = json.loads(mw.handle("GET", [mw.ensure_token(None) if False else W3["token"], "offline", "list"], {}, {"Cookie": f"{mw.COOKIE}={mw._cookie_value(W3['token'], W3['secret'], W3['pin'])}"}, None)["body"])

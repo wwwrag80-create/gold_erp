@@ -158,7 +158,10 @@ d._subs[plan.sub_key(FIN, "قائمة الدخل")].setCheckState(QtCore.Qt.Chec
 check("وتحديد القسم يحدد شاشته",
       d._items[FIN].checkState() == QtCore.Qt.Checked)
 d._check(plan.ALL_SCREENS, plan.ALL_SUBS)
-check("الكل بأقسامه = قائمةٌ فارغة (كل شيء)", d.values()["screens"] == [])
+check("الكل بأقسامه = كل شيء، وما يُضاف بعده",
+      plan.normalize(d.values())["screens"] == [])
+d.cloud.setCurrentIndex(1)
+check("ومعه نسخةٌ سحابية: قائمةٌ فارغة كما كانت", d.values()["screens"] == [])
 d._check(plan.ALL_SCREENS)
 check("والكل بلا أقسام = لا يظهر قسم",
       plan.STRICT in d.values()["screens"])

@@ -59,6 +59,8 @@ jobs:
         run: python tools/win_device_check.py
       - name: الشاشة لا تقف أثناء عمل الخلفية (5.12.130)
         run: python tools/check_smooth_ui.py
+      - name: نافذة الرابط تُفتح فوراً وعمله في الخلفية (5.12.141)
+        run: python tools/check_link_smooth.py
       - name: دليل العناوين الحقيقي — كما يفتح الجوال الرابط (5.12.137)
         run: python tools/check_link_public.py --live
 
