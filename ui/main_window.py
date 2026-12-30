@@ -3817,7 +3817,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if bool(on) and not _kit.ACTIVE and "غير مثبّتة" in _kit.REASON:
             info(self, "حُفظ الاختيار، لكن مكتبة QFluentWidgets غير موجودة "
                        "في هذه النسخة.\n\nتُضاف ببناء EXE جديد (MAKE_EXE.bat) "
-                       "أو بتثبيتها: pip install -r requirements.txt",
+                       "أو بتثبيتها: python -m pip install --no-deps -r "
+                       "requirements-build.txt",
                  "الواجهة الحديثة")
             return
         info(self, ("تُفتح الواجهة الحديثة" if on else "تُفتح الواجهة الكلاسيكية")

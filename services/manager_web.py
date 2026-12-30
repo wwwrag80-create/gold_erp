@@ -2190,7 +2190,6 @@ def sec_page(conn, base, csrf, login_set=False):
         f'<label><input type="checkbox" value="{k}"'
         f'{" checked" if k in locked else ""}{"" if has_p else " disabled"}>'
         f' {_e(t)}</label>' for k, t in lockable())
-    from services import link_devices
     reset = _get(conn, K_SEC_RESET, "")
     ops_on = ops_enabled(conn)
     inner = (
@@ -2245,7 +2244,7 @@ def sec_page(conn, base, csrf, login_set=False):
           'تُرحَّل في الدفاتر باسم «رابط المدير». والسجلّات والكشوف تبقى '
           'تُقرأ.</p><button class="btn gold" data-act="ops">'
           f'{"إيقاف التسجيل" if ops_on else "السماح بالتسجيل"}</button>'
-          '</section>' + link_devices.panel(login_set) + '</div>')
+          '</section></div>')
     js = r"""
 (function(){document.querySelectorAll('section[data-pin]').forEach(function(sec){
  var kind=sec.getAttribute('data-pin');

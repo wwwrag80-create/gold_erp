@@ -1,8 +1,8 @@
 # مكتبات بناء نسخة ويندوز — يكتبه tools/lock_libs.py، لا يُعدَّل باليد.
 # كل ملفٍ ببصمته: أي ملفٍ غيره يوقف البناء (pip --require-hashes).
-PyQt5==5.15.11 \
-    --hash=sha256:76be0322ceda5deecd1708a8d628e698089a1cea80d1a49d242a6d579a40babd \
-    --hash=sha256:bdde598a3bb95022131a5c9ea62e0a96bd6fb28932cc1619fd7ba211531b7517
+PyQt5==5.15.13 \
+    --hash=sha256:00fe82020ee519923526596ec8a6cde657e75179f2adb3954e38b6ea7207f31d \
+    --hash=sha256:bc215157ea126b788e8ef512a0cf448b2233393b5ba711beedb519eb5afac313
 PyQt5-Qt5==5.15.2 \
     --hash=sha256:750b78e4dba6bdf1607febedc08738e318ea09e9b10aea9ff0d73073f11f6962 \
     --hash=sha256:9cc7a768b1921f4b982ebc00a318ccb38578e44e45316c7a4a850e953e1dd327

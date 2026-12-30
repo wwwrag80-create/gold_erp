@@ -95,12 +95,11 @@ const kill = p => new Promise(r => { p.on('exit', () => r()); p.kill('SIGKILL');
       const po = await pg.evaluate(async () => (await fetch(document.documentElement.dataset.base + '/api/post/receipt', { method: 'POST', body: '{}' })).json());
       check('والإرسال يُرفض بلطف', po.ok === false && /للعرض/.test(po.error));
       check('ولا يسأل الصفحةُ جهازاً (لا ‎/ver)', await pg.evaluate(() => !performance.getEntriesByType('resource').some(r => /\/ver|imgver/.test(r.name))));
-      { // 5.12.139: رابطٌ آخر على الجوال نفسه لا يعمل بجوار المحفوظ إلا بموافقة صاحبه
-        const other = new URL(pg.url()).origin + '/m/#stranger.tail9.ts.net/abcdefgh12345678', ids = () => pg.evaluate(() => new Promise(ok => { const q = indexedDB.open('mc', 1); q.onsuccess = () => { const r = q.result.transaction('l').objectStore('l').getAllKeys(); r.onsuccess = () => ok(r.result.length); }; }));
+      { // 5.12.140: رابطٌ آخر على الجوال نفسه يُفتح مباشرةً بلا سؤال، ولا يمسّ المحفوظ
+        const other = new URL(pg.url()).origin + '/m/#second.tail9.ts.net/abcdefgh12345678', ids = () => pg.evaluate(() => new Promise(ok => { const q = indexedDB.open('mc', 1); q.onsuccess = () => { const r = q.result.transaction('l').objectStore('l').getAllKeys(); r.onsuccess = () => ok(r.result.length); }; }));
         await pg.goto('about:blank'); await pg.goto(other);
-        check('رابطٌ من جهازٍ آخر: يُسأل صاحب الجوال أولاً ولا يُحفظ', await until(async () => /رابطٌ جديد على هذا الجوال/.test(await txt(pg)) && /stranger/.test(await txt(pg)), 8000) && await ids() === 1, await txt(pg)); await shot(pg, '6-stranger');
-        await pg.click('#bt button'); check('وبموافقته يُفتح كالمعتاد', await until(async () => await ids() === 2, 8000), await txt(pg));
-        await pg.goto('about:blank'); await pg.goto(link); check('ورابطه هو يُفتح بلا سؤال', await at(pg, COPY, 20000), await txt(pg)); }
+        check('رابطٌ ثانٍ على الجوال نفسه: يُفتح بلا سؤال', await until(async () => await ids() === 2, 8000) && !/رابطٌ جديد على هذا الجوال/.test(await txt(pg)), await txt(pg));
+        await pg.goto('about:blank'); await pg.goto(link); check('والرابط الأول يبقى يُفتح كما هو', await at(pg, COPY, 20000), await txt(pg)); }
       await ctx.close();
 
     }

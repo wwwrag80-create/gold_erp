@@ -53,6 +53,18 @@ for f in sorted((ROOT / ".github/workflows").glob("*.yml")):
             continue
         loose.append((f.name, ln))
 check("لا بناء يأخذ مكتبةً غير مثبّتة", not loose, loose)
+# 5.12.140: PyQt5 الأحدث يطلب Qt لم تُنشر لويندوز — القفل كاملٌ ويُثبَّت كما هو
+half = [(f.name, ln) for f in (ROOT / ".github/workflows").glob("*.yml")
+        for ln in re.findall(r"pip install (.*requirements-build.*)",
+                             f.read_text(encoding="utf-8"))
+        if "--no-deps" not in ln or "--require-hashes" not in ln]
+check("والقفل يُثبَّت كما هو: ببصماته وبلا بحثٍ عن غيره", not half, half)
+pins = {norm(n): v for ps in ll.FILES.values() for n, v, _m in ps}
+off = [(f.name, n, v) for f in ROOT.glob("*.bat")
+       for n, v in re.findall(r'"([\w.-]+)==([\w.]+)"',
+                              f.read_text(encoding="utf-8", errors="replace"))
+       if pins.get(norm(n)) != v]
+check("وملفات البناء اليدوي بالإصدارات نفسها", not off, off)
 try:
     import yaml
 except ImportError:

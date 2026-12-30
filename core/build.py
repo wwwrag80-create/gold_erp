@@ -300,7 +300,8 @@ def _fluent_args():
     if _iu.find_spec("qfluentwidgets") is None:
         print("  [!] مكتبة QFluentWidgets غير مثبّتة — يُبنى بالواجهة "
               "الكلاسيكية.\n      للواجهة الحديثة: "
-              "python -m pip install \"PyQt-Fluent-Widgets==1.11.3\"")
+              "python -m pip install --no-deps -r "
+              "requirements-build.txt")
         return []
     out = []
     for pkg in FLUENT_PKGS:
@@ -331,7 +332,8 @@ def _webengine_args():
     if not ok:
         print("  [!] PyQtWebEngine غير مثبّتة — مشهد الدخول ثلاثي الأبعاد لن "
               "يُضمّ (يظهر المقطع المصوَّر بدلاً منه).\n      لضمّه: "
-              "python -m pip install PyQtWebEngine==5.15.7")
+              "python -m pip install --no-deps -r "
+              "requirements-build-web.txt")
         return []
     out = []
     for mod in WEBENGINE:

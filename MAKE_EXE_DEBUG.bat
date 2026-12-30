@@ -19,7 +19,8 @@ if errorlevel 1 (
     exit /b 1
 )
 
-python -m pip install "PyQt5==5.15.11" qrcode pillow python-barcode pyinstaller "PyQt-Fluent-Widgets==1.11.3"
+python -m pip install --no-deps "PyQt5==5.15.13" "PyQt5-Qt5==5.15.2" "PyQt5-sip==12.20.2" "PyQt-Fluent-Widgets==1.11.3" "PyQt5-Frameless-Window==0.8.2" darkdetect pywin32
+python -m pip install qrcode pillow python-barcode pyinstaller
 echo.
 echo  Building... wait 3-10 minutes
 echo.

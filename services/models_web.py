@@ -1751,8 +1751,6 @@ def handle(method, parts, query, headers, body):
         r = _route(method, parts, query, headers, body)
     except (OverflowError, UnicodeEncodeError):   # عنوانٌ مكتوبٌ باليد
         return _resp(404, "غير موجود")
-    from services import link_devices             # 5.12.139
-    link_devices.stamp(r)
     try:
         h = r.get("headers") or {}
         b = r.get("body")
@@ -1939,8 +1937,6 @@ def _handle_once(method, parts, query, headers, body):
         if rest[:1] == ["img"]:
             return _resp(401, b"", "text/plain")
         return _resp(200, login_page(base), headers=_NO_SAVE)
-    from services import link_devices
-    link_devices.touch(headers, base, rest, _cookies(headers))
     # 5.12.28: التحديث في الخلفية — مفتاح الرابط العام، وتسجيل الجوال وإلغاؤه
     if rest[:1] == ["push"] and len(rest) == 2:
         from services import link_push as _lp

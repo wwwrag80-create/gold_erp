@@ -54,7 +54,7 @@ jobs:
         run: |
           python -c "import platform,struct; print(platform.machine(), struct.calcsize('P')*8, platform.version())"
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
+          python -m pip install --only-binary=:all: --no-deps --require-hashes -r requirements-build.txt -r requirements-build-web.txt
       - name: الجهاز — الشبكة · البثّ · اللمس · لوحة المفاتيح
         run: python tools/win_device_check.py
       - name: الشاشة لا تقف أثناء عمل الخلفية (5.12.130)
@@ -87,7 +87,8 @@ jobs:
         run: |
           python -c "import platform,struct; print(platform.machine(), struct.calcsize('P')*8, platform.version())"
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt lxml "cryptography<46"
+          python -m pip install --only-binary=:all: --no-deps --require-hashes -r requirements-build.txt -r requirements-build-web.txt
+          python -m pip install lxml "cryptography<46"
       - name: كل الشاشات ودورة العمل
         if: always()
         env:
