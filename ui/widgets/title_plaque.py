@@ -3,7 +3,7 @@
 
 طلب صاحب النظام: «لوحه فنيه لكل اسم شاشه … عاليه الدقه والاطار نفس اللوحات».
 
-* الإطار الذهبي والنقش من `art_strip` نفسه، واسم الشاشة بحروفٍ ذهبية، ومعه
+* الرخام والأركان المنقوشة من `art_strip` نفسه، واسم الشاشة بحروفٍ ذهبية، ومعه
   **مجسّمٌ يخصّ الشاشة** (ميزانٌ للفواقد، خزنةٌ لخزينة التصنيع، طابعةٌ
   للأرشيف…) من `assets/art/screens` — رُسمت لنا ثلاثية الأبعاد وتُحفظ جاهزة.
 * **جزءٌ من خيار «فنية»**: «⚙ عرض ← 🖼 اللوحات والأشرطة». و«عادية» تُعيد
@@ -19,7 +19,8 @@ from ui.widgets import art_strip as A
 DIR = A.ART / "screens"
 HOME = "::home::"
 HEIGHT, RATIO = 50, 1.5          # ارتفاع اللوحة · عرض المجسّم إلى ارتفاعه
-EDGE = 4.6                       # سماكة إطار اللوحة
+ART_H, ART_W = 40, 71            # ارتفاع المجسّم · والمكان المتروك له
+ORN, ORN_GAP = 15.0, 3.0         # ضلع زخرفة الركن · وبُعدها عن الحافة
 NAME, SNUG = 19, 15              # خطّ الاسم · وأصغره قبل أن يختفي المجسّم
 
 A.TONES.update({
@@ -106,7 +107,7 @@ def emblem(name, h, dpr):
 
 
 class TitlePlaque(QtWidgets.QWidget):
-    """[المجسّم | المسار صغيراً فوق اسم الشاشة] في إطارٍ ذهبي."""
+    """[المجسّم | المسار صغيراً فوق اسم الشاشة] على لوحة رخامٍ منقوشة الأركان."""
 
     def __init__(self, title, path, parent=None):
         """`title` و`path`: ملصقا الشريط العاديّان — منهما الخطّ والنصّ."""
@@ -157,10 +158,9 @@ class TitlePlaque(QtWidgets.QWidget):
         return out
 
     def _art_w(self, tight):
-        if tight or emblem(self._art, HEIGHT - 8, self.devicePixelRatioF()) \
-                is None:
+        if tight or emblem(self._art, ART_H, self.devicePixelRatioF()) is None:
             return 0
-        return int((HEIGHT - 8) * RATIO) + 8
+        return ART_W
 
     def width_for(self, tight, name=NAME):
         big, small = self._fonts(name)
@@ -201,15 +201,14 @@ class TitlePlaque(QtWidgets.QWidget):
         pm.fill(QtCore.Qt.transparent)
         glow = A.TONES[self.tone()][1]
         r = QtCore.QRectF(0, 0, w, h)
-        fr = A.framed(w, h, dpr, EDGE, "bead")
         p = QtGui.QPainter(pm)
         p.setRenderHints(QtGui.QPainter.Antialiasing
                          | QtGui.QPainter.SmoothPixmapTransform, True)
         p.save()
-        p.setClipPath(A.rounded(r.adjusted(1, 1, -1, -1), 1.62 * EDGE))
-        A.inlay(p, r, self.tone(), dpr, 0, .34)
+        p.setClipPath(A.rounded(r, 7))
+        A.inlay(p, r, self.tone(), dpr, .34)
         if aw:
-            c = QtCore.QPointF(w - 8 - aw / 2.0, h * .58)
+            c = QtCore.QPointF(w - 12 - aw / 2.0, h * .58)
             rg = QtGui.QRadialGradient(c, aw * .72)
             rg.setColorAt(0, A._c(glow, 96))
             rg.setColorAt(1, A._c(glow, 0))
@@ -219,12 +218,10 @@ class TitlePlaque(QtWidgets.QWidget):
         gl.setColorAt(1, QtGui.QColor(255, 255, 255, 4))
         p.fillRect(QtCore.QRectF(0, 0, w, h * .5), gl)
         p.restore()
-        if fr is not None:
-            p.drawPixmap(0, 0, fr)
-        else:
-            A.frame(p, r, 10.0, gap=3.4, corners=False, width=1.8)
-        if aw:                   # المجسّم أمام الإطار — يبرز منه قليلاً
-            px = emblem(self._art, HEIGHT - 8, dpr)
+        A.bevel(p, r, 7)
+        A.corners(p, r, dpr, ORN, ORN_GAP)
+        if aw:                   # المجسّم يسار ركني اليمين — لا يغطّيهما
+            px = emblem(self._art, ART_H, dpr)
             iw, ih = px.width() / dpr, px.height() / dpr
             p.drawPixmap(QtCore.QPointF(c.x() - iw / 2, (h - ih) / 2), px)
         p.end()
@@ -265,27 +262,27 @@ class TitlePlaque(QtWidgets.QWidget):
 
 # عناوين الأقسام داخل الشاشات (①، ②…): لوحاتٌ صغيرة بالحلية نفسها على
 # اليمين حيث يبدأ القسم — لونٌ وموضعٌ فقط، فلا يتغيّر مقاسٌ في الشاشة
-# الإطار المصوَّر نفسه لما ترسمه ورقة التنسيق (عناوين الأقسام وزرّ ☰)
+# لوحةٌ داكنة بأركانها المنقوشة لما ترسمه ورقة التنسيق (العناوين وزرّ ☰)
 _CHIP = (A.ART / "frame" / "chip.png")
 
 
 def _rim(px, plain):
-    """لوحةٌ داكنة بإطارها المصوَّر بعرض `px` — أو `plain` إن غابت الصورة."""
+    """لوحةٌ داكنة ركنُها المنقوش بضلع `px` — أو `plain` إن غابت الصورة."""
     if not _CHIP.is_file():
         return plain
     return (f" background: transparent; border-radius: 0px; border-width: {px}px;"
             f" border-image: url(\"{_CHIP.as_posix()}\")"
-            " 9 9 9 9 stretch stretch;")
+            " 30 30 30 30 stretch stretch;")
 
 
 _DARK = (" background: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
          " stop:0 #43330F, stop:.5 #241A09, stop:1 #130E06);"
-         " border: 2px solid #D8B04A; border-radius: 6px;")
+         " border: 1px solid #130E06; border-radius: 4px;")
 HEADS = (
     "QStackedWidget#screenHost QGroupBox::title {"
     " subcontrol-origin: margin; subcontrol-position: top left; left: 16px;"
-    " right: 0px; color: #F6DD8E; padding: -2px 9px -2px 9px;"
-    + _rim(4, _DARK) + " }"
+    " right: 0px; color: #F6DD8E; padding: -7px 4px -7px 4px;"
+    + _rim(9, _DARK) + " }"
     # وحدُّ القسم نفسه ذهبيٌّ رفيع — لونٌ وحده، والسماكة كما هي
     " QStackedWidget#screenHost QGroupBox {"
     " border-color: rgba(198, 156, 52, 190); }")
@@ -312,8 +309,8 @@ def bar_css(pal, op=None):
         "QFrame#subbar { background: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
         f" stop:0 {top}, stop:.45 {ground}, stop:1 {ground});"
         f" border-bottom: 3px solid {line}; }}"
-        " QToolButton#navToggle { color: #F3DB8C;" + _rim(5, _DARK)
-        + " padding: 1px 6px; }"
+        " QToolButton#navToggle { color: #F3DB8C;" + _rim(12, _DARK)
+        + " padding: -6px -1px; }"
         " QToolButton#navToggle:hover, QToolButton#navToggle:checked {"
         " color: #FFF9E2; }"
         f" QToolButton#notesBtn {{ color: {dark}; }}")

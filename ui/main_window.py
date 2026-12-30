@@ -673,7 +673,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.title_tools.setVisible(False)
         sb.addWidget(self.title_tools)
         # 5.2.2: شارة العملية بجانب العنوان — «فاتورة بيع» خضراء، «مرتجع بيع» حمراء
-        # 5.12.145: مينا ملوّن في إطارٍ ذهبي وسهمٌ مرسوم (`art_strip`)
+        # 5.12.145: مينا ملوّن بأركانٍ منقوشة وسهمٌ مرسوم (`art_strip`)
         from ui.widgets.art_strip import ToneBadge
         self.tone_badge = ToneBadge()
         self.tone_badge.setObjectName("toneBadge")

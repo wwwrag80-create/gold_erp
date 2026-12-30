@@ -1,9 +1,11 @@
-"""من مجلد الرسم إلى `assets/art/frame`: قصُّ ما خارج الحافة، ورفعُ السطوع.
+"""من مجلد الرسم إلى `assets/art/frame`: زخرفة الأركان، والرخامان.
 
     python3 pack_frame.py <مجلد الرسم>          (يلزمه numpy وPillow)
 
-الإطار يُصغَّر سبع مرات على الشاشة فتغمق أخاديده في المتوسّط: يُرفع سطوعه
-هنا فيبقى ذهباً.
+* `orn.webp`: أربعة مربّعات، كلُّ ركنٍ في ربعه مقصوصاً على حدّ نقشه —
+  ويُرفع سطوعه، فالنقش يُصغَّر كثيراً على الشاشة فتغمق أخاديده في المتوسّط.
+* `chip.png`: لوحةٌ داكنة صغيرة بأركانها لما ترسمه ورقة التنسيق
+  (`border-image`): 90 بكسلاً، وضلع القصّ 30.
 """
 import pathlib
 import sys
@@ -15,40 +17,42 @@ src = pathlib.Path(sys.argv[1])
 out = pathlib.Path(__file__).resolve().parents[2] / "assets/art/frame"
 out.mkdir(parents=True, exist_ok=True)
 
+a = np.asarray(Image.open(src / "orn.png").convert("RGBA")) / 255.0
+lit = a[..., :3] ** .80 * 1.08
+g = lit.mean(-1, keepdims=True)
+lit = np.clip(g + (lit - g) * 1.10, 0, 1)
+im = Image.fromarray((np.dstack([lit, a[..., 3]]) * 255 + .5).astype("uint8"),
+                     "RGBA")
+n = im.width
+ys, xs = np.where(a[: n // 2, : n // 2, 3] > .3)
+lo = int(min(xs.min(), ys.min()))
+m = int(max(xs.max(), ys.max())) - lo + 1        # ضلع النقش، من حافته
+orn = Image.new("RGBA", (2 * m, 2 * m))
+for fx in (0, 1):
+    for fy in (0, 1):
+        x, y = (n - lo - m if fx else lo), (n - lo - m if fy else lo)
+        orn.paste(im.crop((x, y, x + m, y + m)), (fx * m, fy * m))
+orn.save(out / "orn.webp", quality=94, method=6, alpha_quality=100)
 
-def outside(n, r):
-    """قناع المستطيل المدوّر الخارجي (1 داخله) بحافةٍ ناعمة."""
-    y, x = np.mgrid[0:n, 0:n] + .5
-    dx = np.maximum(np.maximum(r - x, x - (n - r)), 0)
-    dy = np.maximum(np.maximum(r - y, y - (n - r)), 0)
-    return np.clip(r - np.hypot(dx, dy) + .5, 0, 1)
-
-
-for name in ("bead", "thin", "orn"):
-    a = np.asarray(Image.open(src / f"{name}.png").convert("RGBA")) / 255.0
-    rgb, al = a[..., :3], a[..., 3]
-    n = a.shape[0]
-    k = .74 if name != "orn" else .86
-    lit = rgb ** k * (1.12 if name != "orn" else 1.05)
-    g = lit.mean(-1, keepdims=True)
-    lit = np.clip(g + (lit - g) * 1.10, 0, 1)
-    al = al * outside(n, 1.62 * n / 12.0)
-    im = Image.fromarray((np.dstack([lit, al]) * 255 + .5).astype("uint8"),
-                         "RGBA")
-    im.save(out / f"{name}.webp", quality=92, method=6, alpha_quality=100)
-    if name == "thin":
-        # لما ترسمه ورقة التنسيق (`border-image`): الوحدة 5 بكسل، والقصّ 9 —
-        # بأرضيته الداكنة في الصورة نفسها، فأركانه مدوّرةٌ نظيفة
-        y = np.linspace(0, 1, n)[:, None, None]
-        top, bot = (np.array(c) / 255.0 for c in ((62, 47, 15), (19, 14, 6)))
-        body = np.dstack([np.broadcast_to(top + (bot - top) * y, (n, n, 3)),
-                          outside(n, 1.62 * n / 12.0)])
-        chip = Image.fromarray((body * 255 + .5).astype("uint8"), "RGBA")
-        chip.alpha_composite(im)
-        chip.resize((60, 60), Image.LANCZOS).save(out / "chip.png")
+N, K, R, B = 90, 30, 10, 5                       # اللوحة · القصّ · تدويرها · البعد
+y, x = np.mgrid[0:N, 0:N] + .5
+dx = np.maximum(np.maximum(R - x, x - (N - R)), 0)
+dy = np.maximum(np.maximum(R - y, y - (N - R)), 0)
+mask = np.clip(R - np.hypot(dx, dy) + .5, 0, 1)
+top, bot = (np.array(c) / 255.0 for c in ((62, 47, 15), (19, 14, 6)))
+body = np.dstack([np.broadcast_to(top + (bot - top) * (y / N)[..., None],
+                                  (N, N, 3)), mask])
+chip = Image.fromarray((body * 255 + .5).astype("uint8"), "RGBA")
+k = K - B
+for fx in (0, 1):
+    for fy in (0, 1):
+        c = orn.crop((fx * m, fy * m, fx * m + m, fy * m + m)).resize(
+            (k, k), Image.LANCZOS)
+        chip.alpha_composite(c, (N - K if fx else B, N - K if fy else B))
+chip.save(out / "chip.png")
 for name in ("stone", "marble"):
-    im = Image.open(src / f"{name}.png")
-    im.save(out / f"{name}.webp", quality=93 if name == "marble" else 82,
-            method=6, alpha_quality=90)
+    Image.open(src / f"{name}.png").save(
+        out / f"{name}.webp", quality=93 if name == "marble" else 82,
+        method=6, alpha_quality=90)
 for p in sorted(out.iterdir()):
     print(p.name, p.stat().st_size)

@@ -202,10 +202,10 @@ for tone, title, pic, st in (
         check(f"{title} {w}×{h}: كل سطرٍ في مكانه", not b, b)
         if OUT:
             pm.save(str(OUT / f"meter_{tone}_{w}.png"))
-print("── الإطار المصوَّر والرخام (5.12.146)")
-lost = [n for n in ("bead", "thin", "orn", "stone", "marble")
+print("── زخرفة الأركان والرخام (5.12.147)")
+lost = [n for n in ("orn", "stone", "marble")
         if art.scene(f"frame/{n}") is None]
-check("صور الإطار والرخام في البرنامج وتُقرأ", not lost
+check("صور الأركان والرخام في البرنامج وتُقرأ", not lost
       and (art.ART / "frame" / "chip.png").is_file(), lost)
 
 
@@ -213,22 +213,37 @@ def alpha(px, x, y):
     return px.toImage().pixelColor(x, y).alpha()
 
 
+def ink(im, x0, y0, x1, y1):
+    """كم من المستطيل مرسومٌ فيه نقش (0…1)."""
+    pts = [(x, y) for x in range(int(x0), int(x1)) for y in
+           range(int(y0), int(y1))]
+    return sum(im.pixelColor(x, y).alpha() > 60 for x, y in pts) \
+        / float(max(1, len(pts)))
+
+
 odd = []
-for w_, h_, t_, dpr_ in ((1270, 80, 7.2, 1.0), (300, 50, 4.6, 1.25),
-                         (120, 22, 2.4, 1.0), (660, 250, 5.4, 2.0),
-                         (90, 30, 3.2, 1.5), (40, 14, 3.2, 1.0)):
-    px = art.framed(w_, h_, dpr_, t_, "bead", True)
-    W_, H_ = px.width(), px.height()
-    e = int(t_ * dpr_ / 2)
-    if ((W_, H_) != (round(w_ * dpr_), round(h_ * dpr_))
-            or alpha(px, 0, 0) > 60
-            or min(alpha(px, W_ // 2, e), alpha(px, W_ // 2, H_ - 1 - e),
-                   alpha(px, e, H_ // 2), alpha(px, W_ - 1 - e, H_ // 2))
-            < 200
-            or (h_ > 40 and alpha(px, W_ // 2, H_ // 2) > 40)):
-        odd.append((w_, h_, t_, dpr_))
-check("الإطار كاملٌ على أضلاعه الأربعة في كل مقاسٍ وتكبير، ووسطه شفاف",
-      not odd, odd)
+for w_, h_, dpr_ in ((1270, 80, 1.0), (300, 50, 1.25), (120, 22, 1.0),
+                     (660, 100, 2.0), (90, 30, 1.5), (60, 24, 1.0)):
+    px = QtGui.QPixmap(int(w_ * dpr_), int(h_ * dpr_))
+    px.setDevicePixelRatio(dpr_)
+    px.fill(QtCore.Qt.transparent)
+    p_ = QtGui.QPainter(px)
+    art.corners(p_, QtCore.QRectF(0, 0, w_, h_), dpr_)
+    p_.end()
+    im = px.toImage()
+    s_, g_ = (v * dpr_ for v in art.corner_of(h_))
+    W_, H_ = im.width(), im.height()
+    four = [ink(im, x, y, x + s_, y + s_) for x in (g_, W_ - g_ - s_)
+            for y in (g_, H_ - g_ - s_)]
+    e = max(1, int(g_) - 1)
+    ring = (ink(im, 0, 0, W_, e) + ink(im, 0, H_ - e, W_, H_)
+            + ink(im, s_ + 2 * g_, 0, W_ - s_ - 2 * g_, H_))
+    if min(four) < .2 or ring > 0:
+        odd.append((w_, h_, dpr_, [round(v, 2) for v in four], ring))
+check("نقشٌ في الأركان الأربعة وحدها — بلا إطارٍ على الأضلاع", not odd, odd)
+low = [h for h in range(24, 121) if art.text_edge(h)
+       < sum(art.corner_of(h)) + 2 or 2 * sum(art.corner_of(h)) > h - 2]
+check("والكتابة تبدأ بعد الركن، والركنان لا يتلامسان", not low, low)
 t0 = time.perf_counter()
 for i in range(10):
     art.plate(QtCore.QSize(1270 - i, 80), 2.0, "in", "sale", art_w=180)
@@ -239,7 +254,7 @@ real = art.ART
 art.ART = pathlib.Path(T) / "none"
 keep, art._pix = art._pix, {}
 pm = art.plate(QtCore.QSize(500, 80), 1.0, "gold", "gold18", art_w=150)
-check("وإن غابت الصور رُسم الإطار بالخطوط بلا خطأ",
+check("وإن غابت الصور رُسمت الأركان بالخطوط بلا خطأ",
       not pm.isNull() and alpha(pm, 250, 1) > 200)
 art.ART, art._pix = real, keep
 
@@ -257,7 +272,7 @@ for cls, ent, pic, kinds in (
     s.refresh()
     for kd, tone in kinds:
         pick(s.kind, kd)
-        check(f"{cls.PARTY} · {s.kind.currentText()}: لون الشريط وإطار الإدخال",
+        check(f"{cls.PARTY} · {s.kind.currentText()}: لون الشريط ولوحة الإدخال",
               s.strip._tone == tone and s.entry_box._tone == tone
               and s.strip._art == pic, (s.strip._tone, s.strip._art))
     pick(s.kind, kinds[0][0])
@@ -409,7 +424,7 @@ for name in ("سندات قبض/صرف", "مبيعات/مرتجعات", "الم�
           and seen[1] == seen[3])
     parts = ([scr.gold_box, scr.cash_box] if hasattr(scr, "gold_box")
              else [scr.entry_box, scr.strip])
-    check(f"{name}: عادية كما كانت (بلا شريطٍ ولا إطار)",
+    check(f"{name}: عادية كما كانت (بلا شريطٍ ولا نقش)",
           all(p.plain for p in parts) and win.tone_badge.plain
           and (not scr.g_strip.isVisible() and scr.g_equiv.isVisible()
                and scr.gold_box.title() == "🟡 الذهب"

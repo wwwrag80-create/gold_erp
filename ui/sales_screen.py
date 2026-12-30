@@ -1374,7 +1374,7 @@ class SalesScreen(QtWidgets.QWidget):
         v.setSpacing(5)
         v.addWidget(self.items_table, 1)
         v.addWidget(hint)
-        # 5.12.145: الخلاصة شريطٌ فني واحد — إطارٌ ذهبي وأرقامٌ مصقولة
+        # 5.12.145: الخلاصة شريطٌ فني واحد — رخامٌ وأرقامٌ مصقولة
         # وطقمٌ مرسوم في طرفه (يختفي إن ضاق العرض، فالأرقام أولاً)
         self.strip = ArtStrip(self.page_tone()[0], self.STRIP_ART)
         for i, p in enumerate((self.p_weight, self.p_wages, self.p_disc,

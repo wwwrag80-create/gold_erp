@@ -16,10 +16,12 @@
 (WebP جودة 90). أي شاشةٍ جديدة: دالة `s_<اسم>` هنا، واسمها في `SCREENS` من
 `ui/widgets/title_plaque.py` — و`tools/check_title_plaque.py` يطلبها.
 
-الإطار والرخام (5.12.146) — `assets/art/frame`:
+زخرفة الأركان والرخام (5.12.147) — `assets/art/frame`:
 
-    python frame.py bead <مجلد>/bead.png 96 48   # وكذلك thin وorn
+    python frame.py orn <مجلد>/orn.png 96 48     # زخرفة الأركان الأربعة
     python3 stone.py dark <مجلد>/stone.png       # وlight → marble.png
-    python3 pack_frame.py <مجلد>                 # يضبط السطوع ويحفظ
+    python3 pack_frame.py <مجلد>                 # يقصّ ويضبط السطوع ويحفظ
 
 (`stone.py` و`pack_frame.py` ببايثون النظام: يلزمهما numpy وPillow لا Blender.)
+`frame.py` يرسم أيضاً إطارين كاملين (`bead` بحبّات و`thin` سادة) — رآهما صاحب
+النظام واختار الأركان وحدها، فلا يستعملهما البرنامج.
