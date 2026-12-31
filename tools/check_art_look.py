@@ -528,6 +528,17 @@ check("وحروف اللوحات فيه بتباينٍ عالٍ",
 tr.close()
 theme.apply(app, theme="light")
 
+print("── الشاشة المكبَّرة: المجسّمات بدقّتها ──")
+flag = QtCore.Qt.AA_UseHighDpiPixmaps
+keep, nav_icons._ratios = nav_icons._ratios, lambda: (1.0, 1.5)
+nav_icons.clear()
+ic = nav_icons.art_icon("كشف حساب")
+check("مجسّم القائمة بدقّة الشاشة المكبَّرة أيضاً",
+      QtCore.QSize(72, 48) in ic.availableSizes()
+      and app.testAttribute(flag), ic.availableSizes())
+nav_icons._ratios = keep
+nav_icons.clear()
+
 print("── التبديل والشاشة مفتوحة ──")
 w.switch(2)
 pump(.3)
@@ -554,6 +565,7 @@ check("وقسما الرواتب كما كانا بالضبط (التبديل و
       got == [0, 0], got)
 after = shoot(ROWS)              # بعد الرئيسية — كما في اللقطة الأولى
 check("ورقة الأنماط هي هي", app.styleSheet() == qss)
+check("ودقّة الأيقونات كما كانت", not app.testAttribute(flag))
 check("والقائمة الجانبية بأيقوناتها الأولى ومقاسها",
       side.iconSize() == QtCore.QSize(20, 20) and
       nav_icons.icon_for("كشف حساب").cacheKey() == one.icon(0).cacheKey()

@@ -15,6 +15,7 @@
   (`MainWindow._dress`). و«عادية» لا تمرّ بشيءٍ منه فتعود كما كانت تماماً.
 * في المظهر الليلي تبقى ألوانه هو، وترتفع الإطارات عنه أيضاً.
 """
+from PyQt5 import QtCore
 
 _ON = [False]
 
@@ -25,6 +26,10 @@ def on():
 
 def set_on(value):
     _ON[0] = bool(value)
+    # الشاشة المكبَّرة (125% · 150% · 200%): المجسّمات بدقّتها هي لا بدقّة
+    # 100% مكبَّرة — مع «فنية» وحدها، و«عادية» كما كانت
+    QtCore.QCoreApplication.setAttribute(
+        QtCore.Qt.AA_UseHighDpiPixmaps, _ON[0])
 
 
 def _mark():
