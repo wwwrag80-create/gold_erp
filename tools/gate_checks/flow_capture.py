@@ -77,6 +77,15 @@ def lum(img):
     return tot / max(1, n)
 
 
+def grid(img, nx=16, ny=6):
+    """الشاشة خريطةَ سطوعٍ صغيرة — تُقرأ من السجلّ بلا فتح اللقطة."""
+    small = img.scaled(nx, ny, QtCore.Qt.IgnoreAspectRatio,
+                       QtCore.Qt.SmoothTransformation)
+    for y in range(ny):
+        print("        " + " ".join(f"{QtGui.qGray(small.pixel(x, y)):3d}"
+                                    for x in range(nx)), flush=True)
+
+
 def shot(tag):
     scr = app.primaryScreen()
     img = scr.grabWindow(0).toImage()
@@ -88,6 +97,8 @@ def shot(tag):
              f" نظام={'%.2f' % win.windowOpacity() if win and win.isVisible() else '—'}")
     SHOTS.append((tag, lum(img), state))
     note(f"لقطة {k:02d} {tag:<10} سطوع {SHOTS[-1][1]:6.1f}  {state}")
+    if tag in ("first", "open", "boot", "show0"):
+        grid(img)
 
 
 def poll_show():
@@ -148,6 +159,10 @@ def end():
 
 
 main.show_gate(gate)            # كما يفتحها البرنامج — وأول ما يُرى يُصوَّر
+shot("first")
+_wait = QtCore.QEventLoop()     # وبعد أن تكتمل حركة ويندوز في فتح النوافذ
+QtCore.QTimer.singleShot(350, _wait.quit)
+_wait.exec_()
 shot("open")
 gate.prepare(main.prepare_steps() + main._ui_steps())
 QtCore.QTimer.singleShot(150, lambda: shot("boot"))
