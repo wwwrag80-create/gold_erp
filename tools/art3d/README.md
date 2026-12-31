@@ -8,8 +8,7 @@
 
 ثم تُحفظ WebP (جودة 88) في `assets/art`.
 
-مجسّمات أسماء الشاشات (5.12.146) — في `assets/art/screens`، وهي نفسها
-بجانب الأسماء في القائمة الجانبية مع «فنية» (5.12.149):
+مجسّمات أسماء الشاشات (5.12.146) — 45 مجسّماً في `assets/art/screens`:
 
     python screens.py <مجلد> 96            # كلها
     python screens.py <مجلد> 96 vault bank # بعضها
@@ -21,6 +20,10 @@
 
     python gate.py <مجلد>/gate.png 96                     # بـBlender، 1920×1080
     python3 pack_gate.py <مجلد>/gate.png ../../assets/gate/gold_light.jpg
+    python rule.py <مجلد>/rule.png 48                     # زخرفة الفاصل
+    python3 pack_gate.py rule <مجلد>/rule.png ../../assets/gate/gold_rule.webp
+
+وخيوطها المتحركة ليست صورةً: `ui/widgets/gold_threads.py` يرسمها حيّة.
 
 (`pack_gate.py` ببايثون النظام: يلزمه numpy وPillow لا Blender.)
 

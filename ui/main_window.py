@@ -1536,14 +1536,9 @@ class MainWindow(QtWidgets.QMainWindow):
         try:
             from ui.widgets import nav_icons
             nav_icons.clear()
-            art = nav_icons.art()       # «فنية»: مجسّم كل شاشة (5.12.149)
-            self.sidebar.setIconSize(nav_icons.size())
+            self.sidebar.setIconSize(QtCore.QSize(20, 20))
             for it, _parent in self._iter_nav():
-                key = it.data(0, NAV_KEY_ROLE)
-                sub = it.data(0, NAV_SUB_ROLE)
-                it.setIcon(0, nav_icons.art_icon(
-                    key, sub[0] if sub else "") if art
-                    else nav_icons.icon_for(key))
+                it.setIcon(0, nav_icons.icon_for(it.data(0, NAV_KEY_ROLE)))
         except Exception:
             pass
         finally:

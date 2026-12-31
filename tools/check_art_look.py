@@ -276,9 +276,7 @@ art = shoot(ROWS)
 art.update(shoot(MORE, .2))
 sizes.update({r: before[r][0].size() for r in ROWS})
 # العرض نفسه تماماً، والرئيسية وحدها يعلو شريط اسمها 11 بكسلاً (من 5.12.146)
-# والقائمة بجانبها أعرض قليلاً بالمجسّمات (5.12.149) — والنافذة كما هي
-grew = [r for r in art if not 0 <= sizes[r].width() - art[r][0].width()
-        <= (r == 0) * 34 or not 0 <= sizes[r].height() - art[r][0].height() <= (r == 0) * 12]
+grew = [r for r in art if sizes[r].width() != art[r][0].width() or not 0 <= sizes[r].height() - art[r][0].height() <= (r == 0) * 12]
 check(f"{len(art)} شاشة: مقاس كلٍّ كما في «عادية»", not grew, grew)
 
 
@@ -337,44 +335,19 @@ now = hints_of()
 low = {k: (sizes0[k], now[k]) for k in now if now[k] != sizes0[k]}
 check("ومقاس كل زرٍّ كما هو", not low, low)
 
-print("── القائمة الجانبية: مجسّم كل شاشةٍ بجانب اسمها ──")
-from ui.widgets import nav_flyout, nav_icons  # noqa: E402
-SUB = QtCore.Qt.UserRole + 2
+print("── القائمة الجانبية: كما هي في «عادية» ──")
+from ui.widgets import nav_icons  # noqa: E402
+one = next(it for it, _p in w._iter_nav() if it.text(0) == "كشف حساب")
 
 
-def nav_pic(it):
-    return it.icon(0).pixmap(side.iconSize()).toImage()
+def side_same():
+    return (side.iconSize() == QtCore.QSize(20, 20)
+            and nav_icons.icon_for("كشف حساب").cacheKey()
+            == one.icon(0).cacheKey() and w.side_panel.nav_w == nav0)
 
 
-side_items = [it for it, _p in w._iter_nav()]
-empty = [it.text(0) for it in side_items if it.icon(0).isNull()]
-check(f"كل بنودها ({len(side_items)}) لها رسمُها، والمجموعات والأقسام معها",
-      not empty and side.iconSize() in (nav_icons.ART, nav_icons.SNUG),
-      (empty, side.iconSize()))
-real = [it for it in side_items if not it.data(0, SUB)]
-twins = len(real) - len({nav_pic(it).constBits().asstring(
-    nav_pic(it).byteCount()) for it in real})
-check("ولا بندين برسمٍ واحد", twins == 0, twins)
-cur = side.currentItem()
-one = next(it for it in side_items if it.text(0) == "كشف حساب")
-w.switch(0)
-side.setCurrentItem(one)
-pump(.2)
-im = img(side.viewport())
-r = side.visualItemRect(one)
-y = r.center().y()
-bar = im.pixelColor(r.right() - 10, y)
-far = im.pixelColor(r.left() + 14, y)
-check("والمختارة بشريطٍ ذهبيٍّ عند بدايتها وأرضيةٍ تصفو إلى الأبيض",
-      warm(bar) > 60 and far.name() == "#ffffff", (bar.name(), far.name()))
-grp_item = max((side.topLevelItem(i) for i in range(side.topLevelItemCount())),
-               key=lambda x: x.childCount())
-fly = nav_flyout.NavFlyout(side, grp_item, lambda *_: None)
-check("ونافذة المجموعة بالرسومات نفسها", fly.buttons and all(
-    not b.icon().isNull() and b.iconSize().height() >= 24
-    for b in fly.buttons), len(fly.buttons))
-fly.close()
-side.setCurrentItem(cur)
+check("أيقوناتها ومقاسها وعرضها لم تتغيّر", side_same(),
+      (side.iconSize(), w.side_panel.nav_w, nav0))
 
 print("── بلا إطارات ──")
 box = QtWidgets.QWidget()
@@ -506,6 +479,86 @@ g.fail("تجربة")
 pump(.1)
 check("ورسالة الخطأ فيها مقروءة", "#A11313" in g.state.styleSheet()
       and ratio("#A11313", LightStage.NIGHT) > 7, g.state.styleSheet())
+
+print("── خيوط الذهب المتحركة فيها ──")
+from ui.widgets import gold_threads as gt  # noqa: E402
+st = g.stage
+
+
+def text_rects():
+    """مواضع الكتابة والخانات كما هي على النافذة الآن."""
+    out = []
+    for x in g.findChildren(QtWidgets.QWidget):
+        if x.objectName() in ("gateWelcome", "gateHello", "gateAsk",
+                              "gateNote", "gateInput", "gateEnter",
+                              "gateState", "gateRemember", "gateQuit",
+                              "gateRestore") and x.isVisible():
+            r = QtCore.QRect(x.mapTo(g, QtCore.QPoint()), x.size())
+            if isinstance(x, QtWidgets.QLabel):
+                if not x.text():
+                    continue            # والنصّ في وسط سطره لا يملؤه
+                n = x.fontMetrics().boundingRect(x.text()).width() + 24
+                r = QtCore.QRect(r.center().x() - n // 2, r.y(), n,
+                                 r.height())
+            out.append(r)
+    return out
+
+
+cross = []
+for size_ in ((1366, 768), (1280, 1024), (1280, 680), (1920, 1080),
+              (2560, 1440)):
+    g.setFixedSize(*size_)
+    pump(.15)
+    rects = text_rects()
+    threads = gt.GoldThreads(*size_, st._place)
+    for sec in range(0, 120, 3):
+        for k, rib in enumerate(threads.ribbons):
+            for pts in rib.lines(sec):
+                if any(r.contains(q.toPoint()) for q in pts for r in rects):
+                    cross.append((size_, sec, k))
+check("لا يمرّ خيطٌ خلف الكتابة أو الخانات (5 مقاسات · دقيقتان)",
+      len(rects) > 6 and not cross, (len(rects), cross[:4]))
+g.setFixedSize(1366, 768)
+pump(.2)
+check("ومن أطفأ الحركة في جهازه يراها ساكنةً مكتملة",
+      not st._animate and not st._beat.isActive()
+      and st._threads is not None and st._threads.region.rects() != [])
+was, then = [], []
+for keep_, sec in ((was, 5.0), (then, 6.0)):
+    pic = QtGui.QImage(1366, 768, QtGui.QImage.Format_RGB32)
+    pic.fill(QtCore.Qt.white)
+    pt = QtGui.QPainter(pic)
+    st._threads.paint(pt, sec)
+    keep_.append(pic)
+    pt.end()
+moved = sum(was[0].pixel(x, y) != then[0].pixel(x, y)
+            for x in range(0, 1366, 3) for y in range(0, 768, 3))
+check("وتتحرّك من ثانيةٍ إلى أخرى", moved > 400, moved)
+check("وهي قليلةٌ بسيطة", sum(r.count for r in st._threads.ribbons) <= 9
+      and all(abs(r.speed) < .25 for r in st._threads.ribbons))
+check("ولا لونَ داكناً فيها", not dark_blocks(then[0]),
+      dark_blocks(then[0]))
+share = sum(r.width() * r.height() for r in st._threads.region.rects()) \
+    / (1366 * 768)
+check("ويُعاد رسم مواضعها وحدها لا الشاشة", 0 < share < .3, round(share, 2))
+pace = gt.Pace()
+waits = [pace.next(ms) for ms in [2] * 50 + [30] * 60 + [200] * 60]
+check("والجهاز الضعيف يأخذ إطاراتٍ أقلّ ثم تسكن",
+      waits[40] == gt.FRAME and 100 < waits[105] <= 120
+      and waits[-1] is None, (waits[40], waits[105], waits[-1]))
+live = LightStage(animate=True)
+live.resize(1366, 768)
+live.show()
+live.start()
+pump(.6)
+ran = live._pace.seen
+live.stop()
+pump(.15)
+halt = live._pace.seen
+pump(.3)
+check("وتدور ما دامت ظاهرة، وتقف عند الدخول", ran > 4
+      and live._pace.seen == halt, (ran, halt, live._pace.seen))
+live.close()
 g.close()
 
 print("── المظهر الليلي ──")
@@ -527,17 +580,6 @@ check("وحروف اللوحات فيه بتباينٍ عالٍ",
       ratio(art_strip.DARK["title"], "#232019") > 7)
 tr.close()
 theme.apply(app, theme="light")
-
-print("── الشاشة المكبَّرة: المجسّمات بدقّتها ──")
-flag = QtCore.Qt.AA_UseHighDpiPixmaps
-keep, nav_icons._ratios = nav_icons._ratios, lambda: (1.0, 1.5)
-nav_icons.clear()
-ic = nav_icons.art_icon("كشف حساب")
-check("مجسّم القائمة بدقّة الشاشة المكبَّرة أيضاً",
-      QtCore.QSize(72, 48) in ic.availableSizes()
-      and app.testAttribute(flag), ic.availableSizes())
-nav_icons._ratios = keep
-nav_icons.clear()
 
 print("── التبديل والشاشة مفتوحة ──")
 w.switch(2)
@@ -565,14 +607,13 @@ check("وقسما الرواتب كما كانا بالضبط (التبديل و
       got == [0, 0], got)
 after = shoot(ROWS)              # بعد الرئيسية — كما في اللقطة الأولى
 check("ورقة الأنماط هي هي", app.styleSheet() == qss)
-check("ودقّة الأيقونات كما كانت", not app.testAttribute(flag))
-check("والقائمة الجانبية بأيقوناتها الأولى ومقاسها",
-      side.iconSize() == QtCore.QSize(20, 20) and
-      nav_icons.icon_for("كشف حساب").cacheKey() == one.icon(0).cacheKey()
-      and w.side_panel.nav_w == nav0, (side.iconSize(), w.side_panel.nav_w))
+check("والقائمة الجانبية بأيقوناتها الأولى ومقاسها", side_same(),
+      (side.iconSize(), w.side_panel.nav_w))
 g = gate()
 check("وشاشة الدخول بمشهدها الأول", type(g.stage) is CinemaStage
       and not g.light and g.styleSheet() == gw.GATE_QSS, type(g.stage))
+check("وبلا خيوطٍ ولا زخرفة", not hasattr(g.stage, "_threads")
+      and len(g.findChildren(QtWidgets.QFrame, "gateRule")) == 2)
 g.close()
 check("وألوان الإجمالي والمجموعات", (total_colors(), group_colors(1))
       == (tot0, grp0))

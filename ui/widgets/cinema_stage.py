@@ -49,9 +49,12 @@ from pathlib import Path
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
+from ui.widgets.gold_threads import GoldThreads, Pace
+
 LOOP = "gold_loop.webp"
 POSTER = "gold_poster.jpg"
 LIGHT_POSTER = "gold_light.jpg"     # 5.12.148: المشهد الفاتح (فنية)
+LIGHT_RULE = "gold_rule.webp"       # 5.12.149: زخرفةُ الفاصل تحت العنوان
 # المشهد مؤلَّف ليقع الذهب في ثلثه الأيسر: إن ضاقت الشاشة عن نسبة
 # المقطع (16:10 أو 4:3) يُقصّ من حول هذه النقطة فيبقى الذهب ظاهراً
 ANCHOR_X = 0.36
@@ -741,11 +744,15 @@ class CinemaStage(QtWidgets.QWidget):
                 g.setColorAt(1.0, QtGui.QColor(self.SKY[1]))
                 p.fillRect(self.rect(), QtGui.QBrush(g))
             p.drawImage(0, 0, self._shade_for(w, h))
+            self._adorn(p, w, h)
         if dark > 0.004:
             p.fillRect(self.rect(),
                        QtGui.QColor(*self.VEIL, int(255 * min(1.0, dark))))
         p.end()
         self._announce()
+
+    def _adorn(self, p, w, h):
+        """ما يُرسم فوق المشهد الساكن — لا شيء هنا (`LightStage` خيوطه)."""
 
     def _announce(self):
         if not getattr(self, "_announced", False):
@@ -764,18 +771,80 @@ class LightStage(CinemaStage):
     """شاشة الدخول الفاتحة (5.12.148) لمن اختار «فنية»: سبائك وأطقمٌ على أرضٍ
     بيضاء مضيئة — لا سوادَ ولا عتمة: تظهر من البياض وتعود إليه.
 
-    صورةٌ ساكنة: لا مقطعَ يُفكّ ولا كرتَ شاشةٍ يُنتظر، فهي الأخفّ والأسرع."""
+    صورةٌ ساكنة: لا مقطعَ يُفكّ ولا كرتَ شاشةٍ يُنتظر، فهي الأخفّ والأسرع —
+    وعليها خيوطُ ذهبٍ رفيعة تتحرّك بهدوء (`gold_threads`، 5.12.149)."""
 
     poster = LIGHT_POSTER
     NIGHT = "#FFFFFF"
     VEIL = (255, 255, 255)
     SKY = ("#FFFFFF", "#F7F6F3")
 
+    def __init__(self, parent=None, animate=None):
+        super().__init__(parent, animate)
+        self._threads, self._pace = None, Pace()
+        self._since = QtCore.QElapsedTimer()
+        self._beat = QtCore.QTimer(self)
+        self._beat.setSingleShot(True)
+        self._beat.setTimerType(QtCore.Qt.PreciseTimer)
+        self._beat.timeout.connect(self._tick)
+
     def _open_movie(self):
         return None
 
     def _zoom(self):
         return 1.0              # الساكن لا يُعاد تحجيمه في كل إطار
+
+    # ── خيوط الذهب
+    def _place(self, x, y):
+        """نقطةٌ من الصورة أين تقع على النافذة (كحساب `_rescale`)."""
+        w, h = self.width(), self.height()
+        iw, ih = self._frame.width(), self._frame.height()
+        s = max(w / float(iw), h / float(ih))
+        return (x - (iw - w / s) * ANCHOR_X) * s, \
+            (y - (ih - h / s) * ANCHOR_Y) * s
+
+    def _adorn(self, p, w, h):
+        try:
+            if self._threads is None or self._threads.size != (w, h):
+                self._threads = GoldThreads(
+                    w, h, self._place if self._frame is not None else None)
+            took = QtCore.QElapsedTimer()
+            took.start()
+            now = None
+            if self._animate:
+                now = self._since.elapsed() / 1000.0 \
+                    if self._since.isValid() else 0.0
+            self._threads.paint(p, now)
+            self._took = took.nsecsElapsed() / 1e6
+        except Exception:               # زينةٌ لا يتوقّف عليها الدخول
+            self._animate = False
+
+    def _tick(self):
+        """الإطار التالي: مواضع الخيوط وحدها — لا الشاشة ولا الحقول."""
+        if not self._animate or not self.isVisible():
+            return
+        wait = self._pace.next(getattr(self, "_took", 0.0))
+        if wait is None:                # جهازٌ لا يحتملها: تسكن مكانها
+            return
+        if self._threads is not None and not self.window().isMinimized():
+            self.update(self._threads.region)
+        self._beat.start(wait)
+
+    def start(self):
+        super().start()
+        if self._animate and not self._beat.isActive():
+            if not self._since.isValid():
+                self._since.start()
+            self._beat.start(0)
+
+    def stop(self):
+        super().stop()
+        self._beat.stop()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self._since.isValid():
+            self.start()
 
     def _build_shade(self, w, h):
         """لا تعتيم: الصورة نفسها تصفو جهة الحقول."""

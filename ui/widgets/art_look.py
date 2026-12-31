@@ -15,7 +15,6 @@
   (`MainWindow._dress`). و«عادية» لا تمرّ بشيءٍ منه فتعود كما كانت تماماً.
 * في المظهر الليلي تبقى ألوانه هو، وترتفع الإطارات عنه أيضاً.
 """
-from PyQt5 import QtCore
 
 _ON = [False]
 
@@ -26,10 +25,6 @@ def on():
 
 def set_on(value):
     _ON[0] = bool(value)
-    # الشاشة المكبَّرة (125% · 150% · 200%): المجسّمات بدقّتها هي لا بدقّة
-    # 100% مكبَّرة — مع «فنية» وحدها، و«عادية» كما كانت
-    QtCore.QCoreApplication.setAttribute(
-        QtCore.Qt.AA_UseHighDpiPixmaps, _ON[0])
 
 
 def _mark():
@@ -141,11 +136,7 @@ def app_qss(t):
 QHeaderView::section {{ border-left-color: transparent;
   border-right-color: transparent; }}
 QTreeWidget#sidebar::item, QTreeWidget#sidebar::item:hover,
-QTreeWidget#sidebar::item:selected {{ border-color: transparent;
-  background: transparent; padding: 4px; }}
-QTreeWidget#sidebar {{ border-left-color: qlineargradient(x1:0, y1:0, x2:0,
-  y2:1, stop:0 {t['surface']}, stop:0.5 {t['goldRing']},
-  stop:1 {t['surface']}); }}
+QTreeWidget#sidebar::item:selected {{ border-color: transparent; }}
 {_edges(edge, red_edge) if white else ''}
 QPushButton {{ background: {base}; color: {ink}; }}
 QPushButton:hover {{ background: {over}; }}

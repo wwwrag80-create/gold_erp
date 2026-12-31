@@ -699,6 +699,33 @@ class GateWindow(QtWidgets.QDialog):
         self.ask.setAlignment(QtCore.Qt.AlignCenter)
         lay.addWidget(self.ask)
 
+    def _gold_rule(self):
+        """«فنية» (5.12.149): الفاصل زخرفةُ ذهبٍ بماسة — تحجز ارتفاع الجوهرة
+        الأولى فلا ينزاح ما تحتها، والزخرفة تعلوه وتنزل عنه قليلاً."""
+        from ui.widgets import cinema_stage as cs
+        path = cs.asset(cs.LIGHT_RULE)
+        pix = QtGui.QPixmap(str(path)) if path else QtGui.QPixmap()
+        if pix.isNull():
+            return None
+        dpr = _screen_dpr()
+        pix = pix.scaledToWidth(int(428 * dpr),
+                                QtCore.Qt.SmoothTransformation)
+        pix.setDevicePixelRatio(dpr)
+        room = QtWidgets.QLabel("◆", self.card)
+        room.setObjectName("gateGem")
+        room.ensurePolished()
+        tall = room.sizeHint().height()
+        room.setText("")
+        room.setFixedHeight(tall)
+        art = QtWidgets.QLabel(self.card)
+        art.setPixmap(pix)
+        art.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, True)
+        size = pix.size() / dpr
+        art.setGeometry((self.card.width() - size.width()) // 2,
+                        6 + (tall - size.height()) // 2,
+                        size.width(), size.height())
+        return room
+
     def _build_card(self):
         """لوحة الدخول — تُبنى عند أوانها لا قبله."""
         # 4.97: لا لوحةَ داخل إطار — الحقول على المشهد نفسه: فاصلٌ ذهبيٌّ
@@ -712,7 +739,10 @@ class GateWindow(QtWidgets.QDialog):
         lay.setSpacing(10)
         rule = QtWidgets.QHBoxLayout()
         rule.setSpacing(10)
-        for i in range(3):
+        swirl = self._gold_rule() if self.light else None
+        if swirl is not None:
+            rule.addWidget(swirl)
+        for i in range(0 if swirl is not None else 3):
             if i == 1:
                 gem = QtWidgets.QLabel("◆")
                 gem.setObjectName("gateGem")

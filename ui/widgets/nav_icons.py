@@ -9,7 +9,7 @@
 المفتاح **الاسم الافتراضي** للشاشة (`NAV_KEY_ROLE`) لا اسمها الظاهر:
 المستخدم يعيد تسمية بنود القائمة، والأيقونة تتبع الشاشة لا النصّ.
 """
-from PyQt5 import QtCore, QtGui
+from PyQt5 import QtGui
 
 ICONS = {
     # ── العمل اليومي ──
@@ -99,54 +99,6 @@ def icon_for(key):
         ic = QtGui.QIcon()
     _CACHE[ck] = ic
     return ic
-
-
-# ══ «فنية» (5.12.149) ══ مجسّمُ الشاشة نفسه الذي في لوحة اسمها — بجانب اسمها
-ART = QtCore.QSize(48, 32)
-SNUG = QtCore.QSize(36, 24)      # في النافذة الضيقة: كما تأخذ «عادية» تماماً
-PLAIN = QtCore.QSize(20, 20)
-
-
-def art():
-    """القائمة بمجسّماتها؟ مع «فنية» في الوضع الفاتح والليلي."""
-    try:
-        from ui.widgets import art_look
-        return art_look.on()
-    except Exception:
-        return False
-
-
-def size():
-    return ART if art() else PLAIN
-
-
-def art_icon(key, parent=""):
-    """مجسّم الشاشة أيقونةً. `parent`: شاشة القسم — فللقسم مجسّم شاشته."""
-    from ui.widgets import title_plaque as tp
-    key = str(key or "")
-    if key.startswith(GROUP_PREFIX):
-        key = key[len(GROUP_PREFIX):]
-    name = tp.SCREENS.get(key) or tp.SCREENS.get(str(parent or "")) or tp.OTHER
-    ck = ("::art::", name)
-    ic = _CACHE.get(ck)
-    if ic is None:
-        ic = QtGui.QIcon()
-        for dpr in _ratios():
-            px = tp.emblem(name, ART.height(), dpr)
-            if px is not None and not px.isNull():
-                # الحالات كلها بلونه: المحدَّد لا يُغشّى بلون التحديد
-                for mode in (QtGui.QIcon.Normal, QtGui.QIcon.Active,
-                             QtGui.QIcon.Selected):
-                    ic.addPixmap(px, mode)
-        _CACHE[ck] = ic
-    return ic
-
-
-def _ratios():
-    app = QtGui.QGuiApplication.instance()
-    top = max([s.devicePixelRatio() for s in app.screens()] or [1.0]) \
-        if app is not None else 1.0
-    return (1.0,) if top <= 1 else (1.0, float(top))
 
 
 def clear():

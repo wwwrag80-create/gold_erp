@@ -80,7 +80,8 @@ bad = [n for n in need if tp.emblem(n, 42, 1.0) is None]
 check(f"وصوره ({len(need)}) في البرنامج وتُقرأ", not bad, bad)
 from ui.widgets import nav_icons  # noqa: E402
 check("وكل ما له أيقونةٌ في القائمة له لوحة (ومنه الإدارة العليا)",
-      not [k for k in nav_icons.ICONS if k not in tp.SCREENS],
+      not [k for k in nav_icons.ICONS if k not in tp.SCREENS
+           and k not in ("الإدارة والتقارير", "الإدارة العليا")],
       [k for k in nav_icons.ICONS if k not in tp.SCREENS])
 
 

@@ -18,11 +18,10 @@ ROOM = 1040       # ما يبقى للشاشة المفتوحة بجانبها �
 SLACK = 14        # فراغٌ بعد أطول اسم (ومعه إطار القائمة)
 
 
-def text_need(tree, item, icon_w=None):
+def text_need(tree, item):
     """ما يحتاجه هذا البند ليظهر اسمه كاملاً (بحشوه وأيقونته وسهمه)."""
     fm = QtGui.QFontMetrics(nav_arrow.item_font(tree, item))
-    icon = 0 if item.icon(0).isNull() else (
-        icon_w or tree.iconSize().width())
+    icon = 0 if item.icon(0).isNull() else tree.iconSize().width()
     kids = item.childCount() > 0
     return (fm.horizontalAdvance(item.text(0))
             + nav_arrow.used_width(icon, kids) + SLACK)
@@ -43,31 +42,15 @@ def limit(tree):
     return max(BASE, top)
 
 
-def needed(tree, icon_w=None):
+def wanted(tree):
     need = BASE
     for i in range(tree.topLevelItemCount()):
         it = tree.topLevelItem(i)
         if not it.isHidden():
-            need = max(need, text_need(tree, it, icon_w))
+            need = max(need, text_need(tree, it))
     bar = tree.verticalScrollBar()          # نافذةٌ قصيرة: شريط التمرير
     need += bar.sizeHint().width() if bar.maximum() > 0 else 0
-    return int(need)
-
-
-def wanted(tree):
-    return min(needed(tree), limit(tree))
-
-
-def fit_art(tree):
-    """«فنية» (5.12.149): المجسّم كبيرٌ ما اتسع المكان، وأصغر في النافذة
-    الضيقة — فالاسم كاملٌ دائماً ولا يُقصّ لأجل الرسم."""
-    from ui.widgets import nav_icons
-    if not nav_icons.art():
-        return
-    big = nav_icons.ART
-    size = big if needed(tree, big.width()) <= limit(tree) else nav_icons.SNUG
-    if tree.iconSize() != size:
-        tree.setIconSize(size)
+    return min(int(need), limit(tree))
 
 
 class NavPanel(QtWidgets.QWidget):
@@ -123,7 +106,6 @@ class NavWidth(QtCore.QObject):
     def apply(self):
         try:
             self._tree.ensurePolished()
-            fit_art(self._tree)
             w = wanted(self._tree)
             if w != self._last:
                 self._last = w
