@@ -1,9 +1,9 @@
-"""مشهد الدخول الفاتح: يضع الذهب على أرضٍ عاجية ويحفظه للبرنامج.
+"""مشهد الدخول الفاتح: يضع الذهب على أرضٍ بيضاء ويحفظه للبرنامج.
 
     python3 pack_gate.py <من gate.py>.png ../../assets/gate/gold_light.jpg
 
-(ببايثون النظام: numpy وPillow.) الظلّ بنّيٌّ دافئ خفيف لا رماديّ، والأرضية
-تدرّجٌ أبيض عاجي يصفو جهة اليمين حيث حقول الدخول."""
+(ببايثون النظام: numpy وPillow.) 5.12.149: الأرضية بيضاءُ صافية كباقي «فنية»،
+والظلّ خفيفٌ بدفءٍ يسير — فلا لون إلا الذهب نفسه."""
 import sys
 
 import numpy as np
@@ -15,18 +15,18 @@ rgb, al = a[..., :3], a[..., 3:]
 h, w = al.shape[:2]
 y, x = np.mgrid[0:h, 0:w].astype(np.float32)
 x, y = x / w, y / h
-# الأرضية: أبيض عاجي، وضوءٌ أصفى خلف الذهب وجهة الحقول
-low = np.array([249, 240, 217], np.float32) / 255
-top = np.array([255, 253, 247], np.float32) / 255
+# الأرضية: أبيض، وأدنى الصورة أبيضُ مطفأ قليلاً، ويصفو خلف الذهب والحقول
+low = np.array([247, 246, 243], np.float32) / 255
+top = np.array([255, 255, 255], np.float32) / 255
 k = np.clip((y - .30) / .75, 0, 1)[..., None] ** 1.4
 bg = top * (1 - k) + low * k
 glow = np.exp(-(((x - .27) / .34) ** 2 + ((y - .50) / .36) ** 2))[..., None]
 clear = np.clip((x - .46) / .30, 0, 1)[..., None]
 bg += (1 - bg) * np.clip(.55 * glow + .62 * clear, 0, 1)
-# ما ليس ذهباً (الظلّ): بنّيٌّ دافئ وأخفّ
+# ما ليس ذهباً (الظلّ): رماديٌّ دافئ وأخفّ
 shade = np.clip(1 - rgb.max(-1, keepdims=True) / .16, 0, 1) * (al < .97)
-warm = np.array([128, 96, 44], np.float32) / 255
-al = al * (1 - .30 * shade)
+warm = np.array([120, 106, 82], np.float32) / 255
+al = al * (1 - .42 * shade)
 img = bg * (1 - al) + (rgb * (1 - shade) + warm * shade) * al
 rng = np.random.default_rng(7)                    # رعشةٌ تمنع تدرّج الخطوط
 img = img * 255 + rng.random(img.shape) - .5

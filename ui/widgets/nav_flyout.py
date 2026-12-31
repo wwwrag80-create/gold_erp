@@ -69,6 +69,15 @@ class NavFlyout(QtWidgets.QFrame):
             f" QToolButton:hover {{ background: {tk['goldSoft']}; }}"
             f" QToolButton[cur=\"1\"] {{ background: {tk['goldSel']};"
             f" font-weight: bold; }}")
+        from ui.widgets import nav_icons
+        fine = nav_icons.art()
+        if fine:             # «فنية» (5.12.149): مجسّم كل شاشة، وخيطٌ تحتها
+            self.setStyleSheet(
+                self.styleSheet()
+                + f" QToolButton {{ padding: 2px 10px; border-radius: 9px;"
+                  f" border-bottom: 1px solid {tk['grid']}; }}"
+                  f" QToolButton[cur=\"1\"] {{ border-right: 4px solid"
+                  f" {tk['goldBright']}; }}")
         lay = QtWidgets.QVBoxLayout(self)
         lay.setContentsMargins(6, 6, 6, 8)
         lay.setSpacing(1)
@@ -117,7 +126,8 @@ class NavFlyout(QtWidgets.QFrame):
             ic = ch.icon(0)
             if not ic.isNull():
                 b.setIcon(ic)
-                b.setIconSize(QtCore.QSize(18, 18))
+                b.setIconSize(QtCore.QSize(42, 28) if fine
+                              else QtCore.QSize(18, 18))
             if ch is cur:
                 b.setProperty("cur", "1")
             tip = ch.toolTip(0)

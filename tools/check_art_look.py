@@ -121,10 +121,27 @@ check("وحتى المعطّل ونصّ الإرشاد يُقرأ (4.5 فأكث�
 light = ("bg", "surface", "surface2", "hover", "focusBg", "line", "line2",
          "grid", "goldSoft", "goldSoft2", "goldSel", "goldEdge", "goldPale",
          "disBg", "disField", "barBg", "barBtn", "barBtnHi", "barEdge",
-         "hdrBg", "hdrLine", "hdrLine2", "sideItem", "tipBg", "sumBg",
+         "hdrBg", "hdrLine2", "sideItem", "tipBg", "sumBg",
          "sumBg2", "sumEdge", "totBg", "scroll")
 low = [k for k in light if QtGui.QColor(C[k]).lightness() < 200]
 check("وكل أرضيةٍ وحدٍّ في اللوحة فاتح", not low, low)
+# 5.12.149: «ابغا اللون الأبيض يكتسح … وتفاصيل صغيره ب الأصفر»
+white = ("surface", "surface2", "focusBg", "hdrBg", "barBg", "barBtn",
+         "sideItem", "sumBg")
+low = [k for k in white if C[k] != "#FFFFFF"]
+check("والأسطح كلها بيضاء: الجداول ورؤوسها والأشرطة والأزرار", not low, low)
+
+
+def warm(c):
+    """كم في اللون من صفرة: الفرق بين أحمره وأزرقه."""
+    q = QtGui.QColor(c)
+    return q.red() - q.blue()
+
+
+low = [(k, warm(C[k])) for k in ("bg", "totBg", "sumBg2", "goldSoft2",
+                                 "disBg", "tipBg", "line", "scroll")
+       if warm(C[k]) > 14]
+check("وما ليس أبيض منها فمحايدٌ لا يصفرّ", not low, low)
 check("ولا لونَ نُسي من ألوان المظهر", set(C) >= set(theme.LIGHT))
 L = art_strip.LIGHT
 ground = "#FBF1D8"
@@ -216,8 +233,32 @@ hints0 = hints()
 w.switch(0)
 pump(.1)
 
+# أزرار النوافذ العادية بكل أسمائها: مقاسها لا يتغيّر مع حافتها الرقيقة
+row = QtWidgets.QWidget()
+btns = {}
+for name in ("", "ghost", "danger", "dangerBtn", "closeBtn", "homeBtn",
+             "startGo", "startOpen", "homeRow", "statusLink", "dashPanel",
+             "updateReady", "segBtn", ":mini", ":dense", "ghost:mini",
+             "ghost:dense"):
+    btns[name] = QtWidgets.QPushButton("حفظ السند", row)
+    if ":" in name:
+        btns[name].setObjectName(name.split(":")[0])
+        btns[name].setProperty(name.split(":")[1], True)
+    else:
+        btns[name].setObjectName(name)
+
+
+def hints_of():
+    for x in btns.values():
+        x.ensurePolished()
+    return {k: (x.sizeHint().width(), x.sizeHint().height())
+            for k, x in btns.items()}
+
+
+sizes0 = hints_of()
+
 print("── «فنية» ──")
-size = w.size()
+size, nav0 = w.size(), w.side_panel.nav_w
 t0 = time.perf_counter()
 w._set_art(True)
 app.processEvents()
@@ -235,9 +276,35 @@ art = shoot(ROWS)
 art.update(shoot(MORE, .2))
 sizes.update({r: before[r][0].size() for r in ROWS})
 # العرض نفسه تماماً، والرئيسية وحدها يعلو شريط اسمها 11 بكسلاً (من 5.12.146)
-grew = [r for r in art if art[r][0].width() != sizes[r].width()
-        or not 0 <= sizes[r].height() - art[r][0].height() <= (r == 0) * 12]
+# والقائمة بجانبها أعرض قليلاً بالمجسّمات (5.12.149) — والنافذة كما هي
+grew = [r for r in art if not 0 <= sizes[r].width() - art[r][0].width()
+        <= (r == 0) * 34 or not 0 <= sizes[r].height() - art[r][0].height() <= (r == 0) * 12]
 check(f"{len(art)} شاشة: مقاس كلٍّ كما في «عادية»", not grew, grew)
+
+
+def shares(im):
+    """(نسبة الأبيض، نسبة الأصفر) في ما يُرى من الشاشة."""
+    im = im.convertToFormat(QtGui.QImage.Format_RGB888)
+    p = im.constBits()
+    p.setsize(im.byteCount())
+    raw, step = bytes(p), im.bytesPerLine()
+    n = white = gold = 0
+    for y in range(0, im.height(), 4):
+        line = raw[y * step:y * step + im.width() * 3]
+        for r, g, b in zip(line[0::12], line[1::12], line[2::12]):
+            n += 1
+            if r - b > 14:
+                gold += 1
+            elif min(r, g, b) >= 246:
+                white += 1
+    return round(100 * white / n), round(100 * gold / n)
+
+
+got = {r: shares(x[0]) for r, x in art.items()}
+low = {r: v for r, v in got.items() if v[0] < 84 or v[1] > 7}
+check("الأبيض يغطّي كل شاشة والأصفر تفاصيلُ صغيرة"
+      f" (أقلّها بياضاً {min(v[0] for v in got.values())}٪ وأكثرها صفرةً"
+      f" {max(v[1] for v in got.values())}٪)", not low, low)
 # المشاهد ثلاثية الأبعاد صورٌ لا أسطح: تُستثنى مواضعها في السندات والفواتير
 dark = {}
 for r, (im, _s, _b) in art.items():
@@ -262,10 +329,52 @@ check("ولا في قسمَي إنتاج العمال وملخص التصنيع 
       not any(got), got)
 head = w.findChild(QtWidgets.QFrame, "header")
 side = w.findChild(QtWidgets.QTreeWidget, "sidebar")
-for name, x in (("الشريط العلوي", head), ("القائمة الجانبية", side),
-                ("شريط الحالة", w.statusBar())):
+for name, x in (("الشريط العلوي", head), ("شريط الحالة", w.statusBar())):
     got = dark_blocks(img(x)) if x is not None else ["غائب"]
     check(f"و{name} فاتح", not got, got[:4])
+
+now = hints_of()
+low = {k: (sizes0[k], now[k]) for k in now if now[k] != sizes0[k]}
+check("ومقاس كل زرٍّ كما هو", not low, low)
+
+print("── القائمة الجانبية: مجسّم كل شاشةٍ بجانب اسمها ──")
+from ui.widgets import nav_flyout, nav_icons  # noqa: E402
+SUB = QtCore.Qt.UserRole + 2
+
+
+def nav_pic(it):
+    return it.icon(0).pixmap(side.iconSize()).toImage()
+
+
+side_items = [it for it, _p in w._iter_nav()]
+empty = [it.text(0) for it in side_items if it.icon(0).isNull()]
+check(f"كل بنودها ({len(side_items)}) لها رسمُها، والمجموعات والأقسام معها",
+      not empty and side.iconSize() in (nav_icons.ART, nav_icons.SNUG),
+      (empty, side.iconSize()))
+real = [it for it in side_items if not it.data(0, SUB)]
+twins = len(real) - len({nav_pic(it).constBits().asstring(
+    nav_pic(it).byteCount()) for it in real})
+check("ولا بندين برسمٍ واحد", twins == 0, twins)
+cur = side.currentItem()
+one = next(it for it in side_items if it.text(0) == "كشف حساب")
+w.switch(0)
+side.setCurrentItem(one)
+pump(.2)
+im = img(side.viewport())
+r = side.visualItemRect(one)
+y = r.center().y()
+bar = im.pixelColor(r.right() - 10, y)
+far = im.pixelColor(r.left() + 14, y)
+check("والمختارة بشريطٍ ذهبيٍّ عند بدايتها وأرضيةٍ تصفو إلى الأبيض",
+      warm(bar) > 60 and far.name() == "#ffffff", (bar.name(), far.name()))
+grp_item = max((side.topLevelItem(i) for i in range(side.topLevelItemCount())),
+               key=lambda x: x.childCount())
+fly = nav_flyout.NavFlyout(side, grp_item, lambda *_: None)
+check("ونافذة المجموعة بالرسومات نفسها", fly.buttons and all(
+    not b.icon().isNull() and b.iconSize().height() >= 24
+    for b in fly.buttons), len(fly.buttons))
+fly.close()
+side.setCurrentItem(cur)
 
 print("── بلا إطارات ──")
 box = QtWidgets.QWidget()
@@ -296,17 +405,21 @@ def edge(x):
             pts += [im.pixel(r.left() + d, y), im.pixel(r.right() - d, y)]
         for xx in range(r.left() + 14, r.right() - 14, 3):
             pts.append(im.pixel(xx, r.bottom() - d))
-    return min(QtGui.qGray(v) for v in pts)
+    return min(QtGui.qGray(v) for v in pts)      # وخيطُ ما بين الصفوف يبلغها
 
 
 for name, x in (("الجدول", t), ("القسم", grp), ("البطاقة", card),
                 ("الشجرة", tree)):
-    check(f"{name}: لا حدَّ مرسوماً حوله", edge(x) >= 235, edge(x))
+    check(f"{name}: لا حدَّ مرسوماً حوله", edge(x) >= 230, edge(x))
+im = img(t.viewport())
+got = {im.pixelColor(im.width() - 14, t.rowViewportPosition(i) + 6).name()
+       for i in range(5)}
+check("وصفوفه كلها بيضاء (لا صفَّ مظلَّلاً بين صفّين)", got == {"#ffffff"}, got)
 hh = t.horizontalHeader()
 im = img(hh)
 top = {im.pixel(x, 4) for x in range(12, im.width() - 12)}
 check("رأس الجدول سطحٌ واحد: لا خطَّ بين الأعمدة", len(top) == 1, len(top))
-check("ولونه فاتح", QtGui.QColor(im.pixel(20, 4)).lightness() > 230)
+check("ولونه أبيض", QtGui.QColor(im.pixel(20, 4)).name() == "#ffffff")
 dpr = 1.0
 pl = art_strip.plate(QtCore.QSize(700, 90), dpr).toImage()
 mid = [pl.pixelColor(x, y) for x, y in ((0, 45), (1, 45), (350, 0),
@@ -353,7 +466,8 @@ for tone, n in ((op_tone.IN, "القبض والبيع"), (op_tone.OUT, "الصر
           and QtGui.QColor(ed).lightness() > 180, (fg, bg, ed))
 css = title_plaque.bar_css(C) + title_plaque.heads(C)
 check("وشريط الشاشة وعناوين الأقسام من اللوحة نفسها",
-      C["goldPale"] in css and "border-image" not in css)
+      C["goldBright"] in css and C["surface"] in css
+      and "border-image" not in css)
 
 print("── شاشة الدخول ──")
 from ui import gate_window as gw  # noqa: E402
@@ -377,9 +491,10 @@ g = gate()
 im = img(g)
 check("مع «فنية» فاتحةٌ من أول رسمة", type(g.stage) is LightStage and g.light)
 half = im.copy(im.width() * 55 // 100, 0, im.width() * 45 // 100, im.height())
-check("لا سوادَ خلف الحقول، والأرضية عاجيةٌ مضيئة",
+check("لا سوادَ خلف الحقول، والأرضية بيضاء صافية",
       not dark_blocks(half) and QtGui.QColor(im.pixel(1300, 30)).lightness()
-      > 240 and QtGui.QColor(im.pixel(20, 750)).lightness() > 215,
+      > 250 and QtGui.QColor(im.pixel(20, 750)).lightness() > 235
+      and warm(im.pixel(20, 750)) < 10,
       dark_blocks(half)[:3])
 low = [t for t in ("hello", "title", "ask", "sub")
        if ratio(g._ink(t), LightStage.NIGHT) < 7]
@@ -413,6 +528,22 @@ check("وحروف اللوحات فيه بتباينٍ عالٍ",
 tr.close()
 theme.apply(app, theme="light")
 
+print("── التبديل والشاشة مفتوحة ──")
+w.switch(2)
+pump(.3)
+models = next(x for x in app.allWidgets()
+              if type(x).__name__ == "ModelsScreen")
+face = models._face
+models.set_face("photos", save=False)
+seen = []
+for on in (False, True):
+    w._set_art(on)
+    pump(.3)
+    seen.append((models.grid._ground.upper(), models._styles()["soft"]))
+models.set_face(face, save=False)
+check("معرض الموديلات وصفوف دليله يتبعان الاختيار في الحال", seen == [
+    ("#F7F3EA", False), (theme.CLEAR["bg"].upper(), True)], seen)
+
 print("── العودة إلى «عادية» ──")
 w.switch(0)
 pump(.1)
@@ -423,6 +554,10 @@ check("وقسما الرواتب كما كانا بالضبط (التبديل و
       got == [0, 0], got)
 after = shoot(ROWS)              # بعد الرئيسية — كما في اللقطة الأولى
 check("ورقة الأنماط هي هي", app.styleSheet() == qss)
+check("والقائمة الجانبية بأيقوناتها الأولى ومقاسها",
+      side.iconSize() == QtCore.QSize(20, 20) and
+      nav_icons.icon_for("كشف حساب").cacheKey() == one.icon(0).cacheKey()
+      and w.side_panel.nav_w == nav0, (side.iconSize(), w.side_panel.nav_w))
 g = gate()
 check("وشاشة الدخول بمشهدها الأول", type(g.stage) is CinemaStage
       and not g.light and g.styleSheet() == gw.GATE_QSS, type(g.stage))

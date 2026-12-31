@@ -24,14 +24,24 @@ RESERVE = BADGE + GAP + 6
 
 
 def used_width(icon, kids):
-    """ما يأخذه البند من عرضه لغير الاسم: الحشو والهامش والأيقونة والسهم."""
-    return 24 + 16 + (icon + 8 if icon else 0) + (RESERVE if kids else 0)
+    """ما يأخذه البند من عرضه لغير الاسم: الحشو والهامش والأيقونة والسهم.
+    (وفي «فنية» حشوٌ أضيق: المجسّم نفسه فيه هواءٌ على جانبيه.)"""
+    return (8 if _art() else 24) + 16 + (icon + 8 if icon else 0) + (RESERVE if kids else 0)
 
 
 def item_font(tree, item):
     """الخط الذي يُرسم به البند: خطّه الخاص فوق خط القائمة."""
     f = item.data(0, QtCore.Qt.FontRole)
     return QtGui.QFont(f).resolve(tree.font()) if f is not None else tree.font()
+
+
+def _art():
+    """«فنية» مفعّلة؟ (5.12.149)"""
+    try:
+        from ui.widgets import art_look
+        return art_look.on()
+    except Exception:
+        return False
 
 
 def _has_children(index):
@@ -57,8 +67,51 @@ class NavArrowDelegate(QtWidgets.QStyledItemDelegate):
             option.text = option.fontMetrics.elidedText(
                 option.text, QtCore.Qt.ElideRight, avail)
 
+    def _art_ground(self, p, option, index):
+        """«فنية» (5.12.149): البند أبيض، وتحته خيطٌ رفيع يتلاشى. والمفتوح
+        بشريطٍ ذهبيٍّ مستدير عند بدايته وضوءٍ خفيف يصفو إلى الأبيض."""
+        tk = theme.palette(theme.current_theme())
+        rtl = option.direction == QtCore.Qt.RightToLeft
+        r = QtCore.QRectF(option.rect).adjusted(8, 1.5, -8, -1.5)
+        a, b = (r.right(), r.left()) if rtl else (r.left(), r.right())
+        cur = bool(option.state & QtWidgets.QStyle.State_Selected) or (
+            _has_children(index) and _holds_current(self._view, index))
+        over = bool(option.state & QtWidgets.QStyle.State_MouseOver)
+
+        def fade(c0, c1, at=1.0):
+            g = QtGui.QLinearGradient(a, 0, b, 0)
+            g.setColorAt(0, QtGui.QColor(c0))
+            g.setColorAt(at, QtGui.QColor(c1))
+            return g
+        p.save()
+        p.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        p.setPen(QtCore.Qt.NoPen)
+        if cur or over:
+            p.setBrush(fade(tk["goldSel"] if cur else tk["goldSoft"],
+                            tk["surface"], .85))
+            p.drawRoundedRect(r, 10, 10)
+        clear_ = QtGui.QColor(tk["goldBright"])
+        clear_.setAlpha(0)
+        line = QtGui.QColor(tk["goldBright"] if cur else tk["goldRing"])
+        line.setAlpha(255 if cur else 120)
+        p.fillRect(QtCore.QRectF(r.left() + 6, r.bottom(), r.width() - 12,
+                                 1.6 if cur else 1), fade(line, clear_, .95))
+        if cur:
+            bar = QtCore.QRectF(a - 5 if rtl else a, r.top() + 6, 5,
+                                r.height() - 12)
+            g = QtGui.QLinearGradient(0, bar.top(), 0, bar.bottom())
+            g.setColorAt(0, QtGui.QColor("#F0D48A"))
+            g.setColorAt(.5, QtGui.QColor("#C9A443"))
+            g.setColorAt(1, QtGui.QColor("#A97C12"))
+            p.setBrush(g)
+            p.drawRoundedRect(bar, 2.5, 2.5)
+        p.restore()
+
     def paint(self, painter, option, index):
-        if _has_children(index) and _holds_current(self._view, index):
+        fine = _art()
+        if fine:
+            self._art_ground(painter, option, index)
+        elif _has_children(index) and _holds_current(self._view, index):
             # المجموعة التي فيها الشاشة المفتوحة: تظليلٌ ذهبيٌّ خفيف وخطٌّ
             # على طرفها — فالشاشة داخل النافذة الجانبية لا تضيع
             tk = theme.palette(theme.current_theme())
@@ -93,13 +146,18 @@ class NavArrowDelegate(QtWidgets.QStyledItemDelegate):
         fill = QtGui.QColor(gold)
         fill.setAlpha(255 if expanded else 38)
         painter.setPen(QtGui.QPen(gold, 1.6))
+        if fine:                              # خيطٌ رفيع وسهمٌ أرقّ
+            painter.setPen(QtGui.QPen(QtGui.QColor(tk["goldEdge2"]), 1.2))
+            fill = QtGui.QColor(tk["surface"])
         painter.setBrush(fill)
         painter.drawEllipse(QtCore.QPointF(cx, cy), BADGE / 2, BADGE / 2)
         # السهم
         ink = QtGui.QColor("#FFFFFF") if expanded else gold
         if expanded and theme.is_dark():
             ink = QtGui.QColor("#1B1609")
-        pen = QtGui.QPen(ink, 2.6, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap,
+        if fine:
+            ink = QtGui.QColor(tk["goldDim"])
+        pen = QtGui.QPen(ink, 2.1 if fine else 2.6, QtCore.Qt.SolidLine, QtCore.Qt.RoundCap,
                          QtCore.Qt.RoundJoin)
         painter.setPen(pen)
         painter.setBrush(QtCore.Qt.NoBrush)

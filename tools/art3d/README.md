@@ -8,7 +8,8 @@
 
 ثم تُحفظ WebP (جودة 88) في `assets/art`.
 
-مجسّمات أسماء الشاشات (5.12.146) — 45 مجسّماً في `assets/art/screens`:
+مجسّمات أسماء الشاشات (5.12.146) — في `assets/art/screens`، وهي نفسها
+بجانب الأسماء في القائمة الجانبية مع «فنية» (5.12.149):
 
     python screens.py <مجلد> 96            # كلها
     python screens.py <مجلد> 96 vault bank # بعضها
@@ -16,7 +17,7 @@
 (WebP جودة 90). أي شاشةٍ جديدة: دالة `s_<اسم>` هنا، واسمها في `SCREENS` من
 `ui/widgets/title_plaque.py` — و`tools/check_title_plaque.py` يطلبها.
 
-شاشة الدخول الفاتحة (5.12.148) — `assets/gate/gold_light.jpg`:
+شاشة الدخول البيضاء (5.12.149) — `assets/gate/gold_light.jpg`:
 
     python gate.py <مجلد>/gate.png 96                     # بـBlender، 1920×1080
     python3 pack_gate.py <مجلد>/gate.png ../../assets/gate/gold_light.jpg

@@ -1553,11 +1553,15 @@ if ACTIVE:
             r = 5
             view = self.parent()
             if _STATE["clear"]:
-                # «فنية»: تظليل الصفوف ذهبيٌّ خفيف بدل الرمادي (5.12.148)
+                # «فنية»: الصفوف كلها بيضاء (5.12.149) — والمحدَّد وما تحت
+                # المؤشر وحدهما بظلٍّ ذهبيٍّ خفيف
                 c = painter.brush().color()
                 if c.rgb() & 0xFFFFFF == 0 and c.alpha() < 60:
-                    painter.setBrush(QtGui.QColor(222, 184, 74,
-                                                  min(90, c.alpha() * 4)))
+                    a = c.alpha()
+                    if a < 7:
+                        return
+                    painter.setBrush(QtGui.QColor(236, 200, 100,
+                                                  22 if a == 12 else 46))
             first, last = self._edge_cols(view)
             col = index.column()
             rtl = view.isRightToLeft()
@@ -1633,10 +1637,29 @@ if ACTIVE:
             # بهما وهي محدَّدة: قاعدة `item:selected` في الأنماط كانت تفرض
             # حبرها الغامق فوق الأسود فلا يُقرأ الإجمالي حتى يُنقر غيره.
             # والتظليل وشريطه الذهبي يرسمهما المفوَّض من صفوفه لا من الحالة
-            if brush is not None and \
-                    index.data(QtCore.Qt.BackgroundRole) is not None:
+            ground = (index.data(QtCore.Qt.BackgroundRole)
+                      if brush is not None else None)
+            if ground is not None:
                 option.state &= ~QtWidgets.QStyle.State_Selected
+            if not _STATE["clear"]:
+                _FluentDelegate.paint(self, painter, option, index)
+                return
+            r = QtCore.QRect(option.rect)
             _FluentDelegate.paint(self, painter, option, index)
+            self._rule(painter, r, ground)
+
+        def _rule(self, painter, r, ground):
+            """«فنية» (5.12.149): خيطٌ رفيع بين الصفوف البيضاء — وصفّ
+            الإجمالي بين خيطين ذهبيين بدل أرضيةٍ ملوّنة."""
+            t = _tokens()[0]
+            if ground is not None and QtGui.QBrush(
+                    ground).color().name().upper() == t["totBg"]:
+                gold = QtGui.QColor(t["goldBright"])
+                painter.fillRect(r.x(), r.y(), r.width(), 2, gold)
+                painter.fillRect(r.x(), r.bottom(), r.width(), 1, gold)
+                return
+            painter.fillRect(r.x(), r.bottom(), r.width(), 1,
+                             QtGui.QColor(t["grid"]))
 
     # حشو الخلية كحشو الجدول الكلاسيكي (8 × 5) **عمداً**: الأزرار والخانات
     # المزروعة في الخلايا (✕ حذف · العدد) تأخذ مساحة الخلية ناقصاً حشوها —

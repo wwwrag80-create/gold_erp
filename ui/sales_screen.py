@@ -10,7 +10,7 @@
 """
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from ui import kit
+from ui import kit, theme
 
 import config
 from database.database import db
@@ -3888,6 +3888,8 @@ class SalesScreen(QtWidgets.QWidget):
         """خانات الأجر القابلة للكتابة بلونٍ ذهبي خفيف — وما سواها لا
         يُكتب (فالكتابة والخانة محدّدة لا تفتح إلا الأجر)."""
         tint = QtGui.QColor(201, 162, 39, 46)
+        if theme.clear() and not theme.is_dark():
+            tint = QtGui.QColor(theme.CLEAR["goldSoft"])    # 5.12.149
         tip = ("انقر لتعديل الأجر هنا — Enter يحفظ وينزل للسطر التالي،"
                " وEsc يتراجع")
         t = self.items_table

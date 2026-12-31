@@ -122,7 +122,9 @@ class _CardDelegate(QtWidgets.QStyledItemDelegate):
             pr = QtCore.QRect(r.center().x() - pw // 2, y0 + 27, pw, 22)
             green = d.get("tone") != "out"
             painter.setPen(QtCore.Qt.NoPen)
-            painter.setBrush(QtGui.QColor("#E6F2E8" if green else "#F6ECD9"))
+            painter.setBrush(QtGui.QColor(
+                "#E6F2E8" if green else
+                "#FFF7E0" if theme.clear() else "#F6ECD9"))
             painter.drawRoundedRect(QtCore.QRectF(pr), 11, 11)
             painter.setPen(QtGui.QColor("#1E6B33" if green else "#8B5E1E"))
             painter.drawText(pr, QtCore.Qt.AlignCenter, pill)
@@ -200,8 +202,7 @@ class ModelsGrid(QtWidgets.QWidget):
             QtWidgets.QAbstractItemView.ScrollPerPixel)
         self.view.verticalScrollBar().setSingleStep(24)
         self.view.setItemDelegate(_CardDelegate(self))
-        self.view.setStyleSheet("QListWidget { background: #F7F3EA;"
-                                " border: none; }")
+        self.dress()
         # نقرتان على البطاقة تفتحان تفاصيلها؛ والواحدة على زرّ «التفاصيل»
         # (`_CardDelegate.editorEvent`) — النقرة الواحدة على الصورة تحدّدها
         self.view.itemDoubleClicked.connect(
@@ -224,6 +225,14 @@ class ModelsGrid(QtWidgets.QWidget):
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(60)
         self._timer.timeout.connect(self._drain)
+
+    def dress(self):
+        """أرضية المعرض: بيضاء مع «فنية» وعاجية كما كانت مع «عادية»."""
+        ground = theme.CLEAR["bg"] if theme.clear() else "#F7F3EA"
+        if ground != getattr(self, "_ground", None):
+            self._ground = ground
+            self.view.setStyleSheet("QListWidget { background: %s;"
+                                    " border: none; }" % ground)
 
     def eventFilter(self, obj, ev):
         """مؤشّر اليد فوق زرّ «التفاصيل»، والزرّ يمتلئ حين تمرّ عليه."""
@@ -284,6 +293,7 @@ class ModelsGrid(QtWidgets.QWidget):
     # ── البيانات ──
     def set_items(self, items):
         """items: [{"model", "pill", "tone", "n"}] بالترتيب المعروض."""
+        self.dress()
         self.view.setUpdatesEnabled(False)
         try:
             self.view.clear()
@@ -435,7 +445,8 @@ class ModelDetailsDialog(QtWidgets.QDialog):
         self.setLayoutDirection(QtCore.Qt.RightToLeft)
         self.resize(980, 600)
         self.setStyleSheet(
-            "QDialog { background: #F7F3EA; }"
+            "QDialog { background: %s; }" % (
+                theme.CLEAR["surface"] if theme.clear() else "#F7F3EA") +
             "QLabel#mdTitle { font-size: 20px; font-weight: 800;"
             " color: #3D2B12; }"
             "QLabel#mdIn { background: #E6F2E8; color: #1E6B33;"

@@ -93,30 +93,31 @@ DARK = {
     "totBg": "#050504", "totFg": "#FFFFFF",
 }
 
-# ══ ألوان «فنية» (5.12.148) ══ الفاتح نفسه صافياً: أبيضُ وعاجيٌّ خفيف وذهبيٌّ
-# فاتح، ولا سطحَ داكناً — الشريط العلوي ورؤوس الجداول وصفوف الإجمالي
-# والتلميحات كلها فاتحةٌ بحروفٍ غامقة. (`ui.widgets.art_look`)
+# ══ ألوان «فنية» (5.12.148 · الأبيض أساسها 5.12.149) ══ كل سطحٍ أبيض:
+# الجداول ورؤوسها وصفوف الإجمالي والأشرطة والأزرار — والذهبيُّ تفاصيل صغيرة
+# (خيطٌ تحت العنوان والزرّ، وخطٌّ رفيع بين الصفوف)، والكتابة غامقة.
+# ولا سطحَ داكناً ولا عاجياً. (`ui.widgets.art_look`)
 CLEAR = dict(
     LIGHT,
     # الحروف غامقةٌ بتباينٍ عالٍ على كل سطح (7 إلى 1 فأكثر)
-    ink="#120E06", ink2="#0A0703", muted="#453D2C",
-    bg="#FAF8F2", surface="#FFFFFF", surface2="#FDFBF6",
-    hover="#FEFAEE", focusBg="#FFFEFA",
-    line="#EFE9DA", line2="#E6DDC6", line3="#D6C9A6", grid="#F2EDDF",
+    ink="#120E06", ink2="#0A0703", muted="#403B30",
+    bg="#FAFAF9", surface="#FFFFFF", surface2="#FFFFFF",
+    hover="#FFFCF3", focusBg="#FFFFFF",
+    line="#EDECE8", line2="#E0DED7", line3="#CCC8BC", grid="#F1EAD6",
     gold="#B8932F", goldHi="#C9A443", goldDim="#553F07",
-    goldSoft="#FCF4DD", goldSoft2="#FEFAEF", goldSel="#FBF0CF",
-    goldEdge="#EFE1B8", goldEdge2="#DEC680", goldBright="#D6B24A",
-    goldRing="#EDD794", goldPale="#F9EECD",
+    goldSoft="#FFFAEB", goldSoft2="#FFFDF8", goldSel="#FFF7E0",
+    goldEdge="#EBDBAE", goldEdge2="#DEC680", goldBright="#D6B24A",
+    goldRing="#EDD794", goldPale="#F6EBCB",
     green="#0B5526", red="#A32020", redHi="#B93030", redSoft="#F1D8D6",
     redText="#8F1414",
-    disBg="#F3F0E7", disFg="#6B6350", disField="#FAF8F2",
-    barBg="#FFFDF7", barBtn="#FFFFFF", barBtnHi="#FEF8E6",
-    barEdge="#EFE4C8", barFg="#2E2206",
-    hdrBg="#FCF5E1", hdrFg="#2E2206", hdrLine="#EFE0B4", hdrLine2="#F6EED8",
-    sideItem="#FFFFFF", scroll="#E8E0CB", scrollHi="#D8CCAB",
-    tipBg="#FFF9E9", tipFg="#241B06",
-    sumBg="#FEF9EB", sumBg2="#FDF4DB", sumEdge="#F4E6BE", sumInk="#4A3303",
-    totBg="#FAEDC6", totFg="#1F1704", amber="#7A4F00")
+    disBg="#F6F6F4", disFg="#625D50", disField="#FAFAF9",
+    barBg="#FFFFFF", barBtn="#FFFFFF", barBtnHi="#FFFCF3",
+    barEdge="#E6E3DA", barFg="#2A2008",
+    hdrBg="#FFFFFF", hdrFg="#2A2008", hdrLine="#E3CC8C", hdrLine2="#FFFFFF",
+    sideItem="#FFFFFF", scroll="#E0DED7", scrollHi="#CCC8BC",
+    tipBg="#FFFDF6", tipFg="#241B06",
+    sumBg="#FFFFFF", sumBg2="#FFFCF3", sumEdge="#EBDBAE", sumInk="#4A3303",
+    totBg="#FFFDF7", totFg="#1F1704", amber="#7A4F00")
 
 THEMES = (("light", "☀ فاتح", LIGHT), ("dark", "🌙 ليلي", DARK))
 

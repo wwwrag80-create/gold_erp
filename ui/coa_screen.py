@@ -11,7 +11,7 @@
 """
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from ui import kit
+from ui import kit, theme
 
 from database.database import db
 from models import coa
@@ -224,7 +224,7 @@ class CoaScreen(QtWidgets.QWidget):
             # 5.12.128: البصمة من المحتوى نفسه — كانت من العدد وحده فيبقى
             # اسمُ جهةٍ عُدِّل أو كودُ حسابٍ نُقل قديماً في الدليل
             fingerprint = (hash(tuple(map(tuple, rows))),
-                           self.show_frozen.isChecked())
+                           self.show_frozen.isChecked(), theme.clear())
             counts = conn.execute(
                 "SELECT COUNT(*) t, SUM(is_postable=1 AND is_active=1) p,"
                 " SUM(is_active=0) f FROM accounts WHERE NOT "
@@ -281,7 +281,6 @@ class CoaScreen(QtWidgets.QWidget):
         — مع 410 حساب × 9 أعمدة يعني 3,690 كائناً، وكل واحد يُنسخ
         ويُضبط. إعادة الاستخدام تُلغي ذلك تماماً.
         """
-        from ui import theme
         gray = theme.CLEAR["disFg"] if theme.clear() else "#9aa0a6"
         st = getattr(self, "_styles", None)
         if st is None or st["tone"] != gray:

@@ -73,6 +73,9 @@ SCREENS = {
     "الإقفال السنوي": "yearend",
     # ── الإدارة العليا ──
     "الحسابات والإيقاف": "access",
+    # ── مجموعتا القائمة الجانبية (5.12.149) ──
+    "الإدارة والتقارير": "admin",
+    "الإدارة العليا": "crown",
 }
 OTHER = "ledger"
 
@@ -225,13 +228,16 @@ class TitlePlaque(QtWidgets.QWidget):
 
 
 def heads(pal):
-    """عناوين الأقسام داخل الشاشات (①، ②…): لوحاتٌ عاجية صغيرة على اليمين
-    حيث يبدأ القسم — لونٌ وموضعٌ فقط، فلا يتغيّر مقاسٌ في الشاشة."""
+    """عناوين الأقسام داخل الشاشات (①، ②…): بيضاءُ بخيطٍ ذهبي تحتها، على
+    اليمين حيث يبدأ القسم — لونٌ وموضعٌ فقط، فلا يتغيّر مقاسٌ في الشاشة."""
+    from ui.widgets import art_look
+    ground = (art_look.under(pal["surface"], pal["goldBright"], .91)
+              if pal["surface"].upper() == "#FFFFFF" else pal["goldPale"])
     return (
         "QStackedWidget#screenHost QGroupBox::title {"
         " subcontrol-origin: margin; subcontrol-position: top left;"
         f" left: 16px; right: 0px; color: {pal['hdrFg']};"
-        f" background: {pal['goldPale']}; border: none; border-radius: 6px;"
+        f" background: {ground}; border: none; border-radius: 6px;"
         " padding: 2px 13px 2px 13px; }"
         " QStackedWidget#screenHost QGroupBox {"
         " border-color: transparent; }")
@@ -243,13 +249,19 @@ def bar_css(pal, op=None):
     `op`: (لون العملية، أرضيتها، حدّها) — أو بلا عملية."""
     ground, line = (op[1], op[2]) if op else (pal["goldSoft2"],
                                               pal["goldEdge"])
+    nav, nav2 = pal["goldPale"], pal["goldSel"]
+    if pal["surface"].upper() == "#FFFFFF":      # أبيضُ وخيطه وحده ملوّن
+        from ui.widgets import art_look
+        ground = pal["surface"]
+        nav = art_look.under(pal["surface"], pal["goldBright"], .93)
+        nav2 = art_look.under(pal["goldSoft"], pal["goldBright"], .93)
     return (
         "QFrame#subbar { background: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
         f" stop:0 {pal['surface']}, stop:.6 {ground}, stop:1 {ground});"
         f" border-bottom: 3px solid {line}; }}"
         f" QToolButton#navToggle {{ color: {pal['hdrFg']};"
-        f" background: {pal['goldPale']}; border: none; border-radius: 9px;"
+        f" background: {nav}; border: none; border-radius: 9px;"
         " padding: 6px 11px; }"
         " QToolButton#navToggle:hover, QToolButton#navToggle:checked {"
-        f" background: {pal['goldSel']}; }}"
+        f" background: {nav2}; }}"
         f" QToolButton#notesBtn {{ color: {pal['goldDim']}; }}")

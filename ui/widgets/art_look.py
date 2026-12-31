@@ -60,18 +60,27 @@ def _down(top, low):
             f" stop:1 {low})")
 
 
+def under(ground, line, at=.93):
+    """أبيضُ بخيطٍ ذهبيٍّ في أسفله (5.12.149) — رسمٌ في الخلفية لا حدّ،
+    فلا يتغيّر مقاس شيء."""
+    then = round(at + .005, 4)
+    return (f"qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {ground},"
+            f" stop:{at} {ground}, stop:{then} {line}, stop:1 {line})")
+
+
 def _gold(t):
     """ألوان الزرّ الأساسي: (عادي، تحت المؤشر، مضغوط، الحدّ، الكتابة)."""
     if t["surface"].upper() == "#FFFFFF":
-        return (_down("#FBEBBB", "#F3D98E"), _down("#FDF1CC", "#F7E2A3"),
-                "#EBCF80", "#EAD08A", "#241A02")
+        return (under("#FFFFFF", "#D9B653"), under("#FFFAEB", "#C9A443"),
+                "#FFF3D2", "#E6D6A8", "#1C1404")
     return (_down("#E2BE55", "#C79F35"), _down("#EDCB69", "#D4AD43"),
             "#B18C2B", "#8F7227", "#1B1505")
 
 
 def _danger(t):
     if t["surface"].upper() == "#FFFFFF":
-        return "#FCEBE9", "#F9DCD9", "#F1CECA", "#8F1414"
+        return (under("#FFFFFF", "#D98A83"), under("#FEF4F3", "#C9655C"),
+                "#FBE3E0", "#8F1414")
     return "#4A2624", "#5A2E2B", "#7A3B37", "#FFD0CC"
 
 
@@ -86,10 +95,39 @@ TABLES = ("QTableWidget", "QTableView", "QTreeWidget", "QTreeView",
 _CLEAR_EDGES = " { border-color: transparent; }\n"
 
 
+def _edges(gold, red):
+    """حافةٌ رقيقة للزرّ الأبيض ليُعرف على الأبيض (5.12.149) — تؤخذ من حشوه،
+    فمقاسه كما كان بالضبط."""
+    return f"""
+QPushButton {{ border: 1px solid {gold}; padding: 7px 17px; }}
+QPushButton[mini="true"] {{ padding: 7px 0px; }}
+QPushButton[dense="true"] {{ border: none; padding: 0px 10px 1px 10px; }}
+QPushButton#ghost {{ padding: 8px 18px; }}
+QPushButton#ghost[mini="true"] {{ padding: 8px 1px; }}
+QPushButton#ghost[dense="true"] {{ padding: 0px 10px 1px 10px; }}
+QPushButton:focus {{ border: 2px solid {gold}; padding: 8px 18px; }}
+QPushButton:disabled {{ border-color: transparent; }}
+QPushButton#danger, QPushButton#dangerBtn {{ border-color: {red}; }}
+QPushButton#homeBtn {{ padding: 6px 15px; }}
+QPushButton#startGo {{ padding: 2px 13px; }}
+QPushButton#homeRow {{ border: none; border-bottom: 1px solid {gold}; }}
+QPushButton#statusLink {{ border: none; }}
+"""
+
+
 def app_qss(t):
     """تُلحق بورقة البرنامج (`ui.theme.apply`) بعد أن تُبنى بألوان «فنية»."""
     base, over, press, edge, ink = _gold(t)
     red, red2, red3, red_ink = _danger(t)
+    white = t["surface"].upper() == "#FFFFFF"
+    red_edge = t["redSoft"]
+    # المختار (تبويبٌ أو لوحة) والخلاصة: أبيضُ بخيطٍ ذهبي لا أرضيةٌ صفراء
+    tab = t["surface"] if white else t["goldSel"]
+    pick = under(t["surface"], t["goldBright"], .94) if white else t["goldSel"]
+    total = under(t["surface"], t["goldRing"], .95) if white else t["sumBg"]
+    chip = t["surface"] if white else t["goldSoft2"]
+    chip2 = under(t["surface"], t["goldRing"], .92) if white else t["goldPale"]
+    chip3 = pick if white else t["goldSel"]
     hover = ", ".join(f"{p}:hover" for p in PANELS if "::" not in p)
     focus = ", ".join(f"{v}:focus" for v in TABLES)
     return (
@@ -98,7 +136,12 @@ def app_qss(t):
 QHeaderView::section {{ border-left-color: transparent;
   border-right-color: transparent; }}
 QTreeWidget#sidebar::item, QTreeWidget#sidebar::item:hover,
-QTreeWidget#sidebar::item:selected {{ border-color: transparent; }}
+QTreeWidget#sidebar::item:selected {{ border-color: transparent;
+  background: transparent; padding: 4px; }}
+QTreeWidget#sidebar {{ border-left-color: qlineargradient(x1:0, y1:0, x2:0,
+  y2:1, stop:0 {t['surface']}, stop:0.5 {t['goldRing']},
+  stop:1 {t['surface']}); }}
+{_edges(edge, red_edge) if white else ''}
 QPushButton {{ background: {base}; color: {ink}; }}
 QPushButton:hover {{ background: {over}; }}
 QPushButton:pressed {{ background: {press}; }}
@@ -116,13 +159,15 @@ QLabel#headerUser {{ color: {t['goldDim']}; }}
 QFrame#header {{ border-bottom-color: {t['goldEdge']}; }}
 QFrame#ratioBar, QFrame#startCard {{
   border-right-color: {t['goldRing']}; }}
-QTabBar::tab:selected {{ background: {t['goldSel']}; color: {t['ink']}; }}
+QTabBar::tab:selected {{ background: {tab}; color: {t['ink']}; }}
+QPushButton#dashPanel:checked {{ background: {pick}; }}
+QFrame#cardSum, QFrame#chipSum {{ background: {total}; }}
 QLabel#toast {{ border-color: {t['goldEdge']}; }}
 QLabel#karatChip[has="yes"], QLabel#karatChip[has="neg"],
 QLabel#karatChip[has="sum"] {{ border-color: transparent; }}
-QLabel#karatChip {{ background: {t['goldSoft2']}; }}
-QLabel#karatChip[has="yes"] {{ background: {t['goldPale']}; }}
-QLabel#karatChip[has="sum"] {{ background: {t['goldSel']}; }}
+QLabel#karatChip {{ background: {chip}; }}
+QLabel#karatChip[has="yes"] {{ background: {chip2}; }}
+QLabel#karatChip[has="sum"] {{ background: {chip3}; }}
 QLabel#welcomeName, QLabel#startCount {{ color: {t['goldDim']}; }}
 QLabel#welcomeHint {{ color: {t['muted']}; }}
 QLabel#modelPic {{ color: {t['muted']}; border-color: {t['line2']}; }}

@@ -80,8 +80,7 @@ bad = [n for n in need if tp.emblem(n, 42, 1.0) is None]
 check(f"وصوره ({len(need)}) في البرنامج وتُقرأ", not bad, bad)
 from ui.widgets import nav_icons  # noqa: E402
 check("وكل ما له أيقونةٌ في القائمة له لوحة (ومنه الإدارة العليا)",
-      not [k for k in nav_icons.ICONS if k not in tp.SCREENS
-           and k not in ("الإدارة والتقارير", "الإدارة العليا")],
+      not [k for k in nav_icons.ICONS if k not in tp.SCREENS],
       [k for k in nav_icons.ICONS if k not in tp.SCREENS])
 
 
@@ -218,11 +217,14 @@ scr = getattr(win.screens[sale], "real", win.screens[sale])
 
 
 def bar_tone():
-    """لون الشريط كما يُرى: أخضر أو أحمر — وفاتحٌ دائماً."""
+    """لون خيط الشريط كما يُرى: أخضر أو أحمر — وأرضيته بيضاء (5.12.149)."""
     pump(.05)
-    q = bar.grab().toImage()
-    q = q.pixelColor(bar.width() // 2, bar.height() - 7)
-    if q.lightness() < 225:
+    im = bar.grab().toImage()
+    q = im.pixelColor(bar.width() // 2, bar.height() - 9)
+    if q.name() != "#ffffff":
+        return "أرضيته " + q.name()
+    q = im.pixelColor(bar.width() // 2, bar.height() - 2)
+    if q.lightness() < 190:
         return "داكن " + q.name()
     return "in" if q.green() > q.red() else "out"
 

@@ -20,6 +20,8 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SIZES = [("1024", "700", "96"), ("1280", "680", "96"),
          ("1366", "728", "96"), ("1920", "1040", "96"), ("1920", "1040", "144")]
+# 5.12.149: و«فنية» بمجسّم كل شاشةٍ بجانب اسمها — الأسماء كاملةٌ معها أيضاً
+JOBS = [(*s, a) for s in SIZES for a in ("0", "1")]
 
 
 def run_all():
@@ -37,8 +39,9 @@ def run_all():
         return out
     good = bad = 0
     with ThreadPoolExecutor(max(1, min(4, os.cpu_count() or 1))) as pool:
-        for job, lines in zip(SIZES, pool.map(go, SIZES)):
-            print(f"── {job[0]}×{job[1]} · خط {job[2]}")
+        for job, lines in zip(JOBS, pool.map(go, JOBS)):
+            print(f"── {job[0]}×{job[1]} · خط {job[2]} · "
+                  + ("فنية" if job[3] == "1" else "عادية"))
             print("\n".join(lines) or "  ✘ لم يعمل", flush=True)
             good += sum(x[:3] == "  ✔" for x in lines)
             bad += sum(x[:3] == "  ✘" for x in lines) or (not lines)
@@ -46,7 +49,7 @@ def run_all():
     return 1 if bad else 0
 
 
-def one(W, H, dpi):
+def one(W, H, dpi, art="0"):
     import random
     os.environ["QT_QPA_PLATFORM"] = \
         f"vnc:size={W}x{H}:port={random.randint(20000, 60000)}"
@@ -70,6 +73,8 @@ def one(W, H, dpi):
     from services import photo_server
     photo_server.ensure_running = lambda *a, **k: None
     from ui.main_window import MainWindow
+    from ui.widgets import art_strip, nav_icons
+    art_strip.set_art(art == "1")
     win = MainWindow({"id": 1, "username": "admin", "role": "admin",
                       "full_name": "المدير", "is_super": True})
     sb, bad = win.sidebar, []
@@ -118,6 +123,10 @@ def one(W, H, dpi):
           abs(sb.width() - before) <= 20, (before, sb.width()))
     share = max(nav_width.BASE, int(win.width() * nav_width.SHARE))
     check("كل الأسماء ظاهرةٌ كاملة", not cut(), cut())
+    check("والرسم بقدر المكان: مجسّمٌ مع «فنية» وأيقونةٌ مع «عادية»",
+          sb.iconSize() in ((nav_icons.ART, nav_icons.SNUG) if art == "1"
+                            else (nav_icons.PLAIN,)) and
+          not any(t.icon(0).isNull() for t in tops()), sb.iconSize())
     check("القائمة وعمودها بعرضٍ واحد", sb.width() == win.side_panel.width(),
           (sb.width(), win.side_panel.width()))
     check("ولا تأخذ من النافذة أكثر من حصتها", sb.width() <= share,
@@ -191,4 +200,5 @@ def one(W, H, dpi):
 
 if __name__ == "__main__":
     a = sys.argv[1:]
-    sys.exit(one(int(a[0]), int(a[1]), a[2]) if len(a) == 3 else run_all())
+    sys.exit(one(int(a[0]), int(a[1]), *a[2:]) if len(a) in (3, 4)
+             else run_all())

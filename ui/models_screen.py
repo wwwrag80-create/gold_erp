@@ -15,7 +15,7 @@
 """
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from ui import kit
+from ui import kit, theme
 
 from database.database import data_token, db
 from services import karat_view as kv
@@ -85,7 +85,6 @@ class SummaryPanel(QtWidgets.QFrame):
                 w.setParent(None)
                 w.deleteLater()
         try:
-            from ui import theme
             p = theme.palette(theme.current_theme())
         except Exception:
             p = {}
@@ -439,7 +438,6 @@ class ModelsScreen(QtWidgets.QWidget):
 
     # ══════════ البناء ══════════
     def _styles(self):
-        from ui import theme
         st = getattr(self, "_st", None)
         soft = theme.clear()
         if st is None or st["soft"] != soft:
@@ -453,7 +451,7 @@ class ModelsScreen(QtWidgets.QWidget):
                   "sold": QtGui.QBrush(QtGui.QColor("#8B5E1E")),
                   "stock": QtGui.QBrush(QtGui.QColor("#1E6B33")),
                   "bg": QtGui.QBrush(QtGui.QColor(
-                      theme.CLEAR["goldSoft"] if soft else "#EFE9DC")),
+                      theme.CLEAR["surface"] if soft else "#EFE9DC")),
                   "soft": soft}
             self._st = st
         return st
@@ -703,6 +701,7 @@ class ModelsScreen(QtWidgets.QWidget):
         import config
         return (extra, self.view_mode.currentData(),
                 self.sort_mode.currentData(), kv.active(),
+                theme.clear(),       # ألوان الصفوف تتبع «فنية / عادية» فوراً
                 str(config.DB_PATH), data_token())
 
     def _same(self, fp, content, force):

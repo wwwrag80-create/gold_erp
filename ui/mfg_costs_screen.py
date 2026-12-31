@@ -14,7 +14,7 @@ import functools
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from ui import kit
+from ui import kit, theme
 
 from database.database import db
 from models import mfg_costs
@@ -23,6 +23,14 @@ from ui.widgets.common import (ask, big_label, dstr, err, info, make_table,
 from services import numfmt as _nf
 from services import work_year, year_db
 from ui.widgets.wrap_row import WrapRow
+
+
+def _shade(token):
+    """أرضية خانةٍ للقراءة مع «فنية» البيضاء — وNone مع غيرها (كما كانت)."""
+    if theme.clear() and not theme.is_dark():
+        return QtGui.QColor(theme.CLEAR[token])
+    return None
+
 
 MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو",
           "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
@@ -630,7 +638,8 @@ class MfgCostsScreen(QtWidgets.QWidget):
                         it.setFlags(it.flags() | QtCore.Qt.ItemIsEditable)
                     if ro:
                         it.setFlags(it.flags() & ~QtCore.Qt.ItemIsEditable)
-                        it.setBackground(QtCore.Qt.lightGray)
+                        it.setBackground(_shade("disBg")
+                                         or QtCore.Qt.lightGray)
                     # 5.12.145: راتبٌ مرحّل — أرقامه المسجَّلة لا تُكتب في
                     # الجدول؛ نقرٌ مزدوج أو «✎ تعديل» يفتح نافذته
                     if table is self.s_table and not ro and key != "name" \
@@ -649,7 +658,8 @@ class MfgCostsScreen(QtWidgets.QWidget):
                             key == "gold_loss" and r.get("loss_from_prod")
                             and not r.get("is_posted")):
                         it.setFlags(it.flags() & ~QtCore.Qt.ItemIsEditable)
-                        it.setBackground(QtGui.QColor("#F7EFD9"))
+                        it.setBackground(_shade("goldSoft2")
+                                         or QtGui.QColor("#F7EFD9"))
                         it.setToolTip(
                             "من «إنتاج العمال»: " + (
                                 "مجموع شغله (مفنش الأول + الثاني)"

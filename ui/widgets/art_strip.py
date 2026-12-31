@@ -27,15 +27,18 @@ ART = pathlib.Path(__file__).resolve().parents[2] / "assets" / "art"
 RATIO = 2.4                      # عرض صور المشاهد إلى ارتفاعها
 
 # (أعلى الزجاج، أسفله، حبر العنوان، حبر الشرح، تدرّج الأرقام، الوهج، الفاصل)
-LIGHT = dict(top=(255, 255, 255, 245), low=(253, 245, 224, 235),
-             title="#2E2206", sub="#453D2C",
-             digits=("#5A4208", "#3A2A05", "#1F1603"),
-             glow="#F0C95A", line="#D9BC6A", tag=("#FDF5DC", "#F9EAC0"),
-             box=("#FFFFFF", "#FEFBF3"), shine=(236, 196, 92, 80))
+# «الأبيض يكتسح» (5.12.149): الزجاج واللوحات بيضاءُ، والذهبيّ خيطٌ وفاصل
+LIGHT = dict(top=(255, 255, 255, 250), low=(255, 255, 255, 250),
+             title="#2A2008", sub="#403B30",
+             digits=("#4A3706", "#2E2204", "#171003"),
+             glow="#F0C95A", halo=0, line="#D9BC6A", tag=("#FFFFFF", "#FFFFFF"),
+             under="#D6B24A",
+             box=("#FFFFFF", "#FFFFFF"), shine=(236, 196, 92, 70))
 DARK = dict(top=(255, 255, 255, 22), low=(255, 236, 190, 30),
             title="#F6EBCB", sub="#D8CDB2",
             digits=("#FFF6D8", "#F9E3A0", "#EBC562"),
-            glow="#D9A92E", line="#8F7738", tag=("#4A3F26", "#3C331F"),
+            glow="#D9A92E", halo=60, line="#8F7738",
+            tag=("#4A3F26", "#3C331F"), under="",
             box=("#232019", "#1E1C17"), shine=(255, 236, 180, 70))
 
 _pix = {}
@@ -160,10 +163,11 @@ def plate(size, dpr, art=None, rad=10.0, art_w=0):
         # وهجٌ خافت خلف المشهد ثم المشهد نفسه — في الطرف الأيسر
         c = QtCore.QPointF(art_w * .52, h * .62)
         rg = QtGui.QRadialGradient(c, art_w * .62)
-        glow = look()["glow"]
-        rg.setColorAt(0, _c(glow, 60))
-        rg.setColorAt(1, _c(glow, 0))
-        p.fillRect(r, rg)
+        c_ = look()
+        if c_["halo"]:
+            rg.setColorAt(0, _c(c_["glow"], c_["halo"]))
+            rg.setColorAt(1, _c(c_["glow"], 0))
+            p.fillRect(r, rg)
         px = scene(art) if art else None
         if px is not None:
             ah = h - 6.0
@@ -589,7 +593,7 @@ def meter_height(screen_h):
 
 
 class ArtGroup(QtWidgets.QGroupBox):
-    """قسمٌ أبيض صافٍ بلا إطار — وعنوانه على لوحةٍ عاجية صغيرة.
+    """قسمٌ أبيض صافٍ بلا إطار — وعنوانه فوق خيطٍ ذهبيٍّ قصير.
 
     مقاسه وحشوه كالحاوية العادية تماماً؛ الذي تغيّر رسمُه وحده."""
 
@@ -630,6 +634,10 @@ class ArtGroup(QtWidgets.QGroupBox):
             g.setColorAt(0, QtGui.QColor(c["tag"][0]))
             g.setColorAt(1, QtGui.QColor(c["tag"][1]))
             p.fillPath(rounded(q, 6), g)
+            if c["under"]:                   # خيطٌ ذهبيٌّ قصير تحت العنوان
+                p.fillPath(rounded(QtCore.QRectF(
+                    q.left() + 12, q.bottom() - 1.6, q.width() - 24, 2.2),
+                    1.1), QtGui.QColor(c["under"]))
             digits(p, q.adjusted(8, -1, -8, 0), t, f, QtCore.Qt.AlignCenter)
         p.end()
         return pm

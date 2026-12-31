@@ -17,7 +17,7 @@
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
-from ui import kit
+from ui import kit, theme
 
 from database.database import db
 from models import period_end as pe
@@ -315,7 +315,9 @@ class PeriodEndScreen(QtWidgets.QWidget):
                 if col not in (2, 3, 4):
                     it.setFlags(it.flags() & ~QtCore.Qt.ItemIsEditable)
                 else:
-                    it.setBackground(QtGui.QColor("#FFF8E6"))
+                    it.setBackground(QtGui.QColor(
+                        theme.CLEAR["goldSoft2"] if theme.clear()
+                        and not theme.is_dark() else "#FFF8E6"))
                 t.setItem(i, col, it)
         t.blockSignals(False)
         miss = (f"   ·   ✘ بلا تاريخ تعيين: {len(c['missing_hire'])}"

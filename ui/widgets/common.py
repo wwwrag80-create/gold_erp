@@ -884,9 +884,9 @@ def style_total_row(table, r):
 GROUP_SHADES = {
     "light": {1: ("#4A3B17", "#FFFFFF"), 2: ("#D6C391", "#1C1A17"),
               3: ("#EDE3C8", "#1C1A17")},
-    # «فنية» (5.12.148): الدرجات نفسها صافيةً فاتحة
-    "clear": {1: ("#FAEDC6", "#1F1704"), 2: ("#FDF5DF", "#1F1704"),
-              3: ("#FEFBF1", "#1F1704")},
+    # «فنية» (5.12.149): بيضاءُ كباقي الجدول — والعريض يميّز المستوى
+    "clear": {1: ("#FFFCF3", "#1F1704"), 2: ("#FFFEFB", "#1F1704"),
+              3: ("#FFFFFF", "#1F1704")},
     "dark": {1: ("#8A6D1D", "#FFFFFF"), 2: ("#4A3F2A", "#FFFFFF"),
              3: ("#342D20", "#FFFFFF")},
 }
@@ -1057,7 +1057,10 @@ def shade_balance(table, cols, skip_last=False):
     from ui import theme
     pal = theme.palette(theme.current_theme())
     # ألوان النظام نفسها (لا لون جديد): الذهبي الهادئ والحبر
-    bg = QtGui.QBrush(QtGui.QColor(pal.get("goldSoft2", "#F7EFD9")))
+    # «فنية»: الجدول أبيضُ كله، والعمودان يُعرفان بخطّهما العريض — وبلا لونٍ
+    # للخلية يظهر عليها تظليلُ الصفّ المحدَّد كباقي الصفّ (5.12.149)
+    bg = None if theme.clear() and not theme.is_dark() else QtGui.QBrush(
+        QtGui.QColor(pal.get("goldSoft2", "#F7EFD9")))
     fg = QtGui.QBrush(QtGui.QColor(pal.get("ink", "#1C1A17")))
     n = table.rowCount() - (1 if skip_last and table.rowCount() else 0)
     for c in cols:
@@ -1067,7 +1070,7 @@ def shade_balance(table, cols, skip_last=False):
             it = table.item(r, c)
             if it is None:
                 continue
-            it.setBackground(bg)
+            it.setData(QtCore.Qt.BackgroundRole, bg)
             it.setForeground(fg)
             f = it.font()
             f.setBold(True)

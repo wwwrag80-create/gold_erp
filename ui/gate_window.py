@@ -185,7 +185,7 @@ QCheckBox#gateRemember::indicator:checked {
 # الورقة نفسها بحبرٍ غامق على المشهد العاجي (`LightStage`)
 _LIGHT_INK = (
     ("QDialog#gateWindow { background: #17120C; }",
-     "QDialog#gateWindow { background: #FEFBF4; }"),
+     "QDialog#gateWindow { background: #FFFFFF; }"),
     ("color: #C9A227; font-size: 18px", "color: #7A5A0C; font-size: 18px"),
     ("#gateGem { color: #E6CF98;", "#gateGem { color: #8A6A14;"),
     ("#gateWelcome { color: #F6E7B6;", "#gateWelcome { color: #1C1405;"),
@@ -203,15 +203,15 @@ _LIGHT_INK = (
     ("selection-background-color: #C9A227; selection-color: #17120C;",
      "selection-background-color: #F3DE9C; selection-color: #120E06;"),
     ("border-bottom: 2px solid #E6CF98;", "border-bottom: 2px solid #A97C12;"),
-    ("stop:0 #E6CF98, stop:1 #C4A25C", "stop:0 #FBE9B6, stop:1 #EBCB78"),
+    ("stop:0 #E6CF98, stop:1 #C4A25C", "stop:0 #FFFFFF, stop:.94 #FFFFFF, stop:.945 #D9B653, stop:1 #D9B653"),
     ("color: #241A0A; border: 1px solid rgba(255, 244, 214, 120);",
-     "color: #1C1405; border: 1px solid #DDBB62;"),
-    ("stop:0 #EFDBA8, stop:1 #CFAE68", "stop:0 #FDF0C9, stop:1 #F0D58C"),
-    ("stop:0 #BF9D57, stop:1 #D9BE82", "stop:0 #E6C46C, stop:1 #F3DA97"),
+     "color: #1C1405; border: 1px solid #E3CC8C;"),
+    ("stop:0 #EFDBA8, stop:1 #CFAE68", "stop:0 #FFFAEB, stop:.94 #FFFAEB, stop:.945 #C9A443, stop:1 #C9A443"),
+    ("stop:0 #BF9D57, stop:1 #D9BE82", "stop:0 #FFF3D2, stop:1 #FFF3D2"),
     ("background: #4E4431; color: #A6987A;",
-     "background: #F4EBD3; color: #6B5A30;"),
+     "background: #F6F6F4; color: #5C5746;"),
     ("border: 1px solid rgba(255, 244, 214, 40);",
-     "border: 1px solid #E8DAB2;"),
+     "border: 1px solid #E6E3DA;"),
     ("background: transparent; color: #A2916A; border: none;\n"
      "    padding: 8px 14px;",
      "background: transparent; color: #54431C; border: none;\n"
@@ -1264,7 +1264,7 @@ class GateWindow(QtWidgets.QDialog):
             s.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
             s.setStyleSheet("#gateScrim{background:rgba(%s);"
                             "border-radius:22px;}" % (
-                                "255,253,247,214" if self.light
+                                "255,255,255,220" if self.light
                                 else "8,6,3,200"))
         r = self.hero.geometry().united(self.card.geometry())
         s.setGeometry(r.adjusted(-14, -10, 14, 10).intersected(self.rect()))

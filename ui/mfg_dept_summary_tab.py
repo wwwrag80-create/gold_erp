@@ -166,7 +166,7 @@ class _Panel(QtWidgets.QFrame):
             # «فنية» (5.12.148): اللوحات كلها بلونٍ واحد صافٍ وبلا إطار
             return {
                 "acc": p["goldEdge2"], "surface": p["surface"],
-                "ink": p["ink"], "band": p["goldSoft"],
+                "ink": p["ink"], "band": p["surface"],
                 "edge": "transparent", "title": p["hdrFg"],
                 "hdr": p["hdrBg"], "hdrLine": p["hdrLine"],
                 "alt": p["surface2"], "grid": p["surface"],
@@ -506,7 +506,8 @@ class MfgDeptSummaryTab(QtWidgets.QWidget):
             brush = lambda x: QtGui.QBrush(QtGui.QColor(x))  # noqa: E731
             real_bg = brush(pc.get("real") or
                             _mix(pc["surface"], pc["blue"], 0.09))
-            cl_bg = brush(_mix(pc["surface"], pc["acc"], 0.13))
+            cl_bg = brush(_mix(pc["surface"], pc["acc"],
+                               0.05 if pc.get("real") else 0.13))
             head = self.t_bal.item(1, 0)
             head.setBackground(real_bg)
             head.setForeground(brush(_mix(pc["blue"], pc["ink"], 0.25)))

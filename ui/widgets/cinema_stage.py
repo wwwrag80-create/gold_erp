@@ -762,14 +762,14 @@ class CinemaStage(QtWidgets.QWidget):
 
 class LightStage(CinemaStage):
     """شاشة الدخول الفاتحة (5.12.148) لمن اختار «فنية»: سبائك وأطقمٌ على أرضٍ
-    عاجية مضيئة — لا سوادَ ولا عتمة: تظهر من البياض وتعود إليه.
+    بيضاء مضيئة — لا سوادَ ولا عتمة: تظهر من البياض وتعود إليه.
 
     صورةٌ ساكنة: لا مقطعَ يُفكّ ولا كرتَ شاشةٍ يُنتظر، فهي الأخفّ والأسرع."""
 
     poster = LIGHT_POSTER
-    NIGHT = "#FEFBF4"
-    VEIL = (254, 251, 244)
-    SKY = ("#FFFFFF", "#FAF1DB")
+    NIGHT = "#FFFFFF"
+    VEIL = (255, 255, 255)
+    SKY = ("#FFFFFF", "#F7F6F3")
 
     def _open_movie(self):
         return None
