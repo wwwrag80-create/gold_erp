@@ -256,8 +256,8 @@ g = gw.GateWindow()
 g.on_signed_in = lambda s: None
 g.show()
 g.prepare([])
-s1 = pump(lambda: g._card_shown and g.card.isVisible()
-          and g._card_in.state() == 0 and g._intro.state() == 0, 6)
+s1 = pump(lambda: g.card.isVisible() and g._revealed_done
+          and g.btn.isEnabled(), 6)
 check(f"الحقول جاهزةٌ مكتملة بعد {s1:.2f} ث من ظهور البوابة", s1 < 1.4, s1)
 done = []
 g._name = "محمد"

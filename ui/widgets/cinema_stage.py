@@ -35,9 +35,9 @@
   · ثلاثة إطاراتٍ جاهزة في الطابور تمتصّ أي انشغالٍ عابر.
 وتتوقّف الحركة متى خفيت البوابة، ويسكن الخيط بلا عمل.
 
-**الانتقالات هادئة**: ظهورٌ من العتمة مع استقرارٍ بطيءٍ للكاميرا
-(تقريبٌ خفيفٌ يرتدّ إلى مكانه)، وخروجٌ بتعتيمٍ واقترابٍ قليل — لا
-أكثر. فالواجهة يفتحها صاحبها كل صباح: تُبهج أول مرة ولا تُزعج بعدها.
+**الانتقالات هادئة**: المشهد ظاهرٌ بصورته من أول لحظة (5.12.149 — كان
+يخرج من عتمة) والحلقة تبدأ منها، وخروجٌ بتعتيمٍ واقترابٍ قليل — لا أكثر.
+فالواجهة يفتحها صاحبها كل صباح: تُبهج أول مرة ولا تُزعج بعدها.
 """
 import collections
 import math
@@ -49,19 +49,19 @@ from pathlib import Path
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 
+from ui.widgets.gold_sway import BOX, GoldSway
 from ui.widgets.gold_threads import GoldThreads, Pace
 
 LOOP = "gold_loop.webp"
 POSTER = "gold_poster.jpg"
 LIGHT_POSTER = "gold_light.jpg"     # 5.12.148: المشهد الفاتح (فنية)
+LIGHT_SWAY = "gold_sway.zip"        # 5.12.149: زواياه وهو يتأرجح
 LIGHT_RULE = "gold_rule.webp"       # 5.12.149: زخرفةُ الفاصل تحت العنوان
 # المشهد مؤلَّف ليقع الذهب في ثلثه الأيسر: إن ضاقت الشاشة عن نسبة
 # المقطع (16:10 أو 4:3) يُقصّ من حول هذه النقطة فيبقى الذهب ظاهراً
 ANCHOR_X = 0.36
 ANCHOR_Y = 0.52
-REVEAL_MS = 1300            # الظهور من العتمة
-SETTLE_MS = 3200            # استقرار الكاميرا بعده
-SETTLE_ZOOM = 0.045         # تقريبٌ يبدأ به المشهد ثم يرتدّ
+GAP = 14                    # فراغٌ بين الذهب والخانات على الشاشة الضيّقة
 EXIT_ZOOM = 0.06            # اقترابٌ خفيف عند الخروج
 SLOW_MS = 45.0              # متوسّط تأخّر الإطار فوقه تتوقّف الحركة
 SLOW_FRAMES = 90            # على كم إطاراً يُقاس (ثلاث ثوانٍ متّصلة)
@@ -430,7 +430,7 @@ class CinemaStage(QtWidgets.QWidget):
     uses_overlay = False        # الحواف يرسمها بنفسه: تعتيمٌ ناعم بلا إطار
     poster = POSTER
     NIGHT = "#050403"           # ما تحت المشهد قبل أن يظهر
-    VEIL = (0, 0, 0)            # والستارة التي ينقشع عنها ويعود إليها
+    VEIL = (0, 0, 0)            # والستارة التي يعود إليها عند الخروج
     SKY = ("#0B0906", "#020201")       # إن غابت الصورة: تدرّجٌ بلا رسم
     # أول إطارٍ يُرسم فعلاً: المسرح يغطّي البوابة كلها فلا تُرسم هي —
     # فيُعلن هو أول رسمٍ نيابةً عنها (شاشة بدء الـexe تُغلق عليه)
@@ -461,8 +461,6 @@ class CinemaStage(QtWidgets.QWidget):
         self._cost = []             # تأخّر الإطارات الأخيرة عن مواعيدها
         self._still = None          # إطارٌ جاهز سكن عليه المقطع (مع تقريبه)
         self.mode = "plain"         # movie · poster · plain
-        self.reveal = 1.0
-        self.settle = 0.0
 
         p = asset(self.poster)
         img = QtGui.QImage(str(p)) if p else QtGui.QImage()
@@ -477,19 +475,6 @@ class CinemaStage(QtWidgets.QWidget):
         # الصورة الساكنة هي أول إطارٍ في الحلقة نفسها: تُعرض حتى يجهز
         # أول إطارٍ من الخيط الخلفي — فلا سوادَ ولا قفزة عند البدء
         self._frame = self._poster
-
-        self._reveal_anim = QtCore.QVariantAnimation(self)
-        self._reveal_anim.setStartValue(0.0)
-        self._reveal_anim.setEndValue(1.0)
-        self._reveal_anim.setDuration(REVEAL_MS)
-        self._reveal_anim.setEasingCurve(QtCore.QEasingCurve.OutCubic)
-        self._reveal_anim.valueChanged.connect(self._on_reveal)
-        self._settle_anim = QtCore.QVariantAnimation(self)
-        self._settle_anim.setStartValue(1.0)
-        self._settle_anim.setEndValue(0.0)
-        self._settle_anim.setDuration(SETTLE_MS)
-        self._settle_anim.setEasingCurve(QtCore.QEasingCurve.OutQuart)
-        self._settle_anim.valueChanged.connect(self._on_settle)
 
     # ─────────────────────────────── المقطع
     def _open_movie(self):
@@ -551,14 +536,9 @@ class CinemaStage(QtWidgets.QWidget):
 
     # ─────────────────────────────── التشغيل
     def hold(self):
-        """ستارةٌ مسدلة حتى يُطلب العرض (5.4): المشهد في عتمته ساكناً.
-
-        البوابة تجهّز قاعدة البيانات أولاً وهي ساكنة، ثم يبدأ العرض كاملاً
-        بلا خطوةٍ تقطعه — فلا يُرى المقطع قبل ذلك ولا تبدأ حلقته."""
-        if self._animate and not getattr(self, "_revealed", False):
-            self.reveal, self.settle = 0.0, 1.0
-            self._held = True
-            self.update()
+        """ساكنٌ على صورته حتى يُطلب العرض (5.12.149): البوابة تجهّز قاعدة
+        البيانات والمشهد ظاهرٌ كاملاً، ثم تبدأ حلقته من الصورة نفسها."""
+        self.update()
 
     def set_settle(self, v):
         """لا زمنَ يُبطَّأ في مقطعٍ مسجَّل — يُوقف على إطاره عند تمامه."""
@@ -566,17 +546,10 @@ class CinemaStage(QtWidgets.QWidget):
             self.stop()
 
     def start(self):
-        """يبدأ المشهد: ظهورٌ من العتمة واستقرارٌ للكاميرا ثم الحلقة."""
+        """تبدأ الحلقة من الصورة الساكنة نفسها — لا عتمةَ قبلها ولا قفزة."""
         if self._movie is not None \
                 and self._movie.state() != QtGui.QMovie.Running:
             self._movie.start()            # والمتوقّف يُستأنف من إطاره
-        if self._animate and self.intro <= 0.0 \
-                and (self.reveal >= 1.0 or getattr(self, "_held", False)) \
-                and not getattr(self, "_revealed", False):
-            self._revealed = True
-            self.reveal, self.settle = 0.0, 1.0
-            self._reveal_anim.start()
-            self._settle_anim.start()
         self.update()
 
     def stop(self):
@@ -601,27 +574,8 @@ class CinemaStage(QtWidgets.QWidget):
             if (round(im.width() / d), round(im.height() / d)) != \
                     (self.width(), self.height()):
                 self._still = None      # مقاسٌ آخر: يُعرض البديل الساكن
-        # يُحجَّم عند الحاجة إليه في الرسم لا هنا: في وضع المقطع لا يُحتاج
-        # البديل الساكن غالباً (الإطار الأول يصل قبل أن ينقشع السواد)
+        # يُحجَّم عند الحاجة إليه في الرسم لا هنا
         self._scaled = None
-
-    def _playing(self):
-        """الحلقة تدور وإطاراتها تصل: كل إطارٍ يعيد الرسم بنفسه."""
-        mv = self._movie
-        return (mv is not None and mv.image is not None
-                and mv.state() == QtGui.QMovie.Running)
-
-    def _on_reveal(self, v):
-        self.reveal = float(v)
-        if not self._playing():         # وإلا فالإطار التالي يرسم العتمة
-            self.update()
-
-    def _on_settle(self, v):
-        self.settle = float(v)
-        if self.mode != "movie":        # الساكن لا يُعاد تحجيمه بإطاراته
-            self._rescale()
-        if not self._playing():         # التقريب يُجهَّز مع كل إطار
-            self.update()
 
     # ─────────────────────────────── الرسم
     def _dpr(self):
@@ -631,7 +585,7 @@ class CinemaStage(QtWidgets.QWidget):
             return 1.0
 
     def _zoom(self):
-        return 1.0 + SETTLE_ZOOM * self.settle + EXIT_ZOOM * self.exit
+        return 1.0 + EXIT_ZOOM * self.exit
 
     def _rescale(self):
         """الإطار بمقاس الشاشة «يغطّيها» — مرةً لكل إطارٍ جديد."""
@@ -699,26 +653,13 @@ class CinemaStage(QtWidgets.QWidget):
         if w <= 0 or h <= 0:
             return
         p = QtGui.QPainter(self)
-        # الظهور من العتمة والخروج إليها — طبقةٌ سوداء تخفّ وتشتدّ
-        dark = (1.0 - self.reveal) + 0.88 * self.exit
-        if dark >= 0.999:
-            p.fillRect(self.rect(), QtGui.QColor(*self.VEIL))   # لا شيء بعد
-            p.end()
-            self._announce()
-            return
+        # الخروج — طبقةٌ تشتدّ فوق المشهد
+        dark = 0.88 * self.exit
         ready, z0 = None, None
         if self._movie is not None and self._movie.image is not None:
             ready = self._movie.image           # جاهزٌ بمقاسه وعليه التعتيم
         elif self._still is not None:
             ready, z0 = self._still
-        if ready is None and self._movie is not None \
-                and self._movie.state() == QtGui.QMovie.Running:
-            # أول إطارٍ يُجهَّز الآن — والمشهد ما زال في عتمة ظهوره، فلا
-            # يُحجَّم البديل الساكن على خيط الواجهة لأجل أجزاءٍ من الثانية
-            p.fillRect(self.rect(), QtGui.QColor(self.NIGHT))
-            p.end()
-            self._announce()
-            return
         if ready is not None:
             r = QtCore.QRectF(0, 0, w, h)
             if z0 is not None and abs(self._zoom() - z0) > 1e-4:
@@ -771,8 +712,8 @@ class LightStage(CinemaStage):
     """شاشة الدخول الفاتحة (5.12.148) لمن اختار «فنية»: سبائك وأطقمٌ على أرضٍ
     بيضاء مضيئة — لا سوادَ ولا عتمة: تظهر من البياض وتعود إليه.
 
-    صورةٌ ساكنة: لا مقطعَ يُفكّ ولا كرتَ شاشةٍ يُنتظر، فهي الأخفّ والأسرع —
-    وعليها خيوطُ ذهبٍ رفيعة تتحرّك بهدوء (`gold_threads`، 5.12.149)."""
+    صورةٌ ساكنة تظهر في لحظتها، ثم يتأرجح ذهبها بهدوء من موضعه نفسه
+    (`gold_sway`) وحوله خيوطٌ رفيعة تتحرّك (`gold_threads`) — 5.12.149."""
 
     poster = LIGHT_POSTER
     NIGHT = "#FFFFFF"
@@ -782,6 +723,13 @@ class LightStage(CinemaStage):
     def __init__(self, parent=None, animate=None):
         super().__init__(parent, animate)
         self._threads, self._pace = None, Pace()
+        self._block = QtCore.QRect()    # موضع الترحيب والخانات
+        path = asset(LIGHT_SWAY) if self._animate and self._frame is not None else None
+        self._sway = GoldSway(path) if path else None
+        self._spot = QtCore.QRect()     # موضع الذهب على النافذة
+        self._due = QtCore.QRect()      # وما يُعاد رسمه الآن
+        self._odd = False
+        self._now = 0.0                 # ثواني الحركة: لا تقفز بعد توقّف
         self._since = QtCore.QElapsedTimer()
         self._beat = QtCore.QTimer(self)
         self._beat.setSingleShot(True)
@@ -794,52 +742,110 @@ class LightStage(CinemaStage):
     def _zoom(self):
         return 1.0              # الساكن لا يُعاد تحجيمه في كل إطار
 
-    # ── خيوط الذهب
-    def _place(self, x, y):
-        """نقطةٌ من الصورة أين تقع على النافذة (كحساب `_rescale`)."""
-        w, h = self.width(), self.height()
+    # ── موضع الذهب
+    def set_block(self, rect):
+        """موضع الترحيب والخانات — والذهب يُفسح لها فلا يمرّ خلفها."""
+        if rect != self._block:
+            self._block, self._scaled = QtCore.QRect(rect), None
+            self.update()
+
+    def _fit(self):
+        """(المقياس، س، ص): الصورة تملأ النافذة، وعلى الضيّقة يصغر ذهبها
+        بجانب الخانات، وعلى الطوليّة ينزل تحتها."""
+        w, h, b = self.width(), self.height(), self._block
         iw, ih = self._frame.width(), self._frame.height()
         s = max(w / float(iw), h / float(ih))
-        return (x - (iw - w / s) * ANCHOR_X) * s, \
-            (y - (ih - h / s) * ANCHOR_Y) * s
+        ox, oy = (w - iw * s) * ANCHOR_X, (h - ih * s) * ANCHOR_Y
+        x, y, bw, bh = BOX
+        if b.isEmpty() or b.left() - GAP >= ox + (x + bw) * s:
+            return s, ox, oy
+        if w >= h:
+            room = QtCore.QRectF(GAP, 0, b.left() - 2 * GAP, h)
+            mid = oy + (y + bh / 2) * s
+        else:
+            room = QtCore.QRectF(GAP, b.bottom() + GAP, w * .86,
+                                 h * .93 - b.bottom() - 2 * GAP)
+            mid = room.center().y()
+        s = max(.05, min(s, room.width() / bw, room.height() / bh))
+        return s, room.center().x() - (x + bw / 2) * s, mid - (y + bh / 2) * s
+
+    def _place(self, x, y):
+        """نقطةٌ من الصورة أين تقع على النافذة."""
+        s, ox, oy = self._fit()
+        return ox + x * s, oy + y * s
+
+    def _rescale(self):
+        w, h = self.width(), self.height()
+        if self._frame is None or w <= 0 or h <= 0:
+            self._scaled = None
+            return
+        dpr = self._dpr()
+        key = (w, h, dpr, self._fit())
+        if key == self._scaled_key and self._scaled is not None:
+            return
+        pm = QtGui.QPixmap(max(1, int(w * dpr)), max(1, int(h * dpr)))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(QtGui.QColor(self.NIGHT))
+        s, ox, oy = self._fit()
+        p = QtGui.QPainter(pm)
+        p.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, True)
+        p.drawImage(QtCore.QRectF(ox, oy, self._frame.width() * s,
+                                  self._frame.height() * s), self._frame)
+        p.end()
+        self._scaled, self._scaled_key = pm, key
+
+    # ── الحركة
+
+    def paintEvent(self, e):
+        self._due = e.region().boundingRect()
+        super().paintEvent(e)
 
     def _adorn(self, p, w, h):
         try:
             if self._threads is None or self._threads.size != (w, h):
-                self._threads = GoldThreads(
-                    w, h, self._place if self._frame is not None else None)
+                self._threads = GoldThreads(w, h)
             took = QtCore.QElapsedTimer()
             took.start()
-            now = None
-            if self._animate:
-                now = self._since.elapsed() / 1000.0 \
-                    if self._since.isValid() else 0.0
-            self._threads.paint(p, now)
+            spot = self._sway.paint(p, self._now, self._place, self._dpr()) \
+                if self._sway is not None else None
+            self._spot = spot or QtCore.QRect()
+            if not self._spot.contains(self._due):
+                self._threads.paint(p, self._now if self._animate else None)
             self._took = took.nsecsElapsed() / 1e6
         except Exception:               # زينةٌ لا يتوقّف عليها الدخول
             self._animate = False
 
     def _tick(self):
-        """الإطار التالي: مواضع الخيوط وحدها — لا الشاشة ولا الحقول."""
+        """الإطار التالي: مواضع الذهب والخيوط وحدها — لا الشاشة ولا الحقول.
+        والخيوط أبطأ من أن تحتاج كل إطار: تُرسم مع الذهب مرةً وتُترك مرة.
+
+        والزمن يتقدّم بما مضى بين إطارين، وانشغالُ الجهاز لحظةً لا يُحسب
+        كلّه: تُكمل الحركة من حيث كانت بدل أن تقفز."""
         if not self._animate or not self.isVisible():
             return
         wait = self._pace.next(getattr(self, "_took", 0.0))
         if wait is None:                # جهازٌ لا يحتملها: تسكن مكانها
             return
+        self._now += min(.1, self._since.restart() / 1000.0)
+        self._odd = not self._odd and not self._spot.isEmpty()
         if self._threads is not None and not self.window().isMinimized():
-            self.update(self._threads.region)
+            self.update(QtGui.QRegion(self._spot) if self._odd
+                        else self._threads.region + self._spot)
         self._beat.start(wait)
 
     def start(self):
         super().start()
         if self._animate and not self._beat.isActive():
-            if not self._since.isValid():
-                self._since.start()
+            self._since.start()
+            if self._sway is not None:
+                self._sway.start()
             self._beat.start(0)
 
     def stop(self):
         super().stop()
         self._beat.stop()
+        if self._sway is not None:
+            self._sway.stop()
 
     def showEvent(self, e):
         super().showEvent(e)

@@ -24,10 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 # ══ جذر المشروع في مسار الاستيراد ══
 # `MAKE_EXE.bat` يشغّل `python core\build.py`، فيكون مسار الاستيراد
-# الأول هو مجلد core/ لا جذر المشروع — فيفشل `from ui…` في رسم صورة
-# شاشة البدء («No module named 'ui'») ويُبنى الـexe **بلا شاشة بدء**.
-# وملف onefile يفكّ نفسه ثوانيَ قبل أن يبدأ بايثون، فينقر المستخدم ولا
-# يرى شيئاً ويظنّ البرنامج لا يعمل.
+# الأول هو مجلد core/ لا جذر المشروع — فيفشل استيراد وحداته هنا.
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 DIST = ROOT / "dist"
@@ -144,7 +141,7 @@ def _bundled_env():
 
 # ══ المقاس الحقيقي من أول لحظة (5.12.116) ══
 # الإعلان داخل ملف البرنامج نفسه: ويندوز يقرؤه قبل أن يعمل أي سطر — فتُرسم
-# شاشة البدء والبوابة والنظام بنقاط الشاشة الحقيقية مهما كان التكبير (125% ·
+# البوابة والنظام بنقاط الشاشة الحقيقية مهما كان التكبير (125% ·
 # 150% · 200%)، بدل نافذةٍ يمطّها ويندوز بنفسه. الوضع نفسه الذي تضبطه Qt.
 MANIFEST = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
@@ -187,104 +184,6 @@ def _manifest_args():
     p = Path(tempfile.mkdtemp(prefix="jadeite_manifest_")) / "gold_erp.xml"
     p.write_text(MANIFEST, encoding="utf-8")
     return ["--manifest", str(p)]
-
-
-def _splash_png():
-    """يرسم صورة شاشة البدء التي يعرضها الـexe قبل إقلاع بايثون.
-
-    **الثواني التي لا تغطّيها البوابة**: ملف onefile يفكّ نفسه في
-    مجلدٍ مؤقّت قبل أن يبدأ بايثون أصلاً، فالنقرُ لا يُتبعه شيء
-    لثوانٍ. شاشةُ بدء PyInstaller تظهر في تلك الفجوة بالذات،
-    وتُغلقها البوابةُ حين تفتح — فالتسلسل متّصلٌ من النقرة إلى
-    الترحيب.
-
-    تُرجع مساراً أو `None`؛ وفشلُها لا يمنع البناء.
-    """
-    try:
-        import tempfile
-
-        from PyQt5 import QtCore, QtGui, QtWidgets
-        app = (QtWidgets.QApplication.instance()
-               or QtWidgets.QApplication([]))
-        _ = app
-        # ══ بطاقةُ تحميلٍ لا شعارٌ منبثق (4.19) ══
-        # كان الشعار وحده يظهر فجأةً ثم يختفي فتظهر البوابة — مشهدان
-        # بلا رابط. الآن البطاقة تقول ما يجري: الشعار واسم النظام وسطر
-        # «جارٍ تشغيل النظام…» وخطٌّ ذهبي كشريط تقدّم. ثم تظهر البوابة
-        # من الشفافية حولها وتُغلق البطاقة حين يكتمل المشهد الداكن.
-        w, h = 560, 330
-        img = QtGui.QImage(w, h, QtGui.QImage.Format_ARGB32_Premultiplied)
-        img.fill(QtGui.QColor("#17120C"))
-        # 4.68: خلفية البطاقة صورةٌ من مشهد البوابة نفسه (سبائكٌ مصوَّرة)
-        # — فالانتقال من البطاقة إلى البوابة مشهدٌ واحد متّصل
-        poster = ROOT / "assets" / "gate" / "gold_poster.jpg"
-        pimg = QtGui.QImage(str(poster)) if poster.exists() else QtGui.QImage()
-        if not pimg.isNull():
-            pp = QtGui.QPainter(img)
-            pp.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, True)
-            s_ = max(w / pimg.width(), h / pimg.height()) * 1.18
-            vw, vh = w / s_, h / s_
-            pp.drawImage(QtCore.QRectF(0, 0, w, h), pimg, QtCore.QRectF(
-                pimg.width() * 0.40 - vw * 0.5, pimg.height() * 0.52 - vh * 0.5,
-                vw, vh))
-            pp.fillRect(QtCore.QRectF(0, 0, w, h), QtGui.QColor(0, 0, 0, 120))
-            pp.end()
-        else:
-            from ui.widgets.gold_stage import GoldStage
-            stage = GoldStage()
-            stage.resize(w, h)
-            stage.intro = 0.22
-            stage.t = 0.6
-            stage.logo_center = QtCore.QPointF(w / 2, h * 0.34)
-            stage.render(img)
-        p = QtGui.QPainter(img)
-        p.setRenderHint(QtGui.QPainter.Antialiasing, True)
-        p.setRenderHint(QtGui.QPainter.TextAntialiasing, True)
-        p.setRenderHint(QtGui.QPainter.SmoothPixmapTransform, True)
-        # إطارٌ ذهبيٌّ رفيع — بطاقةٌ لها حدود لا صورةٌ سائبة
-        p.setPen(QtGui.QPen(QtGui.QColor(201, 162, 39, 150), 1.2))
-        p.setBrush(QtCore.Qt.NoBrush)
-        p.drawRect(QtCore.QRectF(0.6, 0.6, w - 1.2, h - 1.2))
-        from ui.gate_window import _emblem
-        em = _emblem(118)
-        p.drawPixmap(QtCore.QPointF(w / 2 - 59, h * 0.34 - 59), em)
-        try:
-            from ui import fonts as _f
-            fam = _f.load_bundled() or "Segoe UI"
-        except Exception:
-            fam = "Segoe UI"
-        f = QtGui.QFont(fam, 17)
-        f.setBold(True)
-        p.setFont(f)
-        p.setPen(QtGui.QColor("#F6E7B6"))
-        p.drawText(QtCore.QRectF(0, h * 0.58, w, 40), QtCore.Qt.AlignCenter,
-                   "نظام إدارة حسابات الذهب")
-        f2 = QtGui.QFont(fam, 10)
-        p.setFont(f2)
-        p.setPen(QtGui.QColor("#CDBB8A"))
-        p.drawText(QtCore.QRectF(0, h * 0.58 + 40, w, 26),
-                   QtCore.Qt.AlignCenter, "جارٍ تشغيل النظام…")
-        # شريط التقدّم: مسارٌ خافت وثلثُه ذهبٌ متدرّج
-        bw, by = w * 0.46, h * 0.87
-        bx = (w - bw) / 2
-        p.setPen(QtCore.Qt.NoPen)
-        p.setBrush(QtGui.QColor(201, 162, 39, 45))
-        p.drawRoundedRect(QtCore.QRectF(bx, by, bw, 3), 1.5, 1.5)
-        # يمتلئ من اليمين — اتجاه القراءة العربية
-        g = QtGui.QLinearGradient(bx + bw, 0, bx + bw * 0.62, 0)
-        g.setColorAt(0.0, QtGui.QColor("#F0D98A"))
-        g.setColorAt(1.0, QtGui.QColor(201, 162, 39, 0))
-        p.setBrush(QtGui.QBrush(g))
-        p.drawRoundedRect(QtCore.QRectF(bx + bw * 0.62, by, bw * 0.38, 3),
-                          1.5, 1.5)
-        p.end()
-        _ = QtCore
-        out = Path(tempfile.mkdtemp(prefix="jadeite_splash_")) / "splash.png"
-        img.save(str(out))
-        return out if out.exists() else None
-    except Exception as e:                       # noqa: BLE001
-        print(f"  [i] تعذّر إعداد شاشة البدء ({e}) — يُبنى بدونها")
-        return None
 
 
 # ══ مكتبة الواجهات الحديثة (4.69) ══
@@ -393,17 +292,7 @@ def _build_app(onefile, console):
     args += _webengine_args()
     args.append(str(ROOT / "main.py"))
 
-    # شاشة البدء تُجرَّب، وإن رفضتها أداة البناء (بيئةٌ بلا Tk مثلاً)
-    # يُعاد البناء بدونها — لا يُحرم العميل من الملف لأجل زينة.
-    splash = _splash_png()
-    if splash:
-        try:
-            subprocess.check_call(
-                args[:-1] + ["--splash", str(splash), args[-1]])
-            print("✔ gold_erp.exe جاهز (بشاشة بدء)")
-            return
-        except subprocess.CalledProcessError:
-            print("  [i] تعذّر ضمّ شاشة البدء — يُعاد البناء بدونها")
+    # 5.12.149: بلا بطاقة بدء (`--splash`) — أول ما يُرى شاشة الدخول نفسها
     subprocess.check_call(args)
     print("✔ gold_erp.exe جاهز")
 

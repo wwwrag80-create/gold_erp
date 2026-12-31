@@ -57,41 +57,25 @@ MARGIN_X = 0.06
 WELCOME = "مرحباً بك في نظام إدارة حسابات الذهب"
 ASK_LOGIN = "يرجى تسجيل الدخول"
 
-# توقيتُ المشهد بالمللي ثانية — الترحيب يُقرأ قبل أن تُدعى اليد
-# للكتابة. أقلُّ من هذا يجعل اللوحة تزاحم الجملة، وأكثرُ منه يجعل
-# من يفتح النظام عشرين مرةً في اليوم ينتظر بلا طائل.
-# 4.98: الحركة باقية — لكن بما يرسمه الجهاز بلا كلفة:
-#  · المشهد الذهبي المتحرّك يُفكّ ويُجهَّز في خيطٍ خلفي (`CinemaStage`).
-#  · البوابة تظهر من الشفافية (يرسمها ويندوز نفسه).
-#  · الترحيب ثم حقول الدخول **ينزلقان** إلى مكانهما — تحريكُ موضعٍ لا
-#    إعادةُ تلوينٍ ولا رسمٌ للّوحة صورةً في كل إطار (وهما ما كان يقطّعها).
-#  · وأثناء التحقق خطٌّ ذهبيٌّ يسري تحت الزر، وبعده المشهد يعتم ويقترب
-#    والتحية تظهر، ثم يُبنى النظام ويتمازجان.
-HERO_DELAY = 0
-CARD_DELAY = 80             # الحقول تلحق الترحيب بلحظة
-# 5.3 — مع المشهد ثلاثي الأبعاد: المشهد يخرج من العتمة، فالشعار المجسّم
-# يستدير إليك، فالترحيب، فالحقول والزر — كلٌّ بعد سابقه بلحظة
+# توقيتُ المشهد بالمللي ثانية. الحركة بما يرسمه الجهاز بلا كلفة: المشهد
+# الذهبي يُفكّ ويُجهَّز في خيطٍ خلفي (`CinemaStage`)، والبوابة تظهر من
+# الشفافية (يرسمها ويندوز نفسه).
 LOGO_W_3D = 236             # الشعار المجسّم أكبر قليلاً من الصورة
 FADE_IN = 240               # ظهور البوابة نفسها من الشفافية
-SLIDE = 26                  # مسافة الانزلاق بالبكسل
 
 # ══ 5.4: إقلاعٌ هادئ ودخولٌ مريح ══
-# **الإقلاع**: كانت الحركة كلها تبدأ مع أول إطار — المشهد يخرج من العتمة
-# والشعار والترحيب والحقول تنزلق — بينما تُجهَّز القاعدة وتُحمَّل الشاشات
-# على الخيط نفسه، فتتقطّع الحركة وتقفز. الآن: ستارةٌ ساكنة ما دام التجهيز
-# جارياً (لا شيء يتحرّك فيُرى تقطّعه)، ثم العرض كاملاً بتتابعه والخيط فارغ.
+# **الإقلاع** (5.12.149): شاشة الدخول نفسها أول ما يُرى — كاملةً بصورتها
+# وترحيبها وحقولها، تتّضح مرةً واحدة. كانت تسبقها بطاقةٌ داكنة ثم عتمةٌ يخرج
+# منها المشهد. والتجهيز يجري خلفها وهي ساكنة، ثم تبدأ حركة الذهب والخيط
+# فارغ — فلا تُرى حركةٌ تتقطّع.
 # **الدخول**: كان المشهد يعتم حتى السواد ويُطفأ، ثم يُبنى النظام، ثم يظهر —
 # «يخرج كاملاً ثم يدخل». الآن: الحقول تفسح للتحيّة في مكانها، والمشهد يهدأ
 # حتى يسكن بإضاءةٍ أخفض قليلاً (لا سواد)، فيُبنى النظام فوق مشهدٍ ساكنٍ
 # بطبعه، ثم يتّضح النظام فوقه تدريجاً وتُغلق البوابة من تحته.
 BOOT_GRACE = 900            # أقصى انتظارٍ للمشهد الحيّ بعد التجهيز
-BOOT_SLOW = 1500            # إقلاعٌ طال: تظهر الستارة وسطر التجهيز (المقطع)
-HERO_AT_3D = 220            # الترحيب بعد بدء المشهد الحيّ (المجسّم يستدير)
-HERO_AT = 140               # ومع المقطع حين تكون النافذة ظاهرةً أصلاً
-CARD_AFTER = 120            # والحقول بعد الترحيب
+COVER_MS = 1500             # المشهد الحيّ يضيء تحت صورته الساكنة ثم تذوب عنه
+COVER_FADE = 700
 LEAVE_MS = 420              # الدخول: التحيّة مكان الحقول والمشهد يسكن
-INTRO_MS = 480              # 5.12.116: الترحيب والحقول يظهران في نصف ثانية
-CARD_MS = 420               # (كانا قرابة ثلاث ثوانٍ من الانتظار في كل فتح)
 SETTLE_DIM = 0.24           # إضاءةٌ أخفض قليلاً عند السكون — لا عتمة
 
 GATE_QSS = """
@@ -484,14 +468,10 @@ class GateWindow(QtWidgets.QDialog):
     """شاشة الترحيب والدخول — تُعاد منها الجلسة في `self.user`."""
 
     # يُطلق **مرةً واحدة** حين يُرسم أول إطارٍ من البوابة فعلاً.
-    # به تُغلق شاشة بدء الـexe في لحظتها بالضبط: لا قبلها فيظهر
-    # فراغٌ بينهما، ولا بعدها فتبقى طبقةٌ فوق البوابة.
     painted = QtCore.pyqtSignal()
-    # يُطلق حين يكتمل ظهور البوابة من الشفافية: شاشة بدء الـexe تُغلق
-    # عندها — فوق مشهدٍ داكنٍ مكتمل لا فوق سطح المكتب.
+    # يُطلق حين يكتمل ظهور البوابة من الشفافية — والتجهيز يبدأ بعده.
     revealed = QtCore.pyqtSignal()
-    # 5.4: يُطلق حين يبدأ العرض بعد التجهيز — شاشة بدء الـexe تبقى حتى
-    # هذه اللحظة (بطاقة التحميل)، فلا يُرى سوادٌ بينها وبين المشهد
+    # 5.4: يُطلق حين تبدأ حركة المشهد بعد التجهيز.
     curtain = QtCore.pyqtSignal()
 
     def __init__(self, parent=None):
@@ -504,7 +484,6 @@ class GateWindow(QtWidgets.QDialog):
         self._failed = []
         self._prep_running = False
         self._card_shown = False
-        self._card_k = 0.0          # نسبة ظهور اللوحة في الكتلة
         self._pending_state = ""    # سطر حالةٍ قيل قبل بناء اللوحة
         self._offer = None          # فلاشةٌ عليها ما يُستعاد (5.12.87)
         self._offer_on = False
@@ -538,14 +517,8 @@ class GateWindow(QtWidgets.QDialog):
             self.stage.ready.connect(self._go3d)
             self.stage.failed.connect(self._stage_failed)
 
-        # ══ الترحيب أولاً، ولوحةُ الدخول **لا تُبنى** إلا في وقتها ══
-        # إخفاءُ اللوحة لم يكفِ: نوافذ ويندوز تُرسم أول إطارها قبل
-        # أن يصل أيُّ أمرٍ منا، فتُلمح اللوحة ثم تختفي. والعلاج
-        # الوحيد القاطع أن لا تكون موجودةً أصلاً في تلك اللحظة —
-        # فلا شيء يُرسم لِما لم يُخلق بعد.
-        #
-        # فالمشهد: مسرحٌ داكن، ثم «مرحباً بك…» وحدها، ثم — بعد أن
-        # تُقرأ — تُبنى لوحةُ الدخول وتصعد مع موجتها.
+        # الترحيب واللوحة يُبنيان قبل أول إطار (`showEvent`) والنافذة شفّافة:
+        # تظهر الشاشة مرةً واحدة كاملةً، فلا يُلمح شيءٌ ثم يختفي.
         self.hero = QtWidgets.QWidget(self)
         self.hero.setObjectName("gateHero")
         self.hero.setFixedWidth(HERO_W)
@@ -567,13 +540,8 @@ class GateWindow(QtWidgets.QDialog):
         self.farewell_sub.setObjectName("gateFarewellSub")
         self.farewell_sub.setAlignment(QtCore.Qt.AlignCenter)
         self.farewell_sub.hide()
-        # 5.4: سطر التجهيز على الستارة الساكنة قبل العرض (أسفل الشاشة)
-        self.boot = QtWidgets.QLabel("", self)
-        self.boot.setObjectName("gateBoot")
-        self.boot.setAlignment(QtCore.Qt.AlignCenter)
-        self.boot.hide()
-        # مراحل المشهد: new ← boot (التجهيز والستارة ساكنة) ← show (العرض)
-        # ← leave (الدخول: التحيّة والسكون) ← done (سُلّم النظام)
+        # مراحل المشهد: new ← boot (ظاهرةٌ ساكنة والتجهيز يجري) ← show
+        # (المشهد يتحرّك) ← leave (الدخول: التحيّة والسكون) ← done
         self._phase = "new"
         self._steps_given = False
         self._worker = None
@@ -595,17 +563,7 @@ class GateWindow(QtWidgets.QDialog):
             except Exception:
                 pass
 
-        # حركةُ الدخول: الشعار ثم الترحيب ثم البطاقة — بتتابعٍ لطيف
         self._anims = []
-        self._intro = QtCore.QVariantAnimation(self)
-        self._intro.setStartValue(0.0)
-        self._intro.setEndValue(1.0)
-        self._intro.setDuration(INTRO_MS)
-        self._intro.setEasingCurve(QtCore.QEasingCurve.OutCubic)
-        self._intro.valueChanged.connect(self._on_intro)
-        # المؤثّرات تُرفع عند اكتمال الظهور: مؤثّرُ شفافيةٍ باقٍ على
-        # حقلٍ نشط يعيد رسمَه في كل نبضة مؤشّر بلا داعٍ.
-        self._intro.finished.connect(self._intro_done)
 
         # الموجة: حلقاتٌ تتّسع من موضع البطاقة لحظةَ ظهورها
         self._ripple = QtCore.QVariantAnimation(self)
@@ -616,15 +574,6 @@ class GateWindow(QtWidgets.QDialog):
         self._ripple.valueChanged.connect(self._on_ripple)
         self._ripple.finished.connect(
             lambda: setattr(self.stage, "ripple", -1.0))
-
-        # صعود اللوحة بعد الترحيب
-        self._card_in = QtCore.QVariantAnimation(self)
-        self._card_in.setStartValue(0.0)
-        self._card_in.setEndValue(1.0)
-        self._card_in.setDuration(CARD_MS)
-        self._card_in.setEasingCurve(QtCore.QEasingCurve.OutCubic)
-        self._card_in.valueChanged.connect(self._apply_card)
-        self._card_in.finished.connect(self._card_done)
 
         # 5.4: الدخول — التحيّة مكان الحقول، والمشهد يهدأ حتى يسكن. خطّيٌّ
         # هنا: لكل عنصرٍ منحناه في `_on_leave`
@@ -811,7 +760,6 @@ class GateWindow(QtWidgets.QDialog):
         self.btn.setObjectName("gateEnter")
         self.btn.setDefault(True)
         self.btn.setCursor(QtCore.Qt.PointingHandCursor)
-        self.btn.setEnabled(self._ready)
         self.btn.clicked.connect(self.try_login)
         lay.addWidget(self.btn)
         # خطٌّ ذهبيٌّ يسري تحت الزر ما دام التحقق جارياً (4.98)
@@ -885,19 +833,15 @@ class GateWindow(QtWidgets.QDialog):
 
     # ─────────────────────────────── العرض والحركة
     def showEvent(self, e):
-        """المشهد على مرحلتين (5.4): ستارةٌ ساكنة ثم عرضٌ كامل.
+        """شاشة الدخول كاملةً من أول لحظة (5.12.149): الصورة والترحيب والحقول.
 
-        **ما كان يُشكى منه** (5.3): الحركة كلها تبدأ مع أول إطار — المشهد
-        يخرج من العتمة والترحيب والحقول تنزلق — وخطوات تجهيز القاعدة
-        وتحميل الشاشات تجري على الخيط نفسه بينها، فتتقطّع الحركة وتقفز.
-        وقبلها (4.x): اللوحة كانت تُلمح ثم تختفي — فلا تُرسم أبداً قبل وقتها.
+        **ما كان يُشكى منه**: نافذةٌ سوداء عليها «مرحباً بك في نظام إدارة
+        حسابات الذهب» ثم شاشة الدخول — بطاقةُ الـexe الداكنة، ثم عتمةٌ يخرج
+        منها المشهد فالترحيب فالحقول. الآن لا شيء قبل شاشة الدخول ولا عتمة:
+        النافذة تتّضح مرةً واحدة وكل شيءٍ في مكانه.
 
-        **المشهد الآن**:
-          ١) **الستارة**: المسرح في عتمته ساكناً (المشهد الحيّ يُرسم فيها
-             بلا حركة فتُبنى مظلّلاته)، والتجهيز يجري خطوةً خطوة. لا شيء
-             يتحرّك فلا يُرى تقطّع — وبطاقة بدء الـexe فوقها حتى تنتهي.
-          ٢) **العرض** (`_begin_show`) حين يفرغ الخيط: المشهد يخرج من العتمة،
-             فالشعار، فالترحيب، فالحقول — كلٌّ بعد سابقه، والزرّ جاهز.
+        والتجهيز (القاعدة وتحميل الشاشات) يجري بعد اتّضاحها وهي ساكنة، فلا
+        حركةَ تقطعها خطواته؛ ثم تبدأ حركة الذهب (`_begin_show`).
         """
         super().showEvent(e)
         self.stage.setGeometry(self.rect())
@@ -906,64 +850,27 @@ class GateWindow(QtWidgets.QDialog):
             # ظهورٌ ثانٍ (استعادةٌ بعد تصغير): المشهد في مرحلته كما هو
             self._layout_scene()
             return
-        if not animations_on():
-            self._phase = "show"
-            self.hero.show()
-            self._ensure_card()
-            self.card.show()
-            self._card_shown = True
-            self._apply_hero(1.0)
-            self._clear_effects()
-            self._hero_k = 1.0
-            self._apply_card(1.0)
-            self._card_done()
-            self.stage.intro = 1.0
+        moving = animations_on()
+        self._phase = "boot" if moving else "show"
+        self._revealed_done = False     # ظهرت كاملةً على الشاشة؟
+        self.hero.show()
+        self._ensure_card()
+        self.card.show()
+        self._card_shown = True
+        self._clear_effects()
+        self._card_done()
+        self.stage.intro = 1.0
+        if not moving:
             self.stage.start()
             self._start_prepare()
             QtCore.QTimer.singleShot(0, self.revealed.emit)
             QtCore.QTimer.singleShot(0, self._emit_curtain)
             return
-        # ١) الستارة: اللوحة تُبنى الآن (قبل أول إطار) مخفيّةً، والترحيب مخفيّ
-        self._phase = "boot"
-        self._ensure_card()
-        self.card.hide()
-        self.hero.hide()
-        self._hero_k = 0.0
-        self._card_k = 0.0
-        self._layout_scene()
-        self.stage.intro = 0.0
         if hasattr(self.stage, "hold"):
-            self.stage.hold()           # عتمةٌ ساكنة — الحركة مع العرض
-        self._place_boot()
-        if self._3d:
-            # المشهد الحيّ بلا شفافية نافذة: الستارة السوداء تظهر الآن
-            self._fade_in()
-        else:
-            # المقطع: النافذة تبقى شفّافة (بطاقة البدء فوق سطح المكتب) حتى
-            # يبدأ العرض فتظهر منها مرةً واحدة — إلا إن طال التجهيز
-            QtCore.QTimer.singleShot(BOOT_SLOW, self._boot_slow)
-        self._start_prepare()
-        # احتياط: بوابةٌ عُرضت بلا خطوات تجهيز (اختبار) لا تبقى ستارةً
+            self.stage.hold()           # ساكنٌ على صورته — الحركة بعد التجهيز
+        self._fade_in()                 # والتجهيز يبدأ حين تكتمل (`_revealed`)
+        # احتياط: بوابةٌ عُرضت بلا خطوات تجهيز (اختبار) لا تبقى ساكنة
         QtCore.QTimer.singleShot(1200, self._boot_without_steps)
-
-    def _place_boot(self):
-        """سطر التجهيز أسفل الشاشة في وسطها — هادئٌ لا يلفت."""
-        try:
-            self.boot.setText(self._pending_state or "جارٍ تجهيز النظام…")
-            self.boot.adjustSize()
-            w = max(420, self.boot.width() + 40)
-            self.boot.resize(w, self.boot.height() + 8)
-            self.boot.move(int((self.width() - w) / 2),
-                           int(self.height() * 0.90))
-            self.boot.show()
-            self.boot.raise_()
-        except Exception:
-            pass
-
-    def _boot_slow(self):
-        """تجهيزٌ طال (قاعدةٌ كبيرة تُرقّى): تظهر الستارة بسطرها — لا فراغ."""
-        if self._phase == "boot":
-            self._fade_in()
 
     def _boot_without_steps(self):
         if self._phase == "boot" and not self._steps_given \
@@ -971,7 +878,7 @@ class GateWindow(QtWidgets.QDialog):
             self._finish_prepare()
 
     def _maybe_begin_show(self):
-        """العرض يبدأ حين يفرغ التجهيز — ومعه المشهد الحيّ إن جهز في وقته."""
+        """الحركة تبدأ حين يفرغ التجهيز — ومعه المشهد الحيّ إن جهز في وقته."""
         if self._phase != "boot" or not self._ready:
             return
         if self._3d and not getattr(self.stage, "is_ready", False):
@@ -983,72 +890,13 @@ class GateWindow(QtWidgets.QDialog):
         self._begin_show()
 
     def _begin_show(self):
-        """٢) العرض: المشهد يخرج من العتمة، فالشعار، فالترحيب، فالحقول."""
+        """المشهد يتحرّك — والشاشة ظاهرةٌ كاملةً قبله فلا يتغيّر فيها شيء."""
         if self._phase != "boot":
             return
         self._phase = "show"
-        self.boot.hide()
-        self.stage.intro = 0.0
         self.stage.start()
-        # النافذة ظاهرةٌ أصلاً (المشهد الحيّ، أو مقطعٌ طال تجهيزه أو حلّ محلّ
-        # المشهد): الترحيب ثم الحقول **يتّضحان** وهما يصعدان — لا ينبثقان
-        staged = self._3d or getattr(self, "_revealed_done", False)
-        self._staged = staged
-        if staged:
-            self._emit_curtain()        # وإلا فعند اكتمال ظهور النافذة
-            if self._logo3d and getattr(self.stage, "is_ready", False) \
-                    and not getattr(self, "_logo_swapped", False):
-                self._go3d()            # المجسّم جاهز: لا صورةَ تذوب قبله
-            # الترحيب يتّضح وهو يصعد بعد أن يبدأ المشهد خروجه، ثم الحقول
-            at = HERO_AT_3D if self._3d else HERO_AT
-            QtCore.QTimer.singleShot(at, self._hero_in)
-            QtCore.QTimer.singleShot(at + CARD_AFTER, self._card_in_now)
-            return
-        # المقطع: النافذة تظهر من الشفافية ومعها الترحيب والحقول ينزلقان
-        # (تتابع 4.98 كما هو — بعد التجهيز لا أثناءه)
-        self.hero.show()
-        self._apply_hero(1.0)
-        self._clear_effects()
-        self._layout_scene()
-        self._fade_in()
-        self._intro.start()
-        QtCore.QTimer.singleShot(CARD_DELAY, self._card_in_now)
-
-    def _hero_in(self):
-        """الترحيب يتّضح وهو يصعد — الشعار فالتحية فالعنوان فالدعوة."""
-        if self._phase != "show":
-            return
-        self._hero_fading = True
-        self._hero_k = 0.0
-        self._apply_hero(0.0)
-        self.hero.show()
-        self._layout_scene()
-        self._intro.start()
-
-    def _intro_done(self):
-        if getattr(self, "_hero_fading", False):
-            self._hero_fading = False
-            self._apply_hero(1.0)
-            self._clear_effects()       # تعود اللافتات لورقة الأنماط
-        self._layout_scene()
-
-    def _card_in_now(self):
-        """الحقول والزر تصعد — والكتابة ممكنةٌ من أول لحظة."""
-        if self._phase != "show" or self.card is None:
-            return
-        self._card_shown = True
-        self._card_k = 0.0
-        self._apply_card(0.0)
-        self.card.show()
-        self._layout_scene()
-        self._card_in.start()
-        try:
-            self.raise_()
-            self.activateWindow()
-            (self.password if self.username.text().strip()
-             else self.username).setFocus()
-        except Exception:
-            pass
+        self._arm_uncover()
+        self._emit_curtain()
 
     # ─────────────────────────────── المشهد ثلاثي الأبعاد (5.3)
     @staticmethod
@@ -1079,39 +927,45 @@ class GateWindow(QtWidgets.QDialog):
         return out
 
     def _go3d(self):
-        """أول إطارٍ من المشهد الحيّ: صورة الشعار تذوب والمجسّم مكانها.
+        """أول إطارٍ من المشهد الحيّ — تحت صورته الساكنة."""
+        self._maybe_begin_show()
+        self._arm_uncover()
 
-        البوابة ظاهرةٌ كاملةً من أول لحظة (5.3.2) — لا تنتظر المشهد.
-        """
-        if not self._logo3d or getattr(self, "_logo_swapped", False):
-            self._maybe_begin_show()
+    def _arm_uncover(self):
+        """المشهد الحيّ يضيء من عتمته **تحت** الصورة، ثم تذوب عنه (5.12.149)
+        ومعها صورة الشعار والمجسّم مكانها — فلا سوادَ يُرى."""
+        if self._3d and self._phase == "show" \
+                and getattr(self.stage, "is_ready", False) \
+                and not getattr(self, "_uncover_armed", False):
+            self._uncover_armed = True
+            QtCore.QTimer.singleShot(COVER_MS, self._uncover)
+
+    def _uncover(self):
+        if not self._3d or getattr(self.stage, "disposed", False):
             return
-        self._logo_swapped = True
-        blank = self._blank_like(self._logo_pix2d,
-                                 _logo_w(LOGO_W_3D, 766))
-        if self._phase in ("new", "boot") or not self.hero.isVisible():
-            # 5.4: الترحيب لم يظهر بعد — المجسّم يستدير من العتمة في مكانه
-            # فلا صورةَ تُرى ثم تذوب قبله
-            self.logo._src_pix = None
-            self.logo.setPixmap(blank)
-            self._layout_scene()
-            self._maybe_begin_show()
-            return
-        self.logo._src_pix = QtGui.QPixmap(self._logo_pix2d)
+        stage, logo = self.stage, self._logo3d
         fade = QtCore.QVariantAnimation(self)
         fade.setStartValue(1.0)
         fade.setEndValue(0.0)
-        fade.setDuration(500)
+        fade.setDuration(COVER_FADE)
         fade.setEasingCurve(QtCore.QEasingCurve.InOutSine)
-        fade.valueChanged.connect(
-            lambda v: self._fade_pixmap(self.logo, float(v)))
+
+        def _step(v):
+            if self.stage is not stage:
+                return                  # حلّ المقطع محلّه أثناء الذوبان
+            stage.set_cover(float(v))
+            if logo:
+                self._fade_pixmap(self.logo, float(v))
 
         def _done():
-            self.logo._src_pix = None
-            self.logo.setPixmap(blank)
+            if logo and self.stage is stage:
+                self.logo._src_pix = None
+                self.logo.setPixmap(self._blank_like(
+                    self._logo_pix2d, _logo_w(LOGO_W_3D, 766)))
+        fade.valueChanged.connect(_step)
         fade.finished.connect(_done)
         self._anims.append(fade)
-        QtCore.QTimer.singleShot(120, fade.start)
+        fade.start()
 
     def _stage_failed(self, why):
         """تعذّر المشهد الحيّ: المقطع المصوَّر مكانه — والدخول كما هو."""
@@ -1141,25 +995,23 @@ class GateWindow(QtWidgets.QDialog):
             self.logo.setPixmap(self._logo_pix2d)
         self._layout_scene()
         if self.isVisible():
-            st.intro = 0.0
             if self._phase in ("new", "boot"):
-                st.hold()               # العرض لم يبدأ: عتمةٌ ساكنة حتى يبدأ
+                st.hold()               # ساكنٌ على صورته حتى يفرغ التجهيز
             else:
                 st.start()
 
     def _fade_in(self):
         """البوابة تظهر من الشفافية مرةً واحدة — لا تنبثق دفعةً.
 
-        تُعلن `revealed` عند اكتمالها، فتُغلق شاشة البدء فوق مشهدٍ
-        داكنٍ مكتمل. والمنصّات التي لا تدعم شفافية النوافذ تُعلنها
-        فوراً بلا انتظار.
+        تُعلن `revealed` عند اكتمالها. والمنصّات التي لا تدعم شفافية النوافذ
+        تُعلنها فوراً بلا انتظار.
         """
         if getattr(self, "_faded", False):
             return
         self._faded = True
         if self._3d:
-            # المشهد الحيّ يخرج من العتمة بنفسه، والنوافذ الشفّافة لا
-            # تأتمن عرض كرت الشاشة — فتظهر البوابة كاملةً في لحظتها
+            # النوافذ الشفّافة لا تأتمن عرض كرت الشاشة — فتظهر البوابة كاملةً
+            # في لحظتها، بصورتها الساكنة فوق المشهد الحيّ
             QtCore.QTimer.singleShot(0, self._revealed)
             return
         try:
@@ -1183,26 +1035,17 @@ class GateWindow(QtWidgets.QDialog):
             pass
         self._revealed_done = True
         self.revealed.emit()
-        if self._phase == "show":
-            self._emit_curtain()
+        if self._phase == "boot":
+            self._start_prepare()
 
     def _emit_curtain(self):
-        """بدأ العرض (5.4) — مرةً واحدة: تُرفع بطاقة بدء الـexe الآن.
-
-        مع المشهد الحيّ: لحظة يبدأ خروجه من العتمة (الستارة سوداء تحتها).
-        ومع المقطع: حين تكتمل النافذة ظاهرةً — فلا يُرى سطح المكتب بينهما.
-        """
+        """بدأت الحركة (5.4) — تُعلن مرةً واحدة."""
         if not getattr(self, "_curtain_sent", False):
             self._curtain_sent = True
             self.curtain.emit()
 
     def paintEvent(self, e):
-        """أول رسمٍ حقيقي: تُعلن البوابة أنها صارت على الشاشة.
-
-        شاشةُ بدء الـexe تُغلق على هذه الإشارة — لا على `show()`
-        وحده. الفرق ثلاثُ عشرات من الثانية على ويندوز، وهي التي
-        كانت تُرى: شعارٌ يختفي ثم سوادٌ ثم البوابة.
-        """
+        """أول رسمٍ حقيقي: تُعلن البوابة أنها صارت على الشاشة."""
         super().paintEvent(e)
         self._announce_painted()
 
@@ -1226,8 +1069,6 @@ class GateWindow(QtWidgets.QDialog):
         self.stage.setGeometry(self.rect())
         self._build_overlay()
         self._layout_scene()
-        if self._phase == "boot":
-            self._place_boot()
 
     def _build_overlay(self):
         """حواف الشاشة: تعتيمٌ وإطارٌ ذهبي بأركانٍ مزخرفة — مرةً للمقاس."""
@@ -1245,12 +1086,7 @@ class GateWindow(QtWidgets.QDialog):
             self.stage.overlay = None
 
     def _layout_scene(self):
-        """يرتّب الترحيب واللوحة كتلةً واحدة في وسط الشاشة.
-
-        قبل ظهور اللوحة يتوسّط الترحيبُ الشاشةَ وحده؛ وحين تظهر
-        تنزاح الكتلة فيرتفع الترحيب وتأخذ اللوحة مكانها تحته —
-        فالحركة انزياحُ مشهدٍ لا قفزةُ عنصرٍ جديد.
-        """
+        """يرتّب الترحيب واللوحة كتلةً واحدة، مكانُها ثابت (4.98)."""
         h = max(1, self.height())
         gap = 18
         self.hero.adjustSize()
@@ -1259,30 +1095,31 @@ class GateWindow(QtWidgets.QDialog):
         if self.card is not None:
             self.card.adjustSize()
             card_h = self.card.height()
-        # نسبة ظهور اللوحة: 0 = الترحيب وحده، 1 = الكتلة كاملة
-        k = getattr(self, "_card_k", 0.0)
-        # الكتلة كاملةً مكانُها ثابت (4.98) — والانزلاق إزاحةٌ تتلاشى
         total = hero_h + gap + card_h
         top = (h - total) / 2.0 - h * 0.015
         cx = self._block_x()
-        hk = getattr(self, "_hero_k", 1.0)
-        self.hero.move(int(cx - self.hero.width() / 2),
-                       int(max(0.0, top + (1.0 - hk) * SLIDE)))
+        self.hero.move(int(cx - self.hero.width() / 2), int(max(0.0, top)))
         self.hero.raise_()
         if self.card is not None:
-            cy = top + hero_h + gap + (1.0 - k) * SLIDE * 1.3
             self.card.move(int(cx - self.card.width() / 2),
-                           int(max(0.0, cy)))
+                           int(max(0.0, top + hero_h + gap)))
             self.card.raise_()
-        self._place_scrim(k)
+        self._place_scrim()
         self._sync_stage()
 
-    def _place_scrim(self, k):
+    def _place_scrim(self):
         """ظلٌّ داكن خلف الترحيب والخانات على الشاشة الضيّقة وحدها —
-        هناك يمرّ الذهب تحت الخانات فلا تُقرأ."""
+        هناك يمرّ الذهب تحت الخانات فلا تُقرأ. (والبيضاء بلا ستار: ذهبُها
+        يُفسح للخانات — `LightStage.set_block`.)"""
+        if self.light:
+            r = self.hero.geometry()
+            if self.card is not None:
+                r = r.united(self.card.geometry())
+            getattr(self.stage, "set_block", lambda _r: None)(r)
+            return
         s = getattr(self, "_scrim", None)
         w = self.width()
-        on = (self.card is not None and k > 0
+        on = (self.card is not None and self._card_shown
               and (w < 1100 or w < self.height()))
         if not on:
             if s is not None:
@@ -1292,10 +1129,8 @@ class GateWindow(QtWidgets.QDialog):
             s = self._scrim = QtWidgets.QFrame(self)
             s.setObjectName("gateScrim")
             s.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
-            s.setStyleSheet("#gateScrim{background:rgba(%s);"
-                            "border-radius:22px;}" % (
-                                "255,255,255,220" if self.light
-                                else "8,6,3,200"))
+            s.setStyleSheet("#gateScrim{background:rgba(8,6,3,200);"
+                            "border-radius:22px;}")
         r = self.hero.geometry().united(self.card.geometry())
         s.setGeometry(r.adjusted(-14, -10, 14, 10).intersected(self.rect()))
         s.show()
@@ -1343,19 +1178,11 @@ class GateWindow(QtWidgets.QDialog):
                 m = float(getattr(card, "MARGIN", 0))
                 self.stage.card_rect = QtCore.QRectF(
                     card.geometry()).adjusted(m, m, -m, -m)
-                self.stage.card_k = float(getattr(self, "_card_k", 0.0))
+                self.stage.card_k = 1.0
             else:
                 self.stage.card_k = 0.0
         except Exception:
             pass
-
-    def _on_intro(self, v):
-        """الترحيب ينزلق صاعداً إلى مكانه — ومع المشهد الحيّ يتّضح معه."""
-        self._hero_k = float(v)
-        if getattr(self, "_hero_fading", False):
-            self._apply_hero(float(v))  # يرتّب المشهد بعد التلوين
-        else:
-            self._layout_scene()
 
     def _ink(self, name):
         """حبر الترحيب والتحيّة: ذهبيٌّ على الليل، وغامقٌ على العاجي."""
@@ -1365,39 +1192,8 @@ class GateWindow(QtWidgets.QDialog):
                        "sub": ("#CDBB8A", "#453611")}[name]
         return light if self.light else dark
 
-    def _apply_hero(self, v):
-        """ظهور الترحيب: الشعار أولاً، فالتحية، فالعنوان، فالدعوة.
-
-        **التدرّج بالألوان لا بمؤثّر الشفافية**: مؤثّر Qt يرسم
-        العنصر في صورةٍ وسيطة ويُبقيها مخبّأة، فإن تغيّر حجمه بعد
-        تركيبه ظهر النصّ مشوّهاً. تلوينُ النصّ بشفافيةٍ متدرّجة
-        يُعطي الأثر نفسه بلا صورةٍ وسيطة.
-        """
-        def seg(a, b):
-            return max(0.0, min(1.0, (v - a) / max(1e-6, b - a)))
-
-        self._fade_pixmap(self.logo, seg(0.00, 0.45),
-                          zoom=0.82 + 0.18 * (1 - (1 - seg(0.0, 0.5)) ** 3))
-        self._fade_text(self.hello, self._ink("hello"), seg(0.18, 0.58))
-        self._fade_text(self.welcome, self._ink("title"), seg(0.28, 0.78))
-        self._fade_text(self.ask, self._ink("ask"), seg(0.55, 1.00))
-        self._layout_scene()
-        self.stage.update()
-
-    def _apply_card(self, v):
-        """حقول الدخول تنزلق صاعدةً تحت الترحيب — بلا مؤثّر شفافية (كان
-        يرسم الحقول صورةً في كل إطار فيتقطّع الصعود)."""
-        self._card_k = max(0.0, min(1.0, float(v)))
-        if (self._3d or getattr(self, "_staged", False)) \
-                and self.card is not None and self._card_k < 1.0:
-            # مع المشهد الحيّ: الحقول والزر تتّضح وهي تصعد (مؤثّرٌ مؤقّت
-            # يُرفع عند الاستقرار في `_card_done`)
-            self._set_opacity(self.card, min(1.0, self._card_k * 1.25))
-        self._layout_scene()
-
     def _card_done(self):
         """يُرفع مؤثّر الشفافية بعد استقرار اللوحة."""
-        self._card_k = 1.0
         if self.card is not None:
             try:
                 self.card.setGraphicsEffect(None)
@@ -1492,11 +1288,6 @@ class GateWindow(QtWidgets.QDialog):
         """
         msg = str(msg or "")
         self._pending_state = msg
-        if self._phase == "boot" and msg:
-            try:
-                self.boot.setText(msg)      # سطر الستارة يتقدّم مع الخطوات
-            except Exception:
-                pass
         if self.card is None:
             return          # اللوحة لم تُبنَ بعد — يُحفظ ليظهر معها
         self.state.setText(msg)
@@ -1521,20 +1312,18 @@ class GateWindow(QtWidgets.QDialog):
         self._failed = []
         self._ready = False
         self._steps_given = True
-        if self.card is not None:
-            self.btn.setEnabled(False)
-        # 5.4: البوابة ظاهرة (الستارة الساكنة) — يبدأ الطابور فوراً؛ وإلا
-        # يبدأ مع ظهورها
         if self.isVisible():
             self._start_prepare()
         return None
 
     def _start_prepare(self):
-        if getattr(self, "_prep_running", False):
-            return
+        if getattr(self, "_prep_running", False) or (
+                self._phase == "boot"
+                and not self._revealed_done):
+            return              # يبدأ حين تكتمل ظاهرةً (`_revealed`)
         if not self._queue:
-            # الستارة لا ترفع نفسها قبل أن تصل خطوات التجهيز (5.4) — تصل من
-            # `main` بعد العرض بلحظة
+            # لا حركةَ قبل أن تصل خطوات التجهيز (5.4) — تصل من `main` بعد
+            # العرض بلحظة
             if self._steps_given or self._phase != "boot":
                 self._finish_prepare()
             return
@@ -1592,6 +1381,9 @@ class GateWindow(QtWidgets.QDialog):
         cb = getattr(self, "on_ready", None)
         if callable(cb):
             cb(not self._failed)
+        if getattr(self, "_enter_wanted", False):
+            self._enter_wanted = False
+            QtCore.QTimer.singleShot(0, self.try_login)
         return not self._failed
 
     # ─────────────────────────────── الاستعادة من فلاشة (5.12.87)
@@ -1700,6 +1492,11 @@ class GateWindow(QtWidgets.QDialog):
             return
         if not pwd:
             self._reject_shake("أدخل كلمة المرور")
+            return
+        if self._steps_given and not self._ready:
+            # 5.12.149: الحقول ظاهرةٌ والقاعدة تُجهَّز — الطلب يُحفظ ويبدأ معها
+            self._enter_wanted = True
+            self.busy_line.run(True)
             return
         self._busy = True
         try:

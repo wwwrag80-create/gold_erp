@@ -16,14 +16,16 @@
 (WebP جودة 90). أي شاشةٍ جديدة: دالة `s_<اسم>` هنا، واسمها في `SCREENS` من
 `ui/widgets/title_plaque.py` — و`tools/check_title_plaque.py` يطلبها.
 
-شاشة الدخول البيضاء (5.12.149) — `assets/gate/gold_light.jpg`:
+شاشة الدخول البيضاء (5.12.149) — `gold_light.jpg` (الساكنة) و`gold_sway.zip`
+(زوايا الذهب وهو يتأرجح) في `assets/gate`:
 
-    python gate.py <مجلد>/gate.png 96                     # بـBlender، 1920×1080
-    python3 pack_gate.py <مجلد>/gate.png ../../assets/gate/gold_light.jpg
+    python gate.py <مجلد> 32 97 0 96                      # بـBlender: 97 زاوية
+    python3 pack_gate.py <مجلد> ../../assets/gate
     python rule.py <مجلد>/rule.png 48                     # زخرفة الفاصل
     python3 pack_gate.py rule <مجلد>/rule.png ../../assets/gate/gold_rule.webp
 
-وخيوطها المتحركة ليست صورةً: `ui/widgets/gold_threads.py` يرسمها حيّة.
+(الزاوية نحو نصف دقيقة، وما صُيِّر يُتخطّى فيُستأنف العمل من حيث وقف. ويعرضها
+`ui/widgets/gold_sway.py`، وخيوط الذهب حولها يرسمها `gold_threads.py` حيّة.)
 
 (`pack_gate.py` ببايثون النظام: يلزمه numpy وPillow لا Blender.)
 

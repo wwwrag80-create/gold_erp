@@ -444,6 +444,7 @@ check("وشريط الشاشة وعناوين الأقسام من اللوحة �
 
 print("── شاشة الدخول ──")
 from ui import gate_window as gw  # noqa: E402
+from ui.widgets import cinema_stage as cs  # noqa: E402
 from ui.widgets.cinema_stage import CinemaStage, LightStage  # noqa: E402
 
 
@@ -480,9 +481,16 @@ pump(.1)
 check("ورسالة الخطأ فيها مقروءة", "#A11313" in g.state.styleSheet()
       and ratio("#A11313", LightStage.NIGHT) > 7, g.state.styleSheet())
 
-print("── خيوط الذهب المتحركة فيها ──")
+print("── الذهب والخيوط المتحركة فيها ──")
 from ui.widgets import gold_threads as gt  # noqa: E402
+from ui.widgets.gold_sway import BOX, PERIOD, GoldSway  # noqa: E402
 st = g.stage
+
+
+def wait_for(ready, most):
+    end = time.monotonic() + most
+    while not ready() and time.monotonic() < end:
+        pump(.02)
 
 
 def text_rects():
@@ -504,20 +512,33 @@ def text_rects():
     return out
 
 
-cross = []
+cross, under = [], []
+gold = GoldSway(cs.asset(cs.LIGHT_SWAY))
+gold._load()
 for size_ in ((1366, 768), (1280, 1024), (1280, 680), (1920, 1080),
-              (2560, 1440)):
+              (2560, 1440), (1024, 768), (900, 1440), (768, 1024)):
     g.setFixedSize(*size_)
     pump(.15)
     rects = text_rects()
-    threads = gt.GoldThreads(*size_, st._place)
+    x, y, bw, bh = gold.box
+    corner = st._place(x + bw * .02, y)     # أول الذهب وآخره في مستطيله
+    end = st._place(x + bw * .985, y + bh)
+    pile_at = QtCore.QRectF(QtCore.QPointF(*corner),
+                            QtCore.QPointF(*end)).toRect()
+    if corner[0] < 0 or end[0] > size_[0] or end[1] > size_[1] \
+            or pile_at.width() < 200 \
+            or any(pile_at.intersects(r) for r in rects):
+        under.append((size_, corner, end))
+    threads = gt.GoldThreads(*size_)
     for sec in range(0, 120, 3):
         for k, rib in enumerate(threads.ribbons):
             for pts in rib.lines(sec):
                 if any(r.contains(q.toPoint()) for q in pts for r in rects):
                     cross.append((size_, sec, k))
-check("لا يمرّ خيطٌ خلف الكتابة أو الخانات (5 مقاسات · دقيقتان)",
+check("لا يمرّ خيطٌ خلف الكتابة أو الخانات (8 مقاسات · دقيقتان)",
       len(rects) > 6 and not cross, (len(rects), cross[:4]))
+check("ولا الذهب، ولا تقطعه حافة الشاشة", not under, under)
+check("وموضعه في الملف هو المعتمد في الرسم", tuple(gold.box) == BOX, gold.box)
 g.setFixedSize(1366, 768)
 pump(.2)
 check("ومن أطفأ الحركة في جهازه يراها ساكنةً مكتملة",
@@ -544,13 +565,69 @@ check("ويُعاد رسم مواضعها وحدها لا الشاشة", 0 < sha
 pace = gt.Pace()
 waits = [pace.next(ms) for ms in [2] * 50 + [30] * 60 + [200] * 60]
 check("والجهاز الضعيف يأخذ إطاراتٍ أقلّ ثم تسكن",
-      waits[40] == gt.FRAME and 100 < waits[105] <= 120
+      waits[40] == gt.FRAME == 16 and 60 < waits[105] <= 75
       and waits[-1] is None, (waits[40], waits[105], waits[-1]))
 live = LightStage(animate=True)
 live.resize(1366, 768)
 live.show()
 live.start()
-pump(.6)
+sway = live._sway
+wait_for(lambda: sway._shown is not None, 8)
+box = sway.box
+part = QtCore.QRect(*(round(v * 1366 / 1920) for v in box))
+
+
+def pile(sec):
+    """الذهب وحده كما يُرسم عند الثانية المطلوبة."""
+    for _ in range(100):
+        pic = QtGui.QImage(1366, 768, QtGui.QImage.Format_RGB32)
+        pic.fill(QtCore.Qt.white)
+        pt = QtGui.QPainter(pic)
+        sway._shown, sway._since = None, -9.0
+        spot = sway.paint(pt, sec, live._place, 1.0)
+        pt.end()
+        if spot is not None:
+            return pic, spot
+        time.sleep(.03)
+    return pic, None
+
+
+def differ(a, b, r, step=3):
+    """متوسّط الفرق بين صورتين في هذا الموضع (من 255)."""
+    d = [abs(QtGui.qGray(a.pixel(x, y)) - QtGui.qGray(b.pixel(x, y)))
+         for x in range(r.x(), r.right(), step)
+         for y in range(r.y(), r.bottom(), step)]
+    return sum(d) / len(d)
+
+
+live._beat.stop()
+still = live._scaled.toImage()
+first, spot = pile(0.0)
+apart = differ(first, still, part)
+check("الذهب يبدأ من صورته الساكنة نفسها — بلا قفزة",
+      spot is not None and apart < 3, (spot, round(apart, 1)))
+far1, far2 = pile(PERIOD / 4)[0], pile(PERIOD * 3 / 4)[0]
+check("ثم يتأرجح بزواياه", differ(far1, far2, part) > 12,
+      differ(far1, far2, part))
+steps = [(lambda a, b: abs((a[0] + a[1]) - (b[0] + b[1])))(
+    sway.at(s / 60), sway.at((s + 1) / 60)) for s in range(60 * 30)]
+check("سلساً: لا خطوةَ بين إطارين تبلغ نصف زاوية", max(steps) < .5,
+      max(steps))
+wide = [x for x in range(part.x(), part.right())
+        if any(QtGui.QColor(first.pixel(x, y)).hsvSaturation() > 90
+               for y in range(part.y(), part.bottom(), 4))]
+check("وأصغر مما كان (كان أكثر من نصف الشاشة)",
+      .28 < (wide[-1] - wide[0]) / 1366 < .42, (wide[-1] - wide[0]) / 1366)
+rim = [QtGui.qGray(p_.pixel(x, y)) for p_ in (first, far1, far2)
+       for x, y in [(x, y) for x in range(spot.x() + 1, spot.right() - 1, 5)
+                    for y in (spot.y() + 1, spot.bottom() - 2)]
+       + [(x, y) for y in range(spot.y() + 1, spot.bottom() - 1, 5)
+          for x in (spot.x() + 1, spot.right() - 2)]]
+check("ولا يُرى حدٌّ حوله: حوافّه بيضاء كالأرض", min(rim) >= 254, min(rim))
+check("ولا يبقى في الذاكرة إلا الظاهر وما بعده", len(sway._ready) <= 4,
+      len(sway._ready))
+live._beat.start(0)
+wait_for(lambda: live._pace.seen > 6, 5)
 ran = live._pace.seen
 live.stop()
 pump(.15)

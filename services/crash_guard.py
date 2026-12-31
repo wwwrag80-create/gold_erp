@@ -158,8 +158,21 @@ def _thread_hook(args):
                  args.exc_type, args.exc_value, args.exc_traceback)
 
 
+def _drop_boot_card():
+    """5.12.149: ملفّات البرنامج الأقدم تعرض بطاقةً داكنة عند النقر حتى تبدأ
+    شاشة الدخول — تُغلق من أول لحظة (والملفّات الأحدث بلا بطاقة أصلاً)."""
+    if not os.environ.get("_PYI_SPLASH_IPC"):
+        return
+    try:
+        import pyi_splash
+        pyi_splash.close()
+    except Exception:
+        pass
+
+
 def install():
     """يُركَّب في أول سطرٍ من الإقلاع — قبل Qt وقبل أي نافذة."""
+    _drop_boot_card()
     sys.excepthook = _hook
     try:
         threading.excepthook = _thread_hook

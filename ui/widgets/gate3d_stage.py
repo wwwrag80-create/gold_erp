@@ -321,6 +321,42 @@ else:
     _Page = None
 
 
+class _Cover(QtWidgets.QWidget):
+    """صورة المشهد الساكنة فوق المشهد الحيّ (5.12.149).
+
+    محرّك العرض يحتاج ثوانيَ ثم يخرج مشهده من العتمة — وكان ذلك كله
+    يُرى: شاشةٌ سوداء عليها الترحيب ثم شاشة الدخول. الآن الصورة ظاهرةٌ من
+    أول لحظة، والمشهد يضيء تحتها، ثم تذوب عنه."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        from ui.widgets.cinema_stage import CinemaStage
+        self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, True)
+        self._still = CinemaStage(self, animate=False)
+        self._pix, self._k = None, 1.0
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._still.setGeometry(self.rect())
+        self._pix = None
+
+    def fade(self, k):
+        if self._pix is None:
+            self._pix = self._still.grab()
+        self._still.hide()
+        self._k = k
+        self.setVisible(k > 0.0)
+        self.update()
+
+    def paintEvent(self, _e):
+        if self._still.isVisible() or self._pix is None:
+            return
+        p = QtGui.QPainter(self)
+        p.setOpacity(self._k)
+        p.drawPixmap(0, 0, self._pix)
+        p.end()
+
+
 class Gate3DStage(QtWidgets.QWidget):
     """خلفية البوابة: المشهد ثلاثي الأبعاد يملأ الشاشة."""
 
@@ -382,6 +418,7 @@ class Gate3DStage(QtWidgets.QWidget):
         self.view.setPage(self.page)
         self.view.setGeometry(self.rect())
         self.view.hide()                # يظهر مع أول إطار — لا ومضةَ بيضاء
+        self.cover = _Cover(self)
 
         self._built_timer = QtCore.QTimer(self, singleShot=True)
         self._built_timer.timeout.connect(lambda: self._fail("لم يُبنَ المشهد في وقته"))
@@ -406,7 +443,8 @@ class Gate3DStage(QtWidgets.QWidget):
         if kind == "built":
             self._built = True
             self._built_timer.stop()
-            self.view.show()            # الصفحة سوداء — والمشهد يبدأ من العتمة
+            self.view.show()            # الصفحة سوداء — تحت صورته الساكنة
+            self.cover.raise_()
             if self._logo is not None:
                 self._js("gate3d.setLogoRect(%f,%f,%f,%f)" % self._logo)
             if self._want_start or self._want_warm:
@@ -544,6 +582,10 @@ class Gate3DStage(QtWidgets.QWidget):
             self._sent_settle = v
             self._js("gate3d.setSettle(%f)" % v)
 
+    def set_cover(self, k):
+        """الصورة الساكنة فوق المشهد: 1 تغطّيه · 0 ذابت عنه."""
+        self.cover.fade(max(0.0, min(1.0, float(k))))
+
     def set_logo_rect(self, rect):
         """الشعار المجسّم في هذا المستطيل (إحداثيات المسرح) — أو None لإخفائه."""
         if rect is None:
@@ -581,6 +623,7 @@ class Gate3DStage(QtWidgets.QWidget):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self.view.setGeometry(self.rect())
+        self.cover.setGeometry(self.rect())
 
     def showEvent(self, e):
         super().showEvent(e)

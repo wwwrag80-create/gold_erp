@@ -3998,7 +3998,7 @@ def main():
           and "setWindowOpacity(0.0)" in _init9
           and "QDialog#gateWindow { background:" in _gw9.GATE_QSS
           and "self._ensure_card()" in _show9 and "_fade_in" in _show9
-          and "_fade_in" in _beg9 and "_intro.start" in _beg9
+          and "self.stage.start()" in _beg9
           and _gw9.FADE_IN <= 500,
           f"الظهور {_gw9.FADE_IN}مث")
 
@@ -8640,18 +8640,14 @@ def main():
         else:
             os.environ["GOLD_ERP_REDUCE_MOTION"] = _old100
         _src100 = _in100.getsource(_gw100.GateWindow.__init__)
-        # 4.98: المقطع المتحرّك خلفيةً (يُجهَّز في خيطٍ خلفي) — والحقول بلا
-        # لوحة، والحركة انزلاقٌ لا مؤثّر شفافيةٍ على الحقول
+        # 4.98: المقطع المتحرّك خلفيةً (يُجهَّز في خيطٍ خلفي) — والحقول بلا لوحة
         # 5.3: المسرح من `make_stage` — المشهد ثلاثي الأبعاد إن أمكن والمقطع
-        # بديله؛ واتّضاح الحقول بمؤثّر شفافية مع المشهد الحيّ وحده
-        _ac100 = _in100.getsource(_gw100.GateWindow._apply_card)
+        # بديله
         _ms100 = _in100.getsource(_gw100.make_stage)
         check("والبوابة تعرض المشهد المتحرّك خلفيةً، والحقول يمين الشاشة"
               " العريضة بلا لوحةٍ داخل إطار",
               "make_stage(self)" in _src100
               and "return CinemaStage(parent)" in _ms100
-              and ("_set_opacity" not in _ac100
-                   or "self._3d" in _ac100)
               and _gw100.BLOCK_X > 0.6
               and _cs100.CinemaStage.uses_overlay is False
               and "GlassCard" not in _in100.getsource(
@@ -10823,11 +10819,11 @@ def main():
         from ui.widgets import gate3d_stage as _g3133
         _G = _gw133.GateWindow
         _show133 = _in133.getsource(_G.showEvent)
-        check("الإقلاع: ستارةٌ ساكنة والتجهيز يجري — لا حركة تقطعها الخطوات",
+        check("الإقلاع: شاشة الدخول كاملةً ساكنة والتجهيز يجري خلفها — لا حركة"
+              " تقطعها الخطوات (وفتحُها لقطةً لقطة في check_login_open)",
               '"boot"' in _show133 and "self.stage.hold()" in _show133
-              and "self._start_prepare()" in _show133
-              and "self.card.hide()" in _show133
-              and "_intro.start" not in _show133.split("if not animations_on")[0])
+              and "self.card.show()" in _show133
+              and "self._start_prepare()" in _in133.getsource(_G._revealed))
         _fin133 = _in133.getsource(_G._finish_prepare)
         _may133 = _in133.getsource(_G._maybe_begin_show)
         check("والعرض يبدأ حين يفرغ التجهيز — والمشهد الحيّ يُنتظر قليلاً لا أكثر",

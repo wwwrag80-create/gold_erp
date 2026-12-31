@@ -2,26 +2,6 @@
 """نقطة تشغيل نظام محاسبة مصنع الذهب — عيار 18."""
 import sys
 
-_SPLASH = {"closed": False}
-
-
-def _close_splash():
-    """يُغلق شاشة بدء الـexe مرةً واحدة — من أي نداءٍ سبق.
-
-    تُنادى من إشارة الرسم ومن مؤقّت الحارس معاً، فالحراسة من
-    التكرار هنا لا عند كل نداء.
-    """
-    if _SPLASH["closed"]:
-        return
-    _SPLASH["closed"] = True
-    if not __import__("os").environ.get("_PYI_SPLASH_IPC"):
-        return                                 # exe بلا شاشة بدء
-    try:
-        import pyi_splash                      # داخل الـexe فقط
-        pyi_splash.close()
-    except Exception:
-        pass
-
 
 # 5.12.113: مهلة تناوب الخيوط على قفل بايثون (بالثواني)
 # 5.12.130: ولويندوز مهلته — بايثون يقرّب المهلة هناك إلى الملّي ثانية
@@ -75,7 +55,7 @@ def main():
     except Exception:
         pass
     try:
-        from PyQt5 import QtCore, QtWidgets
+        from PyQt5 import QtWidgets
     except ImportError:
         print("يلزم تثبيت PyQt5 أولاً:  pip install PyQt5==5.15.11")
         return
@@ -133,32 +113,15 @@ def main():
         pass
     styles.apply(app)
 
-    # ══ البوابة أولاً، ثم التجهيز خلفها ══
-    # كان التجهيز (إنشاء الجداول · الترقيات · بذر الحسابات) يسبق أول
-    # رسمٍ للشاشة، فيقف صاحب النظام أمام سوادٍ ثوانيَ يظنّ الملف
-    # معطّلاً — وهي أسوأ ثوانٍ في عمر أي برنامج. الآن تظهر البوابة في
-    # أول لحظة ويجري التجهيز وهو يقرأ سطر الحالة يتقدّم.
+    # ══ شاشة الدخول أولاً — ولا شيء قبلها (5.12.149) ══
+    # كانت تسبقها بطاقةٌ داكنة («نظام إدارة حسابات الذهب… جارٍ التشغيل») ثم
+    # عتمةٌ يخرج منها المشهد. الآن تتّضح شاشة الدخول نفسها كاملةً، والتجهيز
+    # (الجداول · الترقيات · الشاشات) يجري خلفها وسطر الحالة يتقدّم.
     gate = GateWindow()
     crash_guard.trace("بُنيت البوابة")
-    # ══ تسليمٌ بلا فجوة ولا تداخل ══
-    # شاشة بدء الـexe تُغلق على **أول رسمٍ فعلي** للبوابة لا على
-    # `show()`: بينهما على ويندوز عشراتُ ثانيةٍ يرى فيها المستخدم
-    # الشعار يختفي ثم سواداً ثم البوابة تظهر — وهو «التداخل» الذي
-    # شُكي منه. والمؤقّت حارسٌ إن لم يصل حدثُ الرسم (بيئةٌ بلا
-    # عرض): لا يبقى الشعار فوق البوابة بحال.
-    # ══ ظهورٌ مرتّب (4.19) ══ البوابة تظهر من الشفافية حول بطاقة التحميل،
-    # وتُغلق البطاقة حين يكتمل المشهد الداكن (`revealed`) — فلا يُرى
-    # سطحُ المكتب ولا شعارٌ ينبثق ثم يختفي. والمؤقّت حارسٌ إن لم تصل
-    # الإشارة (بيئةٌ بلا عرض): لا تبقى البطاقة فوق البوابة بحال.
-    # 5.4: بطاقة البدء تبقى حتى يبدأ العرض (`curtain`) — التجهيز يجري تحتها
-    # والستارة ساكنة، ثم تُرفع البطاقة والمشهد يخرج من العتمة. والمؤقّت
-    # حارسٌ إن طال التجهيز أو لم تصل الإشارة: لا تبقى البطاقة بحال.
-    gate.curtain.connect(_close_splash)
     gate.revealed.connect(lambda: crash_guard.trace("ظهرت البوابة"))
     gate.curtain.connect(lambda: crash_guard.trace("بدأ العرض"))
-    QtCore.QTimer.singleShot(9000, _close_splash)
-    gate.showFullScreen()
-    app.processEvents()
+    show_gate(gate)
     crash_guard.trace("عُرضت البوابة")
     gate.prepare([(lbl, crash_guard.traced(lbl, fn))
                   for lbl, fn in prepare_steps() + _ui_steps()])
@@ -186,6 +149,18 @@ def main():
     single_instance.set_target(lambda: holder.get("win") or gate)
     crash_guard.trace("حلقة الأحداث")
     sys.exit(app.exec_())
+
+
+def show_gate(gate, most=700):
+    """يعرض شاشة الدخول وينتظر اكتمال اتّضاحها — فلا يقطعه ما بعده (تحميل
+    وحدات القاعدة على الخيط نفسه). و`most` أقصى انتظارٍ إن لم تصل الإشارة."""
+    from PyQt5 import QtCore
+    seen, loop = [], QtCore.QEventLoop()
+    gate.revealed.connect(lambda: (seen.append(1), loop.quit()))
+    gate.showFullScreen()
+    if not seen:
+        QtCore.QTimer.singleShot(most, loop.quit)
+        loop.exec_()
 
 
 # 5.4: اتّضاح النظام فوق مشهد البوابة الساكن — هادئٌ لا خاطف
@@ -538,7 +513,6 @@ def _verify_code_cli():
     out = sys.argv[i + 2] if len(sys.argv) > i + 2 else ""
     buf = io.StringIO()
     sys.stdout = sys.stderr = buf            # الـexe بلا نافذة سوداء
-    _close_splash()
     try:
         import code_overlay
         ok = code_overlay.verify(cdir, out=lambda m: buf.write(f"{m}\n"))
@@ -624,7 +598,7 @@ def _relaunch():
 def run():
     """التشغيل من الملف التنفيذي أو `START.bat`: بحارس الأعطال.
 
-    أي عطلٍ يمنع الإقلاع يُغلق شاشة البدء أولاً ثم يُقال في رسالة
+    أي عطلٍ يمنع الإقلاع يُقال في رسالة
     ويُكتب في `logs/crash.log` — بدل أن يختفي البرنامج بلا أثر.
 
     **ونسخة الـexe** تقرأ أولاً التحديث المثبَّت بالزر (`code_overlay`)
@@ -646,7 +620,6 @@ def run():
         crash_guard.install()
     except BaseException as e:                   # noqa: BLE001
         if overlay and code_overlay.on_fatal(repr(e)) and _relaunch():
-            _close_splash()
             sys.exit(0)
         raise
     try:
@@ -654,7 +627,6 @@ def run():
     except SystemExit:
         raise
     except BaseException as e:                   # noqa: BLE001
-        _close_splash()
         if overlay and code_overlay.on_fatal(repr(e)) and _relaunch():
             sys.exit(0)
         crash_guard.fatal(e)

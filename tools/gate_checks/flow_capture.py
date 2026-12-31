@@ -57,9 +57,6 @@ gate.curtain.connect(lambda: note("curtain — العرض بدأ"))
 if hasattr(gate.stage, "ready"):
     gate.stage.ready.connect(lambda: note("stage ready"))
     gate.stage.failed.connect(lambda w: note("stage failed: " + w))
-gate.showFullScreen()
-app.processEvents()
-gate.prepare(main.prepare_steps() + main._ui_steps())
 holder = main.wire_gate(app, gate)
 login_flow.sign_in = lambda *a, **k: (time.sleep(0.3), {
     "username": "admin", "full_name": "مدير النظام", "id": 1,
@@ -139,12 +136,20 @@ def end():
     print("──", f"المرجع {ref:.1f} · لقطات الدخول {len(ins)} · أقلّ سطوع "
           f"{min((s[1] for s in ins), default=0):.1f} · أعتم من ثلث المرجع"
           f" {len(dark)}")
-    ok = bool(win and win.isVisible()) and not gate.isVisible() and not dark
+    # 5.12.149: وأول لقطةٍ شاشةُ الدخول كاملةً — لا نافذةَ سوداء قبلها
+    first = next((s[1] for s in SHOTS if s[0] == "open"), 0.0)
+    black = first < 0.75 * ref
+    print(f"── أول لقطة {first:.1f} من {ref:.1f}")
+    ok = bool(win and win.isVisible()) and not gate.isVisible() \
+        and not dark and not black
     (OUT / "flow.log").write_text("\n".join(LOG), encoding="utf-8")
     print("FLOW", "OK" if ok else "FAIL", flush=True)
     app.exit(0 if ok else 1)
 
 
+main.show_gate(gate)            # كما يفتحها البرنامج — وأول ما يُرى يُصوَّر
+shot("open")
+gate.prepare(main.prepare_steps() + main._ui_steps())
 QtCore.QTimer.singleShot(150, lambda: shot("boot"))
 QtCore.QTimer.singleShot(200, poll_show)
 QtCore.QTimer.singleShot(90000, end)          # حارس: لا يعلق الفحص

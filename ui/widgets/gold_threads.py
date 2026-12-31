@@ -9,14 +9,14 @@
   متباعدة.
 * **لا تمرّ خلف الكتابة على أي مقاس**: مواضعها من حوافّ النافذة نفسها.
 * **خفيفةٌ على الجهاز**: لا مقطعَ ولا كرتَ شاشة. يُعاد رسم مواضعها وحدها لا
-  الشاشة، والإطار التالي لا يأتي إلا بعد أربعة أمثال كلفة الذي قبله
-  (`Pace`) — فلا تأخذ من المعالج إلا ربعه في أضعف جهاز، ثم تسكن إن عجز.
+  الشاشة، والإطار التالي لا يأتي إلا بعد مرتين ونصف كلفة الذي قبله
+  (`Pace`) — فأضعف جهاز يأخذ إطاراتٍ أقلّ ولا تثقل عليه، ثم تسكن إن عجز.
 """
 import math
 
 from PyQt5 import QtCore, QtGui
 
-FRAME = 40                  # مدة الإطار: 25 في الثانية
+FRAME = 16                  # مدة الإطار: ستون في الثانية
 TOO_SLOW = 70               # إطارٌ يأخذ أكثر من هذا: الجهاز لا يحتملها
 GROW = 3.0                  # ثوانٍ يُرسم فيها الشريط من أوله إلى آخره
 STILL = 31.0                # لحظةٌ حسنة للساكنة (من أطفأ الحركة في ويندوز)
@@ -32,8 +32,6 @@ RIBBONS = (
 )
 # ومضاتٌ: (س، ص، نصف القطر، الدورة بالثواني، الطور) — نِسبٌ من النافذة
 STARS = ((.050, .070, .016, 11.0, 1.0), (.968, .275, .013, 12.5, 5.2))
-# وعلى الذهب نفسه: بنقاط صورة المشهد (1920×1080)
-GLINTS = ((634, 503, .020, 11.5, 7.0), (845, 528, .022, 13.0, .4))
 
 _KEYS = ((0.0, (201, 150, 38)), (.22, (221, 176, 62)), (.42, (240, 206, 110)),
          (.50, (255, 240, 190)), (.58, (240, 206, 110)),
@@ -174,26 +172,19 @@ class _Ribbon:
         return out
 
 
-def _spark(p, x, y, r, light, white):
-    """بريقٌ رباعيّ بهالةٍ خفيفة."""
-    if white:
-        g = QtGui.QRadialGradient(x, y, r)
-        g.setColorAt(0, QtGui.QColor(255, 255, 255, int(200 * light)))
-        g.setColorAt(.35, QtGui.QColor(255, 246, 208, int(90 * light)))
-        g.setColorAt(1, QtGui.QColor(255, 246, 208, 0))
-        p.fillRect(QtCore.QRectF(x - r, y - r, 2 * r, 2 * r), g)
+def _spark(p, x, y, r, light):
+    """بريقٌ رباعيّ رفيع."""
     path, slim = QtGui.QPainterPath(), .11 * r
     path.moveTo(x, y - r)
     for ax, ay, bx, by in ((slim, -slim, .72 * r, 0), (slim, slim, 0, r),
                            (-slim, slim, -.72 * r, 0),
                            (-slim, -slim, 0, -r)):
         path.quadTo(x + ax, y + ay, x + bx, y + by)
-    p.fillPath(path, QtGui.QColor(255, 255, 255, int(255 * light)) if white
-               else QtGui.QColor(224, 178, 60, int(235 * light)))
+    p.fillPath(path, QtGui.QColor(224, 178, 60, int(235 * light)))
 
 
 class Pace:
-    """متى الإطار التالي: أربعة أمثال كلفة الأخيرة — و`None` حين يعجز."""
+    """متى الإطار التالي: مرتان ونصف كلفة الأخيرة — و`None` حين يعجز."""
 
     def __init__(self):
         self.cost = 0.0
@@ -204,20 +195,21 @@ class Pace:
         self.cost = ms if self.seen == 1 else self.cost * .85 + ms * .15
         if self.seen > 40 and self.cost > TOO_SLOW:
             return None
-        return int(max(FRAME, self.cost * 4))
+        return int(max(FRAME, self.cost * 2.5))
 
 
 class GoldThreads:
     """الأشرطة والومضات بمقاس نافذةٍ واحدة."""
 
-    def __init__(self, w, h, place=None):
+    def __init__(self, w, h):
         self.size = (w, h)
-        self.ribbons = [_Ribbon(s, w, h) for s in RIBBONS]
-        self.sparks = [(x * w, y * h, r * h, every, at, False)
+        # العلويّ يصغر على الضيّقة والطوليّة: لا يبلغ الترحيب ولا ينثني
+        tw = w * min(1.0, w / 1120.0)
+        top, frame = RIBBONS
+        self.ribbons = [_Ribbon(top, tw, min(h, tw / 1.25)),
+                        _Ribbon(frame, w, h)]
+        self.sparks = [(x * w, y * h, r * h, every, at)
                        for x, y, r, every, at in STARS]
-        for x, y, r, every, at in GLINTS if place else ():
-            gx, gy = place(x, y)
-            self.sparks.append((gx, gy, r * h, every, at, True))
         self.region = QtGui.QRegion()       # حيث رُسمت آخر مرة
 
     def _light(self, now, every, at):
@@ -237,11 +229,11 @@ class GoldThreads:
             for box in r.paint(p, now, grown):
                 region += box
         p.setPen(QtCore.Qt.NoPen)
-        for x, y, r, every, at, white in self.sparks:
-            k = (.0 if white else .8) if still else self._light(
+        for x, y, r, every, at in self.sparks:
+            k = .8 if still else self._light(
                 now, every, at) * _smooth((now - .8) / 1.5)
             if k > .02:
-                _spark(p, x, y, r * (.55 + .45 * k), k, white)
+                _spark(p, x, y, r * (.55 + .45 * k), k)
             region += QtCore.QRect(int(x - r) - 2, int(y - r) - 2,
                                    int(2 * r) + 5, int(2 * r) + 5)
         p.restore()
